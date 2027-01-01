@@ -5,9 +5,9 @@
 //!    `realtime_state.last_id`, which stays locked until the move commits. Numbers therefore
 //!    become visible strictly in order, however the writers' commits interleaved.
 //! 2. **Deliver.** Read the events after the last one delivered and [`prepare`] them: merge
-//!    count changes, read the counts as they are now, drop events about what has since been
-//!    deleted, and work out who may receive each one with the policy REST uses. Then route them
-//!    into the queues of the connected sockets.
+//!    count changes, read the counts (and chat messages) as they are now, drop events about what
+//!    has since been deleted, and work out who may receive each one with the policy REST uses.
+//!    Then route them into the queues of the connected sockets.
 //!
 //! Every few seconds it also checks the sessions of the connected sockets, and every minute it
 //! deletes events older than [`RETENTION`].
@@ -23,11 +23,13 @@ use uuid::Uuid;
 use super::cursor::{CursorKey, Position};
 use super::events::{
     AnnouncementAcknowledgedData, AnnouncementEndedData, AnnouncementPublishedData, Change,
-    CommentChangedData, CommentCreatedData, CommentDeletedData, MembershipChangedData,
-    NotificationCreatedData, PollChangedData, PollOptionCount, PostChangedData, PostCreatedData,
-    ReactionsChangedData, RealtimeEvent, RealtimeMessage, Scope, SeenChangedData, merge,
+    CommentChangedData, CommentCreatedData, CommentDeletedData, ConversationMembershipChangedData,
+    ConversationUpdatedData, MembershipChangedData, MessageCreatedData, NotificationCreatedData,
+    PollChangedData, PollOptionCount, PostChangedData, PostCreatedData, ReactionsChangedData,
+    RealtimeEvent, RealtimeMessage, Scope, SeenChangedData, merge,
 };
 use super::hub::{Audience, Outgoing, Prepared, Realtime};
+use crate::chat::{self, ChatRole, ConversationMessage};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::policy::{self, Actor, GroupFacts};
 use crate::users::OrgRole;
@@ -51,15 +53,14 @@ pub(crate) async fn emit(
     conn: &mut PgConnection,
     changes: impl IntoIterator<Item = (Scope, Change)>,
 ) -> Result<(), sqlx::Error> {
-    let (mut groups, mut users, mut kinds, mut data) = (vec![], vec![], vec![], vec![]);
+    let (mut groups, mut users, mut conversations, mut kinds, mut data) =
+        (vec![], vec![], vec![], vec![], vec![]);
     for (scope, change) in changes {
-        let (group, user) = match scope {
-            Scope::Group(group) => (Some(group), None),
-            Scope::Person(user) => (None, Some(user)),
-        };
+        let (group, user, conversation) = columns(scope);
         let (kind, payload) = change.into_columns();
         groups.push(group);
         users.push(user);
+        conversations.push(conversation);
         kinds.push(kind);
         data.push(payload);
     }
@@ -67,19 +68,29 @@ pub(crate) async fn emit(
         return Ok(());
     }
     sqlx::query(
-        "insert into realtime_outbox (group_id, user_id, kind, data) \
-         select group_id, user_id, kind, data \
-         from unnest($1::uuid[], $2::uuid[], $3::text[], $4::jsonb[]) \
-             with ordinality as change (group_id, user_id, kind, data, n) \
+        "insert into realtime_outbox (group_id, user_id, conversation_id, kind, data) \
+         select group_id, user_id, conversation_id, kind, data \
+         from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::jsonb[]) \
+             with ordinality as change (group_id, user_id, conversation_id, kind, data, n) \
          order by n",
     )
     .bind(groups)
     .bind(users)
+    .bind(conversations)
     .bind(kinds)
     .bind(data)
     .execute(conn)
     .await
     .map(drop)
+}
+
+/// A scope as the outbox's and the stream's columns: `group_id`, `user_id`, `conversation_id`.
+fn columns(scope: Scope) -> (Option<Uuid>, Option<Uuid>, Option<Uuid>) {
+    match scope {
+        Scope::Group(group) => (Some(group), None, None),
+        Scope::Person(user) => (None, Some(user), None),
+        Scope::Conversation(conversation) => (None, None, Some(conversation)),
+    }
 }
 
 /// An event as the stream keeps it.
@@ -99,6 +110,7 @@ struct EventRow {
     id: i64,
     group_id: Option<Uuid>,
     user_id: Option<Uuid>,
+    conversation_id: Option<Uuid>,
     kind: String,
     data: serde_json::Value,
     occurred_at: OffsetDateTime,
@@ -107,9 +119,10 @@ struct EventRow {
 
 impl EventRow {
     fn into_event(self) -> Option<StoredEvent> {
-        let scope = match (self.group_id, self.user_id) {
-            (Some(group), None) => Scope::Group(group),
-            (None, Some(user)) => Scope::Person(user),
+        let scope = match (self.group_id, self.user_id, self.conversation_id) {
+            (Some(group), None, None) => Scope::Group(group),
+            (None, Some(user), None) => Scope::Person(user),
+            (None, None, Some(conversation)) => Scope::Conversation(conversation),
             _ => return None,
         };
         let Some(change) = Change::from_columns(&self.kind, self.data) else {
@@ -134,6 +147,7 @@ impl EventRow {
 struct OutboxRow {
     group_id: Option<Uuid>,
     user_id: Option<Uuid>,
+    conversation_id: Option<Uuid>,
     kind: String,
     data: serde_json::Value,
     created_at: OffsetDateTime,
@@ -147,8 +161,8 @@ pub(crate) async fn sequence(db: &PgPool) -> Result<usize, sqlx::Error> {
         "with moved as ( \
              delete from realtime_outbox where id in ( \
                  select id from realtime_outbox order by id limit $1 for update skip locked) \
-             returning id, group_id, user_id, kind, data, created_at) \
-         select group_id, user_id, kind, data, created_at from moved order by id",
+             returning id, group_id, user_id, conversation_id, kind, data, created_at) \
+         select group_id, user_id, conversation_id, kind, data, created_at from moved order by id",
     )
     .bind(BATCH)
     .fetch_all(&mut *tx)
@@ -166,23 +180,26 @@ pub(crate) async fn sequence(db: &PgPool) -> Result<usize, sqlx::Error> {
             .fetch_one(&mut *tx)
             .await?;
     let ids: Vec<i64> = (last - count + 1..=last).collect();
-    let (mut groups, mut users, mut kinds, mut data, mut occurred) =
-        (vec![], vec![], vec![], vec![], vec![]);
+    let (mut groups, mut users, mut conversations, mut kinds, mut data, mut occurred) =
+        (vec![], vec![], vec![], vec![], vec![], vec![]);
     for row in moved {
         groups.push(row.group_id);
         users.push(row.user_id);
+        conversations.push(row.conversation_id);
         kinds.push(row.kind);
         data.push(row.data);
         occurred.push(row.created_at);
     }
     sqlx::query(
-        "insert into realtime_events (id, group_id, user_id, kind, data, occurred_at) \
-         select * from unnest($1::int8[], $2::uuid[], $3::uuid[], $4::text[], $5::jsonb[], \
-                              $6::timestamptz[])",
+        "insert into realtime_events \
+             (id, group_id, user_id, conversation_id, kind, data, occurred_at) \
+         select * from unnest($1::int8[], $2::uuid[], $3::uuid[], $4::uuid[], $5::text[], \
+                              $6::jsonb[], $7::timestamptz[])",
     )
     .bind(ids)
     .bind(groups)
     .bind(users)
+    .bind(conversations)
     .bind(kinds)
     .bind(data)
     .bind(occurred)
@@ -200,7 +217,8 @@ pub(crate) async fn read(
     upto: Option<i64>,
 ) -> Result<(Vec<StoredEvent>, Option<i64>), sqlx::Error> {
     let rows: Vec<EventRow> = sqlx::query_as(
-        "select id, group_id, user_id, kind, data, occurred_at, created_at from realtime_events \
+        "select id, group_id, user_id, conversation_id, kind, data, occurred_at, created_at \
+         from realtime_events \
          where id > $1 and ($2::int8 is null or id <= $2) order by id limit $3",
     )
     .bind(after)
@@ -242,6 +260,11 @@ struct Facts {
     polls: HashMap<Uuid, polls::PollResults>,
     /// The notifications that still show to their recipients.
     showing_notifications: HashSet<Uuid>,
+    /// The recipients' memberships of the batch's conversations: their role, and where their
+    /// history starts.
+    chat_members: HashMap<(Uuid, Uuid), (ChatRole, i64)>,
+    /// The messages of `message.created` events still there, with their numbers.
+    messages: HashMap<Uuid, (i64, ConversationMessage)>,
 }
 
 impl Facts {
@@ -259,9 +282,17 @@ impl Facts {
         let mut seen_posts = HashSet::new();
         let mut poll_posts = HashSet::new();
         let mut notified = Vec::new();
+        let mut conversations = HashSet::new();
+        let mut messages = Vec::new();
         for event in events {
-            if let Scope::Group(group) = event.scope {
-                groups.insert(group);
+            match event.scope {
+                Scope::Group(group) => {
+                    groups.insert(group);
+                }
+                Scope::Conversation(conversation) => {
+                    conversations.insert(conversation);
+                }
+                Scope::Person(_) => {}
             }
             match event.change {
                 Change::PostCreated { post_id, .. } | Change::PostUpdated { post_id } => {
@@ -318,6 +349,8 @@ impl Facts {
                 Change::NotificationCreated {
                     notification_id, ..
                 } => notified.push(notification_id),
+                Change::MessageCreated { message_id } => messages.push(message_id),
+                Change::ConversationUpdated {} | Change::ConversationMembershipChanged { .. } => {}
             }
         }
         let list = |set: HashSet<Uuid>| set.into_iter().collect::<Vec<_>>();
@@ -398,6 +431,23 @@ impl Facts {
         facts.seen_counts = views::counts(db, &list(seen_posts)).await?;
         facts.polls = polls::results(db, &list(poll_posts)).await?;
         facts.showing_notifications = notifications::showing(db, &notified).await?;
+        if !conversations.is_empty() {
+            let rows: Vec<(Uuid, Uuid, String, i64)> = sqlx::query_as(
+                "select conversation_id, user_id, role, history_from from conversation_members \
+                 where conversation_id = any($1) and user_id = any($2)",
+            )
+            .bind(list(conversations))
+            .bind(recipients)
+            .fetch_all(db)
+            .await?;
+            for (conversation, user, role, history_from) in rows {
+                let role = ChatRole::try_from(role).map_err(anyhow::Error::msg)?;
+                facts
+                    .chat_members
+                    .insert((conversation, user), (role, history_from));
+            }
+        }
+        facts.messages = chat::messages::for_delivery(db, &messages).await?;
         Ok(facts)
     }
 }
@@ -420,7 +470,7 @@ pub(crate) async fn prepare(
     let now = OffsetDateTime::now_utc().unix_timestamp();
     let mut prepared = Vec::with_capacity(events.len());
     for event in events {
-        let Some(audience) = audience(&facts, event.scope) else {
+        let Some(audience) = audience(&facts, &event) else {
             continue;
         };
         let Some(message) = message(&facts, &event) else {
@@ -451,10 +501,11 @@ pub(crate) async fn prepare(
     Ok(prepared)
 }
 
-/// Who among the recipients may receive an event for `scope` now: the person it's about, or
-/// whoever may receive the group's events (the rule for reading its posts). `None` when nobody.
-fn audience(facts: &Facts, scope: Scope) -> Option<Audience> {
-    match scope {
+/// Who among the recipients may receive `event` now: the person it's about; whoever may receive
+/// the group's events (the rule for reading its posts); or whoever is in the conversation, and
+/// for a message, whose history includes it. `None` when nobody.
+fn audience(facts: &Facts, event: &StoredEvent) -> Option<Audience> {
+    match event.scope {
         Scope::Person(user) => facts
             .people
             .contains_key(&user)
@@ -475,6 +526,26 @@ fn audience(facts: &Facts, scope: Scope) -> Option<Audience> {
                 .collect();
             (!people.is_empty()).then_some(Audience::People(people))
         }
+        Scope::Conversation(conversation) => {
+            // A message goes only to those whose history includes it.
+            let seq = match event.change {
+                Change::MessageCreated { message_id } => Some(facts.messages.get(&message_id)?.0),
+                _ => None,
+            };
+            let people: HashSet<Uuid> = facts
+                .people
+                .keys()
+                .filter(|user| {
+                    let member = facts.chat_members.get(&(conversation, **user));
+                    policy::receive_conversation_events(member.map(|(role, _)| *role))
+                        && seq.is_none_or(|seq| {
+                            member.is_some_and(|(_, from)| policy::see_message(*from, seq))
+                        })
+                })
+                .copied()
+                .collect();
+            (!people.is_empty()).then_some(Audience::People(people))
+        }
     }
 }
 
@@ -484,6 +555,9 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
     let group_id = match event.scope {
         Scope::Group(group) => Some(group),
         Scope::Person(_) => None,
+        Scope::Conversation(conversation_id) => {
+            return conversation_message(facts, conversation_id, &event.change);
+        }
     };
     let live_post = |post: &Uuid| facts.live_posts.contains(post);
     let live_comment = |comment: &Uuid| facts.live_comments.contains(comment);
@@ -512,11 +586,24 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
                 kind,
             })
         }
+        (
+            Change::ConversationMembershipChanged {
+                conversation_id,
+                role,
+            },
+            None,
+        ) => RealtimeEvent::ConversationMembershipChanged(ConversationMembershipChangedData {
+            conversation_id,
+            role,
+        }),
         (_, None)
         | (
             Change::MembershipChanged { .. }
             | Change::AnnouncementAcknowledged { .. }
-            | Change::NotificationCreated { .. },
+            | Change::NotificationCreated { .. }
+            | Change::ConversationMembershipChanged { .. }
+            | Change::MessageCreated { .. }
+            | Change::ConversationUpdated {},
             Some(_),
         ) => {
             return None;
@@ -654,6 +741,29 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
             })
         }
     })
+}
+
+/// What an event about a conversation says: the message as it is now (`None` once it's gone, or
+/// if it isn't this conversation's), or that the conversation changed.
+fn conversation_message(
+    facts: &Facts,
+    conversation_id: Uuid,
+    change: &Change,
+) -> Option<RealtimeEvent> {
+    match *change {
+        Change::MessageCreated { message_id } => {
+            let (_, message) = facts.messages.get(&message_id)?;
+            (message.conversation_id == conversation_id).then_some(())?;
+            Some(RealtimeEvent::MessageCreated(MessageCreatedData {
+                conversation_id,
+                message: message.clone(),
+            }))
+        }
+        Change::ConversationUpdated {} => Some(RealtimeEvent::ConversationUpdated(
+            ConversationUpdatedData { conversation_id },
+        )),
+        _ => None,
+    }
 }
 
 /// Sequences whatever the outbox holds, then delivers every event after `delivered`, advancing

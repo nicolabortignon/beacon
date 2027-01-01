@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::chat::{ChatRole, ConversationMessage};
 use crate::engagement::ReactionCounts;
 use crate::groups::GroupRole;
 use crate::notifications::NotificationKind;
@@ -27,9 +28,11 @@ pub struct RealtimeMessage {
 }
 
 /// What a message says, by `type`, with its `data`. Events about a group's content reach
-/// whoever can read that group's posts when the event is delivered; `membership.changed`,
-/// `announcement.acknowledged` and `notification.created` reach only the person they're about;
-/// `resync`, `ready` and `heartbeat` belong to the socket.
+/// whoever can read that group's posts when the event is delivered; `message.created` and
+/// `conversation.updated` reach whoever is in the conversation then (a message only those who
+/// were there when it was sent); `membership.changed`, `announcement.acknowledged`,
+/// `notification.created` and `conversation.membership.changed` reach only the person they're
+/// about; `resync`, `ready` and `heartbeat` belong to the socket.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "type", content = "data")]
 pub enum RealtimeEvent {
@@ -77,6 +80,16 @@ pub enum RealtimeEvent {
     /// unread counts. Sent only while the notification shows (see `GET /me/notifications`).
     #[serde(rename = "notification.created")]
     NotificationCreated(NotificationCreatedData),
+    /// A chat message was sent: here it is, as `GET /conversations/{id}/messages` lists it.
+    #[serde(rename = "message.created")]
+    MessageCreated(MessageCreatedData),
+    /// A group conversation was renamed, or its people or their roles changed: refetch it.
+    #[serde(rename = "conversation.updated")]
+    ConversationUpdated(ConversationUpdatedData),
+    /// The person started or was added to a conversation, was made admin or member, or left or
+    /// was removed: add, refetch or drop it.
+    #[serde(rename = "conversation.membership.changed")]
+    ConversationMembershipChanged(ConversationMembershipChangedData),
     /// What was missed can't be replayed: refetch whatever is on screen.
     #[serde(rename = "resync")]
     Resync(EmptyData),
@@ -242,6 +255,31 @@ pub struct NotificationCreatedData {
     pub kind: NotificationKind,
 }
 
+/// `message.created`: the message, read when it's delivered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageCreatedData {
+    pub conversation_id: Uuid,
+    pub message: ConversationMessage,
+}
+
+/// `conversation.updated`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationUpdatedData {
+    pub conversation_id: Uuid,
+}
+
+/// `conversation.membership.changed`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationMembershipChangedData {
+    pub conversation_id: Uuid,
+    /// The person's role in the conversation now, or `null` when they're no longer in it.
+    #[schema(required = true)]
+    pub role: Option<ChatRole>,
+}
+
 /// `ready`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -255,11 +293,13 @@ pub struct ReadyData {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct EmptyData {}
 
-/// Who an outbox row is for: everyone who can read a group's posts, or one person.
+/// Who an outbox row is for: everyone who can read a group's posts, one person, or whoever is
+/// in a conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Scope {
     Group(Uuid),
     Person(Uuid),
+    Conversation(Uuid),
 }
 
 /// A change, as the outbox and the stream keep it: references only, in `data`. The group (or
@@ -315,6 +355,15 @@ pub(crate) enum Change {
     NotificationCreated {
         notification_id: Uuid,
         kind: NotificationKind,
+    },
+    #[serde(rename = "message.created")]
+    MessageCreated { message_id: Uuid },
+    #[serde(rename = "conversation.updated")]
+    ConversationUpdated {},
+    #[serde(rename = "conversation.membership.changed")]
+    ConversationMembershipChanged {
+        conversation_id: Uuid,
+        role: Option<ChatRole>,
     },
 }
 
@@ -471,6 +520,16 @@ mod tests {
             Change::NotificationCreated {
                 notification_id: id(5),
                 kind: NotificationKind::CommentReply,
+            },
+            Change::MessageCreated { message_id: id(6) },
+            Change::ConversationUpdated {},
+            Change::ConversationMembershipChanged {
+                conversation_id: id(7),
+                role: Some(ChatRole::Admin),
+            },
+            Change::ConversationMembershipChanged {
+                conversation_id: id(7),
+                role: None,
             },
         ];
 

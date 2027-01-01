@@ -6,7 +6,8 @@
 //!   (so a change that rolls back never emits), then calls [`Realtime::wake`] once committed.
 //! - **Numbering and delivering** happen in the dispatcher ([`run`], one per server): see
 //!   [`dispatch`]. Who receives an event is decided when it's delivered, with
-//!   [`crate::policy::receive_group_events`].
+//!   [`crate::policy::receive_group_events`] (and, for chat,
+//!   [`crate::policy::receive_conversation_events`] and [`crate::policy::see_message`]).
 //! - **Sockets** ([`socket`]) replay what a client missed from its cursor, then forward live
 //!   events; [`hub`] keeps them, their limits and their queues.
 //! - **Cursors** are sealed ([`cursor`]), so positions in the stream never show how much
@@ -23,9 +24,10 @@ pub use dispatch::{POLL_INTERVAL, RETENTION, prune, run};
 pub use events::{
     AnnouncementAcknowledgedData, AnnouncementEndReason, AnnouncementEndedData,
     AnnouncementPublishedData, CommentChangedData, CommentCreatedData, CommentDeletedData,
-    EmptyData, MembershipChangedData, NotificationCreatedData, PollChangedData, PollOptionCount,
-    PostChangedData, PostCreatedData, ReactionsChangedData, ReadyData, RealtimeEvent,
-    RealtimeMessage, SeenChangedData,
+    ConversationMembershipChangedData, ConversationUpdatedData, EmptyData, MembershipChangedData,
+    MessageCreatedData, NotificationCreatedData, PollChangedData, PollOptionCount, PostChangedData,
+    PostCreatedData, ReactionsChangedData, ReadyData, RealtimeEvent, RealtimeMessage,
+    SeenChangedData,
 };
 pub(crate) use events::{Change, Scope};
 pub use hub::{Limits, Realtime};
