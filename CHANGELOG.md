@@ -7,6 +7,9 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+### Fixed
+- Searching for groups to join, or a group's members, with control characters in the search (such as a NUL) no longer fails with a server error: they count as spaces, as in search. A tampered page cursor for those lists, the org chart or the list of who hasn't acknowledged an announcement gets a validation error on `cursor` instead of a server error.
+
 ## [0.0.22] - 2027-01-01
 
 Notifications arrive in the mobile app, with a badge on the tab.

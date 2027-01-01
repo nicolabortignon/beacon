@@ -668,19 +668,17 @@ pub(crate) async fn list(
 /// Open and closed groups the caller isn't in and that aren't archived, by name.
 async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPage, ApiError> {
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
-    let search = query
-        .q
-        .as_deref()
-        .map(str::trim)
+    // Control characters are spaces, as in search (a NUL can't even reach Postgres).
+    let search = Some(crate::search::clean(query.q.as_deref()))
         .filter(|q| !q.is_empty())
-        .map(str::to_lowercase);
+        .map(|q| q.to_lowercase());
     if search
         .as_ref()
         .is_some_and(|q| q.chars().count() > MAX_QUERY)
     {
         return Err(ApiError::invalid("q", "Use at most 100 characters."));
     }
-    let cursor = NameCursor::decode(query.cursor.as_deref())?;
+    let cursor = NameCursor::decode_named(query.cursor.as_deref(), |cursor| &cursor.name)?;
     let pattern = search.as_deref().map(like_pattern);
 
     let mut tx = auth.db.begin().await?;
