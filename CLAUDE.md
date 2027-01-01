@@ -29,6 +29,7 @@ Read before working:
 - **No direct commits.** Never commit straight to `main` or `develop`: work on a feature branch and merge with `--no-ff`. The one sanctioned exception is `scripts/release.sh`, whose `chore(release): vX.Y.Z` commit goes straight onto develop before it is merged into main.
 - **Commits.** Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`). Keep them small and push after each.
 - **Staging.** Stage explicit paths; never `git add -A` or `git add .`.
+- **Worktrees.** Remove a branch's worktrees, yours and your subagents', as soon as it's merged into `develop` (the owner, 2027-01-01). Each holds its own `target/` and `node_modules`, and finished ones once filled the Mac's disk to 99%.
 - **History.** Never force-push or rewrite `main` or `develop`.
 - **Lockfile conflicts.** If `package-lock.json` conflicts on merge, take `develop`'s copy, re-run `npm install` and commit.
 - **Releases.** Only through `scripts/release.sh X.Y.Z`, which bumps `VERSION` and every manifest, updates the changelog and tags, then pushes develop, main and the tag in one atomic push.
