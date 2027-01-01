@@ -26,6 +26,13 @@ describe('VersionLink', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1);
   });
 
+  it("shows the version it's given instead, such as the server's", () => {
+    renderComponent(<VersionLink version="9.8.7" commit="abcdef0" />);
+
+    const link = screen.getByRole('link', {name: "Beacon 9.8.7, build abcdef0, what's new"});
+    expect(link.textContent).toBe('Beacon 9.8.7 · abcdef0');
+  });
+
   it('shows the version alone when the commit is empty', () => {
     renderComponent(<VersionLink commit="" />);
 

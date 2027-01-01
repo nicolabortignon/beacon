@@ -11,6 +11,8 @@ const commitText = style({
 });
 
 interface VersionLinkProps extends Pick<LinkProps, 'styles'> {
+  /** The version to show; the app's own by default. The footer shows the server's. */
+  version?: string;
   /** The build's commit, as /api/health reports it. The first seven characters are shown. */
   commit?: string;
 }
@@ -22,7 +24,7 @@ interface VersionLinkProps extends Pick<LinkProps, 'styles'> {
  * hear where it leads: "Beacon 0.0.4, build abc1234, what's new". It carries only the version; the
  * changelog loads with the page.
  */
-export function VersionLink({commit, styles}: VersionLinkProps) {
+export function VersionLink({version = appVersion, commit, styles}: VersionLinkProps) {
   const build = commit?.trim().slice(0, 7);
   return (
     <Link
@@ -33,10 +35,10 @@ export function VersionLink({commit, styles}: VersionLinkProps) {
       styles={styles}
       aria-label={
         build
-          ? `Beacon ${appVersion}, build ${build}, what's new`
-          : `Beacon ${appVersion}, what's new`
+          ? `Beacon ${version}, build ${build}, what's new`
+          : `Beacon ${version}, what's new`
       }>
-      {`Beacon ${appVersion}`}
+      {`Beacon ${version}`}
       {build && (
         <>
           {' · '}
