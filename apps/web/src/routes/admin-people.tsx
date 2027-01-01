@@ -58,6 +58,7 @@ const mono = style({
 /** The Admin pages: owners have them all; admins all but those for owners only. */
 const ADMIN_PAGES = [
   {href: '/admin/people', label: 'People', isOwnerOnly: false},
+  {href: '/admin/announcements', label: 'Announcements', isOwnerOnly: false},
   {href: '/admin/audit', label: 'Audit log', isOwnerOnly: false},
   {href: '/admin/sample-data', label: 'Sample data', isOwnerOnly: true}
 ] as const;

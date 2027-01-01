@@ -2,11 +2,12 @@ import type {Page, UserSummary} from '@beacon/core';
 import {Button, Content, Heading, InlineAlert, Link, ProgressCircle} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type QueryKey, useInfiniteQuery} from '@tanstack/react-query';
-import type {ReactNode} from 'react';
+import {type ReactNode, useRef} from 'react';
 import {Initials} from '../../app/Initials';
 import {errorMessage} from '../../lib/errors';
 import {personHref} from '../../lib/links';
 import {roleLine} from '../../lib/people';
+import {useListShowMore} from '../../lib/useListShowMore';
 import {metadataText} from './styles';
 
 const list = style({
@@ -39,7 +40,8 @@ export interface PeopleListProps<T> {
 
 /**
  * People, a page at a time, for the engagement dialogs (who reacted, who has seen a post, who
- * voted): each with their name, linked to their profile, and role.
+ * voted) and an announcement's report: each with their name, linked to their profile, and role.
+ * After "Show more", focus moves to the first new person (see useListShowMore).
  */
 export function PeopleList<T>({label, queryKey, fetchPage, person, detail, empty}: PeopleListProps<T>) {
   const people = useInfiniteQuery({
@@ -48,6 +50,8 @@ export function PeopleList<T>({label, queryKey, fetchPage, person, detail, empty
     initialPageParam: null as string | null,
     getNextPageParam: page => page.nextCursor
   });
+  const listRef = useRef<HTMLUListElement>(null);
+  const {showMore, controls} = useListShowMore(people, listRef);
 
   if (people.isPending) {
     return <ProgressCircle isIndeterminate aria-label={`Loading ${label.toLowerCase()}`} />;
@@ -69,7 +73,7 @@ export function PeopleList<T>({label, queryKey, fetchPage, person, detail, empty
   if (items.length === 0) return <p className={style({margin: 0, font: 'body'})}>{empty}</p>;
   return (
     <div className={column}>
-      <ul aria-label={label} className={list}>
+      <ul ref={listRef} aria-label={label} className={list}>
         {items.map((item, index) => {
           const {id, displayName, jobTitle, department} = person(item);
           const role = roleLine({jobTitle, department});
@@ -88,12 +92,11 @@ export function PeopleList<T>({label, queryKey, fetchPage, person, detail, empty
         })}
       </ul>
       {people.hasNextPage && (
-        <Button
-          variant="secondary"
-          isPending={people.isFetchingNextPage}
-          onPress={() => void people.fetchNextPage()}>
-          Show more
-        </Button>
+        <div ref={controls}>
+          <Button variant="secondary" isPending={people.isFetchingNextPage} onPress={showMore}>
+            Show more
+          </Button>
+        </div>
       )}
       {people.isFetchNextPageError && (
         <InlineAlert variant="negative">

@@ -14,6 +14,7 @@ import PinOnIcon from '@react-spectrum/s2/icons/PinOn';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {memo, type Ref, useId, useMemo, useRef, useState} from 'react';
+import {useAnnouncementMenu} from '../announcements/useAnnouncementMenu';
 import {Initials} from '../app/Initials';
 import {PostEditor} from '../composer';
 import {errorMessage} from '../lib/errors';
@@ -250,6 +251,7 @@ function PostActions({
   const queryClient = useQueryClient();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const pollMenu = usePollMenu(post);
+  const announcementMenu = useAnnouncementMenu(post);
 
   const pin = useMutation({
     mutationFn: (pinned: boolean) => (pinned ? postsApi.pin(post.id) : postsApi.unpin(post.id)),
@@ -284,7 +286,8 @@ function PostActions({
   });
 
   const {canEdit, canPin, canDelete} = post.viewer;
-  if (!canEdit && !canPin && !canDelete && pollMenu.items.length === 0) return null;
+  const extraItems = [...pollMenu.items, ...announcementMenu.items];
+  if (!canEdit && !canPin && !canDelete && extraItems.length === 0) return null;
   return (
     <>
       <ActionMenu
@@ -292,7 +295,7 @@ function PostActions({
         isQuiet
         aria-label={`Actions for the post by ${post.author.displayName}`}
         onAction={key => {
-          if (pollMenu.onAction(key)) return;
+          if (pollMenu.onAction(key) || announcementMenu.onAction(key)) return;
           if (key === 'edit') onEdit();
           else if (key === 'pin' || key === 'unpin') pin.mutate(key === 'pin');
           else if (key === 'delete') setConfirmingDelete(true);
@@ -316,7 +319,7 @@ function PostActions({
                 <Text slot="label">Pin</Text>
               </MenuItem>
             )),
-          ...pollMenu.items,
+          ...extraItems,
           canDelete && (
             <MenuItem key="delete" id="delete" textValue="Delete">
               <DeleteIcon />
@@ -338,6 +341,7 @@ function PostActions({
         )}
       </DialogContainer>
       {pollMenu.dialog}
+      {announcementMenu.dialog}
     </>
   );
 }
