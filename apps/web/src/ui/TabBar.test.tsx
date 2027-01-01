@@ -77,10 +77,10 @@ describe('TabBar', () => {
       expect(screen.getByRole('link', {name: 'Home'})).toBeDefined();
     });
 
-    it('shows 99+ above 99, while the name gives the exact count', () => {
-      renderTabBar('home', withBadge(120));
+    it('shows 99+ at the server’s cap, in the badge and the name alike', () => {
+      renderTabBar('home', withBadge(100));
 
-      const chat = screen.getByRole('link', {name: 'Chat, 120 unread'});
+      const chat = screen.getByRole('link', {name: 'Chat, 99+ unread'});
       expect(within(chat).getByText('99+')).toBeDefined();
     });
 
