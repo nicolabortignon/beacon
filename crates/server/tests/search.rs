@@ -383,6 +383,68 @@ async fn secret_groups_names_and_descriptions_never_show_to_outsiders(db: PgPool
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn archived_groups_are_searched_as_before_and_secret_ones_stay_hidden(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let outsider = app.person("Otto Outsider", "admin").await;
+    let open = app.group(&owner, "Walrus club", "open").await;
+    let secret = app.group(&owner, "Walrus cabal", "closed").await;
+    let (status, _) = answer(
+        app.send(owner.patch(&group_uri(&secret, ""), json!({"privacy": "secret"})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let open_post = app.write(&owner, &open, "Walrus migration notes").await;
+    let open_comment = app.comment(&owner, &open_post, "Walrus photos").await;
+    let secret_post = app.write(&owner, &secret, "Walrus migration plans").await;
+    let secret_comment = app.comment(&owner, &secret_post, "Walrus maps").await;
+    for group in [&open, &secret] {
+        let (status, body) =
+            answer(app.send(owner.post(&group_uri(group, "/archive"))).await).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_ne!(body["archivedAt"], Value::Null);
+    }
+
+    // Outsiders, organisation admins included, still find the archived open group, its posts
+    // and comments, and nothing of the archived secret group.
+    let posts = app.find(&outsider, "posts", "walrus").await;
+    assert_eq!(result_ids(&posts["items"]), [id(&open_post)]);
+    let comments = app.find(&outsider, "comments", "walrus").await;
+    assert_eq!(result_ids(&comments["items"]), [id(&open_comment)]);
+    let groups = app.find(&outsider, "groups", "walrus").await;
+    assert_eq!(result_ids(&groups["items"]), [id(&open)]);
+    assert_ne!(groups["items"][0]["group"]["archivedAt"], Value::Null);
+    let all = app.find(&outsider, "all", "walrus").await;
+    assert_eq!(result_ids(&all["topGroups"]), [id(&open)]);
+    assert_eq!(all["items"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        result_ids(&app.suggest(&outsider, "walrus").await["groups"]),
+        [id(&open)]
+    );
+
+    // Members find both.
+    let mut found = result_ids(&app.find(&owner, "all", "walrus").await["items"]);
+    found.sort();
+    let mut expected = vec![
+        id(&open_post),
+        id(&open_comment),
+        id(&secret_post),
+        id(&secret_comment),
+    ];
+    expected.sort();
+    assert_eq!(found, expected);
+    assert_eq!(
+        app.find(&owner, "groups", "walrus").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn deleted_posts_and_comments_are_never_found(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
