@@ -129,6 +129,7 @@ The plan doesn't spell these out. The fixtures pin each one.
 **Bare URLs** follow markdown-it's linkify rule (linkify-it, `http:` and `https:` only, no fuzzy links, emails or IP addresses):
 - The scheme needs a boundary before it: `xhttps://…` is not a URL.
 - The URL ends at whitespace, at `<` or `>`, at unbalanced brackets, and before trailing punctuation such as `.`, `,`, `!` or `?`. Balanced `()`, `[]` and `{}` stay inside it.
+- It also ends before a left-to-right, right-to-left or Arabic letter mark (U+200E, U+200F, U+061C), as if the text ended there: right-to-left text often puts one right after a URL, and linkify-it alone takes it into the host or path, which breaks the link. Both linkify rules do this, in both languages.
 - Trailing `*` characters are left out.
 - A URL is matched before emphasis, so `_` and `*` inside it are part of it.
 

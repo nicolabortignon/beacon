@@ -5730,6 +5730,113 @@
     "plainText": "x y"
   },
   {
+    "name": "a bare URL ends before a right-to-left mark",
+    "input": "ראו https://münchen.de‏ עכשיו",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "ראו "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.de",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://münchen.de"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "‏ עכשיו"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://xn--mnchen-3ya.de"
+    ],
+    "plainText": "ראו https://münchen.de‏ עכשיו"
+  },
+  {
+    "name": "a bare URL ends before any direction mark, even inside its path",
+    "input": "x https://x.test/a‏b and https://y.test/c‎. and ‏https://z.test؜ #tag",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "x "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "‏b and "
+          },
+          {
+            "type": "link",
+            "href": "https://y.test/c",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://y.test/c"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "‎. and ‏"
+          },
+          {
+            "type": "link",
+            "href": "https://z.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://z.test"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "؜ "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "links": [
+      "https://x.test/a",
+      "https://y.test/c",
+      "https://z.test"
+    ],
+    "plainText": "x https://x.test/a‏b and https://y.test/c‎. and ‏https://z.test؜ #tag"
+  },
+  {
     "name": "percent-encoding in links",
     "input": "[a](https://x.test/a%20b%2Fc) [b](https://x.test/100%) [c](<https://x.test/a b|c>) https://x.test/q?x=a^b&y={z}",
     "ast": [

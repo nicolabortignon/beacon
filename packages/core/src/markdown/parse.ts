@@ -32,6 +32,7 @@ function getParser(): Parser {
   md.enable(['strikethrough', 'linkify']);
   md.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
   md.linkify.add('ftp:', null).add('//', null).add('mailto:', null);
+  endUrlsAtDirectionMarks(md.linkify);
   // By default markdown-it drops links it considers unsafe (javascript:, data: and so on) and
   // leaves their source as text. Every link is kept here, with its destination as CommonMark
   // decoded it, and the schemes are checked when the tree is built: a disallowed link renders as
@@ -42,6 +43,44 @@ function getParser(): Parser {
   md.normalizeLinkText = (text) => text;
   parser = { md, encodeHref };
   return parser;
+}
+
+/** The left-to-right, right-to-left and Arabic letter marks. */
+const DIRECTION_MARK = /[\u200e\u200f\u061c]/g;
+
+/**
+ * Makes both linkify rules end a bare URL before a direction mark, as if the text ended there.
+ * Right-to-left text often puts one right after a URL, and linkify-it would take it into the host
+ * or path, which breaks the link. crates/content/src/linkify.rs ends URLs at the same marks.
+ */
+function endUrlsAtDirectionMarks(linkify: MarkdownItInstance['linkify']): void {
+  const matchAtStart = linkify.matchAtStart.bind(linkify);
+  const test = linkify.test.bind(linkify);
+  const match = linkify.match.bind(linkify);
+  /** The runs of `text` between direction marks, and where each starts. */
+  const runs = (text: string): Array<{ start: number; text: string }> => {
+    const found: Array<{ start: number; text: string }> = [];
+    let start = 0;
+    for (const mark of text.matchAll(DIRECTION_MARK)) {
+      found.push({ start, text: text.slice(start, mark.index) });
+      start = mark.index + mark[0].length;
+    }
+    found.push({ start, text: text.slice(start) });
+    return found;
+  };
+  linkify.matchAtStart = (text) => matchAtStart(runs(text)[0]?.text ?? '');
+  linkify.test = (text) => runs(text).some((run) => test(run.text));
+  linkify.match = (text) => {
+    const found = runs(text).flatMap((run) =>
+      (match(run.text) ?? []).map((link) =>
+        Object.assign(Object.create(Object.getPrototypeOf(link) as object) as typeof link, link, {
+          index: link.index + run.start,
+          lastIndex: link.lastIndex + run.start,
+        }),
+      ),
+    );
+    return found.length > 0 ? found : null;
+  };
 }
 
 /** A parsed post: its blocks, and the first line markdown-it may read differently from the server. */
