@@ -1,0 +1,15 @@
+Beacon: third-party attributions
+================================
+
+This file lists attributions that third-party software used by Beacon asks
+to be included with it. Each dependency's own licence comes with its source.
+
+Independent JPEG Group
+----------------------
+
+This software is based in part on the work of the Independent JPEG Group.
+
+The jpeg-encoder crate, which Beacon uses to encode JPEG images
+(crates/media), takes its forward DCT (src/fdct.rs and src/avx2/fdct.rs) from
+the Independent JPEG Group's JPEG software, by way of mozjpeg.
+Copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.

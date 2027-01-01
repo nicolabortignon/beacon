@@ -33,8 +33,7 @@ image-webp = "0.2.5"
 # Office files it only needs to name.
 infer = { version = "0.22.0", default-features = false, features = ["alloc"] }
 # JPEG encoding (pure Rust): 4:4:4 sampling, optimised Huffman tables and ICC profiles. Its DCT is
-# derived from the Independent JPEG Group's libjpeg, whose licence asks binary distributions to say
-# so in their documentation.
+# derived from the Independent JPEG Group's libjpeg, credited in NOTICE as its licence asks.
 jpeg-encoder = "0.7.1"
 mimalloc = "3.7.3"
 # PNG decoding (pure Rust; inflate through fdeflate and miniz_oxide).
