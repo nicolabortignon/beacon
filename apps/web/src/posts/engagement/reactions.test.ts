@@ -58,6 +58,14 @@ describe('reactions', () => {
     expect(withViewerReaction(before, 'like')).toEqual(before);
   });
 
+  it('keeps a post’s faces until the server’s answer replaces them', () => {
+    const bea = {id: 'u-bea', displayName: 'Bea', jobTitle: null, department: null, photo: null};
+    expect(withViewerReaction({...summary({love: 1}), recent: [bea]}, 'like')).toEqual({
+      ...summary({like: 1, love: 1}, 'like'),
+      recent: [bea]
+    });
+  });
+
   it('never counts below zero, even from a summary that’s out of step', () => {
     expect(withViewerReaction({...noReactions(), viewerReaction: 'sad'}, null)).toEqual(
       noReactions()

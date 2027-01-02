@@ -22,7 +22,7 @@ use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content::{self, Extracted};
-use crate::engagement::{self, Poll, PollInput, PostTarget, ReactionSummary};
+use crate::engagement::{self, Poll, PollInput, PostReactionSummary, PostTarget};
 use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::link_previews;
@@ -99,11 +99,14 @@ pub struct Post {
     /// The post's poll, whose question is the body, or `null`.
     #[schema(required = true)]
     pub poll: Option<Poll>,
-    pub reactions: ReactionSummary,
+    pub reactions: PostReactionSummary,
     /// Visible comments, replies included.
     pub comment_count: i64,
     /// People other than the author who have seen the post, each counted once.
     pub seen_count: i64,
+    /// The last people to see it: at most 3, newest first, as "Seen by" lists them. Empty
+    /// unless `viewer.canSeeSeenBy`; never the author.
+    pub recently_seen_by: Vec<UserSummary>,
     pub viewer: PostViewer,
 }
 
@@ -113,9 +116,10 @@ pub(crate) struct PostExtras {
     pub attachments: Vec<Attachment>,
     pub link_preview: Option<LinkPreview>,
     pub poll: Option<Poll>,
-    pub reactions: ReactionSummary,
+    pub reactions: PostReactionSummary,
     pub comment_count: i64,
     pub seen_count: i64,
+    pub recently_seen_by: Vec<UserSummary>,
     pub can_comment: bool,
     pub can_react: bool,
     pub can_see_seen_by: bool,
@@ -124,8 +128,9 @@ pub(crate) struct PostExtras {
 }
 
 /// The one source of placeholders: what a post carries before [`load_extras`] fills in what it
-/// has. No attachments, link preview or poll, no reactions, comments or views, and none of the
-/// new permissions. Each track's batch loaders in [`load_extras`] fill in its own fields.
+/// has. No attachments, link preview or poll, no reactions, comments or views (and so no
+/// faces), and none of the new permissions. Each track's batch loaders in [`load_extras`] fill
+/// in its own fields.
 pub(crate) fn placeholder_extras() -> PostExtras {
     PostExtras {
         // Media: track A4b.
@@ -133,9 +138,10 @@ pub(crate) fn placeholder_extras() -> PostExtras {
         link_preview: None,
         // Engagement: track A4a.
         poll: None,
-        reactions: ReactionSummary::default(),
+        reactions: PostReactionSummary::default(),
         comment_count: 0,
         seen_count: 0,
+        recently_seen_by: Vec::new(),
         can_comment: false,
         can_react: false,
         can_see_seen_by: false,
@@ -280,6 +286,7 @@ impl PostRow {
             reactions: extras.reactions,
             comment_count: extras.comment_count,
             seen_count: extras.seen_count,
+            recently_seen_by: extras.recently_seen_by,
         })
     }
 }
@@ -349,6 +356,7 @@ async fn load_extras(
             extras.reactions = engagement.reactions;
             extras.comment_count = engagement.comment_count;
             extras.seen_count = engagement.seen_count;
+            extras.recently_seen_by = engagement.recently_seen_by;
             extras.can_comment = engagement.can_comment;
             extras.can_react = engagement.can_react;
             extras.can_see_seen_by = engagement.can_see_seen_by;

@@ -12,6 +12,26 @@ Sample data's made-up people have faces now: two thirds of them get a placeholde
 ### Added
 - Sample data gives two thirds of its sample people a profile photo, one of 40 placeholder photos that come with Beacon: people, animals, plants, food and places. They're from Lorem Picsum, which serves photos from Unsplash under the Unsplash Licence; each photographer is credited in Beacon's source code. A photo of a woman or of a man only goes to someone whose first name fits. They're real profile photos, shown and served like anyone's, and removing sample data removes them too, files and all. Nothing is fetched from the internet while Beacon runs: the photos are part of it. Adding 3,000 sample people takes a few seconds longer.
 
+## [0.0.60] - 2027-01-02
+
+Posts show the faces of the last people to react, and of the last people to see them for those who may see who (Canopus, part 5).
+
+### Added
+- A post's reactions show the faces of the last three people to react, between the emoji and the count, on the web and in the app. They update live as people react.
+- "Seen by" shows the faces of the last three people to see the post, for the readers who may open the list (the author, and the group's admins and moderators), and updates as more people see it.
+- The API: a post's `reactions` carry `recent`, its last three reactors, newest first, and a post carries `recentlySeenBy` (empty for readers who may not see who); `PUT` and `DELETE /api/v1/posts/{id}/reaction` answer with them, and `reactions.changed` carries `recent` for posts.
+
+## [0.0.59] - 2027-01-02
+
+Owners and admins can see the current deployment: what's running, what the server uses and stores, and how that has changed over the last hour to the last 90 days (Nunki).
+
+### Added
+- Admin › Deployment, "Current deployment": the version and commit, when it was deployed and how long it's been running; memory and CPU against their limits, threads and connections; the database's size, the media stored and the space left on the media volume; and how many people, groups, posts and chat messages there are. Figures a server can't read say "Not available here".
+- Charts of memory, CPU, database size, media stored, free space and realtime connections over 1 hour, 24 hours, 7, 30 or 90 days, each readable with the keyboard and summed up in words, with a table of every point as the alternative. The page refreshes every 30 seconds while it's open and visible.
+- A "Current deployment" link in the page footer, beside the version, for owners and admins.
+- The server measures itself once a minute, keeping minutes for 48 hours and hourly figures for 90 days, one server at a time.
+- The API: `GET /api/v1/admin/deployment?range=` (owners and admins; 30 a minute).
+
 ## [0.0.58] - 2027-01-02
 
 Profile photos: add, change or remove yours from Edit profile on the web or in the mobile app, and it shows wherever your initials did; group chats show their members' faces (Canopus, part 4).

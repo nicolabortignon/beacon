@@ -16,7 +16,8 @@ use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::engagement::{
-    self, CommentLock, PostTarget, ReactionCounts, ReactionSummary, ReactionType,
+    self, CommentLock, PostReactionSummary, PostTarget, ReactionCounts, ReactionSummary,
+    ReactionType,
 };
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::page::{self, Cursor};
@@ -281,6 +282,28 @@ pub(crate) async fn for_posts<'e>(
     summaries(db, On::Post, posts, viewer).await
 }
 
+/// The last people to react to each of the posts `$1`, at most `$2` a post, newest first, as
+/// "Who reacted" lists them; public for the query plans test. Each post's walk of
+/// `post_reactions_recent_idx` stops after `$2` entries, however many reacted.
+pub const RECENT_SQL: &str = "\
+    select r.post_id, u.id, u.display_name, u.job_title, u.department, u.photo_media_id \
+    from unnest($1::uuid[]) as p (id) \
+    cross join lateral ( \
+        select post_id, user_id, created_at from post_reactions where post_id = p.id \
+        order by created_at desc, user_id desc limit $2 \
+    ) r \
+    join users u on u.id = r.user_id \
+    order by r.post_id, r.created_at desc, r.user_id desc";
+
+/// The last people to react to each of `posts` (see [`RECENT_SQL`]), in one query however many
+/// there are. Posts nobody reacted to are left out.
+pub(crate) async fn recent_for_posts<'e>(
+    db: impl PgExecutor<'e>,
+    posts: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<UserSummary>>, sqlx::Error> {
+    engagement::faces(db, RECENT_SQL, posts).await
+}
+
 /// The reactions to each of `comments`, as `viewer` sees them, in one query.
 pub(crate) async fn for_comments<'e>(
     db: impl PgExecutor<'e>,
@@ -388,7 +411,7 @@ async fn reactors<'e>(
     params(("id" = Uuid, Path, description = "The post's ID.")),
     request_body = SetReactionRequest,
     responses(
-        (status = 200, description = "The post's reactions now.", body = ReactionSummary),
+        (status = 200, description = "The post's reactions now, with the last people to react.", body = PostReactionSummary),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not a member of the post's group.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such post the caller can read.", body = Problem, content_type = "application/problem+json"),
@@ -402,7 +425,7 @@ pub(crate) async fn set_on_post(
     auth: AuthSession,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<SetReactionRequest>,
-) -> Result<Json<ReactionSummary>, ApiError> {
+) -> Result<Json<PostReactionSummary>, ApiError> {
     on_post(&state, &auth, &id, Some(request.kind)).await
 }
 
@@ -417,7 +440,7 @@ pub(crate) async fn set_on_post(
     security(("session" = []), ("bearer" = [])),
     params(("id" = Uuid, Path, description = "The post's ID.")),
     responses(
-        (status = 200, description = "The post's reactions now.", body = ReactionSummary),
+        (status = 200, description = "The post's reactions now, with the last people to react.", body = PostReactionSummary),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not a member of the post's group.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such post the caller can read.", body = Problem, content_type = "application/problem+json"),
@@ -429,16 +452,19 @@ pub(crate) async fn remove_from_post(
     State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
-) -> Result<Json<ReactionSummary>, ApiError> {
+) -> Result<Json<PostReactionSummary>, ApiError> {
     on_post(&state, &auth, &id, None).await
 }
 
+/// Sets or takes back the caller's reaction on the post at path `id`, answering with its
+/// reactions and its last reactors as they are after the change, read in the same transaction,
+/// so they agree with the `reactions.changed` it emits.
 async fn on_post(
     state: &AppState,
     auth: &AuthSession,
     id: &str,
     reaction: Option<ReactionType>,
-) -> Result<Json<ReactionSummary>, ApiError> {
+) -> Result<Json<PostReactionSummary>, ApiError> {
     let id = engagement::parse_id(id)?;
     let mut tx = auth.db.begin().await?;
     let post = engagement::lock_post(&mut tx, id, &auth.user, |post| {
@@ -446,9 +472,17 @@ async fn on_post(
     })
     .await?;
     let summary = change(state, auth, &mut tx, On::Post, &post, post.id, reaction).await?;
+    let recent = if summary.total > 0 {
+        recent_for_posts(&mut *tx, &[post.id])
+            .await?
+            .remove(&post.id)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     tx.commit().await?;
     state.realtime().wake();
-    Ok(Json(summary))
+    Ok(Json(PostReactionSummary { summary, recent }))
 }
 
 /// Who reacted to a post
@@ -641,6 +675,39 @@ mod tests {
                            "funny": 0, "sad": 2},
                 "total": 0,
                 "viewerReaction": null,
+            })
+        );
+    }
+
+    #[test]
+    fn a_posts_summary_is_the_counts_and_its_faces_side_by_side() {
+        let mut summary = ReactionSummary::default();
+        summary.counts.add(ReactionType::Like, 1);
+        summary.total = 1;
+        summary.viewer_reaction = Some(ReactionType::Like);
+        let ada = UserSummary {
+            id: Uuid::nil(),
+            display_name: "Ada".to_owned(),
+            job_title: None,
+            department: None,
+            photo: None,
+        };
+
+        let json = serde_json::to_value(PostReactionSummary {
+            summary,
+            recent: vec![ada],
+        })
+        .unwrap();
+
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "counts": {"like": 1, "love": 0, "celebrate": 0, "thanks": 0, "insightful": 0,
+                           "funny": 0, "sad": 0},
+                "total": 1,
+                "viewerReaction": "like",
+                "recent": [{"id": Uuid::nil(), "displayName": "Ada", "jobTitle": null,
+                            "department": null, "photo": null}],
             })
         );
     }

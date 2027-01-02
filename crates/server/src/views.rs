@@ -107,6 +107,29 @@ pub(crate) async fn counts<'e>(
     Ok(rows.into_iter().collect())
 }
 
+/// The last people to see each of the posts `$1`, at most `$2` a post, newest first, as "Seen
+/// by" lists them; public for the query plans test. Each post's walk of
+/// `post_views_recent_idx` stops after `$2` entries, however many have seen it.
+pub const RECENT_SQL: &str = "\
+    select v.post_id, u.id, u.display_name, u.job_title, u.department, u.photo_media_id \
+    from unnest($1::uuid[]) as p (id) \
+    cross join lateral ( \
+        select post_id, user_id, seen_at from post_views where post_id = p.id \
+        order by seen_at desc, user_id desc limit $2 \
+    ) v \
+    join users u on u.id = v.user_id \
+    order by v.post_id, v.seen_at desc, v.user_id desc";
+
+/// The last people to see each of `posts` (see [`RECENT_SQL`]), in one query however many
+/// there are. Posts nobody has seen are left out. Only for posts whose viewers the caller may
+/// see ([`policy::see_seen_by`]).
+pub(crate) async fn recent_for_posts<'e>(
+    db: impl PgExecutor<'e>,
+    posts: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<UserSummary>>, sqlx::Error> {
+    engagement::faces(db, RECENT_SQL, posts).await
+}
+
 /// Report posts as seen
 ///
 /// Records that the caller has seen each post they can read and didn't write, once; everything

@@ -1,6 +1,6 @@
-//! Posts carry their engagement (reactions, comment and view counts, polls and the new viewer
-//! flags) in every answer, loaded for a whole page at once: a feed page of 50 posts takes as
-//! many queries as a page of 5.
+//! Posts carry their engagement (reactions, comment and view counts, polls, the new viewer
+//! flags, and the faces of the last people to react and to see them) in every answer, loaded
+//! for a whole page at once: a feed page of 50 posts takes as many queries as a page of 5.
 //!
 //! Queries are counted from the statements sqlx logs, so this binary's tests all record
 //! `sqlx::query` at debug level.
@@ -57,6 +57,40 @@ fn seeded(n: usize) -> Seeded {
     }
 }
 
+/// `$N` seconds past a fixed moment, in SQL: the times seeded reactions and views carry, so
+/// their order is certain.
+macro_rules! at {
+    ($n:literal) => {
+        concat!(
+            "timestamptz '2027-01-02 09:00:00+00' + make_interval(secs => $",
+            $n,
+            ")"
+        )
+    };
+}
+
+/// The people on post number `n`'s faces: its last three reactors, newest first (`people` react
+/// in order, then `viewer`), and its last three viewers, newest first.
+fn faces(n: usize, people: &[Person], viewer: &Person) -> (Vec<Uuid>, Vec<Uuid>) {
+    let expected = seeded(n);
+    let mut reactors: Vec<Uuid> = people.iter().take(n % 4).map(|person| person.id).collect();
+    if expected.viewer_reaction.is_some() {
+        reactors.push(viewer.id);
+    }
+    let seen: Vec<Uuid> = people.iter().take(n % 5).map(|person| person.id).collect();
+    let newest = |ids: Vec<Uuid>| ids.into_iter().rev().take(3).collect();
+    (newest(reactors), newest(seen))
+}
+
+fn face_ids(people: &Value) -> Vec<Uuid> {
+    people
+        .as_array()
+        .unwrap_or_else(|| panic!("a list of people: {people}"))
+        .iter()
+        .map(|person| person["id"].as_str().unwrap().parse().unwrap())
+        .collect()
+}
+
 async fn run(app: &TestApp, sql: &'static str, binds: &[Uuid]) {
     let mut query = sqlx::query(sql);
     for bind in binds {
@@ -81,23 +115,31 @@ async fn seed(
     for (n, post) in posts.iter().enumerate() {
         let expected = seeded(n);
         for (person, reactor) in people.iter().enumerate().take(n % 4) {
-            sqlx::query(
-                "insert into post_reactions (post_id, user_id, reaction) values ($1, $2, $3)",
-            )
+            sqlx::query(concat!(
+                "insert into post_reactions (post_id, user_id, reaction, created_at) \
+                 values ($1, $2, $3, ",
+                at!(4),
+                ")"
+            ))
             .bind(post)
             .bind(reactor.id)
             .bind(REACTIONS[(n + person) % REACTIONS.len()])
+            .bind(person as i32)
             .execute(&app.db)
             .await
             .unwrap();
         }
         if let Some(reaction) = expected.viewer_reaction {
-            sqlx::query(
-                "insert into post_reactions (post_id, user_id, reaction) values ($1, $2, $3)",
-            )
+            sqlx::query(concat!(
+                "insert into post_reactions (post_id, user_id, reaction, created_at) \
+                 values ($1, $2, $3, ",
+                at!(4),
+                ")"
+            ))
             .bind(post)
             .bind(viewer.id)
             .bind(reaction)
+            .bind(10_i32)
             .execute(&app.db)
             .await
             .unwrap();
@@ -141,13 +183,18 @@ async fn seed(
             &[*post, gone, author.id],
         )
         .await;
-        for person in people.iter().take(n % 5) {
-            run(
-                app,
-                "insert into post_views (post_id, user_id) values ($1, $2)",
-                &[*post, person.id],
-            )
-            .await;
+        for (order, person) in people.iter().enumerate().take(n % 5) {
+            sqlx::query(concat!(
+                "insert into post_views (post_id, user_id, seen_at) values ($1, $2, ",
+                at!(3),
+                ")"
+            ))
+            .bind(post)
+            .bind(person.id)
+            .bind(order as i32)
+            .execute(&app.db)
+            .await
+            .unwrap();
         }
         if expected.poll {
             run(
@@ -203,6 +250,14 @@ async fn a_feed_page_of_50_posts_loads_its_engagement_in_as_many_queries_as_5(db
 
     let (small, small_statements) = page_and_statements(&app, &ada, "/api/v1/feed?limit=5").await;
     let (full, full_statements) = page_and_statements(&app, &ada, "/api/v1/feed?limit=50").await;
+    // The author sees who has seen each post, so their pages also read the last viewers.
+    let (_, small_as_author) = page_and_statements(&app, &owner, "/api/v1/feed?limit=5").await;
+    let (by_author, full_as_author) =
+        page_and_statements(&app, &owner, "/api/v1/feed?limit=50").await;
+    println!(
+        "statements for a feed page: a member {small_statements} (5 posts), \
+         {full_statements} (50); the author {small_as_author} (5), {full_as_author} (50)"
+    );
 
     assert_eq!(small["items"].as_array().unwrap().len(), 5);
     assert_eq!(full["items"].as_array().unwrap().len(), 50);
@@ -220,6 +275,16 @@ async fn a_feed_page_of_50_posts_loads_its_engagement_in_as_many_queries_as_5(db
         full_statements, small_statements,
         "no query per post: 50 posts took {full_statements} statements, 5 took {small_statements}"
     );
+    assert_eq!(
+        full_as_author, small_as_author,
+        "no query per post for the author either: 50 posts took {full_as_author} statements, \
+         5 took {small_as_author}"
+    );
+    assert_eq!(
+        full_as_author,
+        full_statements + 1,
+        "the author's page adds one query, for the last viewers of every post at once"
+    );
     // Newest first: the last seeded post comes first.
     for (item, (n, id)) in full["items"]
         .as_array()
@@ -230,14 +295,23 @@ async fn a_feed_page_of_50_posts_loads_its_engagement_in_as_many_queries_as_5(db
         let expected = seeded(n);
         assert_eq!(item["id"], json!(id), "post {n}");
         let total: i64 = expected.reactions.iter().map(|(_, count)| count).sum();
+        let (reactors, _) = faces(n, &people, &ada);
+        assert_eq!(face_ids(&item["reactions"]["recent"]), reactors, "post {n}");
+        let mut reactions = item["reactions"].clone();
+        reactions.as_object_mut().unwrap().remove("recent");
         assert_eq!(
-            item["reactions"],
+            reactions,
             json!({
                 "counts": counts(&expected.reactions),
                 "total": total,
                 "viewerReaction": expected.viewer_reaction,
             }),
             "post {n}"
+        );
+        assert_eq!(
+            item["recentlySeenBy"],
+            json!([]),
+            "post {n}: a member may not see who has seen it"
         );
         assert_eq!(item["commentCount"], expected.comments, "post {n}");
         assert_eq!(item["seenCount"], expected.views, "post {n}");
@@ -265,6 +339,18 @@ async fn a_feed_page_of_50_posts_loads_its_engagement_in_as_many_queries_as_5(db
             }),
             "post {n}: a member of the company group"
         );
+    }
+    for (item, (n, id)) in by_author["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(posts.iter().enumerate().rev())
+    {
+        assert_eq!(item["id"], json!(id), "post {n}");
+        assert_eq!(item["viewer"]["canSeeSeenBy"], true, "post {n}");
+        let (reactors, seen) = faces(n, &people, &ada);
+        assert_eq!(face_ids(&item["reactions"]["recent"]), reactors, "post {n}");
+        assert_eq!(face_ids(&item["recentlySeenBy"]), seen, "post {n}");
     }
 }
 
@@ -299,11 +385,15 @@ async fn every_post_answer_carries_its_engagement(db: PgPool) {
     assert_eq!(save.status(), StatusCode::OK);
     let expected = seeded(14);
     assert!(expected.poll && expected.comments > 0 && expected.views > 0);
+    let (reactors, seen) = faces(14, &people, &ada);
+    assert!(!reactors.is_empty() && !seen.is_empty());
     let check = |what: &str, item: &Value| {
         assert_eq!(item["id"], post["id"], "{what}");
         assert_eq!(item["commentCount"], expected.comments, "{what}");
         assert_eq!(item["seenCount"], expected.views, "{what}");
         assert_eq!(item["reactions"]["viewerReaction"], "love", "{what}");
+        assert_eq!(face_ids(&item["reactions"]["recent"]), reactors, "{what}");
+        assert_eq!(face_ids(&item["recentlySeenBy"]), seen, "{what}");
         assert_eq!(item["poll"]["voterCount"], 1, "{what}");
         assert_eq!(
             item["viewer"],
@@ -337,6 +427,8 @@ async fn every_post_answer_carries_its_engagement(db: PgPool) {
     assert_eq!(as_outsider["commentCount"], expected.comments);
     assert_eq!(as_outsider["seenCount"], expected.views);
     assert_eq!(as_outsider["reactions"]["viewerReaction"], Value::Null);
+    assert_eq!(face_ids(&as_outsider["reactions"]["recent"]), reactors);
+    assert_eq!(as_outsider["recentlySeenBy"], json!([]));
     assert_eq!(
         as_outsider["viewer"],
         json!({

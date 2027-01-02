@@ -13,20 +13,21 @@ export function noReactionsFixture(): ReactionSummary {
 
 /**
  * The parts v0.0.4 adds to a post, as the server answers until engagement and media arrive: no
- * attachments, link preview or poll, and no reactions, comments or views.
+ * attachments, link preview or poll, no reactions, comments or views, and so no faces.
  */
 export function postPlaceholders(): Pick<
   Post,
-  'attachments' | 'linkPreview' | 'linkPreviewOff' | 'poll' | 'reactions' | 'commentCount' | 'seenCount'
+  'attachments' | 'linkPreview' | 'linkPreviewOff' | 'poll' | 'reactions' | 'commentCount' | 'seenCount' | 'recentlySeenBy'
 > {
   return {
     attachments: [],
     linkPreview: null,
     linkPreviewOff: false,
     poll: null,
-    reactions: noReactionsFixture(),
+    reactions: { ...noReactionsFixture(), recent: [] },
     commentCount: 0,
     seenCount: 0,
+    recentlySeenBy: [],
   };
 }
 

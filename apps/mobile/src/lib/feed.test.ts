@@ -509,7 +509,7 @@ describe("the person's own changes", () => {
   });
 
   it('changes only the part of a post an engagement change names, wherever the feed lists it', () => {
-    const liked = { ...noReactionsFixture(), counts: { ...noReactionsFixture().counts, like: 1 }, total: 1, viewerReaction: 'like' as const };
+    const liked = { ...noReactionsFixture(), counts: { ...noReactionsFixture().counts, like: 1 }, total: 1, viewerReaction: 'like' as const, recent: [] };
     const edited = feedReducer(homeLoaded(), { type: 'post-updated', post: post(8, { body: 'Edited', commentCount: 4 }) });
     const patched = feedReducer(edited, { type: 'post-patched', postId: pid(8), patch: { reactions: liked } });
     expect(patched.items[2]).toEqual({ ...edited.items[2], reactions: liked });
