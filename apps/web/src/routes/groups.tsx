@@ -33,6 +33,7 @@ import {errorMessage} from '../lib/errors';
 import {formatRelativeTime, plural} from '../lib/format';
 import {discoverGroupsQuery, GROUP_ROLE_LABELS, myGroupsQuery} from '../lib/groups';
 import {groupHref} from '../lib/links';
+import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useShowMore} from '../lib/useShowMore';
 import {metadata} from '../posts/RelativeTime';
 import {measure} from '../ui/layout' with {type: 'macro'};
@@ -176,7 +177,12 @@ function MyGroups({q}: {q: string}) {
   );
 }
 
+/**
+ * Groups the reader isn't in and could join: open and closed ones, and, for the organisation's
+ * owners and admins, secret ones too (Peacock), each marked with its privacy.
+ */
 function DiscoverGroups({q}: {q: string}) {
+  const readsEveryGroup = isAdminRole(useCurrentUser()?.orgRole);
   const discover = useInfiniteQuery(discoverGroupsQuery(q));
   const items = discover.data?.pages.flatMap(page => page.items) ?? [];
   const area = useRef<HTMLDivElement>(null);
@@ -204,7 +210,9 @@ function DiscoverGroups({q}: {q: string}) {
               <IllustratedMessage>
                 <Heading>No more groups to discover</Heading>
                 <Content>
-                  You’re in every open and closed group. Create one for something new.
+                  {readsEveryGroup
+                    ? 'You’re in every group. Create one for something new.'
+                    : 'You’re in every open and closed group. Create one for something new.'}
                 </Content>
               </IllustratedMessage>
             )

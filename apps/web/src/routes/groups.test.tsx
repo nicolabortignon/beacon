@@ -2,11 +2,15 @@ import type {Group, GroupSummary} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {
+  admin,
   design,
   everyone,
   groupFixture,
   groupSummaryOf,
-  leadership
+  leadership,
+  member,
+  owner,
+  viewerAs
 } from '../test/fixtures';
 import {giveElementsASize, removeElementSizes} from '../test/elementSize';
 import {watchIntersections} from '../test/intersection';
@@ -138,6 +142,43 @@ describe('groups', () => {
     );
     expect(request?.url.searchParams.get('q')).toBe('lead');
     expect(request?.url.searchParams.get('limit')).toBe('25');
+  });
+
+  it('lists secret groups to discover for owners and admins, marked Secret', async () => {
+    const board = groupFixture(9, {
+      name: 'Board',
+      privacy: 'secret',
+      memberCount: 4,
+      viewerRole: null,
+      viewer: viewerAs.outsider
+    });
+    renderApp('/groups?tab=discover', {
+      user: admin,
+      routes: groupsRoutes({discover: [board, leadership]})
+    });
+
+    const list = await screen.findByRole('grid', {name: 'Groups to discover'});
+    expect(await within(list).findByRole('row', {name: /Board/})).toHaveProperty(
+      'textContent',
+      'BoardSecret · 4 members'
+    );
+  });
+
+  it.each([
+    ['an owner', owner, 'You’re in every group. Create one for something new.'],
+    ['an admin', admin, 'You’re in every group. Create one for something new.'],
+    [
+      'a member of the organisation',
+      member,
+      'You’re in every open and closed group. Create one for something new.'
+    ]
+  ])('tells %s in every group they can discover that there are no more', async (_, reader, text) => {
+    renderApp('/groups?tab=discover', {user: reader, routes: groupsRoutes({mine: [design]})});
+
+    expect(
+      await screen.findByRole('heading', {name: 'No more groups to discover'})
+    ).toBeDefined();
+    expect(screen.getByText(text)).toBeDefined();
   });
 
   it('switches between your groups and Discover, keeping the tab in the address', async () => {
