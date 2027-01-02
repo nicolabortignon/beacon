@@ -14,7 +14,7 @@ const comment = (id: string, overrides: Partial<Comment> = {}): Comment => ({
   id,
   postId: 'p-1',
   parentId: null,
-  author: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null },
+  author: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null, photo: null },
   body: 'Hello',
   createdAt: '2027-01-01T09:00:00Z',
   editedAt: null,

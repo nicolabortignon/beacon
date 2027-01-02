@@ -19,12 +19,14 @@
 
 use std::time::Duration;
 
-use beacon_media::logo_memory_estimate;
+use beacon_media::{logo_memory_estimate, photo_memory_estimate};
 use bytes::Bytes;
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-use super::pipeline::{Dimensions, ImageFormat, ImageLimits, MediaError, ProcessedImage};
+use super::pipeline::{
+    Dimensions, ImageFormat, ImageLimits, MIN_PHOTO_SIDE, MediaError, ProcessedImage,
+};
 use super::sandbox::{Input, Worker, WorkerError};
 use super::{BUSY_RETRY, Media, PROCESSING_BUDGET, QueuedImage};
 use crate::http::ApiError;
@@ -105,11 +107,12 @@ fn refused_on(field: &str, error: MediaError) -> ApiError {
             "This image takes too long to process. Try a smaller one.".to_owned()
         }
         // The library's messages are the plan's: "This image is too large. Resize it to under 64
-        // megapixels and try again.", "This image couldn't be read. Try another file." and the
-        // two for GIFs.
+        // megapixels and try again.", "This image couldn't be read. Try another file.", the
+        // two for GIFs and a photo's "Choose a photo at least 128 pixels wide and tall."
         MediaError::TooLarge { .. }
         | MediaError::TooManyFrames { .. }
         | MediaError::AnimationTooLarge { .. }
+        | MediaError::TooSmall { .. }
         | MediaError::Unreadable { .. } => error.to_string(),
         MediaError::Internal { reason } => {
             tracing::error!(%reason, "the image pipeline failed on an image");
@@ -231,6 +234,59 @@ pub(crate) async fn clean_logo(
             .map_err(NotCleaned::Refused)
     })
     .await?
+}
+
+/// Makes `person`'s profile photo from a still already in memory (an upload's `large` variant),
+/// with its problems on `uploadId`. It counts against the person's
+/// [`IMAGES_PER_PERSON`](super::IMAGES_PER_PERSON) and
+/// [`IMAGES_QUEUED_PER_PERSON`](super::IMAGES_QUEUED_PER_PERSON), as uploads do, from here until
+/// its processing ends. A worker reads its header, which must be at least
+/// [`MIN_PHOTO_SIDE`](super::pipeline::MIN_PHOTO_SIDE) on each side, then another remakes it as
+/// two squares, within the limits, each waiting for its turn until
+/// [`UPLOAD_IMAGE_WAIT`](super::UPLOAD_IMAGE_WAIT) at the latest.
+pub(crate) async fn clean_photo(
+    media: &Media,
+    person: Uuid,
+    bytes: Vec<u8>,
+    format: ImageFormat,
+) -> Result<ProcessedImage, ApiError> {
+    let mut queued = media.queue_image(person)?;
+    let wait_until = tokio::time::Instant::now() + media.image_wait();
+    let cleaned = async {
+        if !queued.take_turn(wait_until).await {
+            return Err(NotCleaned::NoRoom);
+        }
+        let limits = ImageLimits::default();
+        let bytes = Bytes::from(bytes);
+        let dimensions = probe(media, Input::Bytes(bytes.clone()), format, Some(wait_until))
+            .await?
+            .map_err(NotCleaned::Refused)?;
+        limits.check(&dimensions).map_err(NotCleaned::Refused)?;
+        if dimensions.width.min(dimensions.height) < MIN_PHOTO_SIDE {
+            return Err(NotCleaned::Refused(MediaError::TooSmall {
+                width: dimensions.width,
+                height: dimensions.height,
+                min_side: MIN_PHOTO_SIDE,
+            }));
+        }
+        let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let weight = weight(photo_memory_estimate(&dimensions), size)?;
+        let deadline = media.image_deadline();
+        let worker = worker(media)?;
+        run_budgeted(media, weight, Some(wait_until), async move {
+            // Dropped when the work ends, whether or not its client is still there.
+            let _queued = queued;
+            worker
+                .photo(Input::Bytes(bytes), format, &dimensions, deadline)
+                .await
+                .map_err(NotCleaned::Worker)?
+                .map_err(NotCleaned::Refused)
+        })
+        .await?
+    };
+    cleaned
+        .await
+        .map_err(|not_cleaned| not_cleaned.into_error_on("uploadId"))
 }
 
 /// What an image takes from the budget: its decoded size, as estimated from its header, and its

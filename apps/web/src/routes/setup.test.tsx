@@ -96,7 +96,8 @@ describe('setup wizard', () => {
     expect(password.getAttribute('autocomplete')).toBe('new-password');
     expect(
       screen.getByText(
-        'Use at least 12 characters. Avoid common passwords and your email address.'
+        'Use at least 12 characters. Avoid common passwords, your name, your email address and ' +
+          'your organisation’s name.'
       )
     ).toBeDefined();
   });
@@ -144,6 +145,25 @@ describe('setup wizard', () => {
         'This password is too easy to guess. Try a longer phrase that isn’t your email address.'
       )
     ).toBeDefined();
+    expect(screen.getByText('Step 3 of 3')).toBeDefined();
+  });
+
+  it('says what the server found wrong with the password', async () => {
+    const reason =
+      "Choose a password that isn't based on your name, your email address or your " +
+      "organisation's name.";
+    const {user} = renderSetup({
+      'POST /api/v1/setup': () =>
+        problem(422, 'weak_password', {
+          detail: reason,
+          errors: [{field: 'owner.password', message: reason}]
+        })
+    });
+
+    await completeSteps(user);
+
+    expect(await screen.findByText(reason)).toBeDefined();
+    expect(screen.queryByText(/too easy to guess/)).toBeNull();
     expect(screen.getByText('Step 3 of 3')).toBeDefined();
   });
 

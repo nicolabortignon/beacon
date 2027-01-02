@@ -3,6 +3,7 @@ export { ActionSheet, type ActionSheetAction, type ActionSheetProps } from './Ac
 export { AnnouncementBanner, type AnnouncementBannerProps } from './AnnouncementBanner';
 export { ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE, ANNOUNCEMENT_DISMISSED_MESSAGE, announcementDoneMessage } from './announcementBannerModel';
 export { Avatar, type AvatarProps } from './Avatar';
+export type { AvatarPhoto } from './avatarModel';
 export { AvatarGroup, type AvatarGroupProps } from './AvatarGroup';
 export { avatarGroupLabel, type AvatarGroupBackground, type AvatarGroupOverflowPosition, type AvatarGroupPerson, type AvatarGroupSize } from './avatarGroupModel';
 export { Badge, type BadgeProps } from './Badge';
@@ -25,6 +26,7 @@ export {
   type ChatMessageStatus,
 } from './chatThreadModel';
 export { initials, type IconRenderer, type StatusVariant } from './componentModel';
+export { ConversationAvatar, type ConversationAvatarProps } from './ConversationAvatar';
 export { ConversationListItem, type ConversationListItemProps } from './ConversationListItem';
 export { focusRingStyle, useFocusRing, type FocusRing, type FocusRingHandlers, type FocusRingOptions, type FocusRingPlacement } from './focusRing';
 export { FieldHelpText, type FieldHelpTextProps } from './FieldHelpText';

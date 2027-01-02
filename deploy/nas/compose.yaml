@@ -25,6 +25,10 @@
 #   BEACON_LINK_PREVIEW_DENY
 #                        optional: addresses or CIDR ranges link previews never fetch from
 #                        (all three read by Beacon 0.0.4 and later; see docs/ops/nas.md)
+#   BEACON_HSTS_MAX_AGE  optional: seconds browsers keep to HTTPS for this host name (HSTS), for
+#                        requests over HTTPS. Empty (off) unless Beacon has a host name of its own:
+#                        HSTS covers every port of the name, the NAS's other apps and its admin
+#                        page included. Start with 300, then raise it (docs/ops/nas.md)
 #   BEACON_SAMPLE_DATA   optional: `off` stops owners adding sample data here (on by default on
 #                        this staging stack only; read by Beacon 0.0.6 and later)
 #   BEACON_SWITCH_DB_VOLUME
@@ -91,6 +95,7 @@ services:
       BEACON_MEDIA_WORKER_MEMORY_MB: ${BEACON_MEDIA_WORKER_MEMORY_MB:-}
       BEACON_LINK_PREVIEWS: ${BEACON_LINK_PREVIEWS:-}
       BEACON_LINK_PREVIEW_DENY: ${BEACON_LINK_PREVIEW_DENY:-}
+      BEACON_HSTS_MAX_AGE: ${BEACON_HSTS_MAX_AGE:-}
       # Staging only: owners may add a made-up organisation from Admin > Sample data, and remove
       # it again (Beacon 0.0.6 and later). Off everywhere else, as it is by default.
       BEACON_SAMPLE_DATA: ${BEACON_SAMPLE_DATA:-on}

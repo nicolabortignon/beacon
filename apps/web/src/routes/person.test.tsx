@@ -4,7 +4,7 @@ import type {User} from '@beacon/core';
 import {reportingTrail} from '../people/ReportingLine';
 import {directFixture, messagesPageFixture} from '../test/chatFixtures';
 import {admin, member, owner, profileOf} from '../test/fixtures';
-import {json, type MockHandler, problem} from '../test/mockApi';
+import {json, type MockHandler, personPhoto, problem, withPhoto} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 const profiles = {
@@ -80,6 +80,24 @@ describe('person page', () => {
     expect(screen.getByText('she/her')).toBeDefined();
   });
 
+  it('shows their photo, large, and their manager’s and reports’ photos small', async () => {
+    renderApp(`/people/${owner.id}`, {
+      routes: {
+        'GET /api/v1/users/:id': () =>
+          json(profileOf(withPhoto(owner, 1), {reports: [withPhoto(admin, 2), member]}))
+      }
+    });
+
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Maya Lindqvist'});
+    const header = heading.closest('div')?.parentElement as HTMLElement;
+    expect(header.querySelector('img')?.getAttribute('src')).toBe(personPhoto(1).large);
+    const reports = screen.getByRole('heading', {level: 3, name: 'Direct reports (2)'});
+    const images = reports.parentElement?.querySelectorAll('img') ?? [];
+    expect(Array.from(images).map(image => image.getAttribute('src'))).toEqual([
+      personPhoto(2).thumb
+    ]);
+  });
+
   it('links to their manager and their direct reports', async () => {
     const {user, router} = renderPerson(owner.id);
 
@@ -108,11 +126,11 @@ describe('person page', () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
-  it('offers to edit only your own profile, and your saved posts', async () => {
+  it('offers to edit only your own profile; saved posts are in the account menu, not here', async () => {
     renderPerson(owner.id);
     const edit = await screen.findByRole('link', {name: 'Edit profile'});
     expect(edit.getAttribute('href')).toBe('/settings/profile');
-    expect(screen.getByRole('link', {name: 'Saved posts'}).getAttribute('href')).toBe('/saved');
+    expect(screen.queryByRole('link', {name: 'Saved posts'})).toBeNull();
   });
 
   it('has no edit or saved posts link on someone else’s profile', async () => {
@@ -205,6 +223,120 @@ describe('messaging someone from their profile', () => {
 
     await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
     expect(screen.queryByRole('button', {name: 'Message'})).toBeNull();
+  });
+});
+
+describe('removing someone’s photo', () => {
+  /** Theo's profile, with his photo until it's removed (or found already gone, a 404). */
+  function renderTheo({
+    viewer = admin,
+    remove
+  }: {viewer?: User; remove?: MockHandler} = {}) {
+    let photo = withPhoto(member, 3).photo;
+    return renderApp(`/people/${member.id}`, {
+      user: viewer,
+      routes: {
+        'GET /api/v1/users/:id': ({params}) =>
+          params.id === member.id
+            ? json({...profiles[member.id], photo})
+            : json(profiles[params.id ?? ''] ?? {}),
+        'DELETE /api/v1/users/:id/photo': async request => {
+          const answer = remove ? await remove(request) : new Response(null, {status: 204});
+          if (answer.ok || answer.status === 404) photo = null;
+          return answer;
+        }
+      }
+    });
+  }
+
+  const profileHeader = async () =>
+    (await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).closest('div')
+      ?.parentElement as HTMLElement;
+
+  it('lets owners and admins remove it, after asking, and shows their initials', async () => {
+    const {user, api} = renderTheo();
+
+    const header = await profileHeader();
+    expect(header.querySelector('img')?.getAttribute('src')).toBe(personPhoto(3).large);
+    await user.click(within(header).getByRole('button', {name: 'Remove photo…'}));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('Remove Theo Mensah’s photo?')).toBeDefined();
+    expect(
+      within(dialog).getByText('They can add a new one. This is recorded in the audit log.')
+    ).toBeDefined();
+    await user.click(within(dialog).getByRole('button', {name: 'Remove photo'}));
+
+    expect(await screen.findByText('Photo removed')).toBeDefined();
+    expect(api.calls('DELETE /api/v1/users/:id/photo')[0]?.params.id).toBe(member.id);
+    await waitFor(() => expect(header.querySelector('img')).toBeNull());
+    expect(within(header).getByText('TM')).toBeDefined();
+    expect(within(header).queryByRole('button', {name: 'Remove photo…'})).toBeNull();
+    // The button has gone, so focus goes to the profile's heading.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('heading', {level: 1, name: 'Theo Mensah'})
+      )
+    );
+  });
+
+  it('isn’t offered to members, on your own profile, or without a photo', async () => {
+    const first = renderTheo({viewer: member});
+    await profileHeader();
+    expect(screen.queryByRole('button', {name: 'Remove photo…'})).toBeNull();
+    first.unmount();
+
+    // An admin's own photo goes through Edit profile.
+    const own = renderApp(`/people/${admin.id}`, {
+      user: withPhoto(admin, 2),
+      routes: {'GET /api/v1/users/:id': () => json({...profiles[admin.id], photo: personPhoto(2)})}
+    });
+    await screen.findByRole('heading', {level: 1, name: 'Priya Raman'});
+    expect(screen.queryByRole('button', {name: 'Remove photo…'})).toBeNull();
+    own.unmount();
+
+    renderPerson(member.id, admin);
+    await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
+    expect(screen.queryByRole('button', {name: 'Remove photo…'})).toBeNull();
+  });
+
+  it('says when the photo had already gone, and moves focus to their name', async () => {
+    const {user, api} = renderTheo({remove: () => problem(404, 'not_found')});
+
+    const header = await profileHeader();
+    await user.click(within(header).getByRole('button', {name: 'Remove photo…'}));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Remove photo'})
+    );
+
+    // Someone else removed it (not this admin, so the audit log doesn't name them).
+    expect(await screen.findByText('Theo Mensah’s photo was already removed')).toBeDefined();
+    await waitFor(() => expect(header.querySelector('img')).toBeNull());
+    expect(api.calls('GET /api/v1/users/:id').length).toBeGreaterThan(1);
+    expect(screen.queryByText('Photo removed')).toBeNull();
+    expect(screen.queryByText(/wasn’t removed/)).toBeNull();
+    // The button has gone with the photo, so focus goes to the profile's heading.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('heading', {level: 1, name: 'Theo Mensah'})
+      )
+    );
+  });
+
+  it('says why it wasn’t removed, and offers to try again', async () => {
+    const {user} = renderTheo({remove: () => new Response('Bad gateway', {status: 502})});
+
+    const header = await profileHeader();
+    await user.click(within(header).getByRole('button', {name: 'Remove photo…'}));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Remove photo'})
+    );
+
+    expect(
+      await screen.findByText(
+        'Theo Mensah’s photo wasn’t removed. Beacon ran into a problem. Try again in a moment.'
+      )
+    ).toBeDefined();
+    expect(screen.getByRole('button', {name: 'Try again'})).toBeDefined();
   });
 });
 

@@ -83,6 +83,20 @@ export function updateProfile(api: ApiClient, update: RequestJson<'/users/me', '
   return api.request('PATCH', contractPath('/users/me'), { body: update, parse: parseUser });
 }
 
+/**
+ * `PUT /users/me/photo`: makes one of the person's uploads (`POST /uploads`, not on any post) their
+ * profile photo. The answer is the person with the new photo; the server deletes the upload.
+ */
+export function setMyPhoto(api: ApiClient, uploadId: string): Promise<ApiResult<ResponseJson<'/users/me/photo', 'put'>>> {
+  const body: RequestJson<'/users/me/photo', 'put'> = { uploadId };
+  return api.request('PUT', contractPath('/users/me/photo'), { body, parse: parseUser });
+}
+
+/** `DELETE /users/me/photo`: the person without a photo (also when they had none). */
+export function removeMyPhoto(api: ApiClient): Promise<ApiResult<ResponseJson<'/users/me/photo', 'delete'>>> {
+  return api.request('DELETE', contractPath('/users/me/photo'), { parse: parseUser });
+}
+
 /** `GET /me/preferences`: the signed-in person's own preferences, such as their theme. */
 export function getPreferences(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/me/preferences', 'get'>>> {
   return api.request('GET', contractPath('/me/preferences'), { signal, parse: parsePreferences });
@@ -133,12 +147,28 @@ export function getUser(api: ApiClient, id: string, signal?: AbortSignal): Promi
 
 const ORG_ROLES: readonly string[] = ['owner', 'admin', 'member'] satisfies OrgRole[];
 
+/** A profile photo's squares, as the server serves them: its own media paths, never elsewhere. */
+const PHOTO_THUMB = /^\/api\/v1\/media\/[0-9a-f-]+\/thumb$/;
+const PHOTO_LARGE = /^\/api\/v1\/media\/[0-9a-f-]+\/large$/;
+
+/**
+ * A person's profile photo (Canopus): both squares as the server's own media paths. Anything else
+ * (no photo, a server from before photos, or something malformed) reads as no photo, so the person
+ * still shows, with their initials.
+ */
+export function parsePersonPhoto(data: unknown): Schemas['PersonPhoto'] | null {
+  if (!isRecord(data)) return null;
+  const { thumb, large } = data;
+  if (typeof thumb !== 'string' || typeof large !== 'string') return null;
+  return PHOTO_THUMB.test(thumb) && PHOTO_LARGE.test(large) ? { thumb, large } : null;
+}
+
 export function parseUserSummary(data: unknown): Schemas['UserSummary'] | undefined {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.displayName !== 'string') return undefined;
   const jobTitle = nullableText(data.jobTitle);
   const department = nullableText(data.department);
   if (jobTitle === undefined || department === undefined) return undefined;
-  return { id: data.id, displayName: data.displayName, jobTitle, department };
+  return { id: data.id, displayName: data.displayName, jobTitle, department, photo: parsePersonPhoto(data.photo) };
 }
 
 export function parseUser(data: unknown): Schemas['User'] | undefined {

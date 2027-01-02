@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentRef, type Ref } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -26,6 +26,8 @@ export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> 
    */
   isPending?: boolean;
   style?: StyleProp<ViewStyle>;
+  /** The pressable, for moving screen-reader focus to it (React 19 passes `ref` as a prop). */
+  ref?: Ref<ComponentRef<typeof Pressable>>;
 }
 
 const PENDING_SPINNER_DELAY_MS = 1000;
@@ -40,6 +42,7 @@ export function Button({
   onPress,
   style,
   accessibilityState,
+  ref,
   onFocus,
   onBlur,
   onPressIn,
@@ -65,6 +68,7 @@ export function Button({
 
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={children}
       accessibilityState={{ ...accessibilityState, disabled: isDisabled, busy: isPending }}

@@ -14,6 +14,7 @@ import {
 import {AppRoot, AppShell} from './app/AppShell';
 import {announcementQuery} from './lib/announcements';
 import {auditFiltersFrom} from './lib/auditLog';
+import {deploymentSearchFrom} from './lib/deployment';
 import {conversationQuery} from './lib/chat';
 import {groupQuery} from './lib/groups';
 import {groupsFiltersFrom} from './lib/groupsAdmin';
@@ -82,6 +83,11 @@ const pages = {
   announcements: lazyRouteComponent(() => import('./routes/announcements'), 'AnnouncementsPage'),
   announcement: lazyRouteComponent(() => import('./routes/announcement'), 'AnnouncementPage'),
   adminAudit: lazyRouteComponent(() => import('./routes/admin-audit'), 'AdminAuditPage'),
+  adminDeployment: lazyRouteComponent(
+    () => import('./routes/admin-deployment'),
+    'AdminDeploymentPage'
+  ),
+  reports: lazyRouteComponent(() => import('./routes/admin-people'), 'ReportsLayout'),
   moderation: lazyRouteComponent(() => import('./routes/moderation'), 'ModerationPage'),
   moderationCase: lazyRouteComponent(
     () => import('./routes/moderation-case'),
@@ -426,6 +432,14 @@ const adminAuditRoute = createRoute({
   component: pages.adminAudit
 });
 
+/** The Current deployment page (Nunki), its range in the address (see deploymentSearchFrom). */
+const adminDeploymentRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'deployment',
+  validateSearch: deploymentSearchFrom,
+  component: pages.adminDeployment
+});
+
 /** Admin's Reports tab is the moderation queue, which group moderators use too. */
 const adminReportsRoute = createRoute({
   getParentRoute: () => adminRoute,
@@ -435,9 +449,19 @@ const adminReportsRoute = createRoute({
   }
 });
 
+/**
+ * The Reports pages (Eltanin), at their own addresses: inside Admin's tabs for owners and admins,
+ * on their own for group admins and moderators.
+ */
+const reportsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  id: 'reports',
+  component: pages.reports
+});
+
 /** The moderation queue (Eltanin): open or resolved cases, by what its address says. */
 const moderationRoute = createRoute({
-  getParentRoute: () => shellRoute,
+  getParentRoute: () => reportsRoute,
   path: 'moderation',
   validateSearch: moderationSearchFrom,
   component: pages.moderation
@@ -445,7 +469,7 @@ const moderationRoute = createRoute({
 
 /** One case. Loaded before the page shows, so its heading is there on arrival. */
 const moderationCaseRoute = createRoute({
-  getParentRoute: () => shellRoute,
+  getParentRoute: () => reportsRoute,
   path: 'moderation/$caseId',
   loader: ({context: {queryClient}, params: {caseId}}) =>
     queryClient.prefetchQuery(moderationCaseQuery(caseId)),
@@ -536,11 +560,11 @@ const routeTree = rootRoute.addChildren([
       adminAnnouncementsRoute,
       adminOrganisationRoute,
       adminAuditRoute,
+      adminDeploymentRoute,
       adminReportsRoute,
       adminSampleDataRoute
     ]),
-    moderationRoute,
-    moderationCaseRoute,
+    reportsRoute.addChildren([moderationRoute, moderationCaseRoute]),
     changelogRoute,
     unknownPageRoute
   ]),

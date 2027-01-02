@@ -218,7 +218,7 @@ impl On {
         macro_rules! reactors {
             ($table:literal, $target:literal, $only:literal) => {
                 concat!(
-                    "select u.id, u.display_name, u.job_title, u.department, r.reaction, \
+                    "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, r.reaction, \
                             r.created_at \
                      from ",
                     $table,

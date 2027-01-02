@@ -1,4 +1,6 @@
 import type {ModerationCase} from '@beacon/core';
+// The style macro, called as a plain function, names the classes a macro call would make.
+import {style} from '@react-spectrum/s2/style';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {formatRelativeTime} from '../lib/format';
@@ -36,6 +38,11 @@ async function rowOf(grid: HTMLElement, name: string) {
 
 const cells = (row: HTMLElement) => within(row).getAllByRole('gridcell');
 
+/** The classes a style sets, without the marker each style() call adds for itself. */
+function classesOf(styles: string): string[] {
+  return styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+}
+
 describe('moderation queue', () => {
   it('lists open cases: what, where, the reasons, how many reports and when it opened', async () => {
     const spam = moderationCase(1, {
@@ -67,6 +74,23 @@ describe('moderation queue', () => {
     expect(opened?.querySelector('time')?.getAttribute('dateTime')).toBe(spam.openedAt);
     expect(opened?.textContent).toBe(formatRelativeTime(spam.openedAt));
     expect(row.getAttribute('data-href')).toBe(`/moderation/${spam.id}`);
+  });
+
+  it('stops a long excerpt after two lines, keeping all of it for screen readers and on hover', async () => {
+    const excerpt =
+      'Everyone should know that the new rota is a disgrace, and here is a long list of reasons ' +
+      'why, one after another, far longer than any row of the table should ever have to show';
+    renderQueue('/moderation', {cases: [moderationCase(1, {excerpt})]});
+
+    const grid = await table();
+    // The row is still named by the whole excerpt, as before.
+    const row = await rowOf(grid, excerpt);
+    expect(within(row).getByRole('rowheader').textContent).toBe(`Post ${excerpt}`);
+    const text = within(row).getByText(excerpt);
+    expect(text.getAttribute('title')).toBe(excerpt);
+    const clamp = classesOf(style({lineClamp: 2}));
+    expect(clamp.length).toBeGreaterThan(0);
+    expect(text.className.split(' ')).toEqual(expect.arrayContaining(clamp));
   });
 
   it('says where a case is without naming what moderators may not see', async () => {
@@ -122,6 +146,42 @@ describe('moderation queue', () => {
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Reports'})).toBeDefined();
     expect(router.state.location.pathname).toBe('/moderation');
+  });
+
+  // For owners and admins, Reports is one of Admin's pages, at its own address.
+  it('stays inside Admin for owners and admins: its tabs, with Reports selected, and Admin current', async () => {
+    const {user} = renderQueue('/moderation', {cases: [moderationCase(1)]});
+    await screen.findByRole('heading', {level: 1, name: 'Reports'});
+
+    const tabs = screen.getByRole('tablist', {name: 'Admin'});
+    expect(within(tabs).getByRole('tab', {name: 'Reports'}).getAttribute('aria-selected')).toBe(
+      'true'
+    );
+    const nav = screen.getByRole('navigation', {name: 'Main'});
+    expect(within(nav).getByRole('link', {name: /^Admin/}).getAttribute('aria-current')).toBe(
+      'page'
+    );
+
+    // A case is part of Reports too.
+    await user.click(await rowOf(await table(), 'Reported post 1'));
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+    expect(
+      within(screen.getByRole('tablist', {name: 'Admin'}))
+        .getByRole('tab', {name: 'Reports'})
+        .getAttribute('aria-selected')
+    ).toBe('true');
+  });
+
+  it('has no Admin tabs for group moderators, who have no Admin', async () => {
+    renderApp('/moderation', {
+      user: member,
+      routes: moderationQueue({cases: [moderationCase(1)], scope: 'groups'})
+    });
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Reports'})).toBeDefined();
+    await table();
+    expect(screen.queryByRole('tablist', {name: 'Admin'})).toBeNull();
+    expect(screen.getByRole('tablist', {name: 'Reports'})).toBeDefined();
   });
 
   it('is where Admin’s Reports address goes', async () => {

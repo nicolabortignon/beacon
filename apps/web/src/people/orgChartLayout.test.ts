@@ -20,7 +20,7 @@ import {
 import type {ChartNode, PersonNode} from './orgChartTree';
 
 function person(id: string): OrgChartPerson {
-  return {id, displayName: id, jobTitle: null, department: null, reportCount: 0};
+  return {id, displayName: id, jobTitle: null, department: null, photo: null, reportCount: 0};
 }
 
 /** A person row; with children, an open branch. */

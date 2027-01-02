@@ -20,6 +20,7 @@ const user: User = {
   orgRole: 'member',
   status: 'active',
   createdAt: '2026-12-30T10:00:00Z',
+  photo: null,
 };
 
 const credentials = { email: 'ada@example.com', password: 'correct horse' };

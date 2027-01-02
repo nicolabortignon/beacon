@@ -20,6 +20,8 @@ export type AuditAction =
   | 'user.role_changed'
   | 'user.deactivated'
   | 'user.reactivated'
+  // Canopus: an owner or admin removed someone's profile photo
+  | 'user.photo_removed'
   | 'group.created'
   | 'group.updated'
   | 'group.archived'
@@ -66,6 +68,7 @@ export const AUDIT_ACTIONS = [
   'user.role_changed',
   'user.deactivated',
   'user.reactivated',
+  'user.photo_removed',
   'group.created',
   'group.updated',
   'group.archived',

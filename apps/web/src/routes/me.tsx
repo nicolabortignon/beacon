@@ -16,7 +16,6 @@ import UserIcon from '@react-spectrum/s2/icons/User';
 import UserEditIcon from '@react-spectrum/s2/icons/UserEdit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
-import {Initials} from '../app/Initials';
 import {PageLayout} from '../app/PageLayout';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {personHref} from '../lib/links';
@@ -24,7 +23,8 @@ import {moderatesAnything, useModerationOverview} from '../lib/moderation';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
-import {LabelWithUnread, UnreadBadge} from '../ui/unread';
+import {PersonAvatar} from '../ui/PersonAvatar';
+import {LabelWithUnread, openReports, UnreadBadge} from '../ui/unread';
 
 const who = style({display: 'flex', alignItems: 'center', gap: 16});
 
@@ -40,15 +40,18 @@ const email = style({
   marginTop: 4
 });
 
-// A count beside a link (Reports' open cases), where the side navigation shows it.
+// A count beside a link (the open cases on Reports, or on Admin), where the side navigation shows
+// it.
 const badge = style({gridArea: 'badge', display: 'flex', marginStart: 8});
 
 interface MeLink {
   href: NonNullable<LinkProps['href']>;
   label: string;
   Icon: typeof UserIcon;
-  /** Reports' open cases. */
+  /** The open cases, on Reports or (for owners and admins) on Admin. */
   open?: number;
+  /** What `open` counts, for screen readers: "open", or "open reports" on Admin. */
+  counts?: string;
 }
 
 /**
@@ -72,20 +75,22 @@ export function MePage() {
     {href: '/settings/security', label: 'Signed-in devices', Icon: DeviceDesktopMobileIcon},
     {href: '/settings/options', label: 'Options', Icon: ContrastIcon}
   );
-  if (moderatesAnything(overview)) {
-    const open = overview.openCases;
-    links.push({href: '/moderation', label: 'Reports', Icon: ReportAbuseIcon, open});
-  }
+  const open = overview?.openCases ?? 0;
+  // Owners and admins find Reports under Admin, as the side navigation has it, so Admin carries
+  // the open cases for them.
   if (isAdminRole(user?.orgRole)) {
-    links.push({href: '/admin/people', label: 'Admin', Icon: SettingsIcon});
+    const counts = openReports(open);
+    links.push({href: '/admin/people', label: 'Admin', Icon: SettingsIcon, open, counts});
+  } else if (moderatesAnything(overview)) {
+    links.push({href: '/moderation', label: 'Reports', Icon: ReportAbuseIcon, open});
   }
 
   return (
     <PageLayout title="Me">
       {user && (
         <div className={who}>
-          {/* Their initials on their own Spectrum colour, until Beacon has profile photos. */}
-          <Initials name={user.displayName} id={user.id} size="L" />
+          {/* Their photo, or their initials on their own Spectrum colour. */}
+          <PersonAvatar name={user.displayName} id={user.id} photo={user.photo} size="L" />
           <div>
             <p className={name}>{user.displayName}</p>
             {user.jobTitle && <p className={jobTitle}>{user.jobTitle}</p>}
@@ -95,13 +100,13 @@ export function MePage() {
       )}
       <nav aria-label="Your account">
         <SideNav aria-label="Your account" selectedRoute="">
-          {links.map(({href, label, Icon, open = 0}) => (
+          {links.map(({href, label, Icon, open = 0, counts = 'open'}) => (
             <SideNavItem key={href} id={href} href={href} textValue={label}>
               <SideNavItemContent>
                 <SideNavItemLink>
                   <Icon />
                   <Text>
-                    <LabelWithUnread label={label} count={open} counts="open" />
+                    <LabelWithUnread label={label} count={open} counts={counts} />
                   </Text>
                   <UnreadBadge count={open} className={badge} />
                 </SideNavItemLink>

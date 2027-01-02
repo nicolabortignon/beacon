@@ -14,7 +14,6 @@ import {
   useState
 } from 'react';
 import {Heading, VisuallyHidden} from 'react-aria-components';
-import {Initials} from '../../app/Initials';
 import {announce} from '../announce';
 import {
   announcementFor,
@@ -37,6 +36,7 @@ import {
   tombstoneText,
   typingText
 } from './chatModel';
+import {PersonAvatar} from '../PersonAvatar';
 import {useNow} from '../useNow';
 
 export interface ChatThreadProps {
@@ -282,7 +282,7 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   S2 doesn't have (§5.1).
  * - Composes: S2 `Button` ("New messages"), `ActionButton` ("Try again"), `ProgressCircle` and
  *   `Text`; React Aria `Heading` (day separators and the unread line, so screen readers can jump
- *   to them) and `VisuallyHidden`; Beacon's `Initials` (the person avatar); an ordered list per
+ *   to them) and `VisuallyHidden`; Beacon's `PersonAvatar` (photo or initials); an ordered list per
  *   day; a message's images and files from `renderAttachments` (posts' image grid, viewer and
  *   file rows, in Atria), up to 320px wide in the bubble, above its text.
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
@@ -586,7 +586,11 @@ function MessageItem({
     return (
       <li className={className}>
         <div className={groupStart}>
-          <Initials name={message.authorName} id={message.authorId} />
+          <PersonAvatar
+            name={message.authorName}
+            id={message.authorId}
+            photo={message.authorPhoto ?? null}
+          />
           <div className={groupColumn}>
             {visibleHeader}
             {body}

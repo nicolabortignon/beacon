@@ -96,9 +96,21 @@ Pickers and trays are labelled ("Department", "Location"); the chosen value is r
 
 ## Slices 3 and 4: profile photos
 
-### Storage (slice 3, migration `0016_profile_photos.sql`)
+**Slice 3 as built** (`feature/canopus-photos-server-2`, Martin's agent, 2027-01-02; where it differs from the sections below, this wins):
+- **Migration `0025_profile_photos.sql`** (0016–0024 were taken or reserved), with the columns below.
+- **Two steps, as the organisation's logo** (Fomalhaut part 3), not a multipart `PUT`: `POST /uploads` (unchanged, with its own limits, `BEACON_UPLOAD_MAX_MB` among them: no photo-only 20 MiB cap and no `413` of its own), then `PUT /users/me/photo {uploadId}` → `200 User`. The upload must be the caller's, on no post, an image, and at least 128 px on each side, both as uploaded and in its `large` variant (scaled to at most 1,600 px long, which the photo is made from: `short × min(1, 1600 / long) ≥ 128`, so a long side at most 12.5 times the short one); refusals are `422` on `uploadId` ("Choose a JPEG, PNG, GIF or WebP image.", "This upload isn't available. Upload the photo again.", "Choose a photo at least 128 pixels wide and tall.", "This photo is too long and thin. Choose one whose long side is at most 12 times its short side.", and the worker's).
+- **`403 forbidden`** on `PUT` and `DELETE /users/me/photo` when the caller is deactivated while the request waits for their row.
+- **`DELETE /users/{id}/photo` with the caller's own ID** is removing their own photo, for anyone active, exactly as `DELETE /users/me/photo`: audited `user.updated`, no `photo_removed_by_admin_at` (no block on Entra's photo), and `204` even without a photo. Only another person's ID needs an owner or admin.
+- **Never decoded in the server** (Gienah): the media worker's new `photo` job (`beacon_media::process_photo`) remakes the upload's `large` variant (at most 1,600 px, always a still: an animation's first frame), probed first. Its answer is read as hostile and must be two still JPEG squares, `large` from 128 to 512 px and `thumb` exactly 128 (`PHOTO_VARIANTS`; `ExpectedVariant` gained `min_side`). JPEG rather than the logo's lossless WebP: photos are what JPEG is for, and the byte bounds below need it. The job counts against the person's images in progress, as uploads do.
+- **Replaced and removed photos** are detached in the change's transaction, so they answer `404` at once, and the hourly clean-up deletes them, files and all, 30 days later, as it does replaced logos and edited posts' attachments. **The upload a photo (or the logo) was made from** is detached in the same transaction, not deleted, so the clean-up takes its row and files together and no file outlives its row. A change that fails after its photo was stored takes the photo back, row first and only while nobody's photo is it (a lost commit), then its files.
+- **Audit:** own changes `user.updated` `{"fields": ["photo"]}`; an owner's or admin's removal `user.photo_removed` `{"source": "upload" | "entra"}`, the removed photo's source, for Dubhe.
+- **Serving** is the existing `GET /media/{id}/{variant}` with its `private, max-age=31536000, immutable` caching: a new photo is a new ID. `users_photo_idx` must stay partial (the migration says why: a full unique index would make every photo change lock the row `for update` and hold up chat's `for key share` reads).
+- **For slice 4:** a removed photo's path answers `404` at once, but a client that has its bytes cached `immutable` keeps drawing them for as long as it holds the old person. So after an owner's or admin's removal, and after a moderation action that removes a photo, the web and mobile refetch the people they show (the profile, the directory, the session when it's the caller's), which now carry `photo: null`. The web's audit label for `user.photo_removed` is "Removed someone’s photo" (slice 3 added it).
+- **Follow-up (N2):** an owner's or admin's removal could carry the photo ID they saw (say `DELETE /users/{id}/photo?photo={mediaId}`, `409` if it's no longer the current one), so it never removes a newer photo they didn't see. Today it removes whatever is current when its turn comes.
 
-`The number is **provisional** (Martin, 2027-01-02 00:42 UTC): develop has up to 0015, Enif takes 0016 and Eltanin part 1 0017 if they merge first, so photos take the next free number at merge, and Martin renumbers.
+### Storage (slice 3, migration `0025_profile_photos.sql`)
+
+Built as `0025_profile_photos.sql`: 0016 to 0024 were taken or reserved by the time it merged.
 
 ```sql
 alter table users add column photo_media_id uuid references media (id) on delete set null;
@@ -120,9 +132,9 @@ A photo is a `media` row (kind `image`, owned by the person, `attached_at` set) 
 
 | Method and path | Who | Request | Response |
 |---|---|---|---|
-| `PUT /users/me/photo` | any active person, for themselves | `multipart/form-data`, one part named `file`, with a file name | `200 User` (with `photo`) |
-| `DELETE /users/me/photo` | the same | — | `200 User` (with `photo: null`); also when there was no photo |
-| `DELETE /users/{id}/photo` | owners and admins | — | `204`; `404 not_found` for an unknown person or one without a photo; `403 forbidden` for members |
+| `PUT /users/me/photo` | any active person, for themselves | JSON `{uploadId}`: one of their uploads from `POST /uploads` | `200 User` (with `photo`); `403 forbidden` if deactivated meanwhile |
+| `DELETE /users/me/photo` | the same | — | `200 User` (with `photo: null`); also when there was no photo; `403 forbidden` if deactivated meanwhile |
+| `DELETE /users/{id}/photo` | owners and admins; anyone active with their own ID | — | `204`; `404 not_found` for an unknown person or one without a photo; `403 forbidden` for members (and for owners and admins demoted while it waited). With the caller's own ID: as `DELETE /users/me/photo`, `204` even without a photo |
 | `GET /media/{id}/{variant}` (changed) | anyone signed in, for someone's current photo | `large` or `thumb` | the bytes, as for attachments |
 
 **Every person in the API gains `photo`.** `UserSummary` (directory, profiles, post and comment authors, reactors, voters, seen-by, members, notifications, invites, announcements, the audit log, search and typeahead), `User` (profiles, the session, `PATCH /users/me`) and `OrgChartPerson` get:
@@ -140,20 +152,20 @@ export interface PersonPhoto {
 
 The paths are `/api/v1/media/{mediaId}/thumb` and `.../large`. `photo_media_id` is a column of `users`, which every one of those queries already reads, so no query gains a join. Chat (Arcturus) uses `UserSummary` for members and message authors, so its answers carry `photo` too.
 
-**Errors** (no new codes):
-- `422 validation_failed` on `file`: not one `file` part; an empty file; not a JPEG, PNG, GIF or WebP ("Choose a JPEG, PNG, GIF or WebP image."); smaller than 128 × 128 px ("Choose a photo at least 128 pixels wide and tall."); and the pipeline's own refusals (over 64 megapixels or 16,384 px a side, unreadable, over 15 seconds, over the memory budget).
-- `413 upload_too_large`: over 20 MiB (`PHOTO_MAX_BYTES`), or over `BEACON_UPLOAD_MAX_MB` if that's lower. Checked from `Content-Length` before the body is read, and again as it arrives.
-- `429 rate_limited`, `503 busy`, `507 storage_full`: as for uploads.
+**Errors** (no new codes; as built, with the two steps):
+- `422 validation_failed` on `uploadId`: not one of the caller's uploads that no post has ("This upload isn't available. Upload the photo again."); not a JPEG, PNG, GIF or WebP ("Choose a JPEG, PNG, GIF or WebP image."); smaller than 128 × 128 px ("Choose a photo at least 128 pixels wide and tall."); a long side more than 12.5 times the short one, so its `large` variant is under 128 px ("This photo is too long and thin. Choose one whose long side is at most 12 times its short side."); and the worker's own refusals.
+- `POST /uploads` keeps its own refusals: over `BEACON_UPLOAD_MAX_MB` is its `413 upload_too_large`, and its pixel limits (64 megapixels, 16,384 px a side) apply. There's no photo-only size cap.
+- `403 forbidden`: deactivated while the request waited. `429 rate_limited` and `503 busy`: as for the logo.
 
 ### Policy (`policy.rs`, unit-tested)
 - `can_change_own_photo(org_role)`: every active person sets, replaces and removes their own photo. Nobody sets anyone else's.
 - `can_remove_photo_of(actor_role)`: owners and admins remove anyone's photo, for moderation (an offensive photo shouldn't wait for its owner). It's the only way one person changes another's photo.
-- **Audit.** Changing or removing one's own photo records `user.updated` with `{"fields": ["photo"]}`, as profile edits do (names of fields, never values). An owner or admin removing someone's photo records a new action, **`user.photo_removed`** (target the person, details `{}`), which the audit log's filters and the web's labels learn. An admin removing their own photo goes through `DELETE /users/me/photo`.
+- **Audit.** Changing or removing one's own photo records `user.updated` with `{"fields": ["photo"]}`, as profile edits do (names of fields, never values). An owner or admin removing someone's photo records a new action, **`user.photo_removed`** (target the person, details `{"source": "upload" | "entra"}`, where the removed photo came from, for Dubhe), which the audit log's filters and the web's labels learn. Removing one's own photo is `user.updated`, whichever route it takes (`DELETE /users/me/photo`, or `DELETE /users/{id}/photo` with one's own ID).
 - Deactivated people keep their photo, as they keep their posts; owners and admins can still remove it.
 
 ### Limits and rate limits
-- **File:** 20 MiB at most (phone photos are 2 to 12 MB); JPEG, PNG, GIF and WebP, by their bytes, never the client's type. HEIC isn't decoded: the mobile pickers hand over JPEGs, and browsers convert HEIC when the file input accepts only those four types.
-- **Pixels:** at least 128 × 128; at most 64 megapixels and 16,384 px a side (the pipeline's limits). The rest of the pipeline's limits apply unchanged: 768 MiB processing budget, 2 images at once, 2 per person, 10 per person waiting, 15-second deadline, 2-minute wait before `503 busy`.
+- **File:** as any upload's (`BEACON_UPLOAD_MAX_MB`; phone photos are 2 to 12 MB), not a photo-only 20 MiB; JPEG, PNG, GIF and WebP, by their bytes, never the client's type. HEIC isn't decoded: the mobile pickers hand over JPEGs, and browsers convert HEIC when the file input accepts only those four types.
+- **Pixels:** at least 128 × 128, and 128 px on the short side of the upload's `large` variant (a long side at most 12.5 times the short one); at most 64 megapixels and 16,384 px a side (the pipeline's limits). The rest of the pipeline's limits apply unchanged: 768 MiB processing budget, 2 images at once, 2 per person, 10 per person waiting, 15-second deadline, 2-minute wait before `503 busy`.
 - **Rate:** `Limit::ProfilePhoto`, 10 new photos an hour per person (a 60-minute window, as announcements have). Removing isn't limited. Each upload also counts against the person's 10 uploads in progress.
 
 ### Privacy: decoding and re-encoding
@@ -162,11 +174,11 @@ A new `beacon_media::process_photo(bytes, format, &limits)` reuses everything `p
 2. The image is cropped to its centre square, in place (no second copy of the pixels).
 3. Transparency is flattened onto white, so every photo is an opaque JPEG and no initials show through it.
 4. It's scaled down (never up) to `large`, at most 512 × 512, JPEG quality 85, and `thumb`, 128 × 128, quality 80, both 4:2:0 with optimised Huffman tables. An animated GIF gives its first frame.
-5. Nothing of the file survives but the pixels and the ICC profile rebuilt with only its colour tags: no EXIF (so no GPS, camera or dates), XMP, IPTC, comments or trailing data. The uploaded bytes are never stored, not even the `full` size: a photo has only `large` and `thumb`.
+5. Nothing of the file survives but the pixels and the ICC profile rebuilt with only its colour tags: no EXIF (so no GPS, camera or dates), XMP, IPTC, comments or trailing data. The uploaded bytes are never stored, not even the `full` size: a photo has only `large` and `thumb`. (As built, the upload the photo was made from keeps its own variants, cleaned by `POST /uploads` as every upload is, detached and never served again, until the clean-up takes them 30 days later.)
 
 It runs on the server's existing processing path (`media::processing::run_budgeted`), so **Gienah** (Martin's item: image decoding in a separate process with memory and time limits) covers photos with no change here. Until Gienah, photos carry the same decoder risk as post images, and no more.
 
-**When a photo is replaced or removed,** the old row is marked detached in the same transaction, so it answers 404 at once; straight after the commit its files and then its row are deleted. If deleting the files fails, the row stays detached and the hourly clean-up's existing rule (detached media, after 30 days) retries, and the failure is logged.
+**When a photo is replaced or removed,** the old row is marked detached in the same transaction, so it answers 404 at once, and the hourly clean-up's existing rule (detached media, after 30 days) deletes its row and files together. The upload it was made from is detached the same way when the photo is set. Nothing is deleted straight after the commit.
 
 **Serving.** `GET /media/{id}/{variant}` gains one rule: the current photo of any person is readable by anyone signed in (as link-preview images are); a replaced or removed one is `404`. Everything else about serving is unchanged: `Content-Type: image/jpeg`, `nosniff`, the sandbox CSP, `Cross-Origin-Resource-Policy: same-origin`.
 
@@ -190,9 +202,10 @@ The owner's rules (via Martin, 2027-01-01): photos use S2's own `Avatar`, stacks
   - **Decorative:** `alt=""` and `aria-hidden`, because the name is always next to it. Where a stack stands alone, the `AvatarGroup`'s `label` names it.
 - **Used everywhere a person is shown,** replacing every direct `Initials` use: the account button (`app/AppShell.tsx`), posts (`posts/PostCard.tsx`, `UnsentPostCard.tsx`), comments (`posts/engagement/comments/CommentItem.tsx`), people lists (`posts/engagement/PeopleList.tsx`: reactors, voters, seen by), members and requests (`groups/MembersPanel.tsx`), notifications (`ui/NotificationList.tsx`), mention typeahead (`composer/TypeaheadPlugin.tsx`), the org chart (`people/OrgChart.tsx`), the directory and profiles (`routes/people.tsx`, `routes/person.tsx`, `people/ReportingLine.tsx`), the Me page (`routes/me.tsx`), and chat (`ui/chat/ChatThread.tsx` and `ui/chat/ConversationList.tsx`, from Atria's blocks, once they're on `develop`). `Initials` stays, used only by `PersonAvatar`.
 - **Stacks (`AvatarGroup`):** no screen stacks people today. Group conversations in chat (`ConversationList`) get one for their first three members. Faces on "Seen by" and on reactions need the server to send the first few people with each post's counts, which it doesn't yet: that's slice 5, below, if the owner wants it.
-- **Edit profile** (`routes/settings-profile.tsx`): a **Profile photo** section above the fields, with the photo (or initials) at size L, **Upload photo** or **Change photo** (a React Aria `FileTrigger` on an S2 `Button`, accepting `image/jpeg,image/png,image/gif,image/webp`), and **Remove photo** behind a confirmation ("Remove your photo? Your initials show instead."). Its description says "JPEG, PNG, GIF or WebP, at least 128 pixels square, up to 20 MB. Photos are cropped to a square from the centre." The button shows progress while uploading; success is announced ("Photo updated", "Photo removed") and errors show in an inline alert in the server's words. Big files are refused before upload, with the same message.
+- **Edit profile** (`routes/settings-profile.tsx`): a **Profile photo** section above the fields, with the photo (or initials) at size L, **Upload photo** or **Change photo** (a React Aria `FileTrigger` on an S2 `Button`, accepting `image/jpeg,image/png,image/gif,image/webp`), and **Remove photo** behind a confirmation ("Remove your photo? Your initials show instead."). Its description says "JPEG, PNG, GIF or WebP, at least 128 pixels square, up to the upload limit. Photos are cropped to a square from the centre." The button shows progress while uploading; success is announced ("Photo updated", "Photo removed") and errors show in an inline alert in the server's words. Big files are refused before upload, with the same message.
 - **Removing someone's photo** (owners and admins): on a profile with a photo that isn't theirs, **Remove photo** behind a confirmation ("Remove Ada Lovelace's photo? They can add a new one. This is recorded in the audit log.").
-- The audit log (`routes/admin-audit.tsx`) labels `user.photo_removed` "Photo removed".
+- The audit log (`routes/admin-audit.tsx`) labels `user.photo_removed` "Removed someone’s photo" (added in slice 3).
+- **After a removal** (an owner's or admin's, or a moderation action that removes a photo), refetch the people shown: their photo's bytes are cached `immutable`, so only a fresh `photo: null` stops them being drawn.
 
 ### Mobile (slice 4)
 - **`Avatar`** (`packages/ui-native`, Aston's block) takes `photo?: {uri, headers} | null` and draws it with `expo-image` (a new peer dependency of the kit; the app already has it) over the initials, clipped to the circle, with `cachePolicy="memory-disk"` and no fade. The initials, in the person's own colours, show while it loads and whenever there's no photo or it fails (`onError`). Same sizes, still hidden from accessibility.
@@ -205,7 +218,7 @@ Photos are decorative everywhere (`alt=""` and `aria-hidden` on the web; hidden 
 
 ### Tests
 **`crates/media`** (unit): `process_photo` crops a landscape and a portrait image to their centre squares (checked by colour bands), applies EXIF orientation before cropping, flattens transparency onto white, keeps no EXIF, GPS, XMP or comments, gives the first frame of an animated GIF, never scales up, and keeps `large` and `thumb` within their byte bounds.
-**Server** (`crates/server/tests/photos.rs`, `#[sqlx::test]` over HTTP): set, replace, remove; the old photo 404s at once and its files go; every person-shaped answer carries `photo` (directory, profile, post author, comment author, reactors, notifications, members, org chart, search); files that aren't images, tiny images, oversized files (by `Content-Length` and by body) refused with the plan's words; the rate limit; only the person sets their own; owners and admins remove others' (audited `user.photo_removed`), members get 403; self changes audited as `user.updated` with `photo`; a deactivated person's photo still served; 401 without a session; `policy` unit tests; OpenAPI drift.
+**Server** (`crates/server/tests/photos.rs`, `#[sqlx::test]` over HTTP): set, replace, remove; the old photo 404s at once and the clean-up takes it, and the upload it came from, 30 days later; every person-shaped answer carries `photo` (directory, profile, post author, comment author, reactors, notifications, members, org chart, search); uploads that aren't images, tiny images and too long and thin ones refused with the plan's words, before the worker; the rate limit; only the person sets their own; owners and admins remove others' (audited `user.photo_removed`), members get 403, and an owner or admin demoted while the removal waits removes nothing; one's own ID removes one's own photo; self changes audited as `user.updated` with `photo`; a deactivated person's photo still served; 401 without a session; `policy` unit tests; OpenAPI drift.
 **Web:** `PersonAvatar` with and without a photo, while loading, after an error (the `Initials` come back) and in an `AvatarGroup`, at both sizes; no direct `Initials` use left outside it; the Edit profile photo section (upload, progress, errors, remove with confirmation, announcements); admin removal; the audit label.
 **Mobile:** `PersonAvatar`'s source (size to variant, server paths only, the token header); `Avatar`'s model (photo or initials); the photo section's model (picking, upload answers, errors); `KNOWN_CODES` unchanged.
 
@@ -252,11 +265,11 @@ UI copy follows Spectrum's writing guidelines: sentence case, short, and errors 
 | `GET /org-chart/{id}/chain` | 1 | Exists (Markab); now also used by profiles |
 | `GET /users?department=&location=` | 2 | New query parameters |
 | `GET /users/facets` → `DirectoryFacets` | 2 | New |
-| `PUT /users/me/photo`, `DELETE /users/me/photo` → `User` | 3 | New |
-| `DELETE /users/{id}/photo` → `204` | 3 | New, owners and admins, audited `user.photo_removed` |
+| `PUT /users/me/photo {uploadId}`, `DELETE /users/me/photo` → `User` | 3 | New; `403` if deactivated meanwhile |
+| `DELETE /users/{id}/photo` → `204` | 3 | New, owners and admins, audited `user.photo_removed`; with one's own ID, anyone active, as `DELETE /users/me/photo` |
 | `photo: PersonPhoto \| null` on `UserSummary`, `User`, `OrgChartPerson` | 3 | New field everywhere a person appears |
 | `GET /media/{id}/{variant}` | 3 | Reads current profile photos for anyone signed in |
-| Migration | 3 | `0016_profile_photos.sql` |
+| Migration | 3 | `0025_profile_photos.sql` |
 | Error codes | — | None new |
 | Audit actions | 3 | `user.photo_removed` |
 | Rate limits | 3 | `ProfilePhoto`: 10 an hour per person |

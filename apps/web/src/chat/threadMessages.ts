@@ -46,6 +46,7 @@ export function chatMessageOf(message: ConversationMessage, readerId: string): C
     id: message.id,
     authorId: message.author.id,
     authorName: message.author.displayName,
+    authorPhoto: message.author.photo,
     text: isDeleted ? '' : parsedBody(message).text,
     ...(isDeleted ? {} : summarised(message.attachments)),
     sentAt: message.createdAt,

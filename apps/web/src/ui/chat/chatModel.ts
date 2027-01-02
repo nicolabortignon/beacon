@@ -2,6 +2,7 @@
 // day separators, receipts and typing indicator say, what screen readers hear, and where the
 // thread scrolls. The native chat blocks (packages/ui-native) follow the same behaviour spec.
 
+import type {PersonPhoto} from '@beacon/core';
 import {formatDate, plural} from '../../lib/format';
 
 /** A chat message, as the thread shows it. Plain props: the thread knows nothing of the API. */
@@ -9,6 +10,8 @@ export interface ChatMessage {
   id: string;
   authorId: string;
   authorName: string;
+  /** The author's photo, over their initials at the head of their messages. Initials without. */
+  authorPhoto?: PersonPhoto | null;
   /**
    * Plain text of the message: for accessible names, announcements and previews. `''` for a
    * message that has only attachments.

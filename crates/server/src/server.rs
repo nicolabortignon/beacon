@@ -13,7 +13,7 @@ use crate::link_previews::LinkPreviews;
 use crate::media::Media;
 use crate::media::sandbox::{Worker, WorkerError};
 use crate::media::store::LocalStore;
-use crate::{AppState, VERSION, app, cleanup, db, jobs, realtime, setup};
+use crate::{AppState, VERSION, app, cleanup, db, deployment, jobs, realtime, setup};
 
 /// Runs the server until SIGINT or SIGTERM: connects to the database in the background, serves
 /// HTTP, then lets in-flight requests finish before returning.
@@ -36,7 +36,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .with_trusted_proxies(config.trusted_proxies.clone())
         .with_media(media.clone())
         .with_link_previews(link_previews)
-        .with_sample_data(config.sample_data);
+        .with_sample_data(config.sample_data)
+        .with_hsts_max_age(config.hsts_max_age);
+    if let Some(max_age) = config.hsts_max_age {
+        tracing::info!(
+            max_age,
+            "HSTS is on over HTTPS (BEACON_HSTS_MAX_AGE); it covers every port of this host name"
+        );
+    }
     if config.sample_data {
         tracing::info!("owners may add and remove sample data (BEACON_SAMPLE_DATA=on)");
     }
@@ -65,6 +72,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
                     tokio::spawn(session::prune_periodically(pool.clone())),
                     tokio::spawn(jobs::work(state.clone(), pool.clone())),
                     tokio::spawn(realtime::run(state.clone(), pool.clone())),
+                    tokio::spawn(deployment::sampler::run_every_minute(
+                        state.clone(),
+                        pool.clone(),
+                    )),
                     tokio::spawn(cleanup::run_hourly(pool, media)),
                 ]
             }))

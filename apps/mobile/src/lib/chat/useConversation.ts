@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { AppState } from 'react-native';
 import { isProblem, type ApiClient, type ApiError } from '../api';
 import { useLivePollInterval } from '../live/context';
+import type { PhotoSource } from '../media/urls';
 import { notificationsStore, type NotificationsStore } from '../notifications';
 import { getConversation, listMessages, markConversationRead } from './chatApi';
 import { conversationsStore, type ConversationsStore } from './conversations';
@@ -38,6 +39,8 @@ export interface ConversationDependencies {
   readonly signals?: ChatSignals;
   readonly open?: OpenConversations;
   readonly counts?: Pick<NotificationsStore, 'beginMutation' | 'setCounts'>;
+  /** Loads the authors' photos for the avatars beside their messages (the app's `usePhotoSource`); initials without it. */
+  readonly photoSource?: PhotoSource;
 }
 
 type Loaded = { readonly conversation: Conversation; readonly thread: ThreadMessages };
@@ -303,7 +306,8 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
 
   const entries = useSyncExternalStore(outbox.subscribe, outbox.snapshot, outbox.snapshot);
   const pending = useMemo(() => pendingIn(entries, id), [entries, id]);
-  const messages = useMemo(() => threadMessages(thread?.messages ?? [], pending, reader), [thread?.messages, pending, reader]);
+  const photoSource = dependencies.photoSource;
+  const messages = useMemo(() => threadMessages(thread?.messages ?? [], pending, reader, photoSource), [thread?.messages, pending, reader, photoSource]);
   const bodies = useMemo(() => {
     const map = new Map<string, string>();
     for (const message of thread?.messages ?? []) map.set(message.id, message.body);

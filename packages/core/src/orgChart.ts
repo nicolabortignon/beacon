@@ -5,7 +5,7 @@
  * that these are exactly the types generated from the server's OpenAPI contract (@beacon/api).
  */
 
-import type { Page } from './accounts';
+import type { Page, PersonPhoto } from './accounts';
 
 /** A person in the org chart. */
 export interface OrgChartPerson {
@@ -13,6 +13,7 @@ export interface OrgChartPerson {
   displayName: string;
   jobTitle: string | null;
   department: string | null;
+  photo: PersonPhoto | null;
   /** Active people who report to them directly. */
   reportCount: number;
 }

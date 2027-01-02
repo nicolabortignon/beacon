@@ -17,7 +17,7 @@ import {
   owner
 } from '../test/chatFixtures';
 import {latestSocket} from '../test/fakeWebSocket';
-import {summaryOf} from '../test/fixtures';
+import {colleagues, summaryOf} from '../test/fixtures';
 import {lastAnnouncement} from '../test/announcements';
 import {
   fileFixture,
@@ -28,7 +28,15 @@ import {
   uploadOf
 } from '../test/mediaFixtures';
 import {type MockXhr, mockXhr} from '../test/mockXhr';
-import {json, type MockRequest, type MockRoutes, noContent, problem} from '../test/mockApi';
+import {
+  json,
+  type MockRequest,
+  type MockRoutes,
+  noContent,
+  personPhoto,
+  problem,
+  withPhoto
+} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 const CONVERSATION = 'GET /api/v1/conversations/:id';
@@ -134,6 +142,46 @@ describe('a conversation', () => {
     await user.click(within(grid).getByRole('button', {name: 'The new office'}));
     const viewer = await screen.findByRole('dialog', {name: 'Image viewer'});
     expect(within(viewer).getByRole('img').getAttribute('alt')).toBe('The new office');
+  });
+
+  it('shows a group’s members overlapping in its header, not its name’s initials', async () => {
+    // A group of 20: the reader, and 19 others, of whom the server lists the first 5.
+    const others = [withPhoto(summaryOf(admin), 2), summaryOf(member), ...colleagues(3)];
+    renderConversation(
+      groupChatFixture(2, {members: others.map(person => memberOf(person)), memberCount: 20}),
+      [messageFixture(1)]
+    );
+
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Design team'});
+    const header = heading.closest('div')?.parentElement as HTMLElement;
+    const avatars = within(header).getByText('+16').parentElement!;
+    expect(avatars.getAttribute('aria-hidden')).toBe('true');
+    // Priya's photo over her initial, then Theo's and Colleague 100's initials in their colours.
+    expect(
+      Array.from(avatars.querySelectorAll('img')).map(image => image.getAttribute('src'))
+    ).toEqual([personPhoto(2).thumb]);
+    const initials = within(avatars).getAllByText(/^[A-Z]$/);
+    expect(initials.map(circle => circle.textContent)).toEqual(['P', 'T', 'C']);
+    expect(initials[1]!.dataset.hue).toBe(initialsHueFor(member.id));
+    expect(within(header).queryByText('DT')).toBeNull();
+    // Its name and size say who it is, as before.
+    expect(within(header).getByText('20 people')).toBeDefined();
+  });
+
+  it('shows each of a small group’s others in its header, with no "+N"', async () => {
+    renderConversation(groupChatFixture(2, {name: null}), [messageFixture(1)]);
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: 'Priya Raman and Theo Mensah'
+    });
+    const header = heading.closest('div')?.parentElement as HTMLElement;
+    expect(
+      within(header)
+        .getAllByText(/^[A-Z]{1,2}$/)
+        .map(circle => circle.textContent)
+    ).toEqual(['P', 'T']);
+    expect(within(header).queryByText(/^\+\d+$/)).toBeNull();
   });
 
   it('explains when its messages can’t be loaded, and tries again', async () => {

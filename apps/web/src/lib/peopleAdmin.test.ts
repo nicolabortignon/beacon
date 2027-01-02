@@ -16,6 +16,7 @@ function listed(user: User, fields: Partial<AdminPerson> = {}): AdminPerson {
     displayName: user.displayName,
     jobTitle: user.jobTitle,
     department: user.department,
+    photo: user.photo,
     orgRole: user.orgRole,
     status: 'active',
     createdAt: user.createdAt,

@@ -151,7 +151,14 @@ async fn the_top_is_everyone_without_an_active_manager_managers_first(db: PgPool
         .collect();
     assert_eq!(
         keys,
-        HashSet::from(["id", "displayName", "jobTitle", "department", "reportCount"])
+        HashSet::from([
+            "id",
+            "displayName",
+            "jobTitle",
+            "department",
+            "photo",
+            "reportCount"
+        ])
     );
     assert_eq!(top["items"][1]["id"], orphan.to_string());
 }

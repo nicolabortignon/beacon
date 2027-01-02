@@ -32,6 +32,7 @@ use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy::{self, sql_privacy_shows_group};
 use crate::users::UserSummary;
 
@@ -345,6 +346,7 @@ struct EntryRow {
     actor_display_name: Option<String>,
     actor_job_title: Option<String>,
     actor_department: Option<String>,
+    actor_photo: Option<PersonPhoto>,
     target_label: Option<String>,
     /// A secret group the caller isn't in.
     target_hidden: bool,
@@ -383,6 +385,7 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         | Action::UserRoleChanged
         | Action::UserDeactivated
         | Action::UserReactivated
+        | Action::UserPhotoRemoved
         | Action::PostRemoved
         | Action::PostPinned
         | Action::PostUnpinned
@@ -422,6 +425,7 @@ impl From<EntryRow> for AuditEntry {
                 display_name: row.actor_display_name.unwrap_or_default(),
                 job_title: row.actor_job_title,
                 department: row.actor_department,
+                photo: row.actor_photo,
             }),
             action: row.action,
             target_type: row.target_type,
@@ -438,7 +442,7 @@ impl From<EntryRow> for AuditEntry {
 const SELECT_ENTRIES: &str = concat!(
     "select a.id, a.created_at, a.action, a.target_type, a.target_id, a.details, \
             host(a.ip) as ip, au.id as actor_id, au.display_name as actor_display_name, \
-            au.job_title as actor_job_title, au.department as actor_department, \
+            au.job_title as actor_job_title, au.department as actor_department, au.photo_media_id as actor_photo, \
             case a.target_type \
                 when 'group' then case when ",
     sql_privacy_shows_group!(),

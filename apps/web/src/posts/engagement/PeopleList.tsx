@@ -3,11 +3,11 @@ import {Button, Content, Heading, InlineAlert, Link, ProgressCircle} from '@reac
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type QueryKey, useInfiniteQuery} from '@tanstack/react-query';
 import {type ReactNode, useRef} from 'react';
-import {Initials} from '../../app/Initials';
 import {errorMessage} from '../../lib/errors';
 import {personHref} from '../../lib/links';
 import {roleLine} from '../../lib/people';
 import {useListShowMore} from '../../lib/useListShowMore';
+import {PersonAvatar} from '../../ui/PersonAvatar';
 import {metadataText} from './styles';
 
 const list = style({
@@ -75,11 +75,11 @@ export function PeopleList<T>({label, queryKey, fetchPage, person, detail, empty
     <div className={column}>
       <ul ref={listRef} aria-label={label} className={list}>
         {items.map((item, index) => {
-          const {id, displayName, jobTitle, department} = person(item);
+          const {id, displayName, jobTitle, department, photo} = person(item);
           const role = roleLine({jobTitle, department});
           return (
             <li key={`${id}:${index}`} className={row}>
-              <Initials name={displayName} id={id} />
+              <PersonAvatar name={displayName} id={id} photo={photo} />
               <span className={who}>
                 <Link href={personHref(id)} isStandalone isQuiet>
                   {displayName}
