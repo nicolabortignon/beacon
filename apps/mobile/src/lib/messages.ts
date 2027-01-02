@@ -97,6 +97,12 @@ function httpErrorMessage(error: Extract<ApiError, { kind: 'http' }>): ErrorMess
     // Alpheratz: saved posts
     case 'saved_limit':
       return { title: 'You’ve saved 5,000 posts', detail: 'That’s the most Beacon keeps. Remove some from Saved first.' };
+    // Gacrux: required groups
+    case 'required_group':
+      return {
+        title: 'Your organisation requires this group',
+        detail: 'Nobody it’s required for can leave or be removed, and it can’t be archived, until an owner or admin stops requiring it.',
+      };
     default:
       break;
   }

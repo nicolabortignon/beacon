@@ -46,6 +46,7 @@ const group = (id: string, canPost = true): Group => ({
     canJoin: false,
     canRequest: false,
     canLeave: true,
+    isRequired: false,
   },
 });
 

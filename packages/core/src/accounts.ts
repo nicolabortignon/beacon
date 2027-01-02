@@ -318,7 +318,9 @@ export type ApiErrorCode =
   // Enif: the admin console for people
   | 'last_owner'
   // Alpheratz: saved posts
-  | 'saved_limit';
+  | 'saved_limit'
+  // Gacrux: required groups
+  | 'required_group';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {
