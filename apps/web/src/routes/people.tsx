@@ -487,7 +487,21 @@ function PeopleCards({label, items, loadingState, emptyState}: PeopleListProps) 
   );
 }
 
-/** People as a list, as tall as its rows. */
+// Inside a ListView row, children sit on the row's grid: the face goes in S2's "icon" area, beside
+// both the name and the role. S2's own image slot there is a 32px rounded square; people are
+// circles, so it's PersonAvatar (the 32px photo or initials, as in Notifications and Chat).
+const rowAvatar = style({
+  gridArea: 'icon',
+  gridRowEnd: 'span 2',
+  alignSelf: 'center',
+  display: 'flex',
+  marginEnd: 12
+});
+
+/**
+ * People as a list, as tall as its rows: each person's face (their photo or initials, as on the
+ * cards), name and role. The face is decorative; the row is named by the person's name.
+ */
 function PeopleRows({label, items, loadingState, emptyState}: PeopleListProps) {
   return (
     <ListView
@@ -497,6 +511,9 @@ function PeopleRows({label, items, loadingState, emptyState}: PeopleListProps) {
       renderEmptyState={() => emptyState}>
       {person => (
         <ListViewItem id={person.id} textValue={person.displayName} href={personHref(person.id)}>
+          <span className={rowAvatar}>
+            <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} />
+          </span>
           <Text>{person.displayName}</Text>
           {roleLine(person) && <Text slot="description">{roleLine(person)}</Text>}
         </ListViewItem>

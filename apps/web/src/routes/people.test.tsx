@@ -97,6 +97,25 @@ describe('people directory', () => {
     await waitFor(() => expect(document.title).toBe('People · Northwind'));
   });
 
+  it("shows each person's photo, or their initials, beside their name, as cards do", async () => {
+    renderPeople('/people', {
+      'GET /api/v1/users': () => page([withPhoto(summaryOf(owner)), summaryOf(member)])
+    });
+
+    const grid = await directory();
+    const maya = await within(grid).findByRole('row', {name: /Maya Lindqvist/});
+    // Named by their name and role alone: the face is decorative.
+    const theo = within(grid).getByRole('row', {
+      name: 'Theo Mensah Software Engineer · Engineering'
+    });
+    // The list's thumbnail, not the profile's large photo.
+    expect(maya.querySelector('img')?.getAttribute('src')).toBe(personPhoto().thumb);
+    expect(maya.querySelector('img')?.getAttribute('alt')).toBe('');
+    // Without a photo, their initials in their colour.
+    expect(theo.querySelector('[data-hue]')?.textContent).toBe('TM');
+    expect(theo.querySelector('[data-hue]')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
   it('opens a profile from the directory', async () => {
     const {user, router} = renderPeople('/people', {
       'GET /api/v1/users': () => page([summaryOf(member)]),
@@ -399,9 +418,11 @@ describe('people directory on wide screens', () => {
 
     const list = await screen.findByRole('grid', {name: 'People'});
     await waitFor(() => expect(list.dataset.layout).not.toBe('grid'));
-    expect(within(list).getByRole('row', {name: /Theo Mensah/}).textContent).toBe(
-      'Theo MensahSoftware Engineer · Engineering'
-    );
+    // Their initials (decorative, so not read out), name and role.
+    const theo = within(list).getByRole('row', {
+      name: 'Theo Mensah Software Engineer · Engineering'
+    });
+    expect(theo.textContent).toBe('TMTheo MensahSoftware Engineer · Engineering');
 
     display.resize(1024);
 
