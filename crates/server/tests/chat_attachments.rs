@@ -649,6 +649,55 @@ async fn a_retried_send_answers_with_its_message_and_its_attachments(db: PgPool)
     assert!(tombstone["deletedAt"].is_string());
 }
 
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_retry_with_another_description_is_another_message(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
+    let chat = app.direct(&ada, &bo).await;
+    let photo = app.upload(&ada, "cat.jpg", &phone_photo(32, 32, 1)).await;
+    let described = |alt_text: Value| json!({"body": "", "attachments": [{"id": photo["id"], "altText": alt_text}]});
+    let (status, message) = answer(
+        app.send(with_key(
+            send_message(&ada, &chat, described(json!("A cat"))),
+            "k-1",
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{message}");
+
+    // The same description, spaced differently, is the same message.
+    let (status, again) = answer(
+        app.send(with_key(
+            send_message(&ada, &chat, described(json!("  A cat "))),
+            "k-1",
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again, message);
+    // Another one, or none, is another message: the key was reused by mistake.
+    for different in [
+        described(json!("A dog")),
+        json!({"body": "", "attachments": listing(&[&photo])}),
+    ] {
+        let (status, problem) = answer(
+            app.send(with_key(send_message(&ada, &chat, different), "k-1"))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+        assert_eq!(rejected(&problem)[0].0, "Idempotency-Key");
+    }
+    let page = app.messages(&bo, &chat).await;
+    assert_eq!(page["items"][0]["attachments"][0]["altText"], "A cat");
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+}
+
 // Reading.
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

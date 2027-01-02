@@ -237,21 +237,22 @@ async fn check_body_in_background(
 enum Earlier {
     Nothing,
     /// The same message: the same body (once line endings and the surrounding whitespace are
-    /// normalised) and the same attachments, in the same order.
+    /// normalised) and the same attachments, in the same order, with the same descriptions (once
+    /// trimmed).
     Same(Box<ConversationMessage>),
     /// A different message: the key was reused by mistake.
     Different,
 }
 
 /// What `author` sent to `conversation` with `key`, compared with sending `body` with the
-/// uploads `attachments`, in order.
+/// uploads and trimmed descriptions `attachments`, in order.
 async fn sent_with(
     conn: &mut PgConnection,
     author: Uuid,
     key: &str,
     conversation: Uuid,
     body: &str,
-    attachments: &[Uuid],
+    attachments: &[(Uuid, String)],
 ) -> Result<Earlier, ApiError> {
     let earlier: Option<MessageRow> = sqlx::query_as(concat!(
         select_messages!(),
@@ -269,7 +270,7 @@ async fn sent_with(
     // removed, so the retry gets the tombstone.
     if row.deleted_at.is_none()
         && (row.body != posts::normalise_body(body)
-            || attach::ids_of_message(&mut *conn, row.id).await? != attachments)
+            || attach::listed_on_message(&mut *conn, row.id).await? != attachments)
     {
         return Ok(Earlier::Different);
     }
@@ -357,11 +358,12 @@ pub(crate) async fn list(
 /// whose account is deactivated (`forbidden`). A message can carry up to 10 images and files:
 /// upload each with `POST /uploads`, then list them in `attachments`; with attachments the body
 /// may be empty. They're the members' whose history includes the message, and can't be changed
-/// afterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body
-/// and attachments) returns the message already sent with `200` instead of sending it again (a
-/// message deleted since comes back as its tombstone); reusing the key in the same conversation
-/// for a different message is `validation_failed` on `Idempotency-Key`. Keys are per
-/// conversation. 60 messages a minute per person.
+/// afterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body,
+/// same attachments in the same order with the same descriptions) returns the message already
+/// sent with `200` instead of sending it again (a message deleted since comes back as its
+/// tombstone); reusing the key in the same conversation for a different message is
+/// `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
+/// person.
 #[utoipa::path(
     post,
     path = "/v1/conversations/{id}/messages",
@@ -391,7 +393,15 @@ pub(crate) async fn send(
     ApiJson(request): ApiJson<SendMessageRequest>,
 ) -> Result<Response, ApiError> {
     let inputs = request.attachments.unwrap_or_default();
-    let attachment_ids: Vec<Uuid> = inputs.iter().map(|input| input.id).collect();
+    // What a retry with the same key is compared with: the uploads and their descriptions, as
+    // they'd be stored.
+    let listed: Vec<(Uuid, String)> = inputs
+        .iter()
+        .map(|input| {
+            let alt_text = input.alt_text.as_deref().unwrap_or_default().trim();
+            (input.id, alt_text.to_owned())
+        })
+        .collect();
     let wanted = attach::check_list(&inputs, false);
     let checked = check_body_in_background(request.body.clone(), !inputs.is_empty()).await?;
     let key = posts::idempotency_key(&headers);
@@ -405,7 +415,7 @@ pub(crate) async fn send(
                 key,
                 member.conversation,
                 &request.body,
-                &attachment_ids,
+                &listed,
             )
             .await?
         }
@@ -464,7 +474,7 @@ pub(crate) async fn send(
             key,
             member.conversation,
             &body,
-            &attachment_ids,
+            &listed,
         )
         .await?;
         return match earlier {

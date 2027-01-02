@@ -1008,11 +1008,12 @@ export interface paths {
          *     whose account is deactivated (`forbidden`). A message can carry up to 10 images and files:
          *     upload each with `POST /uploads`, then list them in `attachments`; with attachments the body
          *     may be empty. They're the members' whose history includes the message, and can't be changed
-         *     afterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body
-         *     and attachments) returns the message already sent with `200` instead of sending it again (a
-         *     message deleted since comes back as its tombstone); reusing the key in the same conversation
-         *     for a different message is `validation_failed` on `Idempotency-Key`. Keys are per
-         *     conversation. 60 messages a minute per person.
+         *     afterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body,
+         *     same attachments in the same order with the same descriptions) returns the message already
+         *     sent with `200` instead of sending it again (a message deleted since comes back as its
+         *     tombstone); reusing the key in the same conversation for a different message is
+         *     `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
+         *     person.
          */
         post: operations["sendMessage"];
         delete?: never;

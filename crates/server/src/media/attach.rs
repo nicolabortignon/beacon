@@ -285,13 +285,15 @@ pub(crate) async fn of_messages<'e>(
     Ok(attachments)
 }
 
-/// The IDs of chat message `message`'s attachments, in display order.
-pub(crate) async fn ids_of_message<'e>(
+/// Chat message `message`'s attachments as they were sent: their IDs and descriptions, in
+/// display order.
+pub(crate) async fn listed_on_message<'e>(
     db: impl PgExecutor<'e>,
     message: Uuid,
-) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar(
-        "select media_id from chat_message_attachments where message_id = $1 order by position",
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "select media_id, alt_text from chat_message_attachments where message_id = $1 \
+         order by position",
     )
     .bind(message)
     .fetch_all(db)
