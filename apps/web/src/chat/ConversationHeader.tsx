@@ -34,7 +34,7 @@ import {notificationKeys} from '../lib/notifications';
 import {roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
-import {AddPeopleDialog} from './AddPeopleDialog';
+import {AddPeopleDialog, CHAT_FULL_HELP, isChatFull} from './AddPeopleDialog';
 import {forgetConversation} from './chatCache';
 import {conversationAvatar, conversationSubtitle, otherPerson} from './conversationItem';
 
@@ -78,6 +78,8 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
   const other = otherPerson(conversation);
   const line = conversationSubtitle(conversation);
   const [dialog, setDialog] = useState<OpenDialog>(null);
+  // A full group chat has no room: Add people stays in the menu, disabled, saying why.
+  const isFull = isChatFull(conversation);
   return (
     <div className={header}>
       <nav aria-label="Breadcrumbs">
@@ -97,6 +99,7 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
         <ActionMenu
           aria-label="More actions"
           align="end"
+          disabledKeys={isFull ? ['add-people'] : undefined}
           onAction={key => {
             if (key === 'people' || key === 'add-people' || key === 'leave') setDialog(key);
           }}>
@@ -116,6 +119,7 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
             <MenuItem id="add-people" textValue="Add people">
               <UserAddIcon />
               <Text slot="label">Add people…</Text>
+              {isFull && <Text slot="description">{CHAT_FULL_HELP}</Text>}
             </MenuItem>
           ) : null}
           {conversation.viewer.canLeave ? (

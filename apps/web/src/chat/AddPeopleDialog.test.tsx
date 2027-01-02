@@ -479,8 +479,9 @@ describe('adding people to a group chat', () => {
   });
 
   it('makes room only for as many people as the group has left', async () => {
+    // Until the people in it load, the conversation's count says how many there are.
     const nearlyFull = groupChatFixture(2, {memberCount: CHAT_LIMITS.maxMembers - 1});
-    const {user} = renderGroup(nearlyFull);
+    const {user} = renderGroup(nearlyFull, {routes: {[MEMBERS]: () => new Promise(() => {})}});
 
     await openDialog(user);
     await choose(user, 'colleague 100', 'Colleague 100');
@@ -490,6 +491,40 @@ describe('adding people to a group chat', () => {
     expect(
       within(dialog()).getByText(`A group chat can have up to ${CHAT_LIMITS.maxMembers} people.`)
     ).toBeDefined();
+  });
+
+  it('counts the people in it as loaded, when the conversation’s count is behind', async () => {
+    // The conversation still says 3 people; 249 are in it by now.
+    const crowd = colleagues(CHAT_LIMITS.maxMembers - 1 - designTeam.length, 200).map(person =>
+      memberOf(person)
+    );
+    const {user} = renderGroup(groupChatFixture(), {
+      routes: {[MEMBERS]: () => json({items: [...designTeam, ...crowd]})}
+    });
+
+    await openDialog(user);
+    await choose(user, 'colleague 100', 'Colleague 100');
+
+    const field = within(dialog()).getByRole('searchbox', {name: 'Find people'});
+    expect(field.hasAttribute('disabled')).toBe(true);
+    expect(
+      within(dialog()).getByText(`A group chat can have up to ${CHAT_LIMITS.maxMembers} people.`)
+    ).toBeDefined();
+  });
+
+  it('isn’t available in a group chat that’s full, and says why', async () => {
+    const full = groupChatFixture(2, {memberCount: CHAT_LIMITS.maxMembers});
+    const {user} = renderGroup(full);
+
+    await user.click(await screen.findByRole('button', {name: 'More actions'}));
+
+    const item = await screen.findByRole('menuitem', {
+      name: 'Add people…',
+      description: `A group chat can have up to ${CHAT_LIMITS.maxMembers} people.`
+    });
+    expect(item.getAttribute('aria-disabled')).toBe('true');
+    await user.click(item);
+    expect(screen.queryByRole('dialog', {name: 'Add people to Design team'})).toBeNull();
   });
 
   it('says why people couldn’t be added, and stays open', async () => {

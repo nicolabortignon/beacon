@@ -35,6 +35,14 @@ import {useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
 import {PeoplePicker} from '../ui/PeoplePicker';
 
+/** Why no more people can be added, once a group chat is full. */
+export const CHAT_FULL_HELP = `A group chat can have up to ${CHAT_LIMITS.maxMembers} people.`;
+
+/** Whether a group chat has as many people as it can. More actions then offers no Add people. */
+export function isChatFull(conversation: Pick<Conversation, 'memberCount'>): boolean {
+  return conversation.memberCount >= CHAT_LIMITS.maxMembers;
+}
+
 /** The answer to "Chat history", as the radio group's values. */
 type HistoryChoice = 'new' | 'shared';
 
@@ -98,7 +106,9 @@ export function AddPeopleDialog({
   // the conversation (kept up to date as messages arrive, and loaded again now) or the thread.
   const canShare =
     conversation.lastMessage !== null || newestMessage(messages.data) !== undefined;
-  const room = Math.max(0, CHAT_LIMITS.maxMembers - conversation.memberCount);
+  // How many are in it: the people loaded, or until then the conversation's count.
+  const count = members.data?.items.length ?? conversation.memberCount;
+  const room = Math.max(0, CHAT_LIMITS.maxMembers - count);
   const isFull = chosen.length >= room;
   // Everyone in it, as far as it's known: the people loaded, or the few the conversation names.
   const inIt = [
@@ -161,9 +171,7 @@ export function AddPeopleDialog({
             exclude={inIt}
             maxSelected={room}
             description={
-              isFull
-                ? `A group chat can have up to ${CHAT_LIMITS.maxMembers} people.`
-                : undefined
+              isFull ? CHAT_FULL_HELP : undefined
             }
             autoFocus
             isDisabled={add.isPending}
