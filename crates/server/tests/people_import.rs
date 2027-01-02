@@ -563,15 +563,107 @@ async fn imports_are_limited_to_10_an_hour(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let csv = "email,role\nx@example.com,owner\n";
-    for _ in 0..10 {
+    // Files refused as a whole count too: the limit comes before reading.
+    let unreadable = "phone\n1\n";
+    for n in 0..10 {
+        let file = if n % 2 == 0 { csv } else { unreadable };
         assert_eq!(
-            app.send(import_call(&owner, csv)).await.status(),
+            app.send(import_call(&owner, file)).await.status(),
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }
     assert_eq!(
         code(app.send(import_call(&owner, csv)).await).await,
         (StatusCode::TOO_MANY_REQUESTS, json!("rate_limited"))
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn hostile_files_are_refused_quickly_and_cheaply(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let fill = |mut text: String| {
+        while text.len() + 2 <= 1024 * 1024 {
+            text.push_str("a\n");
+        }
+        text
+    };
+    let cases = [
+        (
+            fill(format!("email\n{}1\n", ",".repeat(499))),
+            "Line 2 has more than 64 columns. Beacon imports 7: remove the others.",
+        ),
+        (
+            fill(format!("email,{}\n", "h,".repeat(340_000))),
+            "Line 1 has more than 64 columns. Beacon imports 7: remove the others.",
+        ),
+        (
+            fill("email\n".to_owned()),
+            "The file has more than 3,000 people. Import at most 3,000 at a time.",
+        ),
+    ];
+    for (csv, message) in cases {
+        let started = Instant::now();
+        let (status, problem) = answer(app.send(preview_call(&owner, &csv)).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            problem["errors"],
+            json!([{"field": "csv", "message": message}])
+        );
+        assert!(
+            started.elapsed().as_secs() < 5,
+            "{message}: {:?}",
+            started.elapsed()
+        );
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_address_repeated_3000_times_gives_a_preview_of_bounded_size(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let csv = format!("email\n{}", "a@example.com\n".repeat(3000));
+
+    let response = app.send(preview_call(&owner, &csv)).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = common::body_bytes(response).await;
+    // About 250 bytes a row; listing every other line made it 57 MB.
+    assert!(body.len() < 1024 * 1024, "{} bytes", body.len());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn names_people_chose_are_guarded_in_the_result_file(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    for (name, email) in [
+        ("Mal;=1+1", "mal@example.com"),
+        ("Com,=2+2", "com@example.com"),
+    ] {
+        let person = app.person("Someone", "member").await;
+        sqlx::query("update users set display_name = $2, email = $3 where id = $1")
+            .bind(person.id)
+            .bind(name)
+            .bind(email)
+            .execute(&app.db)
+            .await
+            .unwrap();
+    }
+
+    let result = import(&app, &owner, "email\nmal@example.com\ncom@example.com\n").await;
+
+    let file = result_rows(&result);
+    assert_eq!(file[1][1], "'Mal;=1+1");
+    assert_eq!(file[2][1], "'Com,=2+2");
+    // Every cell is quoted, so a spreadsheet splitting at semicolons keeps the name whole.
+    assert!(
+        result["resultCsv"]
+            .as_str()
+            .unwrap()
+            .contains("\"'Mal;=1+1\"")
     );
 }
 

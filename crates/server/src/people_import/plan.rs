@@ -2,7 +2,7 @@
 //! as they are now, the reporting lines above them, and who's importing. The preview shows it;
 //! applying carries it out, once it has no problems.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -19,6 +19,8 @@ use crate::validate;
 pub struct Person {
     pub id: Uuid,
     pub email: String,
+    /// The email address as the database compares it (`lower()` of the `citext`).
+    pub key: String,
     /// Empty for an invited person without a name yet.
     pub display_name: String,
     pub job_title: Option<String>,
@@ -38,6 +40,8 @@ pub struct Person {
 pub struct Line {
     pub id: Uuid,
     pub email: String,
+    /// The email address as the database compares it.
+    pub key: String,
     pub manager_id: Option<Uuid>,
 }
 
@@ -105,6 +109,8 @@ pub struct Counts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewPerson {
     pub email: String,
+    /// Their email address as the database compares it, which [`Manager::New`] names them by.
+    pub key: String,
     pub name: Option<String>,
     pub job_title: Option<String>,
     pub department: Option<String>,
@@ -131,7 +137,7 @@ pub enum Change {
 }
 
 /// Someone's new manager: someone already in Beacon, or someone new in the same file (by their
-/// email address in lower case).
+/// email address as the database compares it).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Manager {
     Person(Uuid),
@@ -205,7 +211,11 @@ fn problem(column: Option<Column>, message: impl Into<String>) -> Problem {
     }
 }
 
-fn check(row: &Row) -> Cells {
+/// How an email address is compared: as the database folds its `citext`. Applying passes the
+/// database's own `lower()` of each address in the file; tests may pass `str::to_lowercase`.
+pub type Fold<'a> = &'a dyn Fn(&str) -> String;
+
+fn check(row: &Row, fold: Fold) -> Cells {
     let mut problems = Vec::new();
     let email = match row.get(Column::Email) {
         None => {
@@ -213,7 +223,10 @@ fn check(row: &Row) -> Cells {
             None
         }
         Some(value) => match validate::email(value) {
-            Ok(email) => Some((email.clone(), email.to_lowercase())),
+            Ok(email) => {
+                let key = fold(&email);
+                Some((email, key))
+            }
             Err(message) => {
                 problems.push(problem(Some(Column::Email), message));
                 None
@@ -254,7 +267,7 @@ fn check(row: &Row) -> Cells {
                 None
             }
             Ok(manager) => {
-                let key = manager.to_lowercase();
+                let key = fold(&manager);
                 if email.as_ref().is_some_and(|(_, own)| *own == key) {
                     problems.push(problem(
                         Some(Column::ManagerEmail),
@@ -305,9 +318,13 @@ fn changed(new: &Option<String>, now: Option<&str>) -> Option<String> {
         .cloned()
 }
 
-/// “line 7”, “lines 7 and 9”, “lines 7, 9 and 12”.
-fn lines_list(lines: &[u64]) -> String {
-    let numbers: Vec<String> = lines.iter().map(|line| thousands(*line as usize)).collect();
+/// “line 7”, “lines 7 and 9”, “lines 7, 9 and 12”, and with `more` others, “lines 7, 9, 12 and
+/// 40 more”.
+fn lines_list(lines: &[u64], more: usize) -> String {
+    let mut numbers: Vec<String> = lines.iter().map(|line| thousands(*line as usize)).collect();
+    if more > 0 {
+        numbers.push(format!("{} more", thousands(more)));
+    }
     match numbers.as_slice() {
         [only] => format!("line {only}"),
         [rest @ .., last] => format!("lines {} and {last}", rest.join(", ")),
@@ -316,13 +333,14 @@ fn lines_list(lines: &[u64]) -> String {
 }
 
 /// What importing `rows` would do, as `actor`, given the `people` already in Beacon whom the
-/// file names (as people or managers) and the reporting `lines` above them.
-pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole) -> Plan {
-    let by_email: HashMap<String, &Person> = people
+/// file names (as people or managers), the reporting `lines` above them, and how the database
+/// compares email addresses (`fold`).
+pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole, fold: Fold) -> Plan {
+    let by_email: HashMap<&str, &Person> = people
         .iter()
-        .map(|person| (person.email.to_lowercase(), person))
+        .map(|person| (person.key.as_str(), person))
         .collect();
-    let cells: Vec<Cells> = rows.iter().map(check).collect();
+    let cells: Vec<Cells> = rows.iter().map(|row| check(row, fold)).collect();
 
     // Each address once.
     let mut lines_of: HashMap<&str, Vec<u64>> = HashMap::new();
@@ -336,14 +354,20 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole) -> 
         if let Some((_, key)) = &cells.email
             && let Some(all) = lines_of.get(key.as_str()).filter(|all| all.len() > 1)
         {
+            // Up to three other lines, and how many more: the message stays short however
+            // often an address repeats.
             let others: Vec<u64> = all
                 .iter()
                 .copied()
                 .filter(|line| *line != row.line)
+                .take(3)
                 .collect();
             duplicates.insert(
                 index,
-                format!("This email address is also on {}.", lines_list(&others)),
+                format!(
+                    "This email address is also on {}.",
+                    lines_list(&others, all.len() - 1 - others.len())
+                ),
             );
         }
     }
@@ -369,7 +393,7 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole) -> 
         let person = cells
             .email
             .as_ref()
-            .and_then(|(_, key)| by_email.get(key))
+            .and_then(|(_, key)| by_email.get(key.as_str()))
             .copied();
         let scope = person.map(|person| policy::import_scope(person.status, person.is_sample));
         let change = match (person, scope) {
@@ -395,8 +419,9 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole) -> 
                 new_link = true;
                 link_as = Some(role);
                 match &cells.email {
-                    Some((email, _)) => Change::Create(NewPerson {
+                    Some((email, key)) => Change::Create(NewPerson {
                         email: email.clone(),
+                        key: key.clone(),
                         name: cells.name.clone(),
                         job_title: cells.job_title.clone(),
                         department: cells.department.clone(),
@@ -510,7 +535,7 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole) -> 
         }
         let target = match in_file.get(key.as_str()) {
             Some(&other) => found[other],
-            None => by_email.get(key).copied(),
+            None => by_email.get(key.as_str()).copied(),
         };
         let manager = match target {
             Some(person) if person.is_sample => {
@@ -544,10 +569,10 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole) -> 
     // Reporting loops, on the lines as they'd be after the import.
     let mut key_of: HashMap<Uuid, String> = HashMap::new();
     for line in lines {
-        key_of.insert(line.id, line.email.to_lowercase());
+        key_of.insert(line.id, line.key.clone());
     }
     for person in people {
-        key_of.insert(person.id, person.email.to_lowercase());
+        key_of.insert(person.id, person.key.clone());
     }
     let mut manager_of: HashMap<String, String> = HashMap::new();
     let current = lines
@@ -573,6 +598,9 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole) -> 
             manager_of.insert(key.clone(), manager);
         }
     }
+    // Each walk up a line stops at what earlier walks learned: people whose line ends without a
+    // loop, and people in a loop (with the loop from them). So the whole check is linear.
+    let mut known: HashMap<&str, Reaches> = HashMap::new();
     for (index, cells) in cells.iter().enumerate() {
         let Some((_, start)) = &cells.email else {
             continue;
@@ -580,23 +608,15 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole) -> 
         if planned[index].manager.is_none() {
             continue;
         }
-        let mut path = vec![start.as_str()];
-        let mut seen: HashSet<&str> = HashSet::from([start.as_str()]);
-        let mut at = manager_of.get(start.as_str());
-        while let Some(next) = at {
-            if next == start {
-                path.push(next);
-                planned[index].row.problems.push(problem(
-                    Some(Column::ManagerEmail),
-                    format!("This makes a reporting loop: {}.", loop_text(&path)),
-                ));
-                break;
-            }
-            if !seen.insert(next.as_str()) {
-                break;
-            }
-            path.push(next);
-            at = manager_of.get(next.as_str());
+        let start = start.as_str();
+        if !known.contains_key(start) {
+            walk(start, &manager_of, &mut known);
+        }
+        if let Some(Reaches::Loop(path)) = known.get(start) {
+            planned[index].row.problems.push(problem(
+                Some(Column::ManagerEmail),
+                format!("This makes a reporting loop: {}.", loop_text(path)),
+            ));
         }
     }
 
@@ -616,6 +636,62 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole) -> 
     Plan { rows: planned }
 }
 
+/// Where someone's reporting line leads.
+enum Reaches<'a> {
+    /// Someone without a manager: no loop.
+    Top,
+    /// Round to them again, through these people (them first and last).
+    Loop(Vec<&'a str>),
+}
+
+/// Walks up from `start` until the line ends, meets someone already `known`, or comes round to
+/// someone met on the way, and records what it learned: everyone on a line that ends is at
+/// [`Reaches::Top`]'s side, everyone on a loop gets the loop from them. People on the way into
+/// a loop that isn't theirs are left out: a walk from them stops at the loop at once.
+fn walk<'a>(
+    start: &'a str,
+    manager_of: &'a HashMap<String, String>,
+    known: &mut HashMap<&'a str, Reaches<'a>>,
+) {
+    let mut path: Vec<&str> = vec![start];
+    let mut at: HashMap<&str, usize> = HashMap::from([(start, 0)]);
+    loop {
+        let Some(next) = manager_of
+            .get(*path.last().unwrap_or(&start))
+            .map(String::as_str)
+        else {
+            for person in path {
+                known.insert(person, Reaches::Top);
+            }
+            return;
+        };
+        match known.get(next) {
+            Some(Reaches::Top) => {
+                for person in path {
+                    known.insert(person, Reaches::Top);
+                }
+                return;
+            }
+            // A loop further up that isn't ours.
+            Some(Reaches::Loop(_)) => return,
+            None => {}
+        }
+        if let Some(&from) = at.get(next) {
+            // Round again: everyone from `next` on is in the loop.
+            let cycle = &path[from..];
+            for (offset, person) in cycle.iter().enumerate() {
+                let mut round: Vec<&str> = cycle[offset..].to_vec();
+                round.extend(&cycle[..offset]);
+                round.push(person);
+                known.insert(person, Reaches::Loop(round));
+            }
+            return;
+        }
+        at.insert(next, path.len());
+        path.push(next);
+    }
+}
+
 /// A loop's people, in order and back to the first: “a → b → a”, shortened in the middle when
 /// it's long.
 fn loop_text(path: &[&str]) -> String {
@@ -633,10 +709,15 @@ mod tests {
     use super::*;
     use Column::*;
 
+    fn lower(email: &str) -> String {
+        email.to_lowercase()
+    }
+
     fn person(email: &str, status: UserStatus, role: OrgRole) -> Person {
         Person {
             id: Uuid::now_v7(),
             email: email.to_owned(),
+            key: email.to_lowercase(),
             display_name: if status == UserStatus::Invited {
                 String::new()
             } else {
@@ -670,7 +751,7 @@ mod tests {
     }
 
     fn owner_plans(cells: &[&[(Column, &str)]], people: &[Person]) -> Vec<Planned> {
-        plan(&rows(cells), people, &[], OrgRole::Owner).rows
+        plan(&rows(cells), people, &[], OrgRole::Owner, &lower).rows
     }
 
     fn messages(planned: &Planned) -> Vec<(Option<Column>, &str)> {
@@ -703,6 +784,7 @@ mod tests {
             new.change,
             Change::Create(NewPerson {
                 email: "Ada@X.org".into(),
+                key: "ada@x.org".into(),
                 name: Some("Ada".into()),
                 job_title: Some("Analyst".into()),
                 department: None,
@@ -718,7 +800,7 @@ mod tests {
         let [by_owner] = owner_plans(cells, &[]).try_into().unwrap();
         assert_eq!(by_owner.link_as, Some(InviteRole::Admin));
         assert_eq!(by_owner.row.outcome, Outcome::Create);
-        let [by_admin] = plan(&rows(cells), &[], &[], OrgRole::Admin)
+        let [by_admin] = plan(&rows(cells), &[], &[], OrgRole::Admin, &lower)
             .rows
             .try_into()
             .unwrap();
@@ -778,6 +860,7 @@ mod tests {
                 std::slice::from_ref(ada),
                 &[],
                 OrgRole::Admin,
+                &lower,
             )
             .rows
             .try_into()
@@ -881,7 +964,7 @@ mod tests {
             &[(Email, "a@X.org")],
         ]);
         file.push(overflowing);
-        let planned = plan(&file, &[], &[], OrgRole::Owner).rows;
+        let planned = plan(&file, &[], &[], OrgRole::Owner, &lower).rows;
         assert_eq!(
             messages(&planned[0]),
             [(Some(Email), "Enter an email address.")]
@@ -924,6 +1007,98 @@ mod tests {
             planned
                 .iter()
                 .all(|planned| planned.row.outcome == Outcome::Problem)
+        );
+    }
+
+    #[test]
+    fn an_address_repeated_3000_times_gets_short_messages() {
+        let cells: Vec<Vec<(Column, &str)>> = (0..3000).map(|_| vec![(Email, "a@x.org")]).collect();
+        let cells: Vec<&[(Column, &str)]> = cells.iter().map(Vec::as_slice).collect();
+        let planned = owner_plans(&cells, &[]);
+        assert_eq!(
+            messages(&planned[0]),
+            [(
+                Some(Email),
+                "This email address is also on lines 3, 4, 5 and 2,996 more."
+            )]
+        );
+        assert_eq!(
+            messages(&planned[2999]),
+            [(
+                Some(Email),
+                "This email address is also on lines 2, 3, 4 and 2,996 more."
+            )]
+        );
+        let total: usize = planned
+            .iter()
+            .flat_map(|planned| &planned.row.problems)
+            .map(|problem| problem.message.len())
+            .sum();
+        assert!(total < 3000 * 80, "{total}");
+    }
+
+    #[test]
+    fn addresses_are_compared_as_the_database_folds_them() {
+        // Say the database folds the Turkish dotted capital I to a plain i.
+        let fold = |email: &str| email.replace('İ', "i").to_lowercase();
+        let mut ida = active("ida@x.org");
+        ida.key = "ida@x.org".into();
+        let file = rows(&[
+            &[(Email, "İda@x.org"), (Title, "T")],
+            &[(Email, "new@x.org"), (ManagerEmail, "İDA@x.org")],
+        ]);
+        let planned = plan(&file, &[ida.clone()], &[], OrgRole::Owner, &fold).rows;
+        assert_eq!(planned[0].row.outcome, Outcome::Update);
+        assert_eq!(planned[1].manager, Some(Manager::Person(ida.id)));
+    }
+
+    #[test]
+    fn a_3000_long_reporting_line_is_checked_quickly() {
+        let emails: Vec<String> = (0..3000).map(|n| format!("p{n}@x.org")).collect();
+        let cells: Vec<Vec<(Column, &str)>> = emails
+            .iter()
+            .enumerate()
+            .map(|(n, email)| match n {
+                0 => vec![(Email, email.as_str())],
+                _ => vec![
+                    (Email, email.as_str()),
+                    (ManagerEmail, emails[n - 1].as_str()),
+                ],
+            })
+            .collect();
+        let cells: Vec<&[(Column, &str)]> = cells.iter().map(Vec::as_slice).collect();
+        let started = std::time::Instant::now();
+        let planned = owner_plans(&cells, &[]);
+        assert!(
+            planned
+                .iter()
+                .all(|planned| planned.row.problems.is_empty())
+        );
+        // Linear: well under a second even in a debug build (it took seconds when each row
+        // walked the whole line).
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+
+        // Closing it into one loop of 3,000 gives every row the loop, each from itself.
+        let mut looped = cells.clone();
+        let first = [
+            (Email, emails[0].as_str()),
+            (ManagerEmail, emails[2999].as_str()),
+        ];
+        looped[0] = &first;
+        let planned = owner_plans(&looped, &[]);
+        assert!(
+            planned
+                .iter()
+                .all(|planned| planned.row.outcome == Outcome::Problem)
+        );
+        assert_eq!(
+            messages(&planned[1])[0].1,
+            "This makes a reporting loop: p1@x.org → p0@x.org → p2999@x.org → p2998@x.org → … \
+             → p2@x.org → p1@x.org."
         );
     }
 
@@ -1008,13 +1183,20 @@ mod tests {
         let lines = [Line {
             id: dee_id,
             email: "dee@x.org".into(),
+            key: "dee@x.org".into(),
             manager_id: Some(ann.id),
         }];
         let file = rows(&[&[(Email, "ann@x.org"), (ManagerEmail, "cy@x.org")]]);
-        let [looped] = plan(&file, &[ann.clone(), cy.clone()], &lines, OrgRole::Owner)
-            .rows
-            .try_into()
-            .unwrap();
+        let [looped] = plan(
+            &file,
+            &[ann.clone(), cy.clone()],
+            &lines,
+            OrgRole::Owner,
+            &lower,
+        )
+        .rows
+        .try_into()
+        .unwrap();
         assert_eq!(
             messages(&looped),
             [(
@@ -1028,7 +1210,7 @@ mod tests {
             &[(Email, "cy@x.org"), (ManagerEmail, "new@x.org")],
             &[(Email, "new@x.org")],
         ]);
-        let planned = plan(&file, &[ann, cy], &lines, OrgRole::Owner).rows;
+        let planned = plan(&file, &[ann, cy], &lines, OrgRole::Owner, &lower).rows;
         assert!(
             planned
                 .iter()
@@ -1054,6 +1236,7 @@ mod tests {
             &[active("bo@x.org"), active("cy@x.org")],
             &[],
             OrgRole::Owner,
+            &lower,
         );
         assert_eq!(
             planned.counts(),

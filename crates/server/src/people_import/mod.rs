@@ -93,6 +93,7 @@ fn may_import(auth: &AuthSession) -> Result<(), ApiError> {
 struct PersonRow {
     id: Uuid,
     email: String,
+    key: String,
     display_name: String,
     job_title: Option<String>,
     department: Option<String>,
@@ -105,26 +106,48 @@ struct PersonRow {
     is_sample: bool,
 }
 
-/// Every email address the file names, as people and as managers, in lower case.
+/// Every email address the file names in `columns`, once each, as written.
 fn addresses(rows: &[Row], columns: &[Column]) -> Vec<String> {
     rows.iter()
         .flat_map(|row| columns.iter().filter_map(|column| row.get(*column)))
-        .map(|email| email.trim().to_lowercase())
+        .map(str::to_owned)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
 }
 
-/// The people the file names, as people or managers, whether their invite links still work,
-/// and the reporting lines above them.
-async fn known(
-    conn: &mut PgConnection,
-    rows: &[Row],
-) -> Result<(Vec<Person>, Vec<Line>), ApiError> {
+/// What a plan needs from the database.
+struct Known {
+    /// The people the file names, as people or managers, and whether their links still work.
+    people: Vec<Person>,
+    /// The reporting lines above them.
+    lines: Vec<Line>,
+    /// Each address in the file as the database compares it: `citext` compares `lower()`s, and
+    /// Rust's lower case differs from it for a few letters.
+    folded: HashMap<String, String>,
+}
+
+impl Known {
+    fn fold(&self, email: &str) -> String {
+        self.folded
+            .get(email)
+            .cloned()
+            .unwrap_or_else(|| email.to_lowercase())
+    }
+}
+
+async fn known(conn: &mut PgConnection, rows: &[Row]) -> Result<Known, ApiError> {
     let emails = addresses(rows, &[Column::Email, Column::ManagerEmail]);
+    let folded: HashMap<String, String> =
+        sqlx::query_as("select e, lower(e) from unnest($1::text[]) as e")
+            .bind(&emails)
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .collect();
     let found: Vec<PersonRow> = sqlx::query_as(
-        "select id, email::text as email, display_name, job_title, department, location, \
-                manager_id, org_role, status, is_sample \
+        "select id, email::text as email, lower(email::text) as key, display_name, job_title, \
+                department, location, manager_id, org_role, status, is_sample \
          from users where email = any($1::text[]::citext[])",
     )
     .bind(&emails)
@@ -158,7 +181,7 @@ async fn known(
              union \
              select u.id, u.email::text, u.manager_id from users u join above a on u.id = a.manager_id \
          ) \
-         select id, email, manager_id from above",
+         select id, lower(email), manager_id from above",
     )
     .bind(&ids)
     .fetch_all(&mut *conn)
@@ -169,6 +192,7 @@ async fn known(
             link_works: working.contains(&row.id),
             id: row.id,
             email: row.email,
+            key: row.key,
             display_name: row.display_name,
             job_title: row.job_title,
             department: row.department,
@@ -181,13 +205,18 @@ async fn known(
         .collect();
     let lines = lines
         .into_iter()
-        .map(|(id, email, manager_id)| Line {
+        .map(|(id, key, manager_id)| Line {
             id,
-            email,
+            email: key.clone(),
+            key,
             manager_id,
         })
         .collect();
-    Ok((people, lines))
+    Ok(Known {
+        people,
+        lines,
+        folded,
+    })
 }
 
 /// Preview an import
@@ -221,8 +250,14 @@ pub(crate) async fn preview(
         .check(&[(Limit::ImportPreview, rate_limit::user_key(auth.user.id))])?;
     let rows = read(&request)?;
     let mut conn = auth.db.acquire().await?;
-    let (people, lines) = known(&mut conn, &rows).await?;
-    let plan = plan::plan(&rows, &people, &lines, auth.user.org_role);
+    let known = known(&mut conn, &rows).await?;
+    let plan = plan::plan(
+        &rows,
+        &known.people,
+        &known.lines,
+        auth.user.org_role,
+        &|email| known.fold(email),
+    );
     Ok(Json(ImportPreview {
         rows: plan.rows(),
         counts: plan.counts(),
@@ -259,10 +294,11 @@ pub(crate) async fn apply(
     ApiJson(request): ApiJson<ImportPeopleRequest>,
 ) -> Result<Json<ImportResult>, ApiError> {
     may_import(&auth)?;
-    let rows = read(&request)?;
+    // Counted before the file is read, so files refused as a whole count too.
     state
         .rate_limiter()
         .check(&[(Limit::ImportPeople, rate_limit::user_key(auth.user.id))])?;
+    let rows = read(&request)?;
 
     let mut tx = auth.db.begin().await?;
     let actor = people_admin::lock_console(&mut tx, &auth).await?;
@@ -293,8 +329,10 @@ pub(crate) async fn apply(
         .execute(&mut *tx)
         .await?;
 
-    let (people, lines) = known(&mut tx, &rows).await?;
-    let plan = plan::plan(&rows, &people, &lines, actor);
+    let known = known(&mut tx, &rows).await?;
+    let plan = plan::plan(&rows, &known.people, &known.lines, actor, &|email| {
+        known.fold(email)
+    });
     let counts = plan.counts();
     if counts.problem > 0 {
         let rows = if counts.problem == 1 {
@@ -308,6 +346,8 @@ pub(crate) async fn apply(
         )]));
     }
     let links = carry_out(&mut tx, &auth, &plan, &open).await?;
+    // Recorded even when nothing changed: a bulk import is an admin action worth a line in the
+    // log either way (decision 17).
     audit::record(
         &mut tx,
         audit::Entry {
@@ -409,8 +449,15 @@ async fn carry_out(
         ));
     }
     let mut new_by_email: HashMap<String, Uuid> = HashMap::new();
-    for (id, email) in new_ids.iter().zip(&new_emails) {
-        new_by_email.insert(email.to_lowercase(), *id);
+    let new_keys = plan
+        .rows
+        .iter()
+        .filter_map(|planned| match &planned.change {
+            Change::Create(new) => Some(new.key.clone()),
+            _ => None,
+        });
+    for (id, key) in new_ids.iter().zip(new_keys) {
+        new_by_email.insert(key, *id);
     }
     // Each row's person.
     let mut next_new = new_ids.iter();
@@ -485,7 +532,8 @@ async fn carry_out(
     }
     sqlx::query(
         "update users u set manager_id = m.manager, updated_at = now() \
-         from unnest($1::uuid[], $2::uuid[]) as m(id, manager) where u.id = m.id",
+         from unnest($1::uuid[], $2::uuid[]) as m(id, manager) \
+         where u.id = m.id and u.status in ('active', 'invited') and not u.is_sample",
     )
     .bind(&reports)
     .bind(&managers)
