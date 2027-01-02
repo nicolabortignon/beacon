@@ -4979,7 +4979,7 @@
           "chat"
         ],
         "summary": "Delete a message",
-        "description": "Deletes one of the caller's own messages for everyone, at any time while they can see it.\nIts text, quote, reactions and attachments are erased (the attachments stop loading at once,\nand their files are purged within the hour), and it stays in its place as a tombstone: its\nauthor and time, shown as \"This message was deleted\". Nobody else can delete it: not a group's\nadmins, nor any organisation role. Deleting it again changes nothing. The members whose history\nincludes it get `message.deleted`. Edits and deletions share the limit on editing: 30 a minute\nper person.",
+        "description": "Deletes one of the caller's own messages for everyone, at any time while they can see it.\nIts text, quote, reactions and attachments are erased (the attachments stop loading at once,\nand their files are purged within the hour), and it stays in its place as a tombstone: its\nauthor and time, shown as \"This message was deleted\". One a moderator removed is erased the\nsame way and stays \"Removed by a moderator\" (moderators keep the snapshots reports took).\nNobody else can delete it: not a group's admins, nor any organisation role. Deleting it again\nchanges nothing. The members whose history includes it get `message.deleted`, unless a\nmoderator removed it: they already see it removed. Edits and deletions share the limit on\nediting: 30 a minute per person.",
         "operationId": "deleteMessage",
         "parameters": [
           {

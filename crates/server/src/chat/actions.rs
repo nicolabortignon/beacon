@@ -243,9 +243,9 @@ pub(crate) async fn edit(
 /// author and time, shown as "This message was deleted". One a moderator removed is erased the
 /// same way and stays "Removed by a moderator" (moderators keep the snapshots reports took).
 /// Nobody else can delete it: not a group's admins, nor any organisation role. Deleting it again
-/// changes nothing. The members whose history
-/// includes it get `message.deleted`. Edits and deletions share the limit on editing: 30 a minute
-/// per person.
+/// changes nothing. The members whose history includes it get `message.deleted`, unless a
+/// moderator removed it: they already see it removed. Edits and deletions share the limit on
+/// editing: 30 a minute per person.
 #[utoipa::path(
     delete,
     path = "/v1/conversations/{id}/messages/{messageId}",

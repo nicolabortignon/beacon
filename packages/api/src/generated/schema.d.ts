@@ -1100,10 +1100,12 @@ export interface paths {
          * @description Deletes one of the caller's own messages for everyone, at any time while they can see it.
          *     Its text, quote, reactions and attachments are erased (the attachments stop loading at once,
          *     and their files are purged within the hour), and it stays in its place as a tombstone: its
-         *     author and time, shown as "This message was deleted". Nobody else can delete it: not a group's
-         *     admins, nor any organisation role. Deleting it again changes nothing. The members whose history
-         *     includes it get `message.deleted`. Edits and deletions share the limit on editing: 30 a minute
-         *     per person.
+         *     author and time, shown as "This message was deleted". One a moderator removed is erased the
+         *     same way and stays "Removed by a moderator" (moderators keep the snapshots reports took).
+         *     Nobody else can delete it: not a group's admins, nor any organisation role. Deleting it again
+         *     changes nothing. The members whose history includes it get `message.deleted`, unless a
+         *     moderator removed it: they already see it removed. Edits and deletions share the limit on
+         *     editing: 30 a minute per person.
          */
         delete: operations["deleteMessage"];
         options?: never;
