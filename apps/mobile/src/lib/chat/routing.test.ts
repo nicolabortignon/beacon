@@ -2,7 +2,7 @@
 // effect on the conversations store, an open conversation's signals, the badge's counts and the
 // network. Timers are fake, and spreading waits nothing (random() is 0).
 
-import type { Conversation } from '@beacon/core';
+import type { Conversation, ConversationMessage } from '@beacon/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ada, directConversation, groupConversation, me, message, messageId, withLastMessage } from '../../test/chatFixtures';
 import { fakeRealtimeClient } from '../../test/fakeRealtime';
@@ -62,6 +62,13 @@ describe('message.created', () => {
     socket().send('message.created', { conversationId: 'k-2', message: sent });
     expect(received).toEqual([{ type: 'message', message: sent }]);
     expect(store.snapshot().items[0]).toMatchObject({ id: 'k-2', lastMessage: { id: sent.id } });
+  });
+
+  it('reads a message from a server without replies, reactions or edits as none of those', () => {
+    const { socket, received } = setup();
+    const { replyTo: _replyTo, reactions: _reactions, editedAt: _editedAt, ...older } = message(5, ada);
+    socket().send('message.created', { conversationId: 'k-1', message: older as unknown as ConversationMessage });
+    expect(received).toEqual([{ type: 'message', message: message(5, ada) }]);
   });
 
   it('counts someone else’s message off screen: one more conversation with unread messages, without asking', async () => {
