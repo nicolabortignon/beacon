@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.68] - 2027-01-02
+
 People can change their password, owners and admins can give someone who forgot theirs a link to set a new one, and a session no longer lasts forever (Hadar, passwords).
 
 ### Added
