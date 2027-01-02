@@ -78,8 +78,8 @@ describe('the group header', () => {
     expect(membershipAction(waiting)).toBe('join');
     expect(groupMenuActions(waiting, true)).toEqual(['cancel-request']);
     expect(groupMenuActions(group({ pendingRequest: true }), true)).toEqual([]);
-    expect(joinFailureTitle(outside)).toBe('Couldn’t join the group');
-    expect(joinFailureTitle(group({ canRequest: true }))).toBe('Couldn’t ask to join');
+    expect(joinFailureTitle(outside)).toBe('You didn’t join');
+    expect(joinFailureTitle(group({ canRequest: true }))).toBe('Your request wasn’t sent');
   });
 
   it('notes a pending request, saying whether there’s any need to wait', () => {
