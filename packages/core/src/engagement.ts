@@ -85,6 +85,26 @@ export interface Comment {
 }
 
 /**
+ * A comment as its tombstone, once a moderator removed it (Eltanin): what the server lists in its
+ * place, with its author, time, place and reply count kept and nothing else of it. The apps turn a
+ * comment into this in place when `comment.deleted` says `removedByModerator`.
+ */
+export function commentTombstone(comment: Comment): Comment {
+  const counts = Object.fromEntries(REACTION_TYPES.map((type) => [type, 0])) as Record<
+    ReactionType,
+    number
+  >;
+  return {
+    ...comment,
+    body: '',
+    editedAt: null,
+    reactions: { counts, total: 0, viewerReaction: null },
+    viewer: { canEdit: false, canDelete: false, canReply: false, canReact: false },
+    removedByModerator: true,
+  };
+}
+
+/**
  * `GET /posts/{id}/comments?before=&limit=`: top-level comments, newest page first and oldest
  * first within a page. `olderCursor` loads the page before; `total` counts the top-level comments listed, tombstones included.
  */
