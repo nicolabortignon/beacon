@@ -3,6 +3,7 @@ import {screen, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {askBeforeSigningOut, type SignOutQuestion} from '../lib/beforeSignOut';
 import {member, owner} from '../test/fixtures';
+import {json} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 // On phones the Me tab holds what the side navigation and the account menu offer on wide screens,
@@ -40,6 +41,18 @@ describe('Me page', () => {
     expect(within(nav).getByRole('link', {name: 'Admin'}).getAttribute('href')).toBe(
       '/admin/people'
     );
+  });
+
+  it('adds Reports, with the open count, for people who moderate', async () => {
+    renderApp('/me', {
+      user: member,
+      routes: {'GET /api/v1/moderation/overview': () => json({scope: 'groups', openCases: 2})}
+    });
+
+    const nav = await screen.findByRole('navigation', {name: 'Your account'});
+    const reports = await within(nav).findByRole('link', {name: 'Reports, 2 open'});
+    expect(reports.getAttribute('href')).toBe('/moderation');
+    expect(within(reports).getByText('2').closest('[aria-hidden="true"]')).not.toBeNull();
   });
 
   it('opens its links inside the app', async () => {

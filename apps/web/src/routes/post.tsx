@@ -10,6 +10,7 @@ import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
 import {groupHref} from '../lib/links';
 import {postQuery} from '../lib/posts';
+import {isRemovedByModerator, RemovedPost} from '../moderation/RemovedPost';
 import {useReportViewOnOpen} from '../posts/engagement/useViewReport';
 import {PostCard} from '../posts/PostCard';
 import {LoadingHeadingText, PostPagePlaceholders} from '../ui/PageSkeletons';
@@ -42,6 +43,8 @@ export function PostPage() {
     );
   }
   if (post.isError) {
+    // A moderator's removal answers 410 to those who could read the post (Eltanin).
+    if (isRemovedByModerator(post.error)) return <RemovedPost />;
     // Deleted posts and posts in groups the reader can't see both answer 404.
     const notFound = problemOf(post.error)?.status === 404;
     return (

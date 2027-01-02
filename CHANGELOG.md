@@ -18,6 +18,15 @@ People who report something hear what came of it, authors hear when a moderator 
 ### Changed
 - A moderator removing a comment no longer takes its replies away: they stay under its tombstone, and still count among the post's comments. A comment deleted by its author still goes with its replies, as before.
 
+## [0.0.49] - 2027-01-02
+
+Anyone can report a post or a comment to the moderators, on the web and in the app, and the people who moderate review reports on the web under Reports (Eltanin, part 2 of 3).
+
+### Added
+- Report a post or a comment someone else wrote: "Report…" in its menu on the web, or "Report post" and "Report comment" in the app, asks why (spam, harassment or bullying, hate, violence or threats, misinformation, or something else) and for any details you want to add, up to 500 characters. The moderators see your report and who sent it; its author never learns it was you. Reporting the same thing again while your report is still open just says you've already reported it.
+- Reports, on the web, for the people who moderate: organisation owners and admins see every report, and a group's admins and moderators see the reports about its posts and comments. "Reports" in the navigation (from the Me page on phones, and as a tab in Admin) shows how many are open. It lists them oldest first, with what was reported, where, why and how many times, and keeps the ones already decided under Resolved. A report shows what was reported exactly as it was then (and earlier versions if it was edited after), who reported it and why, and what has become of it since. Moderators dismiss it, or remove the post, comment or message for everyone, with an optional note that moderators and admins can read, in the audit log too. A report about a chat message shows that one message and nothing else of the conversation.
+- A post a moderator removed says "Removed by a moderator" when you open it, on the web and in the app, instead of an error.
+
 ## [0.0.48] - 2027-01-02
 
 Admin › Organisation: owners and admins rename the organisation and give it a logo, which the header, the sign-in screens and browser tabs then show (Fomalhaut, part 3 of 3).
