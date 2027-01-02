@@ -1,4 +1,5 @@
 import type {GroupMember} from '@beacon/core';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {
@@ -12,9 +13,15 @@ import {
 } from '../test/fixtures';
 import {json, type MockRoutes} from '../test/mockApi';
 import {renderComponent} from '../test/renderComponent';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {GroupAside, PostGroupAside} from './GroupAside';
 
 const MEMBERS = 'GET /api/v1/groups/:id/members';
+
+// The classes of the readable measure (`measure()`, 66ch), leaving out the style's marker class.
+const MEASURE = style({...measure()})
+  .split(/\s+/)
+  .filter(name => name !== '' && !name.startsWith('-macro'));
 
 function asMember(user: typeof owner, role: GroupMember['role']): GroupMember {
   return {user: summaryOf(user), role, joinedAt: '2026-12-01T09:00:00Z', isRequired: null};
@@ -39,7 +46,9 @@ describe('GroupAside', () => {
     renderComponent(<GroupAside group={design} />, {routes: membersRoute()});
 
     const about = panel('About');
-    expect(within(about).getByText('Critiques, research and the design system.')).toBeDefined();
+    const text = within(about).getByText('Critiques, research and the design system.');
+    // At a readable length (and clipped to a few lines: the About tab has the rest).
+    expect([...text.classList]).toEqual(expect.arrayContaining(MEASURE));
     expect(within(about).getByText('Privacy')).toBeDefined();
     expect(within(about).getByText('Open')).toBeDefined();
     expect(within(about).getByText('Who can post')).toBeDefined();

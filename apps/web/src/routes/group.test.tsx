@@ -1,4 +1,5 @@
 import type {Group, GroupMember, JoinRequest, Post} from '@beacon/core';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {EDITOR_LOADS} from '../test/editorLoads';
@@ -23,6 +24,7 @@ import {type FeedData, type FeedPageData, feedKey} from '../lib/posts';
 import {json, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+import {autoColumns, measure} from '../ui/layout' with {type: 'macro'};
 
 function groupRoutes(group: Group, extra: MockRoutes = {}): MockRoutes {
   return {
@@ -670,6 +672,20 @@ describe('group page on wide screens', () => {
   const pageWidth = () =>
     document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
 
+  /** The classes a macro style sets, leaving out the marker each style() call adds. */
+  const classesOf = (styles: string) =>
+    styles.split(/\s+/).filter(name => name !== '' && !name.startsWith('-macro'));
+  const MEASURE = classesOf(style({...measure()}));
+
+  /** Whether `element`, or an element around it inside the page, has every class in `classes`. */
+  function isWithin(element: HTMLElement | null, classes: string[]): boolean {
+    while (element && !element.dataset.pageWidth) {
+      if (classes.every(name => element!.classList.contains(name))) return true;
+      element = element.parentElement;
+    }
+    return false;
+  }
+
   it('spans the page, with what the group is about beside its posts from 1280px', async () => {
     setScreenWidth(1280);
     renderGroup(design, firstMembers);
@@ -713,6 +729,25 @@ describe('group page on wide screens', () => {
 
     expect(await screen.findByRole('list', {name: 'Members'})).toBeDefined();
     expect(screen.queryByRole('region', {name: 'About Design'})).toBeNull();
+  });
+
+  it('keeps About’s description at a readable length, its facts as many across as fit', async () => {
+    setScreenWidth(1280);
+    renderGroup(design, firstMembers, `/groups/${design.id}?tab=about`);
+
+    const text = await screen.findByText('Critiques, research and the design system.');
+    expect(isWithin(text, MEASURE)).toBe(true);
+    const columns = classesOf(style({...autoColumns(240)}));
+    expect(isWithin(screen.getByText('Who can post'), columns)).toBe(true);
+    expect(isWithin(text, columns)).toBe(false);
+  });
+
+  it('keeps an archived group’s notice at a readable length', async () => {
+    setScreenWidth(1280);
+    renderGroup(groupFixture(9, {name: 'Ops', archivedAt: '2026-12-01T00:00:00Z'}), firstMembers);
+
+    const notice = await screen.findByRole('heading', {name: 'This group is archived'});
+    expect(isWithin(notice, MEASURE)).toBe(true);
   });
 
   it('opens the About tab from the side column, with focus on its tab', async () => {
