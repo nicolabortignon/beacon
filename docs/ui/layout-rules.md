@@ -4,12 +4,13 @@ Tests run without a layout engine, so they can't see these. Check them in the co
 
 These rules sit on top of Spectrum 2's layout guidance and components: read `docs/ui/spectrum-playbook.md` (foundations §2.3, patterns §4, and its check of these rules in §6).
 
-**Coming with Hadar's full-width layout** (`docs/plans/2027-01-02-hadar-full-width.md`): a new rule that page widths come only from `PageLayout`'s variants and the readable measure; a change to rule 1, so the chat split view from 1280px also fills the window on `/chat`; and 1440 and 1920 added to the screenshot widths. Until that plan's closing task lands, the rules below stand as written.
-
 1. **Pages grow with their content, and the window scrolls.**
    - Never size a page to the viewport (`100vh`/`100dvh`, `height: 'screen'`) or scroll a list inside the page.
    - Paginate with a "Show more" button (`lib/useShowMore.ts`). A fixed-height Groups page once let its list spill over the footer.
-   - **The one exception: a chat conversation** (`/chat/$id`, Atria). Its route sets `staticData: {fillsWindow: true}`, and the app frame then sizes its grid to the window (`100dvh`, the page's row `minmax(0, 1fr)`), so the thread scrolls inside the page and the composer stays at its foot. Nothing else uses it.
+   - **The one exception: chat** (Atria; the split view from Hadar). The app frame sizes its grid to the window (`100dvh`, the page's row `minmax(0, 1fr)`) for a route that asks, and the footer stays at the window's foot. Nothing else uses it.
+     - **A conversation** (`/chat/$id`) sets `staticData: {fillsWindow: true}` and fills the window at every width: the thread scrolls inside the page and the composer stays at its foot.
+     - **The split view, from 1280px** (`SIDE_COLUMN`, `chat/ChatLayout.tsx`): the conversation list, a 320px pane, beside the open conversation, or beside a "Choose a conversation" pane on `/chat`. The chat route sets `fillsWindow: 'wide'`, so `/chat` fills the window too from 1280px, and the list doesn't jump between `/chat` and a conversation. Each pane scrolls by itself; the list pane is a scrolling region of focusable rows, so the keyboard reaches all of it. Beside the list, a conversation has no "Chat" breadcrumbs: the list's "Chat" heading is the way back up.
+     - **Below 1280px**, the list or the thread, not both: `/chat` is the list, a normal page that grows with its content, and `/chat/$id` the conversation on its own.
 2. **The version footer comes after the content** on every page.
 3. **The header:**
    - the brand and menu at the start;
@@ -19,6 +20,8 @@ These rules sit on top of Spectrum 2's layout guidance and components: read `doc
 5. **Nothing widens the page.**
    - At 320 CSS px there's no sideways page scroll (WCAG 1.4.10).
    - Wide content (tables, charts, tab bars) scrolls inside its own region, with `minWidth: 0` on its grid or flex parent.
+   - Tables contain their own width: the table's region is `width: 'full'`, `minWidth: 0` and `contain: 'inline-size'`, so its width never depends on the table's and the table scrolls inside it. With `minWidth: 0` alone, the moderation queue's table once pushed into the page's padding at 1024px.
+   - Grids of like items use `autoColumns(min)` (rule 9), whose `min(100%, …)` keeps one track from widening the page at 320px.
 6. **Sizes:** touch targets at least 24×24 px. Switzer at 14px and up, Geist Mono at 12px and below, never under 11px.
 7. **Themes:** light and dark both hold up. Use tokens, not raw colours.
 8. **The frame switches at 1024px** (S2's `lg`).
@@ -26,12 +29,26 @@ These rules sit on top of Spectrum 2's layout guidance and components: read `doc
    - At 768px a side navigation left the page about 500px, which clipped the audit log's columns.
    - Everything that depends on the frame switches together: the shell's `lg` style conditions, `WIDE_FRAME` in `app/frame.ts` for code (the navigation, the header's items, where toasts appear), and the tab bar's scroll padding in `styles/global.css`. `app/frame.test.ts` checks that they agree.
    - Page padding still steps up at `md` (16, then 32): it follows the page's width, not the frame.
+9. **Page widths come only from the layout primitives** (Hadar, `docs/plans/2027-01-02-hadar-full-width.md`).
+   - **No page-wide cap.** A page takes the whole width beside the navigation, start-aligned, not centred. The extra width goes to layout (side columns, card grids, tables, chat's list beside its thread), not to longer lines.
+   - **A page picks a structure in `PageLayout`** (`app/PageLayout.tsx`): `width` `'full'` (the default, the whole width), `'reading'` (one 640px column: release notes) or `'form'` (one 560px column: settings, Me, Admin forms); or `aside`, a main column with a side column. A tab panel uses `PageColumns` on its own (a group's Posts tab).
+   - **Inside a page**, from `ui/layout.ts`: `measure()` for running text (66ch, about 75 characters), `autoColumns(min)` for grids of like items, and `pageInset()` for the few pieces that line up with the page's edge outside `PageLayout` (the settings navigation below 1024px, the Admin tab list, the chat panes).
+   - **So no page draws its own container, padding or `maxWidth`.** A control's own cap stays: search fields (480, 360), the Meter (480), the date range (288), the composer's pickers and popovers (320), and the others the plan's inventory lists. A grid that splits the page's width into equal columns (Search's All tab from 1280px) sets no width and is fine.
+   - **A guard test enforces it:** `apps/web/src/app/pageWidth.test.ts` refuses a numeric `maxWidth` above 480 outside `PageLayout` and `AuthLayout`, the page padding outside `PageLayout` and `ui/layout.ts`, a viewport height outside `AppShell` and `AuthLayout` (rule 1), and any `isNarrow`.
+   - **The side column starts at 1280px** (S2's `xl`, `SIDE_COLUMN` in `app/frame.ts`), never at 1024, where it would leave a feed 352px, under its 560px floor. The main column takes up to 640px and gives way first; the side column takes the rest, at least 320px (608 and 320 at 1280, 640 and 448 at 1440). Its panels flow into as many columns of at least 320px as fit, so at 1920 there are two.
+   - **It's a labelled region after the main column:** a `section` named by `asideLabel` (not an `aside`, which axe flags inside `main`), after the main column in the DOM, so reading and focus order follow the screen.
+   - **It's never the only place, unless it stacks below.** Below 1280px, content that's also elsewhere isn't rendered and its queries don't run (`narrowAside="hide"`: Home's groups and chats, a group's About and Members). Content that's nowhere else stacks after the main column (`narrowAside="stack"`: a profile's reporting line, a moderation case's reports).
+   - Everything that switches at 1280px switches together: `PageColumns`' `xl` conditions, `SIDE_COLUMN` for `narrowAside="hide"`, the chat split view and `fillsWindow: 'wide'` (rule 1). `app/frame.test.ts` checks the macro's `xl` against `SIDE_COLUMN`. The chat list pane's 320px matches the side column on purpose.
+   - **Tables fill the width, with weighted columns.** Long columns take `defaultWidth` fractions, and short ones (role, status, privacy, counts, dates) stop at a `maxWidth` that holds their values, so the extra width goes to names and what happened. Each table contains its own width and scrolls inside itself (rule 5).
 
 ## Checking layout
 
 Any change to `apps/web/src/app/`, `apps/web/src/styles/`, or a page's outer layout gets screenshots before it's marked ready, and its review lists them:
-- widths of 390, 768 and 1280 (768 has the narrow frame, 1280 the wide one);
-- 1024 too, the narrowest wide frame, when the change touches the frame or wide content such as tables (`--widths 390,768,1024,1280`);
+- widths of 390, 768, 1024, 1280, 1440 and 1920 (`--widths 390,768,1024,1280,1440,1920`; the script's default is only 390, 768 and 1280):
+  - 390 and 768 have the narrow frame;
+  - 1024 is the narrowest wide frame, with no side column, where tables are tightest;
+  - 1280 is the first with a side column and the chat split view;
+  - 1440 and 1920 show where the extra width goes (the side column widens, and at 1920 its panels sit two across);
 - `--dark` too when colours change.
 
 Take them with the dev browser (`deploy/compose.dev.yaml`, service `browser`):
@@ -41,4 +58,4 @@ node scripts/dev/screenshot.mjs http://192.168.1.103:8100/groups            # st
 npm run dev:web -- --host & node scripts/dev/screenshot.mjs http://localhost:5173/
 ```
 
-Look at each PNG (agents: with the Read tool) against the rules above.
+Look at each PNG (agents: with the Read tool) against the rules above. On wide shots, also check that post, bio, description and bubble lines run no longer than about 75 characters, the reading column is 608–640px beside a side column, and no short table column balloons. Each `PageLayout` page reports its structure in `data-page-width` (`full`, `reading`, `form` or `columns`).
