@@ -1,6 +1,6 @@
 import type { Conversation } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
-import { ada, directConversation, groupConversation, me, message, messageId, withLastMessage } from '../../test/chatFixtures';
+import { ada, directConversation, groupConversation, me, message, messageId, photo, withLastMessage } from '../../test/chatFixtures';
 import { initialListState } from '../pagedList';
 import { conversationsReducer, createConversationsStore, isListLoaded, type ConversationsState } from './conversations';
 
@@ -103,9 +103,25 @@ describe('conversationsReducer', () => {
       const before = list();
       const state = conversationsReducer(before, { type: 'removal', conversationId: 'k-1', messageId: messageId(5), removal });
       expect(ids(state)).toEqual(['k-2', 'k-1']);
-      expect(state.items[1]).toEqual({ ...before.items[1], lastMessage: { ...before.items[1]!.lastMessage, excerpt: null, ...removal } });
+      expect(state.items[1]).toEqual({ ...before.items[1], lastMessage: { ...before.items[1]!.lastMessage, excerpt: null, attachmentCount: 0, ...removal } });
       expect(state.items[1]!.unreadCount).toBe(1);
       expect(state.items[0]).toBe(before.items[0]);
+    });
+
+    it('takes a removed last message’s attachments from its preview', () => {
+      const state = loaded([withLastMessage(directConversation(), message(5, ada, { body: '', attachments: [photo('m-1'), photo('m-2')] }))]);
+      expect(state.items[0]!.lastMessage!.attachmentCount).toBe(2);
+      const removed = conversationsReducer(state, { type: 'removal', conversationId: 'k-1', messageId: messageId(5), removal });
+      expect(removed.items[0]!.lastMessage).toMatchObject({ excerpt: null, attachmentCount: 0, ...removal });
+    });
+
+    it('counts a new last message’s attachments', () => {
+      const state = loaded([at(directConversation(), 5)]);
+      const arrived = message(20, ada, { body: '', attachments: [photo('m-1')] });
+      expect(conversationsReducer(state, { type: 'message', message: arrived, own: false, counts: false }).items[0]!.lastMessage).toMatchObject({
+        excerpt: null,
+        attachmentCount: 1,
+      });
     });
 
     it('changes nothing for an older message, a conversation not loaded, or a preview already removed', () => {
