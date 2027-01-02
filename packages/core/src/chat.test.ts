@@ -7,9 +7,14 @@ import {
   CHAT_ROLES,
   CONVERSATION_KINDS,
   QUOTE_STATES,
+  addedPeopleMessage,
   cannotSendReason,
   conversationTitle,
+  memberHistoryLine,
   messageActions,
+  peopleAdded,
+  threadStartNote,
+  type ChatHistory,
   type Conversation,
   type ConversationMember,
 } from './chat';
@@ -169,6 +174,129 @@ describe('chat', () => {
         viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: true, history: 'from_start' },
       });
       expect(cannotSendReason(group)).toBe('You can’t send messages in this conversation.');
+    });
+  });
+
+  describe('memberHistoryLine', () => {
+    const ada = person('Ada Lovelace').user;
+    const added = (history: ChatHistory, addedBy: ConversationMember['addedBy']) => ({
+      ...person('Bo Diddley'),
+      history,
+      addedBy,
+    });
+
+    it('says nothing for people there from the start', () => {
+      expect(memberHistoryLine(added('from_start', null), 'u-Me')).toBeNull();
+      // Even were an adder recorded: there's no choice to show.
+      expect(memberHistoryLine(added('from_start', ada), 'u-Me')).toBeNull();
+    });
+
+    it('says who added someone, and what they chose', () => {
+      expect(memberHistoryLine(added('shared', ada), 'u-Me')).toBe(
+        'Added by Ada Lovelace · Chat history shared',
+      );
+      expect(memberHistoryLine(added('since_joining', ada), 'u-Me')).toBe(
+        'Added by Ada Lovelace · New messages only',
+      );
+    });
+
+    it('says "you" to the reader who added them', () => {
+      expect(memberHistoryLine(added('shared', ada), ada.id)).toBe('Added by you · Chat history shared');
+      expect(memberHistoryLine(added('since_joining', ada), ada.id)).toBe(
+        'Added by you · New messages only',
+      );
+    });
+
+    it('shows the choice alone when who added them isn’t known', () => {
+      expect(memberHistoryLine(added('shared', null), 'u-Me')).toBe('Chat history shared');
+      expect(memberHistoryLine(added('since_joining', null), 'u-Me')).toBe('New messages only');
+    });
+
+    it('reads a history it doesn’t know as there from the start', () => {
+      const later = added('from_the_future' as ChatHistory, ada);
+      expect(memberHistoryLine(later, 'u-Me')).toBeNull();
+    });
+  });
+
+  describe('threadStartNote', () => {
+    const viewer = conversation().viewer;
+    const withHistory = (history: ChatHistory) => ({ viewer: { ...viewer, history } });
+
+    it('says where the thread starts for someone added with only new messages', () => {
+      expect(threadStartNote(withHistory('since_joining'))).toBe(
+        'You can read messages sent since you joined',
+      );
+    });
+
+    it('says nothing to anyone who can read it all, or was given its history', () => {
+      expect(threadStartNote(withHistory('from_start'))).toBeNull();
+      expect(threadStartNote(withHistory('shared'))).toBeNull();
+      expect(threadStartNote(withHistory('from_the_future' as ChatHistory))).toBeNull();
+    });
+  });
+
+  describe('peopleAdded', () => {
+    const me = person('Me').user;
+    const priya = person('Priya').user;
+    const member = (name: string, fields: Partial<ConversationMember> = {}) => ({
+      ...person(name),
+      ...fields,
+    });
+    const everyone = [
+      member('Me', { role: 'admin' }),
+      member('Ada', { history: 'since_joining', addedBy: me }),
+      member('Bo', { history: 'shared', addedBy: me }),
+      member('Cy', { history: 'since_joining', addedBy: priya }),
+      member('Di'),
+    ];
+    const names = (members: ConversationMember[]) => members.map((m) => m.user.displayName);
+
+    it('is the people asked for whom the answer lists as added by the adder, as asked', () => {
+      const asked = ['u-Ada', 'u-Bo', 'u-Cy', 'u-Di'];
+      expect(names(peopleAdded(everyone, { userIds: asked }, { adderId: me.id }))).toEqual(['Ada']);
+      expect(
+        names(peopleAdded(everyone, { userIds: asked, shareHistory: true }, { adderId: me.id })),
+      ).toEqual(['Bo']);
+    });
+
+    it('leaves out people known to be in it already, whoever added them', () => {
+      const added = peopleAdded(
+        everyone,
+        { userIds: ['u-Ada', 'u-Cy'], shareHistory: false },
+        { adderId: me.id, knownIn: ['u-Me', 'u-Ada'] },
+      );
+      expect(added).toEqual([]);
+    });
+
+    it('never counts people who weren’t asked for', () => {
+      expect(peopleAdded(everyone, { userIds: ['u-Di'] }, { adderId: me.id })).toEqual([]);
+    });
+  });
+
+  describe('addedPeopleMessage', () => {
+    const say = (userIds: string[], shareHistory: boolean | undefined, added: number) =>
+      addedPeopleMessage('Launch crew', { userIds, shareHistory }, added);
+
+    it('says how many people were added', () => {
+      expect(say(['a'], undefined, 1)).toBe('Added 1 person to Launch crew.');
+      expect(say(['a', 'b', 'c'], false, 3)).toBe('Added 3 people to Launch crew.');
+    });
+
+    it('says they can read the chat’s history when it was shared', () => {
+      expect(say(['a', 'b'], true, 2)).toBe(
+        'Added 2 people to Launch crew. They can read the chat’s history.',
+      );
+    });
+
+    it('says how many were in it already', () => {
+      expect(say(['a', 'b', 'c'], true, 1)).toBe(
+        'Added 1 person to Launch crew. They can read the chat’s history. 2 were already in it.',
+      );
+      expect(say(['a', 'b'], false, 1)).toBe('Added 1 person to Launch crew. 1 was already in it.');
+    });
+
+    it('says when everyone chosen was in it already', () => {
+      expect(say(['a', 'b'], true, 0)).toBe('Everyone you chose was already in Launch crew.');
     });
   });
 });

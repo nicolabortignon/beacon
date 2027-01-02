@@ -76,14 +76,18 @@ export function createConversation(api: ApiClient, memberIds: readonly string[],
 
 /** `GET /conversations/{id}/members`: everyone in it, admins first, then by name. */
 export function listConversationMembers(api: ApiClient, id: string, signal?: AbortSignal): Promise<ApiResult<ConversationMembers>> {
-  return api.request('GET', contractPath('/conversations/{id}/members', { id }), {
-    signal,
-    parse: (data) => {
-      if (!isRecord(data)) return undefined;
-      const items = parseList(data.items, parseConversationMember);
-      return items === undefined ? undefined : { items };
-    },
-  });
+  return api.request('GET', contractPath('/conversations/{id}/members', { id }), { signal, parse: parseConversationMembers });
+}
+
+/**
+ * `POST /conversations/{id}/members`, for a group's admins: adds people, answering with everyone in
+ * it now (people already in it are skipped). `shareHistory` (Bellatrix) gives everyone added the
+ * chat's history, as far back as the caller can read; left out, as `false`, they read only new
+ * messages.
+ */
+export function addConversationMembers(api: ApiClient, id: string, userIds: readonly string[], shareHistory?: boolean): Promise<ApiResult<ConversationMembers>> {
+  const body: RequestJson<'/conversations/{id}/members', 'post'> = shareHistory === undefined ? { userIds: [...userIds] } : { userIds: [...userIds], shareHistory };
+  return api.request('POST', contractPath('/conversations/{id}/members', { id }), { body, parse: parseConversationMembers });
 }
 
 /** `DELETE /conversations/{id}/members/{userId}` with the caller's own ID: leaves a group. */
@@ -158,6 +162,13 @@ export function parseConversationMember(data: unknown): ConversationMember | und
   return user === undefined
     ? undefined
     : { user, role: data.role, joinedAt: data.joinedAt, active: data.active, history: parseHistory(data.history), addedBy };
+}
+
+/** Everyone in a conversation. Malformed people are dropped. */
+function parseConversationMembers(data: unknown): ConversationMembers | undefined {
+  if (!isRecord(data)) return undefined;
+  const items = parseList(data.items, parseConversationMember);
+  return items === undefined ? undefined : { items };
 }
 
 export function parseConversationMessage(data: unknown): ConversationMessage | undefined {

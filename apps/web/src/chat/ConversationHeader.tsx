@@ -1,4 +1,4 @@
-import {type Conversation, conversationTitle} from '@beacon/core';
+import {type Conversation, conversationTitle, memberHistoryLine} from '@beacon/core';
 import {
   ActionMenu,
   AlertDialog,
@@ -18,6 +18,7 @@ import {
 } from '@react-spectrum/s2';
 import LeaveIcon from '@react-spectrum/s2/icons/Leave';
 import UserIcon from '@react-spectrum/s2/icons/User';
+import UserAddIcon from '@react-spectrum/s2/icons/UserAdd';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
@@ -35,6 +36,7 @@ import {roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
 import {useMediaQuery} from '../ui/useMediaQuery';
+import {AddPeopleDialog, CHAT_FULL_HELP, isChatFull} from './AddPeopleDialog';
 import {forgetConversation} from './chatCache';
 import {conversationAvatar, conversationSubtitle, otherPerson} from './conversationItem';
 
@@ -67,18 +69,20 @@ const subtitle = style({
   color: 'gray-700'
 });
 
-type OpenDialog = 'people' | 'leave' | null;
+type OpenDialog = 'people' | 'add-people' | 'leave' | null;
 
 /**
  * The top of a conversation's page: the way back to Chat, who it's with (the page's heading), a
- * line about them, and More actions: View profile (one-to-ones), People and Leave conversation
- * (groups).
+ * line about them, and More actions: View profile (one-to-ones), People, Add people (a group's
+ * admins) and Leave conversation (groups).
  */
 export function ConversationHeader({conversation}: {conversation: Conversation}) {
   const title = conversationTitle(conversation);
   const other = otherPerson(conversation);
   const line = conversationSubtitle(conversation);
   const [dialog, setDialog] = useState<OpenDialog>(null);
+  // A full group chat has no room: Add people stays in the menu, disabled, saying why.
+  const isFull = isChatFull(conversation);
   // From 1280px the conversations are beside this one (ChatLayout): they're the way back up.
   const isBesideList = useMediaQuery(SIDE_COLUMN, false);
   return (
@@ -102,8 +106,9 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
         <ActionMenu
           aria-label="More actions"
           align="end"
+          disabledKeys={isFull ? ['add-people'] : undefined}
           onAction={key => {
-            if (key === 'people' || key === 'leave') setDialog(key);
+            if (key === 'people' || key === 'add-people' || key === 'leave') setDialog(key);
           }}>
           {other ? (
             <MenuItem id="profile" href={personHref(other.user.id)} textValue="View profile">
@@ -117,6 +122,13 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
               <Text slot="label">People</Text>
             </MenuItem>
           ) : null}
+          {conversation.kind === 'group' && conversation.viewer.canManageMembers ? (
+            <MenuItem id="add-people" textValue="Add people">
+              <UserAddIcon />
+              <Text slot="label">Add people…</Text>
+              {isFull && <Text slot="description">{CHAT_FULL_HELP}</Text>}
+            </MenuItem>
+          ) : null}
           {conversation.viewer.canLeave ? (
             <MenuItem id="leave" textValue="Leave conversation">
               <LeaveIcon />
@@ -128,6 +140,9 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
       <DialogContainer onDismiss={() => setDialog(null)}>
         {dialog === 'people' && (
           <PeopleDialog conversation={conversation} close={() => setDialog(null)} />
+        )}
+        {dialog === 'add-people' && (
+          <AddPeopleDialog conversation={conversation} close={() => setDialog(null)} />
         )}
         {dialog === 'leave' && <LeaveDialog conversation={conversation} />}
       </DialogContainer>
@@ -167,7 +182,9 @@ function PeopleDialog({conversation, close}: {conversation: Conversation; close:
               const details = [
                 member.role === 'admin' ? 'Admin' : null,
                 member.active ? null : 'Deactivated',
-                roleLine(member.user) || null
+                roleLine(member.user) || null,
+                // Who added them and what they chose, which everyone in it can see.
+                memberHistoryLine(member, readerId ?? '')
               ]
                 .filter(Boolean)
                 .join(' · ');

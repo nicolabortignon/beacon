@@ -296,7 +296,12 @@ describe('moderation case', () => {
     await waitFor(() =>
       expect(screen.queryByRole('alertdialog', {name: 'Dismiss this report?'})).toBeNull()
     );
-    expect(api.calls(DISMISS).map(call => call.body)).toEqual([{note: 'Not spam: a launch note.'}]);
+    // The dialog closes at once; the request goes a few tasks later.
+    await waitFor(() =>
+      expect(api.calls(DISMISS).map(call => call.body)).toEqual([
+        {note: 'Not spam: a launch note.'}
+      ])
+    );
     const decision = await screen.findByRole('region', {name: 'Decision'});
     expect(decision.textContent).toContain('Dismissed');
     expect(within(decision).getByRole('link', {name: owner.displayName})).toBeDefined();
@@ -372,8 +377,12 @@ describe('moderation case', () => {
     await user.click(remove);
     expect(api.calls(REMOVE)).toHaveLength(0);
 
+    // Pasted, then one more typed: typing all 501 took 2 of the test's 5 seconds on an idle
+    // machine, enough to run out of time on a busy one.
     await user.clear(field);
-    await user.type(field, 'a'.repeat(501));
+    await user.paste('a'.repeat(500));
+    expect(within(dialog).queryByText('Use at most 500 characters.')).toBeNull();
+    await user.keyboard('a');
     expect(within(dialog).getByText('Use at most 500 characters.')).toBeDefined();
   });
 

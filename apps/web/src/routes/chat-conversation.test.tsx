@@ -38,8 +38,15 @@ import {
   problem,
   withPhoto
 } from '../test/mockApi';
+import {loadLightbox} from '../posts/media/loadLightbox';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+
+// The image viewer loads in a chunk of its own the first time an image is opened. On a busy
+// machine that first load can take longer than a test's one-second wait for the viewer (over ten
+// seconds once, in PostMedia's tests), so it loads here, before any test. Lightbox.load.test.tsx
+// tests the loading itself.
+await loadLightbox();
 
 const CONVERSATION = 'GET /api/v1/conversations/:id';
 const MESSAGES = 'GET /api/v1/conversations/:id/messages';
@@ -808,6 +815,57 @@ describe('a group conversation', () => {
       userId: owner.id
     });
     expect(await screen.findByText('You left Design team.')).toBeDefined();
+  });
+
+  it('says who added each person to it, and what they chose', async () => {
+    const [ada] = colleagues(1);
+    const {user} = renderConversation(group, [], {
+      [MEMBERS]: () =>
+        json({
+          items: [
+            memberOf(owner, {role: 'admin'}),
+            memberOf(admin, {history: 'shared', addedBy: summaryOf(owner)}),
+            memberOf(member, {history: 'since_joining', addedBy: summaryOf(admin)}),
+            memberOf(ada!, {history: 'since_joining', addedBy: null})
+          ]
+        })
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'More actions'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'People'}));
+
+    const dialog = await screen.findByRole('dialog', {name: 'People (3)'});
+    const rows = await within(dialog).findAllByRole('row');
+    expect(rows.map(row => row.textContent)).toEqual([
+      // There from the start: neither.
+      expect.stringMatching(/Admin · Chief Operating Officer · Operations$/),
+      expect.stringContaining('People Partner · People · Added by you · Chat history shared'),
+      expect.stringContaining(
+        'Software Engineer · Engineering · Added by Priya Raman · New messages only'
+      ),
+      // Who added them isn't known: the choice alone.
+      expect.stringContaining('Analyst · Finance · New messages only')
+    ]);
+  });
+
+  it('opens where the reader’s history starts, when they were added with only new messages', async () => {
+    renderConversation(
+      groupChatFixture(2, {viewer: {...group.viewer, history: 'since_joining'}}),
+      [messageFixture(1)]
+    );
+
+    const region = await screen.findByRole('region', {name: 'Messages in Design team'});
+    expect(
+      await within(region).findByText('You can read messages sent since you joined')
+    ).toBeDefined();
+  });
+
+  it('opens with no such line for someone who can read it all', async () => {
+    renderConversation(group, [messageFixture(1)]);
+
+    const region = await screen.findByRole('region', {name: 'Messages in Design team'});
+    await within(region).findByText('Message number 1');
+    expect(within(region).queryByText('You can read messages sent since you joined')).toBeNull();
   });
 
   it('says so when its people can’t be loaded', async () => {

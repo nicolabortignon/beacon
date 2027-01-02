@@ -1,15 +1,18 @@
 // What the chat screens show, without React: a conversation as the list's row, the server's messages
 // as Aston's ChatThread takes them (with the outbox's after them), and the thread's messages as pages
-// and live messages arrive. Pure, so it can be unit-tested in Node. The web app (Atria) follows the
-// same rules.
+// and live messages arrive; the header's menu, an empty thread's words and a person's line in People.
+// Pure, so it can be unit-tested in Node. The web app (Atria) follows the same rules.
 
 import {
   attachmentSummary,
   beaconMarkdownPlainText,
   conversationTitle,
+  memberHistoryLine,
   parseBeaconMarkdown,
+  threadStartNote,
   type Attachment,
   type Conversation,
+  type ConversationMember,
   type ConversationMessage,
   type ConversationMessagePreview,
   type ConversationMessagesPage,
@@ -17,6 +20,7 @@ import {
 } from '@beacon/core';
 import type { AvatarGroupPerson, AvatarPhoto, ChatMessage, ChatMessageDeletion, ChatMessageStatus } from '@beacon/ui-native';
 import type { PhotoSource } from '../media/urls';
+import { jobLine } from '../profile';
 import { messageAttachmentSummary } from './attachments';
 
 /**
@@ -287,4 +291,34 @@ export function mergeNewest(thread: ThreadMessages, page: ConversationMessagesPa
  */
 export function lastReadAtOpen(conversation: Pick<Conversation, 'unreadCount' | 'lastReadMessageId'>): string | undefined {
   return conversation.unreadCount > 0 ? (conversation.lastReadMessageId ?? undefined) : undefined;
+}
+
+/** What a conversation's header menu offers, in order. */
+export type ConversationMenuItem = 'profile' | 'people' | 'add-people' | 'leave';
+
+/**
+ * The header menu: the other person's profile in a one-to-one; in a group, People, then "Add people"
+ * for its admins (Bellatrix) and "Leave conversation…", neither once the reader is no longer in it.
+ */
+export function conversationMenuItems(conversation: Pick<Conversation, 'kind' | 'members' | 'viewer'>, removed: boolean): ConversationMenuItem[] {
+  if (conversation.kind === 'direct') return conversation.members.length > 0 ? ['profile'] : [];
+  const items: ConversationMenuItem[] = ['people'];
+  if (conversation.viewer.canManageMembers && !removed) items.push('add-people');
+  if (conversation.viewer.canLeave && !removed) items.push('leave');
+  return items;
+}
+
+/**
+ * A person's line in People: their job, then who added them and what was chosen (Bellatrix), as
+ * "Engineer · R&D · Added by Ada Lovelace · Chat history shared". Null when there's neither.
+ */
+export function memberDescription(member: ConversationMember, myId: string | null | undefined): string | null {
+  const parts = [jobLine(member.user), memberHistoryLine(member, myId ?? '')].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/** A thread with no messages: someone added with only new messages is told what they can read. */
+export function emptyThreadText(conversation: Pick<Conversation, 'viewer'>): { readonly title: string; readonly description: string } {
+  const note = threadStartNote(conversation);
+  return { title: 'No messages yet', description: note === null ? 'Write the first one below.' : `${note}. Write one below.` };
 }

@@ -19,6 +19,7 @@ import {
   openingStep,
   receiptText,
   shouldLoadOlder,
+  startLine,
   showsNewMessages,
   threadColors,
   threadRows,
@@ -803,6 +804,23 @@ describe('shouldLoadOlder', () => {
   it('ignores the top before the thread has jumped to the latest message, unless the messages fit on screen', () => {
     expect(shouldLoadOlder({ ...ready, hasScrolled: false })).toBe(false);
     expect(shouldLoadOlder({ ...ready, hasScrolled: false, fitsViewport: true })).toBe(true);
+  });
+});
+
+describe('startLine', () => {
+  const note = 'You can read messages sent since you joined';
+
+  it('shows the thread’s first line once no older messages remain', () => {
+    expect(startLine(note, false)).toBe(note);
+  });
+
+  it('waits for the oldest message while older ones remain', () => {
+    expect(startLine(note, true)).toBeNull();
+  });
+
+  it('shows nothing without a line, or with an empty one', () => {
+    expect(startLine(undefined, false)).toBeNull();
+    expect(startLine('', false)).toBeNull();
   });
 });
 
