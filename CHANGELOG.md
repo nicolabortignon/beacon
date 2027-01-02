@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+In the app, the results of what you do, and failures you can retry, appear as a short message at the bottom instead of a box you have to dismiss.
+
+### Changed
+- In the mobile app, what became of an action now shows as a short message at the bottom of the screen, in the same words as on the web, where it used to open a box you had to dismiss, or say nothing you could see. Confirmations, such as "Post deleted.", "Post pinned.", "You joined Marketing.", "Signed out of iPhone." or "Profile saved.", close themselves after 5 seconds; a failure stays until you close it, with "Try again" when Beacon couldn't be reached or ran into a problem, and no button when Beacon refused (a group already has 3 pinned posts, say), since trying again wouldn't change the answer. This covers pinning, deleting, saving, following and muting posts; reacting; copying, editing and deleting comments; links that won't open; joining, asking to join, cancelling a request, leaving, archiving and unarchiving a group; changing members' roles and removing members; approving and declining requests to join; marking all notifications as read; signing devices out; ending and unpublishing announcements and acknowledging them; starting a chat from a profile; and saving your profile, a group's settings, a new group, an announcement or a post, whose message shows once the post editor has closed. On a post's page the messages sit above the comment bar, and above the keyboard while you type. Signing out, or your session ending, clears them, so nothing is left for the next person. Questions that need an answer, such as "Delete this post?", are still asked in a box.
+
 ## [0.0.37] - 2027-01-02
 
 Photos and link-preview images are now read in a separate, limited process, so a decoder bug set off by a hostile image meets that process's limits instead of running inside the server.

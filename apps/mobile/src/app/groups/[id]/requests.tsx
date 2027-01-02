@@ -1,17 +1,17 @@
 import type { JoinRequest } from '@beacon/core';
-import { Avatar, Button, ListGroup, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { Avatar, Button, ListGroup, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { AccessibilityInfo, Alert, View } from 'react-native';
+import { View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { StackScroll } from '@/components/Screen';
 import type { ApiError } from '@/lib/api';
 import { approveJoinRequest, declineJoinRequest, listJoinRequests } from '@/lib/groupsApi';
-import { failureDialog } from '@/lib/messages';
 import { jobLine } from '@/lib/profile';
 import { useApi } from '@/lib/session';
 import { formatTimeAgo, parseTime } from '@/lib/time';
+import { useShowFailure } from '@/lib/toast';
 import { useNow } from '@/lib/useNow';
 
 type LoadState =
@@ -19,14 +19,14 @@ type LoadState =
   | { readonly status: 'loaded'; readonly requests: readonly JoinRequest[] }
   | { readonly status: 'error'; readonly error: ApiError };
 
-const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
-
 /** People asking to join a closed group, oldest first, for its admins and moderators. */
 export default function JoinRequestsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
   const { spacing } = useTheme();
   const now = useNow();
+  const showToast = useShowToast();
+  const showFailure = useShowFailure();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -64,11 +64,10 @@ export default function JoinRequestsScreen() {
     // Already answered (by someone else, or cancelled) counts as done.
     if (result.ok || (result.error.kind === 'http' && result.error.status === 404)) {
       setState((current) => (current.status === 'loaded' ? { ...current, requests: current.requests.filter((other) => other.id !== request.id) } : current));
-      announce(approve ? `${name} is now a member.` : `Declined ${name}’s request.`);
+      showToast('positive', approve ? `${name} is now a member.` : `Request from ${name} declined.`);
       return;
     }
-    const dialog = failureDialog(approve ? `Couldn’t approve ${name}’s request` : `Couldn’t decline ${name}’s request`, result.error);
-    if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
+    showFailure('The request wasn’t handled', result.error, () => answer(request, approve));
   };
 
   return (

@@ -17,8 +17,9 @@ import { postFooter } from '@/lib/engagement/footer';
 import { REACTION_LABELS, reactionButton, reactionCountsParam } from '@/lib/engagement/reactions';
 import { useReaction } from '@/lib/engagement/useReaction';
 import { appEvents } from '@/lib/events';
-import { announce, hapticTap, showFailure } from '@/lib/feedback';
+import { announce, hapticTap } from '@/lib/feedback';
 import { useApi } from '@/lib/session';
+import { useShowFailure } from '@/lib/toast';
 
 const count = (value: number, one: string, many: string) => (value === 1 ? `1 ${one}` : `${value.toLocaleString('en-GB')} ${many}`);
 
@@ -31,6 +32,7 @@ export function PostEngagement({ post }: { post: Post }) {
   const [picking, setPicking] = useState(false);
   // The picker's tray is mounted the first time it's wanted, not in every card of a feed.
   const [pickerMounted, setPickerMounted] = useState(false);
+  const showFailure = useShowFailure();
 
   const reaction = useReaction({
     api,
@@ -38,7 +40,7 @@ export function PostEngagement({ post }: { post: Post }) {
     summary: post.reactions,
     // Only the reactions: other screens keep the rest of their copy of the post, which may be fresher.
     onConfirmed: (reactions) => appEvents.emit({ type: 'post-patched', postId: post.id, patch: { reactions } }),
-    onFailed: (error) => showFailure('Couldn’t react to the post', error),
+    onFailed: (error) => showFailure('Your reaction wasn’t saved', error),
   });
   const summary = reaction.shown;
   const button = reactionButton(summary);

@@ -1,7 +1,7 @@
 import type { Group } from '@beacon/core';
+import { useShowToast } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo } from 'react-native';
 import { GroupForm } from '@/components/GroupForm';
 import { appEvents } from '@/lib/events';
 import { NEW_GROUP_DRAFT, createGroupRequest } from '@/lib/groupForm';
@@ -12,6 +12,7 @@ import { useApi } from '@/lib/session';
 export default function NewGroupScreen() {
   const api = useApi();
   const router = useRouter();
+  const showToast = useShowToast();
   const [created, setCreated] = useState<Group | null>(null);
 
   // Open the new group once saved, after the render that lifts the unsaved-changes guard.
@@ -28,7 +29,7 @@ export default function NewGroupScreen() {
         const result = await createGroup(api, createGroupRequest(draft));
         if (!result.ok) return result.error;
         appEvents.emit({ type: 'group-changed', group: result.data });
-        AccessibilityInfo.announceForAccessibilityWithOptions(`${result.data.name} created. You’re its admin.`, { queue: true });
+        showToast('positive', `${result.data.name} created.`);
         setCreated(result.data);
         return null;
       }}
