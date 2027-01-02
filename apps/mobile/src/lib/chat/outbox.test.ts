@@ -2,6 +2,7 @@ import type { ConversationMessage } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import { me, message } from '../../test/chatFixtures';
 import { createApiClient, type ApiError, type ApiResult } from '../api';
+import { apiErrorMessage } from '../messages';
 import { chatSendFailure, createOutbox, pendingIn, sendFailedAnnouncement, type FailedMessage, type SentMessage } from './outbox';
 
 const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 'tok', fetch: async () => ({ status: 500, headers: { get: () => null }, text: async () => '' }) });
@@ -81,7 +82,9 @@ describe('the chat outbox', () => {
     ]);
     expect(failed).toHaveLength(1);
     expect(failed[0]!.entry.localId).toBe(first);
-    expect(failed[0]!.failure).toMatchObject({ retryable: true, reason: "Can't reach the server. Check your connection, then try again." });
+    // The app's own words for a lost connection, as everywhere else.
+    const offline = apiErrorMessage({ kind: 'network' });
+    expect(failed[0]!.failure).toMatchObject({ retryable: true, reason: `${offline.title}. ${offline.detail}` });
     expect(calls[1]!.body).toBe('Second');
   });
 
