@@ -1699,37 +1699,33 @@ async fn two_thirds_of_sample_people_have_profile_photos_that_removal_takes_file
     );
     // Stored as if each had set it: their own media row, attached, two JPEG squares, from an
     // upload.
-    let rows: Vec<(
-        Uuid,
-        Option<Uuid>,
-        String,
-        String,
-        Value,
-        i32,
-        i32,
-        bool,
-        bool,
-        String,
-    )> = sqlx::query_as(
-        "select u.id, m.owner_id, m.kind, m.name, m.variant_types, m.width, m.height, \
-                    m.attached_at is not null, m.detached_at is null, u.photo_source \
-             from users u join media m on m.id = u.photo_media_id where u.is_sample",
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "select jsonb_build_object('theirs', m.owner_id = u.id, 'kind', m.kind, 'name', m.name, \
+                    'variants', m.variant_types, 'width', m.width, 'height', m.height, \
+                    'attached', m.attached_at is not null, 'current', m.detached_at is null, \
+                    'source', u.photo_source) \
+         from users u join media m on m.id = u.photo_media_id where u.is_sample",
     )
     .fetch_all(&app.db)
     .await
     .unwrap();
     assert_eq!(rows.len(), 200);
-    for (person, owner_id, kind, name, variants, width, height, attached, current, source) in rows {
-        assert_eq!(owner_id, Some(person));
-        assert_eq!((kind.as_str(), name.as_str()), ("image", "photo.jpg"));
-        assert_eq!(
-            variants,
-            json!({"large": "image/jpeg", "thumb": "image/jpeg"})
-        );
-        assert_eq!((width, height), (256, 256), "never scaled up");
-        assert!(attached && current);
-        assert_eq!(source, "upload");
-    }
+    let expected_row = json!({
+        "theirs": true,
+        "kind": "image",
+        "name": "photo.jpg",
+        "variants": {"large": "image/jpeg", "thumb": "image/jpeg"},
+        "width": 256,
+        "height": 256,
+        "attached": true,
+        "current": true,
+        "source": "upload",
+    });
+    assert!(
+        rows.iter().all(|row| *row == expected_row),
+        "never scaled up, and each the person's own: {:?}",
+        rows.iter().find(|row| **row != expected_row)
+    );
     assert_eq!(scalar(&app.db, "select count(*) from media").await, 200);
     assert_eq!(
         stored_files(&app),

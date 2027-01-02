@@ -471,7 +471,10 @@ mod tests {
         for (n, photo) in BUNDLED.iter().enumerate() {
             let dimensions = probe(photo.bytes, ImageFormat::Jpeg).unwrap();
             assert_eq!((dimensions.width, dimensions.height), (256, 256), "{n}");
-            assert!(256 >= MIN_PHOTO_SIDE);
+            assert!(
+                dimensions.width.min(dimensions.height) >= MIN_PHOTO_SIDE,
+                "{n}"
+            );
         }
         let total: usize = BUNDLED.iter().map(|photo| photo.bytes.len()).sum();
         assert!(total < 1024 * 1024, "{total} bytes");
