@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.67] - 2027-01-02
+
 On the web, pages use the whole width beside the navigation, with side columns, card grids and full-width tables, while text keeps a comfortable line length (Hadar).
 
 ### Changed
