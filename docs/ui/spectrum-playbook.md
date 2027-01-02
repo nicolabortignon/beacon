@@ -149,7 +149,7 @@ https://spectrum.adobe.com/foundations/typography/typography-system *[research]*
 | Help text and errors at 12px in the sans (`ui-sm`) | Geist Mono 12/16 | `global.css` `[slot="description"]`, `[slot="errorMessage"]` |
 | Tooltips at 12px sans | Geist Mono 12/16 | `global.css` `[role="tooltip"]` |
 | `NotificationBadge` count in the sans at 11–12px | Geist Mono 12px | `ui/unread.tsx` (`UNSAFE_style`, documented) |
-| Detail/metadata at `detail-sm` (12px sans, scales to 15px) | Geist Mono 12/16 fixed | Today: redefined per file (audit A11). Use one shared `meta` style |
+| Detail/metadata at `detail-sm` (12px sans, scales to 15px) | Geist Mono 12/16 fixed | `ui/meta.ts`: spread `...metaFont()` (a macro) into `style()`; pressable counts and times are `ui/MetaButton.tsx` (audit A11, A25) |
 | `code-*` in Source Code Pro | Geist Mono | `global.css` `code, kbd, pre` |
 | Some tiny S2 internals (badge text, calendar cells) at 12px sans | Accepted; fixed case by case | `spectrum-implementation.md` "Known exception" |
 

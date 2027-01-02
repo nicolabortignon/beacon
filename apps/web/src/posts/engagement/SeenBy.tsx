@@ -1,9 +1,9 @@
 import {Content, Dialog, DialogTrigger, Heading} from '@react-spectrum/s2';
-import {Button} from 'react-aria-components';
 import {engagementApi} from '../../lib/engagementApi';
 import {formatDateTime, formatRelativeTime} from '../../lib/format';
+import {MetaButton} from '../../ui/MetaButton';
 import {PeopleList} from './PeopleList';
-import {metadataButton, metadataText} from './styles';
+import {metadataText} from './styles';
 
 export interface SeenByProps {
   postId: string;
@@ -23,7 +23,7 @@ export function SeenBy({postId, count, canSeeList}: SeenByProps) {
   if (!canSeeList) return <span className={metadataText}>{text}</span>;
   return (
     <DialogTrigger>
-      <Button className={renderProps => metadataButton(renderProps)}>{text}</Button>
+      <MetaButton>{text}</MetaButton>
       <Dialog isDismissible size="M">
         <Heading slot="title">{text}</Heading>
         <Content>

@@ -21,6 +21,7 @@ import {signOutWhenReady} from '../lib/beforeSignOut';
 import {personHref} from '../lib/links';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 const who = style({display: 'flex', alignItems: 'center', gap: 16});
 
@@ -30,9 +31,7 @@ const jobTitle = style({font: 'body', color: 'body', margin: 0});
 
 // Metadata: Geist Mono at a fixed 12px.
 const email = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0,
   marginTop: 4
