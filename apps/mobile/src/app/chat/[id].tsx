@@ -19,17 +19,20 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { ChatAttachments } from '@/components/chat/ChatAttachments';
 import { ChatBody } from '@/components/chat/ChatBody';
+import { ConversationTitle } from '@/components/chat/ConversationTitle';
 import { AttachButton } from '@/components/composer/AttachButton';
 import { ComposerAttachments } from '@/components/composer/ComposerAttachments';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Icon } from '@/components/Icon';
+import { usePhotoSource } from '@/components/PersonAvatar';
 import { endsSession, isProblem } from '@/lib/api';
 import { nativeAttachmentDeps } from '@/lib/attachments/native';
 import { useComposerAttachments } from '@/lib/attachments/useComposerAttachments';
 import { outgoingAttachments, sendBlockedReason } from '@/lib/chat/attachments';
 import { leaveConversation } from '@/lib/chat/chatApi';
 import { conversationsStore } from '@/lib/chat/conversations';
+import { conversationAvatar } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
 import { useConversation } from '@/lib/chat/useConversation';
 import { announce, showFailure } from '@/lib/feedback';
@@ -48,7 +51,8 @@ const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
  * at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" and "Try again". Their
  * images and files show under them (images kept in memory only). The composer attaches up to 10
  * photos and files, as the post composer does: they upload as they're picked, Send waits for them,
- * and a message may be only attachments. The header's menu has "View profile" in a one-to-one, and
+ * and a message may be only attachments. The header shows who it's with (the other person's avatar,
+ * or a group's first three members') and its name; its menu has "View profile" in a one-to-one, and
  * "People" and "Leave conversation…" in a group.
  */
 export default function ConversationScreen() {
@@ -66,7 +70,8 @@ export default function ConversationScreen() {
   const userId = user?.id;
   const userName = user?.displayName;
   const reader = useMemo(() => (userId === undefined || userName === undefined ? null : { id: userId, displayName: userName }), [userId, userName]);
-  const thread = useConversation(api, id, reader);
+  const photoSource = usePhotoSource();
+  const thread = useConversation(api, id, reader, { photoSource });
   const { conversation, removed } = thread;
   const title = conversation === null ? 'Chat' : conversationTitle(conversation);
 
@@ -184,11 +189,13 @@ export default function ConversationScreen() {
     });
   }, [conversation, removed, title, leave, router, showActionSheet]);
 
-  // Changed only with the title and the menu, not with every message.
+  // Changed only with the title, the avatars and the menu.
   const hasMenu = conversation !== null;
+  const avatar = useMemo(() => (conversation === null ? null : conversationAvatar(conversation, photoSource)), [conversation, photoSource]);
   const options = useMemo(
     () => ({
       title,
+      headerTitle: avatar !== null ? () => <ConversationTitle title={title} avatar={avatar} /> : undefined,
       headerRight: hasMenu
         ? () => (
             <ActionButton label="More actions" accessibilityHint="Opens a list of actions" onPress={openMenu}>
@@ -197,7 +204,7 @@ export default function ConversationScreen() {
           )
         : undefined,
     }),
-    [title, hasMenu, openMenu, colors.neutralContent],
+    [title, avatar, hasMenu, openMenu, colors.neutralContent],
   );
   const header = <Stack.Screen options={options} />;
 

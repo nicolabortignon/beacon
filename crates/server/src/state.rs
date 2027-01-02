@@ -10,6 +10,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::auth::password::Passwords;
 use crate::auth::rate_limit::RateLimiter;
 use crate::config::{PublicUrl, TrustedProxies};
+use crate::deployment::{Deployment, Probe};
 use crate::http::health::Readiness;
 use crate::jobs::JobSignal;
 use crate::link_previews::LinkPreviews;
@@ -37,7 +38,9 @@ struct Inner {
     jobs: JobSignal,
     readiness: Readiness,
     sample_data: bool,
+    hsts_max_age: Option<u32>,
     realtime: Realtime,
+    deployment: Deployment,
 }
 
 impl AppState {
@@ -65,7 +68,9 @@ impl AppState {
                 jobs: JobSignal::default(),
                 readiness: Readiness::default(),
                 sample_data: false,
+                hsts_max_age: None,
                 realtime: Realtime::default(),
+                deployment: Deployment::default(),
             }),
         }
     }
@@ -193,9 +198,38 @@ impl AppState {
         &self.inner.realtime
     }
 
+    /// Reads the host from `probe` for the Current deployment page, for tests; servers read this
+    /// machine. Call before sharing the state.
+    pub fn with_deployment_probe(mut self, probe: Probe) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("the deployment probe is set before the state is shared")
+            .deployment = Deployment::new(probe);
+        self
+    }
+
+    /// The Current deployment page's per-process state: the host's readers, its CPU gauge and
+    /// cached numbers.
+    pub fn deployment(&self) -> &Deployment {
+        &self.inner.deployment
+    }
+
     /// Whether owners may add and remove sample data.
     pub fn sample_data(&self) -> bool {
         self.inner.sample_data
+    }
+
+    /// Sets HSTS's max-age in seconds (`BEACON_HSTS_MAX_AGE`), or leaves HSTS off (`None`, the
+    /// default). Call before sharing the state.
+    pub fn with_hsts_max_age(mut self, max_age: Option<u32>) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("HSTS is set before the state is shared")
+            .hsts_max_age = max_age;
+        self
+    }
+
+    /// HSTS's max-age in seconds, if it's on.
+    pub fn hsts_max_age(&self) -> Option<u32> {
+        self.inner.hsts_max_age
     }
 
     /// Makes a connected, migrated pool available to handlers. A pool can be set only once;

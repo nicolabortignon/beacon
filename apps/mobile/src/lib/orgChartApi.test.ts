@@ -8,9 +8,10 @@ const ada: OrgChartPerson = {
   displayName: 'Ada Lovelace',
   jobTitle: 'Analyst',
   department: 'Engines',
+  photo: null,
   reportCount: 4,
 };
-const ben: OrgChartPerson = { id: 'b', displayName: 'Ben Okafor', jobTitle: null, department: null, reportCount: 0 };
+const ben: OrgChartPerson = { id: 'b', displayName: 'Ben Okafor', jobTitle: null, department: null, photo: null, reportCount: 0 };
 
 function clientAnswering(status: number, body?: unknown) {
   const fetch = vi.fn<ApiFetch>(async () => ({

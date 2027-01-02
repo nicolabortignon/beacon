@@ -2,9 +2,9 @@
 //!
 //! The server reads it as hostile: a worker that a decoder bug has taken over can write anything.
 //! [`decode`] checks every length against what's left, accepts only the answer it asked for (or a
-//! refusal), and only the variants it asked for, in order, within their largest sides (exactly
-//! square, and in the one format, where asked), each sniffing as the type it claims, and refuses anything after the end. The server also caps how
-//! much it reads before any of this.
+//! refusal), and only the variants it asked for, in order, within their largest and shortest sides
+//! (square, and in the one format, where asked), each sniffing as the type it claims, and refuses
+//! anything after the end. The server also caps how much it reads before any of this.
 
 use std::io::{self, Write};
 use std::ops::Range;
@@ -69,10 +69,13 @@ pub struct ExpectedVariant {
     pub name: VariantName,
     /// Its longest side, in pixels.
     pub max_side: u32,
-    /// Whether it must be exactly `max_side` × `max_side`, as a logo's squares are.
+    /// Its shortest side, in pixels: a logo's squares are exactly `max_side`, and a photo's at
+    /// least its smallest size.
+    pub min_side: u32,
+    /// Whether its width and height must be the same, as a logo's and a photo's squares are.
     pub square: bool,
-    /// The only format it may be, if only one will do: a logo's squares are WebPs, never a GIF
-    /// (so never animated), a JPEG or anything else.
+    /// The only format it may be, if only one will do: a logo's squares are WebPs and a photo's
+    /// JPEGs, never a GIF (so never animated) or anything else.
     pub format: Option<ImageFormat>,
 }
 
@@ -81,18 +84,21 @@ pub const IMAGE_VARIANTS: [ExpectedVariant; 3] = [
     ExpectedVariant {
         name: VariantName::Full,
         max_side: VariantName::Full.max_side(),
+        min_side: 1,
         square: false,
         format: None,
     },
     ExpectedVariant {
         name: VariantName::Large,
         max_side: VariantName::Large.max_side(),
+        min_side: 1,
         square: false,
         format: None,
     },
     ExpectedVariant {
         name: VariantName::Thumb,
         max_side: VariantName::Thumb.max_side(),
+        min_side: 1,
         square: false,
         format: None,
     },
@@ -103,14 +109,36 @@ pub const LOGO_VARIANTS: [ExpectedVariant; 2] = [
     ExpectedVariant {
         name: crate::LOGO_SIDES[0].0,
         max_side: crate::LOGO_SIDES[0].1,
+        min_side: crate::LOGO_SIDES[0].1,
         square: true,
         format: Some(ImageFormat::WebP),
     },
     ExpectedVariant {
         name: crate::LOGO_SIDES[1].0,
         max_side: crate::LOGO_SIDES[1].1,
+        min_side: crate::LOGO_SIDES[1].1,
         square: true,
         format: Some(ImageFormat::WebP),
+    },
+];
+
+/// The variants of [`process_photo`](crate::process_photo): two JPEG squares, `large` from
+/// [`MIN_PHOTO_SIDE`](crate::MIN_PHOTO_SIDE) to 512 px and `thumb` 128 px (a photo is never scaled
+/// up, and never smaller than its `thumb`).
+pub const PHOTO_VARIANTS: [ExpectedVariant; 2] = [
+    ExpectedVariant {
+        name: crate::PHOTO_SIDES[0].0,
+        max_side: crate::PHOTO_SIDES[0].1,
+        min_side: crate::MIN_PHOTO_SIDE,
+        square: true,
+        format: Some(ImageFormat::Jpeg),
+    },
+    ExpectedVariant {
+        name: crate::PHOTO_SIDES[1].0,
+        max_side: crate::PHOTO_SIDES[1].1,
+        min_side: crate::MIN_PHOTO_SIDE,
+        square: true,
+        format: Some(ImageFormat::Jpeg),
     },
 ];
 
@@ -269,6 +297,16 @@ fn write_refusal(out: &mut impl Write, error: &MediaError) -> io::Result<()> {
             out.write_all(&[6])?;
             write_text(out, reason)
         }
+        MediaError::TooSmall {
+            width,
+            height,
+            min_side,
+        } => {
+            out.write_all(&[7])?;
+            out.write_all(&width.to_le_bytes())?;
+            out.write_all(&height.to_le_bytes())?;
+            out.write_all(&min_side.to_le_bytes())
+        }
     }
 }
 
@@ -404,10 +442,8 @@ fn processed(
         }
         let content_type = content_type(reader.u8()?)?;
         let (variant_width, variant_height) = (reader.u32()?, reader.u32()?);
-        let off_square =
-            want.square && (variant_width, variant_height) != (want.max_side, want.max_side);
-        if variant_width == 0
-            || variant_height == 0
+        let off_square = want.square && variant_width != variant_height;
+        if variant_width.min(variant_height) < want.min_side.max(1)
             || variant_width.max(variant_height) > want.max_side
             || off_square
         {
@@ -490,6 +526,11 @@ fn refusal(reader: &mut Reader<'_>) -> Result<MediaError, ProtocolError> {
         },
         6 => MediaError::Internal {
             reason: reader.text(MAX_TEXT)?,
+        },
+        7 => MediaError::TooSmall {
+            width: reader.u32()?,
+            height: reader.u32()?,
+            min_side: reader.u32()?,
         },
         kind => return Err(ProtocolError::new(format!("unknown refusal {kind}"))),
     })
@@ -732,6 +773,14 @@ mod tests {
                 }),
                 IMAGE,
             ),
+            (
+                Response::Refused(MediaError::TooSmall {
+                    width: 90,
+                    height: 400,
+                    min_side: 128,
+                }),
+                Expected::Processed(&PHOTO_VARIANTS),
+            ),
         ]
     }
 
@@ -774,7 +823,7 @@ mod tests {
         assert!(decode(b"BMW2\x04".to_vec(), Expected::Checked).is_err());
         assert!(decode(b"".to_vec(), Expected::Probed).is_err());
         assert!(decode(b"BMW1\x09".to_vec(), Expected::Probed).is_err());
-        assert!(decode(b"BMW1\x03\x07".to_vec(), Expected::Probed).is_err());
+        assert!(decode(b"BMW1\x03\x08".to_vec(), Expected::Probed).is_err());
     }
 
     /// `still()` encoded, then changed by `change`.
@@ -921,39 +970,81 @@ mod tests {
         assert!(decode(png, logos).is_err(), "a PNG");
     }
 
-    #[test]
-    fn a_photo_asks_for_other_variants_without_a_new_answer() {
-        let photo_variants = [
-            ExpectedVariant {
-                name: VariantName::Large,
-                max_side: 512,
-                square: false,
-                format: None,
-            },
-            ExpectedVariant {
-                name: VariantName::Thumb,
-                max_side: 128,
-                square: false,
-                format: None,
-            },
-        ];
-        let mut large = variant(VariantName::Large, "image/jpeg", 512);
-        large.height = 512;
-        let mut thumb = variant(VariantName::Thumb, "image/jpeg", 128);
-        thumb.height = 128;
-        let photo = ProcessedImage {
-            width: 512,
-            height: 512,
+    /// A photo's answer: `large` and `thumb` squares of these sides and types.
+    fn photo(large: (u32, &'static str), thumb: (u32, &'static str)) -> ProcessedImage {
+        let square = |name: VariantName, (side, content_type): (u32, &'static str)| Variant {
+            height: side,
+            ..variant(name, content_type, side)
+        };
+        ProcessedImage {
+            width: large.0,
+            height: large.0,
             animated: false,
             placeholder: "AAAA".to_owned(),
-            variants: vec![large, thumb],
-        };
-        let bytes = encode(&Response::Processed(photo.clone()));
-        assert_eq!(
-            decode(bytes.clone(), Expected::Processed(&photo_variants)),
-            Ok(Response::Processed(photo))
+            variants: vec![
+                square(VariantName::Large, large),
+                square(VariantName::Thumb, thumb),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_photo_answers_jpeg_squares_from_128_to_512_pixels() {
+        let photos = Expected::Processed(&PHOTO_VARIANTS);
+        let answer =
+            |image: &ProcessedImage| decode(encode(&Response::Processed(image.clone())), photos);
+        let jpeg = "image/jpeg";
+        for (large, thumb) in [(512, 128), (300, 128), (128, 128)] {
+            let image = photo((large, jpeg), (thumb, jpeg));
+            assert_eq!(answer(&image), Ok(Response::Processed(image)), "{large}");
+        }
+        assert!(
+            decode(
+                encode(&Response::Processed(photo((512, jpeg), (128, jpeg)))),
+                IMAGE
+            )
+            .is_err(),
+            "an image's variants aren't a photo's"
         );
-        assert!(decode(bytes.clone(), IMAGE).is_err());
+
+        type Change = fn(&mut ProcessedImage);
+        let refused: [(&str, Change); 7] = [
+            ("a large over 512", |p| {
+                p.variants[0].width = 513;
+                p.variants[0].height = 513;
+                (p.width, p.height) = (513, 513);
+            }),
+            ("a large under 128", |p| {
+                p.variants[0].width = 127;
+                p.variants[0].height = 127;
+                (p.width, p.height) = (127, 127);
+            }),
+            ("a thumb under 128", |p| {
+                p.variants[1].width = 64;
+                p.variants[1].height = 64;
+            }),
+            ("a wide large", |p| {
+                p.variants[0].height = 300;
+                p.height = 300;
+            }),
+            ("a tall thumb", |p| p.variants[1].width = 127),
+            ("animated", |p| p.animated = true),
+            ("a WebP thumb", |p| {
+                p.variants[1] = Variant {
+                    height: 128,
+                    ..variant(VariantName::Thumb, "image/webp", 128)
+                };
+            }),
+        ];
+        for (what, change) in refused {
+            let mut changed = photo((512, jpeg), (128, jpeg));
+            change(&mut changed);
+            assert!(answer(&changed).is_err(), "{what}");
+        }
+        assert!(
+            answer(&photo((512, "image/gif"), (128, jpeg))).is_err(),
+            "a GIF"
+        );
     }
 
     #[test]
@@ -1000,22 +1091,8 @@ mod tests {
                 + 3 * VARIANT_OVERHEAD
         );
         // A photo's square crop is never larger than its sides allow.
-        let photo = [
-            ExpectedVariant {
-                name: VariantName::Large,
-                max_side: 512,
-                square: false,
-                format: None,
-            },
-            ExpectedVariant {
-                name: VariantName::Thumb,
-                max_side: 128,
-                square: false,
-                format: None,
-            },
-        ];
         assert_eq!(
-            answer_limit(4000, 3000, 1, MIB, &photo),
+            answer_limit(4000, 3000, 1, MIB, &PHOTO_VARIANTS),
             ANSWER_FIELDS + (513 * 513 + 129 * 129) * STILL_BYTES_PER_PIXEL + 2 * VARIANT_OVERHEAD
         );
     }

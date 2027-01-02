@@ -13,6 +13,9 @@ pub(crate) mod serve;
 pub mod store;
 pub(crate) mod upload;
 
+pub use attach::CHAT_ATTACHMENTS_SQL;
+pub use serve::CHAT_READABLE_SQL;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io;

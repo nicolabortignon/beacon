@@ -5,7 +5,7 @@
 // (components/engagement/PollBuilder.tsx) or photos and files (components/composer/), never both.
 
 import type { GroupRef, HashtagCount, Post, UserSummary } from '@beacon/core';
-import { ActionButton, Avatar, Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, Tray, useShowToast, useTheme } from '@beacon/ui-native';
+import { ActionButton, ActionSheet, Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, Tray, useShowToast, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
@@ -19,10 +19,11 @@ import { AddPollButton, PollBuilder } from '@/components/engagement/PollBuilder'
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { HeaderButton } from '@/components/HeaderButton';
 import { Icon, type IconName } from '@/components/Icon';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { listUsers } from '@/lib/accountsApi';
 import type { ApiResult } from '@/lib/api';
 import { nativeAttachmentDeps } from '@/lib/attachments/native';
-import { activeToken, canMention, mentionLabel, segmentsFromSource, serializeSegments } from '@/lib/composer/segments';
+import { activeToken, canMention, displayText, mentionLabel, segmentsFromSource, serializeSegments } from '@/lib/composer/segments';
 import { composerReducer, initialComposerState } from '@/lib/composer/state';
 import {
   changedSinceUnclear,
@@ -42,7 +43,7 @@ import { useComposerMedia } from '@/lib/composer/useComposerMedia';
 import { useComposerTarget } from '@/lib/composer/useComposerTarget';
 import { useUploadWait } from '@/lib/composer/useUploadWait';
 import { checkPoll, newPollDraft, pollDraftHasContent, pollDraftReducer, pollToSend, type PollDraft, type SentPoll } from '@/lib/engagement/pollBuilder';
-import type { ToolbarFormat } from '@/lib/composer/toolbar';
+import { textStyleAt, type TextStyle, type ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
 import { audienceLine, privacyLabel } from '@/lib/groups';
 import { createPost, editPost, searchHashtags } from '@/lib/groupsApi';
@@ -63,9 +64,18 @@ const TOOLBAR: readonly { format: ToolbarFormat; icon: IconName; label: string }
   { format: 'bold', icon: 'bold', label: 'Bold' },
   { format: 'italic', icon: 'italic', label: 'Italic' },
   { format: 'list', icon: 'list', label: 'Bulleted list' },
+  { format: 'numbered', icon: 'listNumbered', label: 'Numbered list' },
   { format: 'quote', icon: 'quote', label: 'Quote' },
   { format: 'code', icon: 'code', label: 'Code' },
   { format: 'link', icon: 'link', label: 'Link' },
+];
+
+/** The Text style menu, as the web editor's picker offers it: smaller headings would be too many. */
+const TEXT_STYLES: readonly { style: TextStyle; label: string }[] = [
+  { style: 'paragraph', label: 'Paragraph' },
+  { style: 'h1', label: 'Heading 1' },
+  { style: 'h2', label: 'Heading 2' },
+  { style: 'h3', label: 'Heading 3' },
 ];
 
 const PRIVACY_ICONS: Readonly<Record<GroupRef['privacy'], IconName>> = { open: 'globe', closed: 'lock', secret: 'hidden' };
@@ -105,6 +115,7 @@ export default function ComposeScreen() {
   // The last body the server refused, shown under the text like the composer's own checks.
   const [rejected, setRejected] = useState<BodyRejection | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [choosingStyle, setChoosingStyle] = useState(false);
   // A poll created with the post; new posts only. While there is one, the post takes no attachments
   // and shows no link preview: it joins pollActive below.
   const [poll, setPoll] = useState<PollDraft | null>(null);
@@ -116,6 +127,9 @@ export default function ComposeScreen() {
   const pollNow = Math.max(now, sendTime);
   // Editing a poll post: it can't gain attachments.
   const [postHasPoll, setPostHasPoll] = useState(false);
+
+  // The selected lines' style, for the Text style button and its menu.
+  const currentStyle = useMemo(() => textStyleAt(displayText(model.segments), model.selection), [model.segments, model.selection]);
 
   // Serialised and checked only when the text changes, not on every caret move.
   const source = useMemo(() => serializeSegments(model.segments), [model.segments]);
@@ -446,7 +460,7 @@ export default function ComposeScreen() {
                   key={person.id}
                   title={person.displayName}
                   strong
-                  leading={<Avatar name={person.displayName} id={person.id} size={32} />}
+                  leading={<PersonAvatar person={person} size={32} />}
                   accessibilityLabel={`Mention ${person.displayName}`}
                   onPress={() => token !== null && dispatch({ type: 'mention', token, person })}
                 />
@@ -469,6 +483,15 @@ export default function ComposeScreen() {
       >
         <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[column, { paddingHorizontal: spacing[200], gap: spacing[50] }]}>
           <AttachButton attachments={media.attachments} canAttach={media.canAttach} disabled={(target.kind === 'ready' && !target.allowed) || sending} />
+          <ActionButton
+            label="Text style"
+            accessibilityValue={{ text: TEXT_STYLES.find(({ style }) => style === currentStyle)?.label ?? 'Mixed' }}
+            accessibilityHint="Opens a list of text styles"
+            disabled={target.kind === 'ready' && !target.allowed}
+            onPress={() => setChoosingStyle(true)}
+          >
+            <Icon name="heading" color={colors.neutralContent} size={22} />
+          </ActionButton>
           {TOOLBAR.map(({ format, icon, label }) => (
             <ActionButton key={format} label={label} disabled={target.kind === 'ready' && !target.allowed} onPress={() => dispatch({ type: 'format', format })}>
               <Icon name={icon} color={colors.neutralContent} size={22} />
@@ -479,6 +502,20 @@ export default function ComposeScreen() {
           ) : null}
         </ScrollView>
       </View>
+      <ActionSheet
+        visible={choosingStyle}
+        title="Text style"
+        actions={TEXT_STYLES.map(({ style, label }) => ({
+          key: style,
+          label,
+          isSelected: style === currentStyle,
+          onPress: () => dispatch({ type: 'format', format: style }),
+        }))}
+        onClose={() => setChoosingStyle(false)}
+        // Back to writing, with the keyboard, where the caret was.
+        onDismiss={() => input.current?.focus()}
+        bottomInset={insets.bottom}
+      />
       <Tray visible={choosing} onClose={() => setChoosing(false)} bottomInset={insets.bottom} accessibilityLabel="Choose a group" scrollable={false}>
         {/* Up to 500 groups: a list that renders only what's on screen. */}
         <FlatList

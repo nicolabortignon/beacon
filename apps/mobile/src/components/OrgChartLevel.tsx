@@ -2,10 +2,11 @@
 // someone's direct reports) as a group of rows, 100 at a time with "Show more".
 
 import type { OrgChartPerson } from '@beacon/core';
-import { Avatar, Button, ListGroup, ListItem, ProgressCircle, useTheme } from '@beacon/ui-native';
+import { Button, ListGroup, ListItem, ProgressCircle, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { View } from 'react-native';
 import { ErrorNotice } from '@/components/ErrorNotice';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import type { PagedList } from '@/lib/engagement/usePagedList';
 import { chartRowAction, chartRowHint, chartRowLabel, reportsText } from '@/lib/orgChart';
 import { jobLine } from '@/lib/profile';
@@ -20,7 +21,7 @@ export function OrgChartRow({ person }: { person: OrgChartPerson }) {
       strong
       description={jobLine(person)}
       meta={drillsDown ? [reportsText(person.reportCount)] : []}
-      leading={<Avatar name={person.displayName} id={person.id} size={44} />}
+      leading={<PersonAvatar person={person} size={44} />}
       chevron={drillsDown}
       accessibilityLabel={chartRowLabel(person)}
       accessibilityHint={chartRowHint(person)}

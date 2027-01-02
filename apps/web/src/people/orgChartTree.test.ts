@@ -15,7 +15,14 @@ import {
 } from './orgChartTree';
 
 function person(id: string, reportCount = 0): OrgChartPerson {
-  return {id, displayName: `Person ${id}`, jobTitle: 'Analyst', department: 'Finance', reportCount};
+  return {
+    id,
+    displayName: `Person ${id}`,
+    jobTitle: 'Analyst',
+    department: 'Finance',
+    photo: null,
+    reportCount
+  };
 }
 
 const ready = (people: OrgChartPerson[], nextCursor: string | null = null): LevelState => ({

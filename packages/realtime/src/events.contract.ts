@@ -39,6 +39,7 @@ export type RealtimeMatchesTheContract = [
   Expect<Same<Schemas['GroupRole'], Events.GroupRole>>,
   Expect<Same<Schemas['AnnouncementEndReason'], Events.AnnouncementEndReason>>,
   Expect<Same<Schemas['NotificationKind'], Events.NotificationKind>>,
+  Expect<Same<Schemas['PersonPhoto'], Events.PersonPhoto>>,
   Expect<Same<Schemas['UserSummary'], Events.UserSummary>>,
   Expect<Same<Schemas['ChatRole'], Events.ChatRole>>,
   Expect<Same<Schemas['ConversationMessage'], Events.ConversationMessage>>,

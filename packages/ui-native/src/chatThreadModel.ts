@@ -3,6 +3,7 @@
 // announcements read the same on every platform.
 
 import type { ColorPalette } from '@beacon/tokens';
+import type { AvatarPhoto } from './avatarModel';
 import { combinedLabel } from './componentModel';
 
 export type ChatMessageStatus = 'sending' | 'sent' | 'seen' | 'failed';
@@ -11,6 +12,8 @@ export interface ChatMessage {
   id: string;
   authorId: string;
   authorName: string;
+  /** The author's photo, over their initials beside the group's first message, as `Avatar` takes it. */
+  authorPhoto?: AvatarPhoto | null;
   /** Plain text of the message: for accessible labels and previews. */
   text: string;
   /** ISO 8601. */
@@ -235,10 +238,15 @@ export function typingText(names: readonly string[]): string | null {
 
 /**
  * The avatar beside the first message of a group: the author's initials in their own colour, which
- * their account id picks (as everywhere a person's initials show).
+ * their account id picks (as everywhere a person's initials show), and their photo over them when
+ * the message carries it.
  */
-export function messageAvatar(message: Pick<ChatMessage, 'authorId' | 'authorName'>): { readonly name: string; readonly id: string } {
-  return { name: message.authorName, id: message.authorId };
+export function messageAvatar(message: Pick<ChatMessage, 'authorId' | 'authorName' | 'authorPhoto'>): {
+  readonly name: string;
+  readonly id: string;
+  readonly photo: AvatarPhoto | null;
+} {
+  return { name: message.authorName, id: message.authorId, photo: message.authorPhoto ?? null };
 }
 
 /**

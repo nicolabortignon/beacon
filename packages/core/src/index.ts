@@ -26,3 +26,4 @@ export * from './chat';
 export * from './moderation';
 export { attachmentSummary, chatExcerpt } from './excerpt';
 export * from './organisation';
+export * from './deployment';

@@ -22,6 +22,9 @@ pub const UPLOAD_MAX_MB_RANGE: std::ops::RangeInclusive<u32> = 1..=2048;
 /// The largest address space of a media worker, in MiB, when `BEACON_MEDIA_WORKER_MEMORY_MB` is
 /// unset.
 pub const DEFAULT_MEDIA_WORKER_MEMORY_MB: u32 = 1024;
+/// The values `BEACON_HSTS_MAX_AGE` may take, in seconds: 0 (which tells browsers to forget an
+/// earlier value) to two years.
+pub const HSTS_MAX_AGE_RANGE: std::ops::RangeInclusive<u32> = 0..=63_072_000;
 /// The values `BEACON_MEDIA_WORKER_MEMORY_MB` may take, in MiB.
 pub const MEDIA_WORKER_MEMORY_MB_RANGE: std::ops::RangeInclusive<u32> = 256..=4096;
 
@@ -79,6 +82,13 @@ pub struct Config {
     /// Whether owners may add and remove sample data (`BEACON_SAMPLE_DATA`: `on` or `off`, the
     /// default). Off, the sample-data endpoints answer 404. Meant for staging and demos only.
     pub sample_data: bool,
+    /// How long browsers should reach Beacon over HTTPS only, in seconds
+    /// (`BEACON_HSTS_MAX_AGE`): when it's set, `Strict-Transport-Security` is sent on requests
+    /// Beacon takes to be HTTPS (an https `BEACON_PUBLIC_URL`, or a trusted proxy's word), and
+    /// browsers ignore it on any that reach it over plain HTTP. Off by default, because HSTS
+    /// binds every port of the host name: set it only when Beacon has a host name of its own,
+    /// start small (300) and raise it later.
+    pub hsts_max_age: Option<u32>,
 }
 
 /// Reverse proxies allowed to report the client's address and scheme. See
@@ -289,6 +299,11 @@ pub enum ConfigError {
     InvalidLinkPreviewDeny(String),
     #[error("BEACON_SAMPLE_DATA must be \"on\" or \"off\" (got {0:?})")]
     InvalidSampleData(String),
+    #[error(
+        "BEACON_HSTS_MAX_AGE must be a whole number of seconds from 0 to 63072000, such as 300 \
+         (got {0:?})"
+    )]
+    InvalidHstsMaxAge(String),
 }
 
 impl Config {
@@ -353,6 +368,15 @@ impl Config {
             Some(value) => return Err(ConfigError::InvalidSampleData(value)),
             None => false,
         };
+        let hsts_max_age = var("BEACON_HSTS_MAX_AGE")
+            .map(|value| {
+                value
+                    .parse()
+                    .ok()
+                    .filter(|seconds| HSTS_MAX_AGE_RANGE.contains(seconds))
+                    .ok_or(ConfigError::InvalidHstsMaxAge(value))
+            })
+            .transpose()?;
 
         Ok(Self {
             bind,
@@ -370,6 +394,7 @@ impl Config {
             link_previews,
             link_preview_deny,
             sample_data,
+            hsts_max_age,
         })
     }
 
@@ -423,6 +448,7 @@ impl fmt::Debug for Config {
             .field("link_previews", &self.link_previews)
             .field("link_preview_deny", &self.link_preview_deny)
             .field("sample_data", &self.sample_data)
+            .field("hsts_max_age", &self.hsts_max_age)
             .finish()
     }
 }
@@ -459,6 +485,7 @@ mod tests {
         assert!(config.link_previews);
         assert!(config.link_preview_deny.is_empty());
         assert!(!config.sample_data);
+        assert_eq!(config.hsts_max_age, None);
     }
 
     #[test]
@@ -482,6 +509,7 @@ mod tests {
             ("BEACON_LINK_PREVIEWS", "off"),
             ("BEACON_LINK_PREVIEW_DENY", "203.0.113.7"),
             ("BEACON_SAMPLE_DATA", "on"),
+            ("BEACON_HSTS_MAX_AGE", "300"),
         ])
         .unwrap();
 
@@ -503,8 +531,29 @@ mod tests {
                 link_previews: false,
                 link_preview_deny: vec!["203.0.113.7".parse().unwrap()],
                 sample_data: true,
+                hsts_max_age: Some(300),
             }
         );
+    }
+
+    #[test]
+    fn hsts_max_age_is_0_to_two_years_and_off_by_default() {
+        let max_age = |value: &str| config_from(&[("BEACON_HSTS_MAX_AGE", value)]);
+
+        assert_eq!(max_age("300").unwrap().hsts_max_age, Some(300));
+        assert_eq!(
+            max_age(" 63072000 ").unwrap().hsts_max_age,
+            Some(63_072_000)
+        );
+        assert_eq!(max_age("0").unwrap().hsts_max_age, Some(0));
+        assert_eq!(max_age("").unwrap().hsts_max_age, None, "blank is unset");
+        for bad in ["63072001", "-1", "1y", "on", "3.5"] {
+            assert_eq!(
+                max_age(bad),
+                Err(ConfigError::InvalidHstsMaxAge(bad.to_owned())),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

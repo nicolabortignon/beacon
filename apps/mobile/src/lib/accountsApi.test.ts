@@ -7,8 +7,11 @@ import {
   listSessions,
   listUsers,
   login,
+  parsePersonPhoto,
+  removeMyPhoto,
   revokeOtherSessions,
   revokeSession,
+  setMyPhoto,
   updatePreferences,
   updateProfile,
 } from './accountsApi';
@@ -27,6 +30,7 @@ const user: User = {
   orgRole: 'member',
   status: 'active',
   createdAt: '2026-12-30T10:00:00Z',
+  photo: null,
 };
 
 function clientAnswering(status: number, body?: unknown) {
@@ -103,6 +107,36 @@ describe('profile and session calls', () => {
 
 });
 
+describe('profile photo', () => {
+  const media = '0190a3c4-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+  const photo = { thumb: `/api/v1/media/${media}/thumb`, large: `/api/v1/media/${media}/large` };
+
+  it('makes one of the person’s uploads their photo, and answers with them as they are now', async () => {
+    const { fetch, api } = clientAnswering(200, { ...user, photo });
+    expect(await setMyPhoto(api, 'upload-1')).toEqual({ ok: true, data: { ...user, photo } });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe('https://beacon.example.com/api/v1/users/me/photo');
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(init.body!)).toEqual({ uploadId: 'upload-1' });
+  });
+
+  it('keeps the server’s words when it refuses the upload', async () => {
+    const { api } = clientAnswering(422, { code: 'validation_failed', errors: [{ field: 'uploadId', message: 'Choose a photo at least 128 pixels wide and tall.' }] });
+    expect(await setMyPhoto(api, 'upload-1')).toMatchObject({
+      ok: false,
+      error: { status: 422, code: 'validation_failed', fieldErrors: [{ field: 'uploadId', message: 'Choose a photo at least 128 pixels wide and tall.' }] },
+    });
+  });
+
+  it('removes the person’s photo, and answers with them without one', async () => {
+    const { fetch, api } = clientAnswering(200, user);
+    expect(await removeMyPhoto(api)).toEqual({ ok: true, data: user });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe('https://beacon.example.com/api/v1/users/me/photo');
+    expect(init.method).toBe('DELETE');
+  });
+});
+
 describe('preferences', () => {
   it('reads the signed-in person’s preferences', async () => {
     const { fetch, api } = clientAnswering(200, { theme: 'dark' });
@@ -161,8 +195,36 @@ describe('answer parsing', () => {
     expect(await getUser(api, user.id)).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
   });
 
+  it('reads a profile photo as the server’s own media paths, and anything else as none', () => {
+    const id = '0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b';
+    const photo = { thumb: `/api/v1/media/${id}/thumb`, large: `/api/v1/media/${id}/large` };
+    expect(parsePersonPhoto(photo)).toEqual(photo);
+    for (const other of [
+      null,
+      undefined,
+      'photo.jpg',
+      { thumb: photo.thumb },
+      { thumb: photo.large, large: photo.thumb },
+      { thumb: `https://tracker.example/${id}/thumb`, large: photo.large },
+      { thumb: `//tracker.example/api/v1/media/${id}/thumb`, large: photo.large },
+      { thumb: `/api/v1/media/${id}/thumb?x=1`, large: photo.large },
+      { thumb: `/api/v1/uploads/${id}/thumb`, large: photo.large },
+    ]) {
+      expect(parsePersonPhoto(other), JSON.stringify(other)).toBeNull();
+    }
+  });
+
+  it('keeps a person whose photo is malformed, without the photo', async () => {
+    const grace = { id: 'u2', displayName: 'Grace Hopper', jobTitle: null, department: null };
+    const page = clientAnswering(200, { items: [{ ...grace, photo: { thumb: 'https://x.example/a.jpg' } }, grace], nextCursor: null });
+    expect(await listUsers(page.api, {})).toEqual({
+      ok: true,
+      data: { items: [{ ...grace, photo: null }, { ...grace, photo: null }], nextCursor: null },
+    });
+  });
+
   it('drops malformed people from lists instead of failing the whole page', async () => {
-    const grace = { id: 'u2', displayName: 'Grace Hopper', jobTitle: null, department: 'Navy' };
+    const grace = { id: 'u2', displayName: 'Grace Hopper', jobTitle: null, department: 'Navy', photo: null };
     const profile = clientAnswering(200, { ...user, manager: grace, reports: [grace, { id: 7 }, null] });
     expect(await getUser(profile.api, user.id)).toMatchObject({ ok: true, data: { manager: grace, reports: [grace] } });
 

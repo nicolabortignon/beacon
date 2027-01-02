@@ -238,7 +238,10 @@ async fn the_directory_lists_active_people_by_name(db: PgPool) {
     );
     assert_eq!(
         items[0],
-        json!({"id": items[0]["id"], "displayName": "Ada Lovelace", "jobTitle": "Analyst", "department": "Engines"})
+        json!({
+            "id": items[0]["id"], "displayName": "Ada Lovelace", "jobTitle": "Analyst",
+            "department": "Engines", "photo": null,
+        })
     );
 }
 

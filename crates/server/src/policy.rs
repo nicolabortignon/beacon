@@ -57,6 +57,31 @@ pub fn can_manage_organisation(actor: OrgRole) -> bool {
     matches!(actor, OrgRole::Owner | OrgRole::Admin)
 }
 
+/// Whether `actor` may see the current deployment's numbers (Nunki): what's running, what the
+/// server uses and stores. Owners and admins, who run Beacon; nothing there is personal, but it
+/// describes the machine.
+pub fn can_view_deployment(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
+// Profile photos (Canopus).
+
+/// Whether `actor` may set, replace and remove their own profile photo: every active person (a
+/// session is only ever an active person's). Nobody sets anyone else's photo.
+pub fn can_change_own_photo(actor: OrgRole) -> bool {
+    match actor {
+        OrgRole::Owner | OrgRole::Admin | OrgRole::Member => true,
+    }
+}
+
+/// Whether `actor` may remove someone else's profile photo, for moderation (an offensive photo
+/// shouldn't wait for its owner): owners and admins, whoever the person is, deactivated people
+/// included. The only way one person changes another's photo, and it's audited
+/// (`user.photo_removed`).
+pub fn can_remove_photo_of(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
 // People (Enif's admin console). Owners and admins run it; only owners touch the owner role, and
 // the organisation always keeps an active owner.
 
@@ -250,10 +275,7 @@ impl Actor {
 
     /// A group admin or moderator.
     fn moderates(&self) -> bool {
-        matches!(
-            self.group_role,
-            Some(GroupRole::Admin | GroupRole::Moderator)
-        )
+        self.group_role.is_some_and(moderating_role)
     }
 
     fn is_group_admin(&self) -> bool {
@@ -1120,6 +1142,16 @@ pub fn see_message(history_from: i64, seq: i64) -> bool {
     seq > history_from
 }
 
+/// Fetching a chat message's image or file (Bellatrix): a member (`member`) whose history
+/// includes the message (`sees`, from [`see_message`]), while it isn't deleted. Nobody else,
+/// whatever their organisation role: not its uploader once they've left, nor moderators, who see
+/// what a reported message's attachments were, never the files. Decided on every request, since
+/// chat attachments are revalidated on every display. [`sql_can_read_chat_attachment!`] is its
+/// SQL, for `GET /media`.
+pub fn read_chat_attachment(member: Option<ChatRole>, sees: bool, deleted: bool) -> bool {
+    read_conversation(member).is_ok() && sees && !deleted
+}
+
 // Reporting and moderation (Eltanin).
 //
 // Reporting follows reading: someone who can't read an item gets `NotFound`, whatever it is, so a
@@ -1184,8 +1216,7 @@ pub fn moderate_case(
     group_deleted: bool,
 ) -> Decision {
     let org_admin = matches!(org_role, OrgRole::Owner | OrgRole::Admin);
-    let group_moderator =
-        !group_deleted && matches!(group_role, Some(GroupRole::Admin | GroupRole::Moderator));
+    let group_moderator = !group_deleted && group_role.is_some_and(moderating_role);
     let allowed = match kind {
         ContentKind::Post | ContentKind::Comment => org_admin || group_moderator,
         ContentKind::Message => org_admin,
@@ -1354,13 +1385,30 @@ macro_rules! sql_moderates_any_case {
 }
 pub(crate) use sql_moderates_any_case;
 
+/// The group roles that moderate a group: its admins and moderators.
+pub fn moderating_role(role: GroupRole) -> bool {
+    matches!(role, GroupRole::Admin | GroupRole::Moderator)
+}
+
+/// SQL for [`moderating_role`]: whether membership `$member` (a table alias, such as `"gm"`) is
+/// one that moderates its group. A literal for `concat!`.
+macro_rules! sql_moderating_role {
+    ($member:literal) => {
+        concat!("(", $member, ".role in ('admin', 'moderator'))")
+    };
+}
+pub(crate) use sql_moderating_role;
+
 /// SQL for [`moderate_case`] as it answers group admins and moderators whose organisation role is
 /// member: whether the caller moderates case `mc`, where `gm` is the caller's membership of the
 /// case's group and `mg` that group (not while it's deleted). A literal for `concat!`.
 macro_rules! sql_moderates_group_case {
     () => {
-        "(mc.content_kind <> 'message' and gm.role in ('admin', 'moderator') \
-          and mc.author_id <> gm.user_id and mg.deleted_at is null)"
+        concat!(
+            "(mc.content_kind <> 'message' and ",
+            $crate::policy::sql_moderating_role!("gm"),
+            " and mc.author_id <> gm.user_id and mg.deleted_at is null)"
+        )
     };
 }
 pub(crate) use sql_moderates_group_case;
@@ -1395,9 +1443,35 @@ macro_rules! sql_sees_message {
 }
 pub(crate) use sql_sees_message;
 
+/// SQL for [`read_chat_attachment`]: whether the caller may fetch an attachment of message `msg`,
+/// where `m` is the caller's membership row of its conversation, left-joined (null when they
+/// aren't a member). A literal for `concat!`.
+macro_rules! sql_can_read_chat_attachment {
+    () => {
+        concat!(
+            "(",
+            $crate::policy::sql_sees_message!(),
+            " and msg.deleted_at is null)"
+        )
+    };
+}
+pub(crate) use sql_can_read_chat_attachment;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sql_moderating_roles_are_the_rules() {
+        let sql = sql_moderating_role!("m");
+        for role in [GroupRole::Admin, GroupRole::Moderator, GroupRole::Member] {
+            assert_eq!(
+                sql.contains(&format!("'{}'", role.as_str())),
+                moderating_role(role),
+                "{role:?}"
+            );
+        }
+    }
 
     const ROLES: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
 
@@ -1523,10 +1597,33 @@ mod tests {
     }
 
     #[test]
+    fn everyone_changes_their_own_photo_and_owners_and_admins_remove_others() {
+        for actor in ROLES {
+            assert!(can_change_own_photo(actor), "{actor:?}");
+        }
+        let removers: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_remove_photo_of(*role))
+            .collect();
+
+        assert_eq!(removers, [OrgRole::Owner, OrgRole::Admin]);
+    }
+
+    #[test]
     fn owners_and_admins_name_the_organisation_and_give_it_a_logo() {
         let allowed: Vec<OrgRole> = ROLES
             .into_iter()
             .filter(|role| can_manage_organisation(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
+    }
+
+    #[test]
+    fn owners_and_admins_see_the_current_deployment() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_view_deployment(*role))
             .collect();
 
         assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
@@ -3590,6 +3687,21 @@ mod group_tests {
     }
 
     #[test]
+    fn chat_attachments_are_for_members_who_see_the_message_while_it_stays() {
+        for member in [None, Some(ChatRole::Admin), Some(ChatRole::Member)] {
+            for sees in [false, true] {
+                for deleted in [false, true] {
+                    assert_eq!(
+                        read_chat_attachment(member, sees, deleted),
+                        member.is_some() && sees && !deleted,
+                        "{member:?}, sees {sees}, deleted {deleted}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn denials_answer_with_their_problem() {
         use axum::http::StatusCode;
         let answers = [
@@ -4258,6 +4370,92 @@ mod group_tests {
                 assert_eq!(
                     seen, expected,
                     "history from {history_from:?}, message {seq}"
+                );
+            }
+        }
+    }
+
+    /// `sql_can_read_chat_attachment!`, which `GET /media` serves chat attachments by, agrees
+    /// with [`read_chat_attachment`] for members whose history starts before, at and after a
+    /// message, someone who isn't a member, and messages deleted or not.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_chat_attachments_agrees_with_the_rule(db: sqlx::PgPool) {
+        let author: uuid::Uuid = sqlx::query_scalar(
+            "insert into users (id, email, display_name, org_role) \
+             values (uuidv7(), 'author@example.com', 'Author', 'member') returning id",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let conversation = uuid::Uuid::now_v7();
+        sqlx::query("insert into conversations (id, kind, last_seq) values ($1, 'group', 4)")
+            .bind(conversation)
+            .execute(&db)
+            .await
+            .unwrap();
+        // Messages 1 and 2 stay; 3 and 4 are deleted.
+        let mut messages = Vec::new();
+        for seq in 1..=4_i64 {
+            let id = uuid::Uuid::now_v7();
+            let deleted = seq > 2;
+            sqlx::query(
+                "insert into chat_messages \
+                     (id, conversation_id, seq, author_id, body, deleted_at, deleted_by) \
+                 values ($1, $2, $3, $4, 'Hi', case when $5 then now() end, \
+                         case when $5 then $4 end)",
+            )
+            .bind(id)
+            .bind(conversation)
+            .bind(seq)
+            .bind(author)
+            .bind(deleted)
+            .execute(&db)
+            .await
+            .unwrap();
+            messages.push((id, seq, deleted));
+        }
+        for history_from in [None, Some(0_i64), Some(1), Some(2), Some(3), Some(4)] {
+            let reader: uuid::Uuid = sqlx::query_scalar(
+                "insert into users (id, email, display_name, org_role) \
+                 values (uuidv7(), uuidv7() || '@example.com', 'Reader', 'owner') returning id",
+            )
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            if let Some(from) = history_from {
+                sqlx::query(
+                    "insert into conversation_members \
+                         (conversation_id, user_id, role, history_from, last_read_seq) \
+                     values ($1, $2, 'member', $3, $3)",
+                )
+                .bind(conversation)
+                .bind(reader)
+                .bind(from)
+                .execute(&db)
+                .await
+                .unwrap();
+            }
+            for &(message, seq, deleted) in &messages {
+                let readable: bool = sqlx::query_scalar(concat!(
+                    "select ",
+                    sql_can_read_chat_attachment!(),
+                    " from chat_messages msg \
+                     left join conversation_members m \
+                         on m.conversation_id = msg.conversation_id and m.user_id = $2 \
+                     where msg.id = $1"
+                ))
+                .bind(message)
+                .bind(reader)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+                let member = history_from.map(|_| ChatRole::Member);
+                let sees = see_message(history_from.unwrap_or(i64::MAX), seq);
+                assert_eq!(
+                    readable,
+                    read_chat_attachment(member, sees, deleted),
+                    "history from {history_from:?}, message {seq}, deleted {deleted}"
                 );
             }
         }

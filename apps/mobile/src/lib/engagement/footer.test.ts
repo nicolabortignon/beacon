@@ -6,7 +6,7 @@ import { postFooter } from './footer';
 const post = (overrides: Partial<Post> = {}, flags: Partial<PostViewer> = {}): Post => ({
   id: 'p-1',
   group: { id: 'g-1', name: 'Design', privacy: 'open' },
-  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null },
   body: 'Hello',
   createdAt: '2027-01-01T09:00:00Z',
   editedAt: null,

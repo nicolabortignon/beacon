@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ada, directConversation, file, me, message, messageId, photo } from '../../test/chatFixtures';
 import { fakeServer } from '../../test/fakeServer';
 import { LiveContext } from '../live/context';
+import { createPhotoSource, type PhotoSource } from '../media/urls';
 import { createNotificationsStore } from '../notifications';
 import { createConversationsStore } from './conversations';
 import { createOutbox } from './outbox';
@@ -62,7 +63,7 @@ function setFocused(next: boolean) {
   });
 }
 
-function setup({ live = false } = {}) {
+function setup({ live = false, photos = false } = {}) {
   const server = fakeServer();
   const store = createConversationsStore();
   const outbox = createOutbox({ newKey: () => 'key-1' });
@@ -70,7 +71,8 @@ function setup({ live = false } = {}) {
   const open = createOpenConversations();
   const counts = createNotificationsStore();
   const wrapper = ({ children }: { children: ReactNode }) => createElement(LiveContext.Provider, { value: { client: null, status: live ? 'open' : 'idle' } }, children);
-  const hook = renderHook(() => useConversation(server.api, 'k-1', me, { store, outbox, signals, open, counts }), { wrapper });
+  const photoSource: PhotoSource | undefined = photos ? createPhotoSource(server.api, 3) : undefined;
+  const hook = renderHook(() => useConversation(server.api, 'k-1', me, { store, outbox, signals, open, counts, photoSource }), { wrapper });
   const conversationRequests = () => server.to('/conversations/k-1');
   const pages = () => server.to('/conversations/k-1/messages');
   const reads = () => server.to('/conversations/k-1/read');
@@ -109,6 +111,17 @@ describe('useConversation', () => {
     ]);
     expect(current.bodies.get(messageId(1))).toBe('Message 1');
     expect(current.hasOlder).toBe(true);
+  });
+
+  it('gives others’ messages their authors’ photos, for the avatars beside them', async () => {
+    const { hook, answer } = setup({ photos: true });
+    // The server's own media paths: anything else reads as no photo.
+    const media = '0190a3c4-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+    const photo = { thumb: `/api/v1/media/${media}/thumb`, large: `/api/v1/media/${media}/large` };
+    await answer(directConversation(), { items: [message(1, { ...ada, photo }), message(2, me)], olderCursor: null });
+    const [theirs, mine] = hook.result.current.messages;
+    expect(theirs?.authorPhoto?.uri).toMatch(new RegExp(`/api/v1/media/${media}/thumb$`));
+    expect(mine?.authorPhoto).toBeUndefined();
   });
 
   it('says why it couldn’t load, and loads again', async () => {

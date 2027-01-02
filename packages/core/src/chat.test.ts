@@ -13,7 +13,7 @@ import {
 import { MEDIA_LIMITS } from './media';
 
 const person = (displayName: string, active = true): ConversationMember => ({
-  user: { id: `u-${displayName}`, displayName, jobTitle: null, department: null },
+  user: { id: `u-${displayName}`, displayName, jobTitle: null, department: null, photo: null },
   role: 'member',
   joinedAt: '2027-01-01T09:00:00Z',
   active,

@@ -1,10 +1,11 @@
 import type { OrgChartChain, OrgChartPerson } from '@beacon/core';
-import { Avatar, Button, ListGroup, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { Button, ListGroup, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { OrgChartLevel, OrgChartRow } from '@/components/OrgChartLevel';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { StackScroll } from '@/components/Screen';
 import type { ApiError } from '@/lib/api';
 import { usePagedList } from '@/lib/engagement/usePagedList';
@@ -110,14 +111,14 @@ export default function OrgChartPersonScreen() {
   );
 }
 
-/** Avatar, name, job and number of reports, centred, with a way to their profile. */
+/** Photo (or initials), name, job and number of reports, centred, with a way to their profile. */
 function PersonHeader({ person }: { person: OrgChartPerson }) {
   const router = useRouter();
   const { spacing } = useTheme();
   const job = jobLine(person);
   return (
     <View style={{ alignItems: 'center', gap: spacing[200] }}>
-      <Avatar name={person.displayName} id={person.id} size={72} />
+      <PersonAvatar person={person} size={72} />
       <View style={{ alignItems: 'center', gap: spacing[75] }}>
         <Text variant="headingSm" style={{ textAlign: 'center' }}>
           {person.displayName}
