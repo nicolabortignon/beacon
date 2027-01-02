@@ -21,6 +21,8 @@ export const PHOTO_MIN_SIDE = 128;
 /** The inline alert's title when a new photo didn't take, and when removing it failed. */
 export const PHOTO_NOT_CHANGED = 'Your photo wasn’t changed';
 export const PHOTO_NOT_REMOVED = 'Your photo wasn’t removed';
+/** Its title when the server's answer (or its absence) doesn't say whether the new photo took. */
+export const PHOTO_MAY_NOT_HAVE_CHANGED = 'Your photo may not have changed';
 
 const TOO_LARGE = 'This photo is larger than 20 MB. Choose a smaller one.';
 /** The server's own words for it, said before the photo is sent. */
@@ -61,6 +63,11 @@ export type PhotoOutcome =
   | { readonly kind: 'updated'; readonly user: User }
   | { readonly kind: 'removed'; readonly user: User }
   | { readonly kind: 'failed'; readonly alert: ErrorMessage }
+  /**
+   * No answer, or a server error, while the upload was being made the photo: it may have become the
+   * photo all the same. The person is asked for again, so the app shows the photo they have.
+   */
+  | { readonly kind: 'unconfirmed'; readonly alert: ErrorMessage }
   /** The session ended meanwhile: the app is already back at sign-in, with its own notice. */
   | { readonly kind: 'signed-out' };
 
@@ -99,9 +106,20 @@ function setPhotoFailure(error: ApiError): string {
 }
 
 /**
+ * Whether the server clearly refused to make the upload the photo (4xx: not a photo, too small, too
+ * many new photos, not allowed), so it isn't and won't be. No answer, a timeout, an answer that
+ * couldn't be read or a server error (a proxy's 502 or 504 while the media worker, which can take
+ * two minutes, is still making the photo) leave it unclear.
+ */
+function refusedPhoto(error: ApiError): boolean {
+  return error.kind === 'http' && error.status >= 400 && error.status < 500;
+}
+
+/**
  * Picks a photo and makes it the person's, reporting each step. The copies on the device are deleted
- * however it ends, and an upload that didn't become the photo is deleted from the server straight
- * away rather than at its daily clean-up.
+ * however it ends, and an upload the server refused as the photo is deleted from the server straight
+ * away rather than at its daily clean-up. One that may have become the photo (no clear answer) is
+ * left to that clean-up, which deletes only the uploads nothing uses.
  */
 export async function changePhoto(deps: PhotoDeps, options: { readonly key: string; readonly onProgress: (progress: PhotoProgress) => void }): Promise<PhotoOutcome> {
   const { key, onProgress } = options;
@@ -138,6 +156,7 @@ export async function changePhoto(deps: PhotoDeps, options: { readonly key: stri
     const set = await deps.setPhoto(uploaded.data.id);
     if (set.ok) return { kind: 'updated', user: set.data };
     if (endsSession(set.error)) return { kind: 'signed-out' };
+    if (!refusedPhoto(set.error)) return { kind: 'unconfirmed', alert: { title: PHOTO_MAY_NOT_HAVE_CHANGED, detail: setPhotoFailure(set.error) } };
     deps.deleteUpload(uploaded.data.id).catch(() => undefined);
     return failed(setPhotoFailure(set.error));
   } finally {
@@ -151,6 +170,45 @@ export async function removePhoto(remove: () => Promise<ApiResult<User>>): Promi
   if (result.ok) return { kind: 'removed', user: result.data };
   if (endsSession(result.error)) return { kind: 'signed-out' };
   return { kind: 'failed', alert: { title: PHOTO_NOT_REMOVED, detail: sentence(result.error) } };
+}
+
+/** What the app does with a photo's outcome (the session, the kit's toasts, Edit profile's alert). */
+export interface PhotoEffects {
+  /** Records the person as the server has them now, wherever the session's person shows. */
+  readonly updateUser: (user: User) => void;
+  /** Asks the server for the person again (`GET /auth/session`). */
+  readonly refresh: () => void;
+  readonly showToast: (variant: 'positive' | 'negative', message: string) => void;
+  /** Shows a failure on Edit profile, under the photo's buttons. */
+  readonly showAlert: (alert: ErrorMessage) => void;
+}
+
+/**
+ * Tells the person how it went: a new photo or its removal is recorded and confirmed in a toast, and
+ * a failure shows in Edit profile's alert. When it's unclear whether the new photo took, the person is
+ * asked for again too, so every screen shows the photo they really have.
+ */
+export function settlePhoto(outcome: PhotoOutcome, effects: PhotoEffects): void {
+  switch (outcome.kind) {
+    case 'updated':
+      effects.updateUser(outcome.user);
+      effects.showToast('positive', 'Photo updated.');
+      return;
+    case 'removed':
+      effects.updateUser(outcome.user);
+      effects.showToast('positive', 'Photo removed.');
+      return;
+    case 'unconfirmed':
+      effects.refresh();
+      effects.showAlert(outcome.alert);
+      return;
+    case 'failed':
+      effects.showAlert(outcome.alert);
+      return;
+    case 'cancelled':
+    case 'signed-out':
+      return;
+  }
 }
 
 /** The device's part: the picker, the copy and the upload's transport (attachments/native.ts in the app). */

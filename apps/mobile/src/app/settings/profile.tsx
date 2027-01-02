@@ -9,7 +9,7 @@ import { removeMyPhoto, updateProfile } from '@/lib/accountsApi';
 import { nativePhotoDevice } from '@/lib/attachments/native';
 import { saveProfile } from '@/lib/forms';
 import type { ErrorMessage } from '@/lib/messages';
-import { changePhoto, photoDeps, photoProgressLabel, removePhoto, type PhotoOutcome, type PhotoProgress } from '@/lib/profilePhoto';
+import { changePhoto, photoDeps, photoProgressLabel, removePhoto, settlePhoto, type PhotoOutcome, type PhotoProgress } from '@/lib/profilePhoto';
 import { useApi, useSession } from '@/lib/session';
 import { deviceTimeZone } from '@/lib/time';
 import {
@@ -203,7 +203,7 @@ const PHOTO_SIZE = 88;
  */
 function ProfilePhoto({ user }: { user: User }) {
   const api = useApi();
-  const { updateUser } = useSession();
+  const { updateUser, refresh } = useSession();
   const { spacing } = useTheme();
   const showToast = useShowToast();
   const [progress, setProgress] = useState<PhotoProgress | null>(null);
@@ -214,24 +214,7 @@ function ProfilePhoto({ user }: { user: User }) {
   const uploading = progress !== null;
 
   // Leaving the screen doesn't stop it: the photo is still saved, and the Me tab shows it.
-  const finish = (outcome: PhotoOutcome) => {
-    switch (outcome.kind) {
-      case 'updated':
-        updateUser(outcome.user);
-        showToast('positive', 'Photo updated.');
-        return;
-      case 'removed':
-        updateUser(outcome.user);
-        showToast('positive', 'Photo removed.');
-        return;
-      case 'failed':
-        setAlert(outcome.alert);
-        return;
-      case 'cancelled':
-      case 'signed-out':
-        return;
-    }
-  };
+  const finish = (outcome: PhotoOutcome) => settlePhoto(outcome, { updateUser, refresh, showToast, showAlert: setAlert });
 
   const choose = async () => {
     if (busy.current) return;

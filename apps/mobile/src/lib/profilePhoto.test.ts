@@ -5,6 +5,7 @@ import type { LocalFile } from './attachments/state';
 import type { PickedFile } from './attachments/useComposerAttachments';
 import type { UploadTransport } from './mediaApi';
 import {
+  PHOTO_MAY_NOT_HAVE_CHANGED,
   PHOTO_NOT_CHANGED,
   PHOTO_NOT_REMOVED,
   changePhoto,
@@ -12,7 +13,9 @@ import {
   photoProgressLabel,
   photoRefusal,
   removePhoto,
+  settlePhoto,
   type PhotoDeps,
+  type PhotoEffects,
   type PhotoProgress,
 } from './profilePhoto';
 
@@ -178,7 +181,8 @@ describe('changePhoto', () => {
 
   it('says when to try again after too many new photos, or while the server is busy with images', async () => {
     const limited = deps({ setPhoto: vi.fn(async () => failure<User>(http(429, { code: 'rate_limited', retryAfterSeconds: 2400 }))) });
-    expect((await run(limited)).outcome).toMatchObject({ alert: { title: PHOTO_NOT_CHANGED, detail: 'Too many new photos for now. Try again in 40 minutes.' } });
+    expect((await run(limited)).outcome).toMatchObject({ kind: 'failed', alert: { title: PHOTO_NOT_CHANGED, detail: 'Too many new photos for now. Try again in 40 minutes.' } });
+    expect(limited.deleteUpload).toHaveBeenCalledWith('up-1');
 
     const detail = 'The server is busy with other images. Try again in 30 seconds.';
     const busy = deps({ setPhoto: vi.fn(async () => failure<User>(http(503, { code: 'busy', detail, retryAfterSeconds: 30 }))) });
@@ -187,9 +191,25 @@ describe('changePhoto', () => {
     expect((await run(quietBusy)).outcome).toMatchObject({ alert: { detail: 'The server is busy processing other images. Try again in 30 seconds.' } });
   });
 
-  it('says other failures as the app always does', async () => {
-    const device = deps({ setPhoto: vi.fn(async () => failure<User>({ kind: 'network' })) });
-    expect((await run(device)).outcome).toEqual({ kind: 'failed', alert: { title: PHOTO_NOT_CHANGED, detail: "Can't reach the server. Check your connection, then try again." } });
+  it('leaves the upload when the answer doesn’t say whether it became the photo, and says it may not have', async () => {
+    // A proxy that stopped waiting for the media worker, which can take two minutes.
+    const gatewayTimeout = deps({ setPhoto: vi.fn(async () => failure<User>(http(504))) });
+    expect((await run(gatewayTimeout)).outcome).toEqual({
+      kind: 'unconfirmed',
+      alert: { title: PHOTO_MAY_NOT_HAVE_CHANGED, detail: "The server isn't available right now. Try again in a few minutes." },
+    });
+    expect(gatewayTimeout.deleteUpload).not.toHaveBeenCalled();
+    expect(gatewayTimeout.discard).toHaveBeenCalledWith(staged);
+
+    const offline = deps({ setPhoto: vi.fn(async () => failure<User>({ kind: 'network' })) });
+    expect((await run(offline)).outcome).toEqual({
+      kind: 'unconfirmed',
+      alert: { title: PHOTO_MAY_NOT_HAVE_CHANGED, detail: "Can't reach the server. Check your connection, then try again." },
+    });
+    expect(offline.deleteUpload).not.toHaveBeenCalled();
+    const slow = deps({ setPhoto: vi.fn(async () => failure<User>({ kind: 'timeout' })) });
+    expect((await run(slow)).outcome).toMatchObject({ kind: 'unconfirmed' });
+    expect(slow.deleteUpload).not.toHaveBeenCalled();
   });
 
   it('says nothing once the session has ended: the app is already back at sign-in', async () => {
@@ -214,6 +234,52 @@ describe('removePhoto', () => {
       alert: { title: PHOTO_NOT_REMOVED, detail: "Can't reach the server. Check your connection, then try again." },
     });
     expect(await removePhoto(async () => failure<User>(http(401, { code: 'unauthorized' })))).toEqual({ kind: 'signed-out' });
+  });
+});
+
+describe('settlePhoto', () => {
+  function effects() {
+    return {
+      updateUser: vi.fn<PhotoEffects['updateUser']>(),
+      refresh: vi.fn<PhotoEffects['refresh']>(),
+      showToast: vi.fn<PhotoEffects['showToast']>(),
+      showAlert: vi.fn<PhotoEffects['showAlert']>(),
+    };
+  }
+
+  it('records the person and says so when the photo changed or went', () => {
+    const updated = effects();
+    settlePhoto({ kind: 'updated', user: { ...ada, photo } }, updated);
+    expect(updated.updateUser).toHaveBeenCalledWith({ ...ada, photo });
+    expect(updated.showToast).toHaveBeenCalledWith('positive', 'Photo updated.');
+    const removed = effects();
+    settlePhoto({ kind: 'removed', user: ada }, removed);
+    expect(removed.updateUser).toHaveBeenCalledWith(ada);
+    expect(removed.showToast).toHaveBeenCalledWith('positive', 'Photo removed.');
+    expect(removed.refresh).not.toHaveBeenCalled();
+  });
+
+  it('shows a refusal, and asks for the person again only when it’s unclear what happened', () => {
+    const alert = { title: PHOTO_NOT_CHANGED, detail: 'Choose a photo at least 128 pixels wide and tall.' };
+    const refused = effects();
+    settlePhoto({ kind: 'failed', alert }, refused);
+    expect(refused.showAlert).toHaveBeenCalledWith(alert);
+    expect(refused.refresh).not.toHaveBeenCalled();
+
+    const unclear = { title: PHOTO_MAY_NOT_HAVE_CHANGED, detail: "Can't reach the server. Check your connection, then try again." };
+    const unconfirmed = effects();
+    settlePhoto({ kind: 'unconfirmed', alert: unclear }, unconfirmed);
+    expect(unconfirmed.refresh).toHaveBeenCalledOnce();
+    expect(unconfirmed.showAlert).toHaveBeenCalledWith(unclear);
+    expect(unconfirmed.updateUser).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when the picker was closed or the session ended', () => {
+    for (const outcome of [{ kind: 'cancelled' }, { kind: 'signed-out' }] as const) {
+      const quiet = effects();
+      settlePhoto(outcome, quiet);
+      expect([quiet.updateUser, quiet.refresh, quiet.showToast, quiet.showAlert].every((spy) => spy.mock.calls.length === 0)).toBe(true);
+    }
   });
 });
 
