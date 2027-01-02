@@ -19,8 +19,21 @@ export type ConversationKind = 'direct' | 'group';
 /** A group's admins rename it, add and remove people and change roles. One-to-ones: both `member`. */
 export type ChatRole = 'admin' | 'member';
 
+/**
+ * What someone in a conversation can read, chosen once, when they're added (Bellatrix, "Sharing a
+ * group chat's history"). Everyone in the conversation can see it.
+ */
+export type ChatHistory =
+  /** There since it began: a one-to-one's two people, a group's first members. */
+  | 'from_start'
+  /** Added later, with the chat's history (as far back as whoever added them could read). */
+  | 'shared'
+  /** Added later, with the messages sent from then on. */
+  | 'since_joining';
+
 export const CONVERSATION_KINDS: readonly ConversationKind[] = ['direct', 'group'];
 export const CHAT_ROLES: readonly ChatRole[] = ['admin', 'member'];
+export const CHAT_HISTORIES: readonly ChatHistory[] = ['from_start', 'shared', 'since_joining'];
 
 /** Someone in a conversation. */
 export interface ConversationMember {
@@ -30,6 +43,13 @@ export interface ConversationMember {
   joinedAt: string;
   /** `false` once their account is deactivated: they receive nothing until it's reactivated. */
   active: boolean;
+  /** What they can read; it never changes. Read a word you don't know as `from_start`. */
+  history: ChatHistory;
+  /**
+   * Who added them, or `null`: for the first members (`from_start`), for people added before this
+   * was recorded, and once that person's account is deleted.
+   */
+  addedBy: UserSummary | null;
 }
 
 /**
@@ -81,6 +101,8 @@ export interface ConversationViewer {
   /** Add people, remove others and change roles. */
   canManageMembers: boolean;
   canLeave: boolean;
+  /** What the caller can read: with `since_joining`, the thread can say it starts where they joined. */
+  history: ChatHistory;
 }
 
 /** A conversation the caller is in. */
@@ -99,7 +121,10 @@ export interface Conversation {
   /** The newest message the caller has read; "New messages" come after it. `null` when none. */
   lastReadMessageId: string | null;
   createdAt: string;
-  /** When the last message the caller can see was sent, or when they joined: the list's order. */
+  /**
+   * The later of when the last message the caller can see was sent and when they joined: the
+   * list's order (a conversation whose history was shared with them comes to the top when they're added).
+   */
   lastActivityAt: string;
   viewer: ConversationViewer;
 }
@@ -140,9 +165,14 @@ export interface UpdateConversationRequest {
   name: string | null;
 }
 
-/** `POST /conversations/{id}/members`: those already in it are skipped. */
+/**
+ * `POST /conversations/{id}/members`: those already in it are skipped (and keep their history).
+ * `shareHistory: true` lets everyone added read the chat's history, as far back as the caller can;
+ * left out or `false`, only the messages sent from now on.
+ */
 export interface AddConversationMembersRequest {
   userIds: string[];
+  shareHistory?: boolean;
 }
 
 /** `PATCH /conversations/{id}/members/{userId}`. */

@@ -5,10 +5,12 @@
 // messages go through the same parser (routing.ts).
 
 import {
+  CHAT_HISTORIES,
   CHAT_ROLES,
   CONVERSATION_KINDS,
   IDEMPOTENCY_KEY_HEADER,
   type AttachmentInput,
+  type ChatHistory,
   type ChatRole,
   type Conversation,
   type ConversationKind,
@@ -136,10 +138,22 @@ function isRole(value: unknown): value is ChatRole {
   return typeof value === 'string' && (CHAT_ROLES as readonly string[]).includes(value);
 }
 
+/**
+ * What someone can read (Bellatrix), read leniently: a word this version doesn't know, or none (an
+ * older server), reads as `from_start`, so a later value never drops a person.
+ */
+function parseHistory(value: unknown): ChatHistory {
+  return typeof value === 'string' && (CHAT_HISTORIES as readonly string[]).includes(value) ? (value as ChatHistory) : 'from_start';
+}
+
 export function parseConversationMember(data: unknown): ConversationMember | undefined {
   if (!isRecord(data) || !isRole(data.role) || typeof data.joinedAt !== 'string' || typeof data.active !== 'boolean') return undefined;
   const user = parseUserSummary(data.user);
-  return user === undefined ? undefined : { user, role: data.role, joinedAt: data.joinedAt, active: data.active };
+  // Who added them (Bellatrix): nobody known when it's missing or malformed.
+  const addedBy = data.addedBy === null || data.addedBy === undefined ? null : (parseUserSummary(data.addedBy) ?? null);
+  return user === undefined
+    ? undefined
+    : { user, role: data.role, joinedAt: data.joinedAt, active: data.active, history: parseHistory(data.history), addedBy };
 }
 
 export function parseConversationMessage(data: unknown): ConversationMessage | undefined {
@@ -185,7 +199,7 @@ function parseViewer(data: unknown): ConversationViewer | undefined {
   if (typeof canSend !== 'boolean' || typeof canRename !== 'boolean' || typeof canManageMembers !== 'boolean' || typeof canLeave !== 'boolean') {
     return undefined;
   }
-  return { canSend, canRename, canManageMembers, canLeave };
+  return { canSend, canRename, canManageMembers, canLeave, history: parseHistory(data.history) };
 }
 
 /** A conversation. Malformed members are dropped; anything else malformed drops the conversation. */

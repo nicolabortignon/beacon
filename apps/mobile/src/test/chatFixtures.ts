@@ -9,7 +9,7 @@ export const bo: UserSummary = { id: 'u-bo', displayName: 'Bo Diddley', jobTitle
 export const cy: UserSummary = { id: 'u-cy', displayName: 'Cy Twombly', jobTitle: null, department: null, photo: null };
 
 export function member(user: UserSummary, overrides: Partial<ConversationMember> = {}): ConversationMember {
-  return { user, role: 'member', joinedAt: '2027-01-01T08:00:00Z', active: true, ...overrides };
+  return { user, role: 'member', joinedAt: '2027-01-01T08:00:00Z', active: true, history: 'from_start', addedBy: null, ...overrides };
 }
 
 /** A UUIDv7-shaped id that sorts by `n`, as the server's do. */
@@ -78,7 +78,7 @@ export function directConversation(overrides: Partial<Conversation> = {}): Conve
     lastReadMessageId: null,
     createdAt: '2027-01-01T08:00:00Z',
     lastActivityAt: '2027-01-01T08:00:00Z',
-    viewer: { canSend: true, canRename: false, canManageMembers: false, canLeave: false },
+    viewer: { canSend: true, canRename: false, canManageMembers: false, canLeave: false, history: 'from_start' },
     ...overrides,
   };
 }
@@ -95,7 +95,7 @@ export function groupConversation(overrides: Partial<Conversation> = {}): Conver
     lastReadMessageId: null,
     createdAt: '2027-01-01T08:00:00Z',
     lastActivityAt: '2027-01-01T08:00:00Z',
-    viewer: { canSend: true, canRename: false, canManageMembers: false, canLeave: true },
+    viewer: { canSend: true, canRename: false, canManageMembers: false, canLeave: true, history: 'from_start' },
     ...overrides,
   };
 }
