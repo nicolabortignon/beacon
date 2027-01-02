@@ -6,6 +6,7 @@
 // runtime. Pure, so it runs in Node tests.
 
 import type { MediaUrls, PersonPhoto } from '@beacon/core';
+import { parsePersonPhoto } from '../accountsApi';
 import type { ApiClient } from '../api';
 import { serverPath } from '../mediaApi';
 
@@ -65,15 +66,17 @@ const PHOTO_REQUESTS_KEPT = 500;
 
 /**
  * Profile photos on the connected server, for a screen with `pixelRatio` device pixels to the point:
- * the variant each avatar's size needs, with the session's token, and only for paths on the server
- * (`mediaRequest`). The same request object for the same address, so avatars aren't asked to load
- * again each time a list redraws.
+ * the variant each avatar's size needs, with the session's token, and only for a photo's own paths
+ * there (`parsePersonPhoto`, checked again here because live chat messages arrive unchecked). The
+ * same request object for the same address, so avatars aren't asked to load again each time a list
+ * redraws.
  */
 export function createPhotoSource(api: MediaClient, pixelRatio: number): PhotoSource {
   const requests = new Map<string, MediaRequest | null>();
   return (photo, sizePt) => {
-    if (photo === null || photo === undefined) return null;
-    const path = photoPathFor(photo, sizePt * pixelRatio);
+    const checked = parsePersonPhoto(photo);
+    if (checked === null) return null;
+    const path = photoPathFor(checked, sizePt * pixelRatio);
     const known = requests.get(path);
     if (known !== undefined) return known;
     if (requests.size >= PHOTO_REQUESTS_KEPT) requests.clear();

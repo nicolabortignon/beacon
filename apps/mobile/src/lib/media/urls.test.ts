@@ -91,10 +91,14 @@ describe('createPhotoSource', () => {
     expect(source(undefined, 44)).toBeNull();
   });
 
-  it('never sends the token off the server, whatever the photo says', () => {
+  it('never sends the token off the server, nor anywhere on it but a photo, whatever the photo says', () => {
     const source = createPhotoSource(api, 2);
     expect(source({ thumb: `https://tracker.example/${ID}/thumb`, large: `https://tracker.example/${ID}/large` }, 44)).toBeNull();
     expect(source({ thumb: `//tracker.example/${ID}/thumb`, large: photo.large }, 44)).toBeNull();
+    // Live chat messages come unchecked from the realtime stream.
+    expect(source({ thumb: '/api/v1/auth/logout', large: photo.large }, 44)).toBeNull();
+    expect(source({ thumb: photo.thumb } as PersonPhoto, 44)).toBeNull();
+    expect(source('photo.jpg' as unknown as PersonPhoto, 44)).toBeNull();
   });
 
   it('answers the same request for the same photo and size, so avatars aren’t reloaded when a list redraws', () => {

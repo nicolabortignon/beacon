@@ -21,8 +21,10 @@ const removal = { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true };
 // Profile photos, as the app loads them from a 3× phone.
 const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 'tok_123' });
 const photoSource = createPhotoSource(api, 3);
-const withPhoto = (person: UserSummary): UserSummary => ({ ...person, photo: { thumb: `/api/v1/media/m-${person.id}/thumb`, large: `/api/v1/media/m-${person.id}/large` } });
-const thumbOf = (person: UserSummary) => ({ uri: `https://beacon.example.com/api/v1/media/m-${person.id}/thumb`, headers: { Authorization: 'Bearer tok_123' } });
+// A photo's media ID for each person: the server's photo paths are UUIDs.
+const mediaOf = (person: UserSummary) => `0190a3c4-5e6f-7a8b-9c0d-${person.id.replace(/[^a-f]/g, '').padEnd(12, '0')}`;
+const withPhoto = (person: UserSummary): UserSummary => ({ ...person, photo: { thumb: `/api/v1/media/${mediaOf(person)}/thumb`, large: `/api/v1/media/${mediaOf(person)}/large` } });
+const thumbOf = (person: UserSummary) => ({ uri: `https://beacon.example.com/api/v1/media/${mediaOf(person)}/thumb`, headers: { Authorization: 'Bearer tok_123' } });
 
 describe('conversationRow', () => {
   it('names a one-to-one after the other person, whose initials take their colour', () => {
@@ -89,8 +91,10 @@ describe('conversationRow', () => {
 // Profile photos, as the app loads them from a 3× phone.
 const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 'tok_123' });
 const photoSource = createPhotoSource(api, 3);
-const withPhoto = (person: UserSummary): UserSummary => ({ ...person, photo: { thumb: `/api/v1/media/m-${person.id}/thumb`, large: `/api/v1/media/m-${person.id}/large` } });
-const thumbOf = (person: UserSummary) => ({ uri: `https://beacon.example.com/api/v1/media/m-${person.id}/thumb`, headers: { Authorization: 'Bearer tok_123' } });
+// A photo's media ID for each person: the server's photo paths are UUIDs.
+const mediaOf = (person: UserSummary) => `0190a3c4-5e6f-7a8b-9c0d-${person.id.replace(/[^a-f]/g, '').padEnd(12, '0')}`;
+const withPhoto = (person: UserSummary): UserSummary => ({ ...person, photo: { thumb: `/api/v1/media/${mediaOf(person)}/thumb`, large: `/api/v1/media/${mediaOf(person)}/large` } });
+const thumbOf = (person: UserSummary) => ({ uri: `https://beacon.example.com/api/v1/media/${mediaOf(person)}/thumb`, headers: { Authorization: 'Bearer tok_123' } });
     for (const author of [me, bo]) {
       const removed = withLastMessage(groupConversation(), message(1, author, { body: '', ...removal }));
       expect(conversationRow(removed, me.id)).toMatchObject({ excerpt: null, lastMessageDeletion: removal });
