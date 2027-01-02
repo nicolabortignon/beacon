@@ -544,7 +544,10 @@ describe('message actions', () => {
       act(() => {
         found = server.hook.result.current.findMessage(messageId(5));
       });
+      // Pages of 50, the most the server gives, so five of them look through 250 messages.
+      expect(server.pages()[1]!.path).toBe('/api/v1/conversations/k-1/messages?before=c20&limit=50');
       await server.pages()[1]!.answer(200, { items: [message(10)], olderCursor: 'c10' });
+      expect(server.pages()[2]!.path).toBe('/api/v1/conversations/k-1/messages?before=c10&limit=50');
       await server.pages()[2]!.answer(200, { items: [message(5)], olderCursor: 'c5' });
       await expect(found).resolves.toBe(true);
       expect(server.ids()).toEqual([messageId(5), messageId(10), messageId(20)]);

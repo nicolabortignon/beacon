@@ -42,8 +42,11 @@ import { chatSignals, openConversations, type ChatSignals, type OpenConversation
 /** How often an open conversation checks its newest messages while the stream isn't live. */
 export const CONVERSATION_REFRESH_MS = 15_000;
 
-/** The most older pages `findMessage` loads looking for a quoted message (250 messages at 50 a page). */
+/** The most older pages `findMessage` loads looking for a quoted message: 250 messages, at `FIND_MESSAGE_PAGE_SIZE` a page. */
 export const FIND_MESSAGE_PAGES = 5;
+
+/** The messages in each page `findMessage` loads: the most the server gives at a time. */
+export const FIND_MESSAGE_PAGE_SIZE = 50;
 
 export interface ConversationDependencies {
   readonly store?: ConversationsStore;
@@ -110,8 +113,8 @@ export interface ConversationThread {
   /** Deletes one of the reader's messages: a tombstone at once, the message back if the server refuses. */
   readonly remove: (messageId: string) => Promise<ApiResult<void>>;
   /**
-   * Whether a message (a reply's quoted message) is loaded, loading up to 5 older pages to find it.
-   * Resolves once it's among the messages, or it isn't in those pages.
+   * Whether a message (a reply's quoted message) is loaded, loading up to 5 older pages of 50 (250
+   * messages) to find it. Resolves once it's among the messages, or it isn't in those pages.
    */
   readonly findMessage: (messageId: string) => Promise<boolean>;
   /** A failed message's failure, by its id in the thread. */
@@ -369,15 +372,18 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     return () => clearInterval(timer);
   }, [focused, check, pollMs]);
 
-  /** Loads the page of older messages; whether it did (not while one is on its way, nor at the first message). */
-  const loadOlderPage = useCallback(async (): Promise<boolean> => {
+  /**
+   * Loads the page of older messages (`limit` of them, or the usual page); whether it did (not while
+   * one is on its way, nor at the first message).
+   */
+  const loadOlderPage = useCallback(async (limit?: number): Promise<boolean> => {
     const current = latest.current;
     if (current.status !== 'loaded' || current.thread.olderCursor === null || loadingOlder.current) return false;
     loadingOlder.current = true;
     setLoadingOlder(true);
     setOlderError(null);
     const { signal, done } = track();
-    const result = await listMessages(api, id, { before: current.thread.olderCursor }, signal);
+    const result = await listMessages(api, id, { before: current.thread.olderCursor, limit }, signal);
     done();
     loadingOlder.current = false;
     if (signal.aborted) return false;
@@ -396,7 +402,7 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
         const current = latest.current;
         if (current.status !== 'loaded') return false;
         if (current.thread.messages.some((message) => message.id === messageId)) return true;
-        if (pages >= FIND_MESSAGE_PAGES || !(await loadOlderPage())) return false;
+        if (pages >= FIND_MESSAGE_PAGES || !(await loadOlderPage(FIND_MESSAGE_PAGE_SIZE))) return false;
       }
     },
     [loadOlderPage],
