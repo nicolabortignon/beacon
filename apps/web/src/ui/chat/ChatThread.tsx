@@ -80,8 +80,12 @@ const frame = style({
   minHeight: 0
 });
 
-// The focus ring is drawn inside, where the scroll area can't clip it.
+// The focus ring is drawn inside, where the scroll area can't clip it. Positioned, so it's the
+// containing block of each message's VisuallyHidden words (absolutely positioned at their place in
+// the thread) and scrolls them with it; unpositioned, they escaped to the frame and a long thread
+// stretched the window's scroll far below the app frame.
 const scrollArea = style({
+  position: 'relative',
   flexGrow: 1,
   minHeight: 0,
   overflowY: 'auto',

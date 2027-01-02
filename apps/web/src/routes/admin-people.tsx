@@ -40,6 +40,7 @@ import {useAnnounceResults} from '../lib/useAnnounceResults';
 import {useShowMore} from '../lib/useShowMore';
 import {InviteButton} from '../people-admin/InviteDialog';
 import {PersonActions} from '../people-admin/PersonActions';
+import {besideFields, filterBar} from '../ui/filterBar';
 import {measure, pageInset} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
@@ -173,14 +174,6 @@ const nameCell = style({display: 'flex', alignItems: 'center', gap: 8, minWidth:
 const nameText = style({truncate: true, minWidth: 0, padding: 4, margin: -4});
 const badge = style({flexShrink: 0});
 
-// Filters sit side by side while they fit, then wrap.
-const filterBar = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'end',
-  gap: 16
-});
-
 const pageActions = style({display: 'flex', flexWrap: 'wrap', gap: 12});
 
 // Alerts and the "Show more" controls hold sentences: they keep a readable length on the page's
@@ -188,9 +181,9 @@ const pageActions = style({display: 'flex', flexWrap: 'wrap', gap: 12});
 const readable = style({...measure()});
 
 // The table scrolls sideways inside its own region when its columns need more than the page has
-// (at 1024px, and on phones), never the page. Its columns' least widths (884px before, now 876)
-// are more than the 704px inside the page's padding at 1024px (688px beside a classic scrollbar),
-// and the table pushed into that padding rather than scrolling. Inline-size containment keeps the
+// (at 1024 and 1280px, and on phones), never the page. Its columns' least widths (1,096px) are
+// more than the 704px inside the page's padding at 1024px (688px beside a classic scrollbar), and
+// the table once pushed into that padding rather than scrolling. Inline-size containment keeps the
 // region's width from depending on the table's, whatever sizes the boxes around it.
 const tableRegion = style({minWidth: 0, width: 'full', contain: 'inline-size'});
 
@@ -292,9 +285,11 @@ export function AdminPeoplePage() {
           <PickerItem id="member">Member</PickerItem>
         </Picker>
         {isFiltered && (
-          <Button variant="secondary" onPress={clearFilters}>
-            Clear filters
-          </Button>
+          <div className={besideFields}>
+            <Button variant="secondary" onPress={clearFilters}>
+              Clear filters
+            </Button>
+          </div>
         )}
       </search>
       {people.isError && items.length === 0 ? (
@@ -321,30 +316,32 @@ export function AdminPeoplePage() {
             overflowMode="truncate"
             loadingState={people.isPending ? 'loading' : 'idle'}>
             {/* The extra width goes to names and addresses (twice the share of job titles and
-                departments); Role, Status and Last active hold their longest words ("Member",
-                "Link expired", "12 minutes ago") and no more. The least widths add up to 876px,
-                so every column shows from 1280px (960px of page); at 1024px (704px) the table
-                scrolls sideways inside its region. */}
+                departments). A name keeps 220px, room beside its Sample badge (about 70px), and
+                an address 200px: at 120px a sample person's name read "A…". Role, Status and
+                Last active hold their longest words ("Member", "Link expired", "12 minutes ago")
+                and no more, and Actions its menu and header. The least widths add up to 1,096px,
+                so every column shows from 1440px (1,120px of page); at 1024 and 1280px (704 and
+                960px) the table scrolls sideways inside its region rather than cut names short. */}
             <TableHeader>
-              <Column isRowHeader minWidth={120} defaultWidth="2fr">
+              <Column isRowHeader minWidth={220} defaultWidth="2fr">
                 Name
               </Column>
-              <Column minWidth={120} defaultWidth="2fr">
+              <Column minWidth={200} defaultWidth="2fr">
                 Email
               </Column>
-              <Column minWidth={96} defaultWidth="1fr">
+              <Column minWidth={120} defaultWidth="1fr">
                 Job title
               </Column>
-              <Column minWidth={112} defaultWidth="1fr">
+              <Column minWidth={120} defaultWidth="1fr">
                 Department
               </Column>
               <Column minWidth={88} maxWidth={112}>
                 Role
               </Column>
-              <Column minWidth={128} maxWidth={160}>
+              <Column minWidth={128} maxWidth={136}>
                 Status
               </Column>
-              <Column minWidth={128} maxWidth={160}>
+              <Column width={136}>
                 Last active
               </Column>
               <Column width={84} align="end">

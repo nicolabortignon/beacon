@@ -325,6 +325,19 @@ describe('moderation queue, across widths', () => {
     expect(sum(columnWidths(grid))).toBeLessThanOrEqual(704 - 16 - 2);
   });
 
+  it('keeps the longest reason on one line, even at its least width', async () => {
+    setScreenWidth(1024);
+    renderQueue('/moderation', {cases: [moderationCase(1)]});
+    const grid = await table();
+    await rowOf(grid, 'Reported post 1');
+
+    // "Harassment or bullying", an S2 badge, broke onto two lines at 1024 and 1440px, where the
+    // column had its least width, 160px, or a share near it. 208px holds it: about 150px of text,
+    // the badge's 12px on each side, and the cell's 16.
+    const [, , reasons] = columnWidths(grid);
+    expect(reasons).toBeGreaterThanOrEqual(208);
+  });
+
   it.each([390, 1024])(
     'holds the table to the page at %ipx, so it scrolls inside itself rather than widening it',
     async width => {
