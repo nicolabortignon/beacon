@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.69] - 2027-01-02
+
 A post's reaction count and faces always agree, and removing sample data is faster.
 
 ### Fixed
