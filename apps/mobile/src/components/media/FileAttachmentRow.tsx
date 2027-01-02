@@ -7,12 +7,19 @@ import { ProgressCircle, Text, useTheme } from '@beacon/ui-native';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import { fileTypeFor, formatFileSize, spokenFileSize } from '@/lib/attachments/files';
+import { prefixedLabel } from '@/lib/media/grid';
 import { shareAttachment, type ShareResult, type ShareStage } from '@/lib/media/download';
 import { failureDialog } from '@/lib/messages';
 import { useApi } from '@/lib/session';
 import { MediaIcon } from './MediaIcon';
 
-export function FileAttachmentRow({ file }: { file: Attachment }) {
+export interface FileAttachmentRowProps {
+  file: Attachment;
+  /** Said before the row's label: a chat message's label, when nothing else of it shows. */
+  labelPrefix?: string | null;
+}
+
+export function FileAttachmentRow({ file, labelPrefix = null }: FileAttachmentRowProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const api = useApi();
@@ -61,7 +68,7 @@ export function FileAttachmentRow({ file }: { file: Attachment }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${type.label}, ${file.name}, ${spokenFileSize(file.size)}`}
+      accessibilityLabel={prefixedLabel(labelPrefix, `${type.label}, ${file.name}, ${spokenFileSize(file.size)}`)}
       accessibilityHint="Downloads the file and opens the share sheet"
       accessibilityState={{ busy }}
       accessibilityValue={spokenStage !== null ? { text: spokenStage } : undefined}

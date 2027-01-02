@@ -437,3 +437,16 @@ describe('profile settings: your photo', () => {
     expect(section().querySelector('img')?.getAttribute('src')).toBe(personPhoto(1).large);
   });
 });
+
+/** What the page element says about its width. */
+const pageWidth = () =>
+  document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+describe('profile settings’ width', () => {
+  it('keeps to a form’s width, the photo and the fields in one column', async () => {
+    renderProfileSettings();
+
+    await screen.findByRole('textbox', {name: /^Name/});
+    expect(pageWidth()).toBe('form');
+  });
+});

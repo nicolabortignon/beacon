@@ -1,5 +1,6 @@
 import type { Session } from '@beacon/core';
 import { Badge, Button, InlineAlert, ListGroup, ListItem, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
+import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { Icon } from '@/components/Icon';
@@ -16,12 +17,13 @@ type DevicesState =
   | { readonly status: 'error'; readonly message: ErrorMessage };
 
 /**
- * "Signed-in devices" (the web app's /settings/security): every session on the account, with
- * sign out for one device or all the others. Pushed from the Me tab.
+ * "Signed-in devices" (the web app's /settings/security): Change password, then every session on
+ * the account, with sign out for one device or all the others. Pushed from the Me tab.
  */
 export default function SignedInDevicesScreen() {
   const api = useApi();
-  const { spacing } = useTheme();
+  const router = useRouter();
+  const { spacing, colors } = useTheme();
   // Results and failures show as toasts, seen wherever the list is scrolled to.
   const showToast = useShowToast();
   const showFailure = useShowFailure();
@@ -101,6 +103,15 @@ export default function SignedInDevicesScreen() {
 
   return (
     <StackScroll refreshing={refreshing} onRefresh={refresh}>
+      <ListGroup>
+        <ListItem
+          title="Change password"
+          leading={<Icon name="lock" color={colors.neutralContent} />}
+          chevron
+          onPress={() => router.push('/settings/password')}
+          accessibilityHint="Opens a form to change your password"
+        />
+      </ListGroup>
       <Text tone="subdued">These devices are signed in to your account. If you don't recognise one, sign out of it.</Text>
       {state.status === 'loading' ? (
         <View style={{ alignItems: 'center', paddingVertical: spacing[600] }}>

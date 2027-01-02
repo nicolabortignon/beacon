@@ -96,6 +96,36 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
+/**
+ * The People directory's filters (Canopus): one department and one location, for `GET /users`
+ * (with `q`, `cursor` and `limit`) and `GET /users/facets`. Each is trimmed and matched whatever
+ * its case; empty or absent means no filter. At most 100 characters, without control characters,
+ * else `422 validation_failed` on that parameter. A `nextCursor` works only with the search and
+ * filters it came from (`422` on `cursor` otherwise).
+ */
+export interface DirectoryFilters {
+  department?: string;
+  location?: string;
+}
+
+/** A value of a directory filter, and how many active people have it. */
+export interface DirectoryFacet {
+  /** As most of the people counted spell it: spellings that differ only in case are one value. */
+  value: string;
+  count: number;
+}
+
+/**
+ * `GET /users/facets?department=&location=`: the choices for the directory's filters. Each list
+ * is narrowed only by the other's filter (the departments of people in the location chosen, the
+ * locations of people in the department chosen), so no choice leads to an empty list. People
+ * without a value aren't counted. Each list holds its 500 largest values, in name order.
+ */
+export interface DirectoryFacets {
+  departments: DirectoryFacet[];
+  locations: DirectoryFacet[];
+}
+
 /** `GET /setup`: anyone may ask, signed in or not. */
 export interface SetupStatus {
   needsSetup: boolean;
@@ -143,6 +173,46 @@ export interface SessionList {
 /** `POST /me/sessions/revoke-others` */
 export interface RevokeOthersResponse {
   revoked: number;
+}
+
+/**
+ * `POST /me/password` (Hadar). The confirmation is the client's to check: the server takes the
+ * current password and the new one.
+ */
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+/**
+ * The password was changed: every other session ended. `token` is the session's new bearer
+ * token, for mobile clients only (the old one no longer works); web clients get a new cookie.
+ */
+export interface ChangePasswordResponse {
+  sessionsEnded: number;
+  token?: string;
+}
+
+/**
+ * `POST /admin/people/{id}/password-reset` (Hadar): a reset link, shown once. It works once, until
+ * `expiresAt` (a day), while its creator could still create it.
+ */
+export interface PasswordResetLink {
+  resetUrl: string;
+  expiresAt: string;
+}
+
+/** `GET /password-resets/{token}/preview`: whose account a reset link is for. */
+export interface PasswordResetPreview {
+  orgName: string;
+  email: string;
+  displayName: string;
+}
+
+/** `POST /password-resets/{token}/complete`: answered like sign-in (`AuthResponse`). */
+export interface CompletePasswordResetRequest {
+  newPassword: string;
+  client: ClientKind;
 }
 
 /** `PATCH /users/me` */
@@ -224,6 +294,11 @@ export interface AdminPerson {
   isSample: boolean;
   /** An invited person's latest invite; `null` for everyone else. */
   invite: PersonInvite | null;
+  /**
+   * When their pending password reset link stops working (Hadar); `null` when there's none. Who
+   * may create one may revoke it (`DELETE /admin/people/{id}/password-reset`).
+   */
+  passwordResetExpiresAt: string | null;
 }
 
 /** `GET /admin/people`: by name (people without a name yet by their email address). */
@@ -355,7 +430,10 @@ export type ApiErrorCode =
   | 'content_removed'
   | 'case_resolved'
   // Gacrux: required groups
-  | 'required_group';
+  | 'required_group'
+  // Hadar: password change and reset links
+  | 'password_changed'
+  | 'reset_link_invalid';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

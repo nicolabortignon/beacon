@@ -1,5 +1,15 @@
 import type {LoginRequest} from '@beacon/core';
-import {Button, Content, Form, InlineAlert, TextField} from '@react-spectrum/s2';
+import {
+  Button,
+  Content,
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTitle,
+  Form,
+  InlineAlert,
+  TextField
+} from '@react-spectrum/s2';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useRouter, useSearch} from '@tanstack/react-router';
 import {type FormEvent, useState} from 'react';
@@ -32,7 +42,7 @@ function signInErrorMessage(error: unknown): string {
 }
 
 export function SignInPage() {
-  const {redirect: returnPath} = useSearch({from: '/sign-in'});
+  const {redirect: returnPath, reason} = useSearch({from: '/sign-in'});
   const router = useRouter();
   const queryClient = useQueryClient();
   const orgName = useQuery(setupStatusQuery).data?.orgName;
@@ -76,6 +86,11 @@ export function SignInPage() {
       title="Sign in"
       heading="Sign in"
       intro={orgName ? `Welcome back to ${orgName}.` : undefined}>
+      {reason === 'password_changed' && (
+        <InlineAlert variant="neutral">
+          <Content>Your password was changed. Sign in again.</Content>
+        </InlineAlert>
+      )}
       {failure && (
         <InlineAlert key={failure.id} variant="negative" autoFocus>
           <Content>{failure.message}</Content>
@@ -106,6 +121,16 @@ export function SignInPage() {
           Sign in
         </Button>
       </Form>
+      {/* Reveals a sentence and asks the server nothing, so it gives nothing away about who has
+          an account. */}
+      <Disclosure isQuiet>
+        <DisclosureTitle level={2}>Forgot your password?</DisclosureTitle>
+        <DisclosurePanel>
+          <p className={style({font: 'body', color: 'body', margin: 0})}>
+            Ask an admin in your organisation for a password reset link.
+          </p>
+        </DisclosurePanel>
+      </Disclosure>
     </AuthLayout>
   );
 }

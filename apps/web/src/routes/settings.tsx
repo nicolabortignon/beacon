@@ -4,6 +4,7 @@ import LockIcon from '@react-spectrum/s2/icons/Lock';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {Outlet, useLocation} from '@tanstack/react-router';
+import {pageInset} from '../ui/layout' with {type: 'macro'};
 
 const SETTINGS = [
   {href: '/settings/profile', label: 'Profile', Icon: UserIcon},
@@ -19,17 +20,16 @@ const layout = style({
 });
 
 // Above the page (below lg), the navigation's rows line up with the page's content edge, as the
-// page's fields and tables do: PageLayout's padding, 16 and 32 from md, and its 960px maximum.
-// Beside the page, it keeps 16 from the frame. Each side is written out at every breakpoint: a
+// page's fields do: the page's padding (`pageInset()`, 16 and 32 from md), at the top too. Beside
+// the page, it keeps 16 from the frame. Each side is written out with its lg value: a
 // `paddingStart` after `paddingX` replaces paddingX's start everywhere, and one with only an `lg`
 // value once left the rows flush with the frame below lg, 20px outside the content.
 const nav = style({
   width: {default: 'full', lg: 200},
-  maxWidth: 960,
   boxSizing: 'border-box',
-  paddingTop: {default: 16, md: 32},
-  paddingStart: {default: 16, md: 32, lg: 16},
-  paddingEnd: {default: 16, md: 32, lg: 0}
+  paddingTop: pageInset().paddingX,
+  paddingStart: {...pageInset().paddingX, lg: 16},
+  paddingEnd: {...pageInset().paddingX, lg: 0}
 });
 
 /** Your own settings: a page per area, with their navigation beside them. */

@@ -19,16 +19,16 @@ pub use problem::{ApiError, ErrorCode, FieldError, Problem};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::auth::{csrf, handlers as auth, session};
+use crate::auth::{csrf, handlers as auth, password_change, session};
 use crate::chat::{self, members as chat_members, messages as chat_messages};
 use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
 use crate::moderation::{actions as moderation_actions, queue as moderation, reports};
 use crate::{
     AppState, announcements, audit_log, comments, deployment, feed, groups_admin, hashtags,
-    invites, link_previews, notifications, openapi, org_chart, organisation, people_admin,
-    people_import, photos, polls, post_settings, posts, preferences, reactions, realtime,
-    required_groups, sample_data, search, setup, users, views,
+    invites, link_previews, notifications, openapi, org_chart, organisation, password_resets,
+    people_admin, people_import, photos, polls, post_settings, posts, preferences, reactions,
+    realtime, required_groups, sample_data, search, setup, users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -71,9 +71,11 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::list_sessions))
         .routes(routes!(auth::revoke_session))
         .routes(routes!(auth::revoke_other_sessions))
+        .routes(routes!(password_change::change))
         .routes(routes!(preferences::get, preferences::update))
         .routes(routes!(users::update_me))
         .routes(routes!(users::list))
+        .routes(routes!(users::facets))
         .routes(routes!(users::get))
         .routes(routes!(photos::set_mine, photos::remove_mine))
         .routes(routes!(photos::remove_theirs))
@@ -167,6 +169,9 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
             people_admin::renew_invite,
             people_admin::revoke_invite
         ))
+        .routes(routes!(password_resets::create, password_resets::revoke))
+        .routes(routes!(password_resets::preview))
+        .routes(routes!(password_resets::complete))
         .routes(routes!(groups_admin::list))
         .routes(routes!(groups_admin::appoint_admin))
         .routes(routes!(groups_admin::change_privacy))

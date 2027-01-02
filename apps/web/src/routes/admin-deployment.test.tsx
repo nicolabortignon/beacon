@@ -59,6 +59,19 @@ describe('admin: current deployment', () => {
     expect(screen.getByText(/^Last updated \d\d:\d\d:\d\d$/)).toBeDefined();
   });
 
+  it('says media stored adds up the files’ sizes, which isn’t the disk they take', async () => {
+    renderPage();
+    await page();
+
+    expect(
+      screen.getByText(
+        'Media stored adds up the sizes of the photos and files stored, without the smaller ' +
+          'copies made of images. It isn’t the disk space they take: a file stored once for ' +
+          'several people, as sample people’s photos are, counts once for each of them.'
+      )
+    ).toBeDefined();
+  });
+
   it('says what this server can’t read', async () => {
     renderPage('/admin/deployment', {[STATS]: () => json(unreadableStats())});
     await page();

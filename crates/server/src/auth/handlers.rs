@@ -11,10 +11,10 @@ use uuid::Uuid;
 
 use super::Secret;
 use super::session::{self, AuthResponse, AuthSession, ClientKind, Credential, Session};
-use crate::AppState;
 use crate::audit::{self, Action};
 use crate::http::{ApiError, ApiJson, Db, Problem, RequestMeta};
 use crate::users::{User, user_columns};
+use crate::{AppState, password_resets};
 
 /// Longest email accepted at sign-in (longer ones can't exist).
 const MAX_EMAIL_LEN: usize = 254;
@@ -116,10 +116,23 @@ pub(crate) async fn login(
     let (true, Some(found)) = (matches, found) else {
         return Err(ApiError::InvalidCredentials);
     };
-    state.rate_limiter().forgive(&attempt);
 
-    let mut conn = db.acquire().await?;
-    let token = session::create(&mut conn, found.user.id, request.client, &meta).await?;
+    let mut tx = db.begin().await?;
+    // The password may have changed (or been reset) while it was being verified: the session is
+    // only made with the password that's current, held so no change can commit before it. A
+    // change that was waiting then ends this session with the others.
+    let current: Option<String> = sqlx::query_scalar(
+        "select password_hash from password_credentials where user_id = $1 for share",
+    )
+    .bind(found.user.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if current.as_deref() != Some(found.password_hash.as_str()) {
+        return Err(ApiError::InvalidCredentials);
+    }
+    state.rate_limiter().forgive(&attempt);
+    let token = session::create(&mut tx, found.user.id, request.client, &meta).await?;
+    tx.commit().await?;
     Ok(session::signed_in(
         StatusCode::OK,
         found.user,
@@ -197,8 +210,9 @@ pub(crate) async fn list_sessions(auth: AuthSession) -> Result<Json<SessionList>
     let items = sqlx::query_as::<_, Session>(concat!(
         "select ",
         session::session_columns!(),
-        " from sessions s where s.user_id = $2 and s.revoked_at is null and s.expires_at > now() \
-         order by s.last_seen_at desc, s.id desc"
+        " from sessions s where s.user_id = $2 and ",
+        session::sql_session_live!("s"),
+        " order by s.last_seen_at desc, s.id desc"
     ))
     .bind(auth.session.id)
     .bind(auth.user.id)
@@ -231,11 +245,11 @@ pub(crate) async fn revoke_session(
 ) -> Result<Response, ApiError> {
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
     let mut tx = auth.db.begin().await?;
-    let revoked: Option<String> = sqlx::query_scalar(
-        "update sessions set revoked_at = now() \
-         where id = $1 and user_id = $2 and revoked_at is null and expires_at > now() \
-         returning client",
-    )
+    let revoked: Option<String> = sqlx::query_scalar(concat!(
+        "update sessions s set revoked_at = now() where s.id = $1 and s.user_id = $2 and ",
+        session::sql_session_live!("s"),
+        " returning s.client"
+    ))
     .bind(id)
     .bind(auth.user.id)
     .fetch_optional(&mut *tx)
@@ -266,7 +280,7 @@ pub(crate) async fn revoke_session(
 /// Sign out other devices
 ///
 /// Ends every session of the caller's except the one making the request. Their realtime sockets
-/// close with `4001`.
+/// close with `4001`. Password reset links issued by or for the caller stop working too.
 #[utoipa::path(
     post,
     path = "/v1/me/sessions/revoke-others",
@@ -283,11 +297,15 @@ pub(crate) async fn revoke_other_sessions(
     auth: AuthSession,
 ) -> Result<Json<RevokeOthersResponse>, ApiError> {
     let mut tx = auth.db.begin().await?;
-    let revoked: Vec<(Uuid, String)> = sqlx::query_as(
-        "update sessions set revoked_at = now() \
-         where user_id = $1 and id <> $2 and revoked_at is null and expires_at > now() \
-         returning id, client",
-    )
+    // The person first, as a password change and deactivation lock them (refused if one of those
+    // ended this session meanwhile). Back in control: reset links issued by or for them end too.
+    auth.lock_person(&mut tx).await?;
+    password_resets::revoke_links_by_or_for(&mut tx, auth.user.id).await?;
+    let revoked: Vec<(Uuid, String)> = sqlx::query_as(concat!(
+        "update sessions s set revoked_at = now() where s.user_id = $1 and s.id <> $2 and ",
+        session::sql_session_live!("s"),
+        " returning s.id, s.client"
+    ))
     .bind(auth.user.id)
     .bind(auth.session.id)
     .fetch_all(&mut *tx)

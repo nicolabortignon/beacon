@@ -5,7 +5,9 @@ import {useNavigate, useParams, useSearch} from '@tanstack/react-router';
 import {useMemo} from 'react';
 import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
+import {SIDE_COLUMN} from '../app/frame';
 import {PageLayout} from '../app/PageLayout';
+import {PostGroupAside} from '../groups/GroupAside';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
 import {groupHref} from '../lib/links';
@@ -13,11 +15,18 @@ import {postQuery} from '../lib/posts';
 import {isRemovedByModerator, RemovedPost} from '../moderation/RemovedPost';
 import {useReportViewOnOpen} from '../posts/engagement/useViewReport';
 import {PostCard} from '../posts/PostCard';
-import {LoadingHeadingText, PostPagePlaceholders} from '../ui/PageSkeletons';
+import {
+  LoadingHeadingText,
+  PostAsidePlaceholders,
+  PostPagePlaceholders
+} from '../ui/PageSkeletons';
+import {useMediaQuery} from '../ui/useMediaQuery';
 
 /**
  * A single post, as reached from its time link or a shared address. With `?comment=` (and
- * `&reply=`), that comment is shown in place and focused once it has loaded.
+ * `&reply=`), that comment is shown in place and focused once it has loaded. From 1280px, what
+ * its group is about sits beside it, with the way to the group; below that, "More from" the group
+ * is under the post.
  */
 export function PostPage() {
   const {id} = useParams({from: '/shell/posts/$id'});
@@ -28,16 +37,20 @@ export function PostPage() {
   );
   const navigate = useNavigate();
   const post = useQuery(postQuery(id));
+  const isSideColumn = useMediaQuery(SIDE_COLUMN, false);
   useReportViewOnOpen(post.data);
 
   if (post.isPending) {
-    // As PostPageSkeleton, but in this PageLayout, so the heading (focused after navigating)
-    // stays the same element when the post arrives.
+    // As PostPageSkeleton, but in this PageLayout, with its side column (a placeholder until the
+    // post says which group), so the heading (focused after navigating) stays the same element
+    // when the post arrives.
     return (
       <PageLayout
         title="Post"
         heading={<LoadingHeadingText status="Loading post…" placeholder="Post by someone" />}
-        isNarrow>
+        aside={<PostAsidePlaceholders />}
+        asideLabel={null}
+        narrowAside="hide">
         <PostPagePlaceholders />
       </PageLayout>
     );
@@ -77,18 +90,24 @@ export function PostPage() {
 
   const {author, group} = post.data;
   return (
-    <PageLayout title={`Post by ${author.displayName}`} isNarrow>
+    <PageLayout
+      title={`Post by ${author.displayName}`}
+      aside={<PostGroupAside group={group} />}
+      asideLabel={`About ${group.name}`}
+      narrowAside="hide">
       <PostCard
         post={post.data}
         showComments
         commentTarget={commentTarget}
         onDeleted={() => void navigate({href: groupHref(group.id), replace: true})}
       />
-      <div>
-        <LinkButton href={groupHref(group.id)} variant="secondary">
-          {`More from ${group.name}`}
-        </LinkButton>
-      </div>
+      {!isSideColumn && (
+        <div>
+          <LinkButton href={groupHref(group.id)} variant="secondary">
+            {`More from ${group.name}`}
+          </LinkButton>
+        </div>
+      )}
     </PageLayout>
   );
 }

@@ -134,6 +134,7 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="settings/profile" options={{ ...pushed, title: 'Edit profile' }} />
           <Stack.Screen name="settings/security" options={{ ...pushed, title: 'Signed-in devices' }} />
+          <Stack.Screen name="settings/password" options={{ ...pushed, title: 'Change password' }} />
           <Stack.Screen name="settings/options" options={{ ...pushed, title: 'Options' }} />
           <Stack.Screen name="saved" options={{ ...pushed, title: 'Saved' }} />
           <Stack.Screen name="people/index" options={{ ...pushed, title: 'People' }} />
