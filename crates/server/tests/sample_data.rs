@@ -1671,6 +1671,38 @@ async fn deleting_people_finds_what_points_at_them_through_indexes(db: PgPool) {
     );
 }
 
+/// Adding analyses every table it filled before it lets go of the run, so a removal (or anything
+/// else) right after it isn't planned on statistics from before, which may say the tables are
+/// empty. `last_analyze` is set only by an `ANALYZE` someone runs, never by autovacuum's.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn adding_analyses_every_table_it_filled(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let before = snapshot(&app.db).await;
+
+    add(&app, &owner, 50).await;
+
+    let after = snapshot(&app.db).await;
+    // Bar the one audit entry.
+    let filled: Vec<&str> = after
+        .iter()
+        .filter(|&(table, rows)| rows.len() > before.get(table).map_or(0, BTreeSet::len))
+        .map(|(table, _)| table.as_str())
+        .filter(|table| *table != "audit_log")
+        .collect();
+    assert!(filled.contains(&"post_views"), "{filled:?}");
+    let unanalysed: Vec<String> = sqlx::query_scalar(
+        "select relname::text from pg_stat_user_tables \
+         where relname = any($1) and last_analyze is null order by 1",
+    )
+    .bind(&filled)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(unanalysed, Vec::<String>::new(), "filled: {filled:?}");
+}
+
 /// Times adding and removing each size against the real database, for the report.
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[ignore = "slow: run with --ignored --nocapture to time each size"]

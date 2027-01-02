@@ -46,6 +46,12 @@ const WEB_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'
 /// API responses are data, never pages: opened in a tab, they may load and run nothing. Media
 /// sets a stricter policy of its own (a sandbox).
 const API_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; frame-ancestors 'none'";
+/// What other sites learn of the page a link or request came from: its origin only, and nothing
+/// from an HTTPS page to an HTTP address. Same-origin requests send the whole address.
+const REFERRER_POLICY: &str = "strict-origin-when-cross-origin";
+/// Pages whose address holds a secret: invite and password reset links. The web app's routes
+/// ignore case, so these are matched without it.
+const SECRET_PAGES: [&str; 2] = ["/invite/", "/reset/"];
 /// Browser features Beacon never uses, turned off for its pages and anything they embed.
 const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), \
     serial=(), hid=(), midi=(), bluetooth=(), display-capture=()";
@@ -68,10 +74,7 @@ pub(super) fn wrap<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Route
             )
             .layer(PropagateRequestIdLayer::x_request_id())
             .layer(security_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
-            .layer(security_header(
-                header::REFERRER_POLICY,
-                "strict-origin-when-cross-origin",
-            ))
+            .layer(middleware::from_fn(referrer_policy))
             .layer(security_header(header::X_FRAME_OPTIONS, "DENY"))
             .layer(middleware::from_fn(content_security_policy))
             .layer(security_header(
@@ -138,6 +141,35 @@ async fn content_security_policy(request: Request<Body>, next: Next) -> Response
         .entry(header::CONTENT_SECURITY_POLICY)
         .or_insert(HeaderValue::from_static(policy));
     response
+}
+
+/// `Referrer-Policy` on every response that doesn't set its own: [`REFERRER_POLICY`], or
+/// `no-referrer` for the pages of invite and reset links. Their token is in the path, and under
+/// the usual policy every request the page makes (its scripts and fonts, the session check, the
+/// link's preview) would carry that address in `Referer`, which reverse proxies' usual log
+/// formats record. Set by path, since one `index.html` serves every page. `no-referrer` keeps the
+/// `Origin` the origin check needs: browsers null it only for requests that aren't in CORS mode
+/// (form posts), and the web app's are `fetch` calls, which are.
+async fn referrer_policy(request: Request<Body>, next: Next) -> Response<Body> {
+    let policy = if is_secret_page(request.uri().path()) {
+        "no-referrer"
+    } else {
+        REFERRER_POLICY
+    };
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .entry(header::REFERRER_POLICY)
+        .or_insert(HeaderValue::from_static(policy));
+    response
+}
+
+/// Whether `path` is the page of an invite or reset link ([`SECRET_PAGES`]).
+fn is_secret_page(path: &str) -> bool {
+    SECRET_PAGES.iter().any(|prefix| {
+        path.get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    })
 }
 
 /// Adds `Strict-Transport-Security: max-age=<BEACON_HSTS_MAX_AGE>` when that's set and Beacon
