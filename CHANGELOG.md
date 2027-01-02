@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.51] - 2027-01-02
+
 The post editor makes headings from its toolbar, on the web and in the mobile app, and the app's editor makes numbered lists too (Miaplacidus).
 
 ### Added
