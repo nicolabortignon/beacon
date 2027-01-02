@@ -3,8 +3,9 @@
 // are served `private, no-cache`, only to members whose history includes their message: they're kept
 // in memory only, so none is left on the device's disk once its message is deleted or the reader
 // leaves (the Bellatrix plan). What they hold in memory stays modest: chat's viewer shows `large`
-// (up to 1,600 px, about 8 MB decoded) rather than `full` (up to 4,096 px, about 50 MB). Pure, so it
-// runs in Node tests.
+// (up to 1,600 px, about 8 MB decoded) rather than `full` (up to 4,096 px, about 50 MB), and the
+// conversation screen empties the memory cache when it closes (chatImageMemory.ts). Pure, so it runs
+// in Node tests.
 
 import type { Attachment } from '@beacon/core';
 import type { MediaRequest } from './urls';

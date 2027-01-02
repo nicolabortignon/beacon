@@ -36,6 +36,7 @@ import { conversationAvatar } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
 import { useConversation } from '@/lib/chat/useConversation';
 import { announce, showFailure } from '@/lib/feedback';
+import { showsImages, useChatImageMemory } from '@/lib/media/chatImageMemory';
 import { apiErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
 import { useDockedToastInset } from '@/lib/useDockedToastInset';
@@ -49,11 +50,12 @@ const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
  * A conversation: its messages, oldest at the top and the latest by the composer, opening at the
  * first unread one; new ones arrive live and older ones load as the reader scrolls up. Messages show
  * at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" and "Try again". Their
- * images and files show under them (images kept in memory only). The composer attaches up to 10
- * photos and files, as the post composer does: they upload as they're picked, Send waits for them,
- * and a message may be only attachments. The header shows who it's with (the other person's avatar,
- * or a group's first three members') and its name; its menu has "View profile" in a one-to-one, and
- * "People" and "Leave conversation…" in a group.
+ * images and files show under them (images kept in memory only, emptied when the screen closes; once
+ * the reader is removed, they stop showing and each bubble says what it had). The composer attaches
+ * up to 10 photos and files, as the post composer does: they upload as they're picked, Send waits
+ * for them, and a message may be only attachments. The header shows who it's with (the other
+ * person's avatar, or a group's first three members') and its name; its menu has "View profile" in a
+ * one-to-one, and "People" and "Leave conversation…" in a group.
  */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -86,6 +88,8 @@ export default function ConversationScreen() {
     const attachments = attachmentsById.current.get(message.id);
     return attachments === undefined ? null : <ChatAttachments attachments={attachments} label={context.label} isOwn={message.isOwn} />;
   }, []);
+  // Chat images are in memory only: emptied when the screen closes, or once the reader is removed.
+  useChatImageMemory(showsImages(thread.attachments), removed);
 
   // Photos and files for the next message, uploaded as they're picked, as the post composer does.
   const composerAttachments = useComposerAttachments(api, nativeAttachmentDeps);
@@ -278,7 +282,8 @@ export default function ConversationScreen() {
           hasOlder={thread.hasOlder}
           isLoadingOlder={thread.isLoadingOlder}
           renderBody={renderBody}
-          renderAttachments={renderAttachments}
+          // No longer in it: no images or files, and each message's bubble says what it had ("Photo").
+          renderAttachments={removed ? undefined : renderAttachments}
           lastReadMessageId={thread.lastReadMessageId}
         />
       )}

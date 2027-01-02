@@ -61,7 +61,10 @@ export interface ConversationThread {
   readonly messages: readonly ChatMessage[];
   /** Each message's Beacon Markdown by its id in the thread, for drawing its body. */
   readonly bodies: ReadonlyMap<string, string>;
-  /** The attachments of each message that has some, by its id in the thread (none once it's deleted). */
+  /**
+   * The attachments of each message that has some, by its id in the thread: none once it's deleted,
+   * and none at all once the reader is `removed`.
+   */
   readonly attachments: ReadonlyMap<string, readonly Attachment[]>;
   readonly hasOlder: boolean;
   readonly isLoadingOlder: boolean;
@@ -321,12 +324,14 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
   }, [thread?.messages, pending]);
   const attachments = useMemo(() => {
     const map = new Map<string, readonly Attachment[]>();
+    // No longer in it: its attachments stop showing (their messages still say what they had).
+    if (removed) return map;
     for (const message of thread?.messages ?? []) {
       if (message.attachments.length > 0 && message.deletedAt === null && !message.removedByModerator) map.set(message.id, message.attachments);
     }
     for (const entry of pending) if (entry.attachments.length > 0) map.set(entry.localId, entry.attachments);
     return map;
-  }, [thread?.messages, pending]);
+  }, [thread?.messages, pending, removed]);
 
   const send = useCallback((text: string, files: readonly Attachment[] = []) => void outbox.send(api, id, text, files), [outbox, api, id]);
   const retry = useCallback((localId: string) => outbox.retry(api, localId), [outbox, api]);

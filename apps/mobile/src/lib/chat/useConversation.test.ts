@@ -326,6 +326,21 @@ describe('useConversation', () => {
       expect(hook.result.current.attachments.has(messageId(1))).toBe(false);
     });
 
+    it('shows no attachments once the reader is removed, pending ones included; messages still say what they had', async () => {
+      const { hook, signals, answer } = setup();
+      await answer(directConversation({ lastReadMessageId: messageId(2) }), { items: [message(1, ada, { body: '', attachments: [photo('m-1')] }), message(2)], olderCursor: null });
+      act(() => hook.result.current.send('', [file('m-2')]));
+      expect([...hook.result.current.attachments.keys()]).toEqual([messageId(1), 'local-key-1']);
+
+      act(() => signals.emit({ type: 'removed', conversationId: 'k-1' }));
+      expect(hook.result.current.removed).toBe(true);
+      expect(hook.result.current.attachments.size).toBe(0);
+      expect(hook.result.current.messages.find((entry) => entry.id === messageId(1))).toMatchObject({ attachmentSummary: 'Photo' });
+      // A message that comes after (a replayed event) has none shown either.
+      act(() => signals.emit({ type: 'message', message: message(3, ada, { attachments: [photo('m-3')] }) }));
+      expect(hook.result.current.attachments.size).toBe(0);
+    });
+
     it('deletes the uploads of a message the reader deletes after it wasn’t sent', async () => {
       const { hook, sends, requests, answer } = setup();
       await answer(directConversation({ lastReadMessageId: messageId(2) }));
