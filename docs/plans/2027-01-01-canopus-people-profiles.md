@@ -108,9 +108,9 @@ create unique index users_photo_idx on users (photo_media_id) where photo_media_
 alter table users add column photo_source text
   check (photo_source in ('upload', 'entra'));
 alter table users add column photo_removed_by_admin_at timestamptz;
-alter table users add constraint users_photo_source_check
-  check ((photo_media_id is null) = (photo_source is null));
 ```
+
+No check ties `photo_source` to `photo_media_id`: `on delete set null` clears the photo when its media row goes, and such a check would then refuse the delete. `photo_source` means something only while `photo_media_id` is set, and readers treat it so.
 
 **Photo source (for Dubhe).** Canopus only ever writes `'upload'`: an upload sets `photo_source = 'upload'` and clears `photo_removed_by_admin_at`; the person removing their own photo clears both `photo_media_id` and `photo_source`; an owner or admin removing it clears them and sets `photo_removed_by_admin_at = now()`. None of it is in the API: `photo` stays as planned. The two columns cost nothing now and spare Dubhe a migration on `users`, the largest table every query reads.
 
