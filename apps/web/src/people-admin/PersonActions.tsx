@@ -32,9 +32,11 @@ import {
 import {sessionQuery} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
 import {InviteLink} from './InviteDialog';
+import {CreateResetLink} from './ResetPasswordDialog';
 
 const MENU_LABELS: Record<PersonAction, string> = {
   'change-role': 'Change role…',
+  'reset-password': 'Create password reset link…',
   deactivate: 'Deactivate…',
   reactivate: 'Reactivate…',
   'renew-invite': 'Get a new link…',
@@ -93,6 +95,7 @@ export function PersonActions({
             onSettled={onSettled}
           />
         )}
+        {open === 'reset-password' && <CreateResetLink person={person} onDone={close} />}
         {open === 'deactivate' && <Deactivate person={person} onSettled={onSettled} />}
         {open === 'reactivate' && <Reactivate person={person} onSettled={onSettled} />}
         {open === 'renew-invite' && (

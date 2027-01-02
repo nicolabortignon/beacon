@@ -61,6 +61,10 @@ export function invitedPerson(
 
 export const INVITE_URL = 'https://beacon.northwind.example/invite/9f8e7d6c';
 
+/** The password reset link a mock server makes (Hadar), and when it stops working. */
+export const RESET_URL = 'https://beacon.northwind.example/reset/4b3a2918';
+export const RESET_EXPIRES_AT = '2027-01-03T12:00:00Z';
+
 /** The invite a mock server makes for `person`. */
 function inviteFor(person: Pick<AdminPerson, 'email' | 'orgRole'>, by: User): Invite {
   return {
@@ -131,6 +135,10 @@ export function peopleRoutes(
       if (!person) return problem(404, 'not_found');
       return json({invite: inviteFor(person, by), inviteUrl: INVITE_URL}, {status: 201});
     },
+    'POST /api/v1/admin/people/:id/password-reset': ({params}) =>
+      people.some(person => person.id === params.id)
+        ? json({resetUrl: RESET_URL, expiresAt: RESET_EXPIRES_AT}, {status: 201})
+        : problem(404, 'not_found'),
     'DELETE /api/v1/admin/people/:id/invite': ({params}) => {
       people = people.filter(person => person.id !== params.id);
       return noContent();
