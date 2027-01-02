@@ -23,8 +23,9 @@ const number = (value: number) => value.toLocaleString('en-GB');
 /**
  * The summary with the person's reaction replaced by `next` (null removes it): their count moves
  * from one type to the other. Counts never go below zero, even when the summary was behind.
+ * Anything else it holds (a post's faces) stays until the server's answer replaces it.
  */
-export function withReaction(summary: ReactionSummary, next: ReactionType | null): ReactionSummary {
+export function withReaction<S extends ReactionSummary>(summary: S, next: ReactionType | null): S {
   const previous = summary.viewerReaction;
   if (previous === next) return summary;
   const counts = { ...summary.counts };
@@ -37,7 +38,7 @@ export function withReaction(summary: ReactionSummary, next: ReactionType | null
     counts[next] += 1;
     total += 1;
   }
-  return { counts, total, viewerReaction: next };
+  return { ...summary, counts, total, viewerReaction: next };
 }
 
 /** What a tap on the reaction button chooses: Like, or no reaction when the person has one. */

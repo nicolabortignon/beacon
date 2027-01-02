@@ -21,6 +21,18 @@ async fn react(app: &TestApp, by: &Person, uri: &str, reaction: &str) -> (Status
     .await
 }
 
+/// A reaction answer without a post's faces (`recent`, which `post_faces.rs` covers), after
+/// checking that a post's answer has them and a comment's doesn't.
+fn counts_only(uri: &str, mut summary: Value) -> Value {
+    let recent = summary.as_object_mut().unwrap().remove("recent");
+    assert_eq!(
+        recent.is_some(),
+        uri.starts_with("/api/v1/posts/"),
+        "{uri}: only posts' reactions carry faces: {summary}"
+    );
+    summary
+}
+
 fn names(page: &Value) -> Vec<(String, String)> {
     page["items"]
         .as_array()
@@ -56,12 +68,12 @@ async fn people_set_replace_and_take_back_one_reaction_on_posts_and_comments(db:
         let (status, summary) = react(&app, &ada, &uri, "love").await;
         assert_eq!(status, StatusCode::OK, "{uri}: {summary}");
         assert_eq!(
-            summary,
+            counts_only(&uri, summary),
             json!({"counts": counts(&[("love", 1)]), "total": 1, "viewerReaction": "love"})
         );
         let (_, by_owner) = react(&app, &owner, &uri, "celebrate").await;
         assert_eq!(
-            by_owner,
+            counts_only(&uri, by_owner),
             json!({
                 "counts": counts(&[("love", 1), ("celebrate", 1)]),
                 "total": 2,
@@ -70,7 +82,7 @@ async fn people_set_replace_and_take_back_one_reaction_on_posts_and_comments(db:
         );
         let (_, replaced) = react(&app, &ada, &uri, "sad").await;
         assert_eq!(
-            replaced,
+            counts_only(&uri, replaced),
             json!({
                 "counts": counts(&[("celebrate", 1), ("sad", 1)]),
                 "total": 2,
@@ -82,7 +94,7 @@ async fn people_set_replace_and_take_back_one_reaction_on_posts_and_comments(db:
             answer(app.send(ada.delete(&format!("{uri}/reaction"))).await).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
-            taken_back,
+            counts_only(&uri, taken_back),
             json!({"counts": counts(&[("celebrate", 1)]), "total": 1, "viewerReaction": null})
         );
         let (status, again) = answer(app.send(ada.delete(&format!("{uri}/reaction"))).await).await;

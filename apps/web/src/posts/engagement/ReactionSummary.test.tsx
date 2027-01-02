@@ -4,7 +4,7 @@ import {css, style} from '@react-spectrum/s2/style';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {admin, colleagues, member, owner, summaryOf} from '../../test/fixtures';
-import {json, problem} from '../../test/mockApi';
+import {json, personPhoto, problem, withPhoto} from '../../test/mockApi';
 import {renderComponent} from '../../test/renderComponent';
 import {hitArea} from '../../ui/hitArea';
 import {ReactionSummaryButton} from './ReactionSummary';
@@ -42,6 +42,65 @@ describe('ReactionSummaryButton', () => {
 
     const button = screen.getByRole('button', {name: '7 reactions: Like, Love and Celebrate'});
     expect(button.textContent).toBe('👍❤️🎉7');
+  });
+
+  it('puts the last people to react between the emoji and the count, with no “+N”', () => {
+    const people = [withPhoto(summaryOf(owner), 1), summaryOf(admin), summaryOf(member)];
+    renderComponent(
+      <ReactionSummaryButton
+        target={{kind: 'post', id: POST}}
+        summary={{...mixed, total: 14}}
+        people={people}
+      />
+    );
+
+    // Its name stays the counts': the faces repeat the top of the list it opens.
+    const button = screen.getByRole('button', {name: '14 reactions: Like, Love and Celebrate'});
+    const [emoji, faces, total] = Array.from(button.children);
+    expect(emoji?.textContent).toBe('👍❤️🎉');
+    expect(faces?.getAttribute('aria-hidden')).toBe('true');
+    expect(total?.textContent).toBe('14');
+    // Maya's photo (over her initial while it loads), then Priya's and Theo's initials.
+    const group = faces?.querySelector('[role="group"]');
+    expect(
+      Array.from(group?.children ?? []).map(
+        person => person.querySelector('img')?.getAttribute('src') ?? person.textContent
+      )
+    ).toEqual([personPhoto(1).thumb, 'P', 'T']);
+    expect(within(button).queryByText(/^\+\d+$/)).toBeNull();
+  });
+
+  it('has no faces without people, as under a comment', () => {
+    renderComponent(
+      <ReactionSummaryButton target={{kind: 'comment', id: POST}} summary={mixed} size="S" />
+    );
+
+    const button = screen.getByRole('button', {name: '7 reactions: Like, Love and Celebrate'});
+    expect(button.querySelector('[role="group"]')).toBeNull();
+    expect(button.textContent).toBe('👍❤️🎉7');
+  });
+
+  it('gives the faces’ rings its hover fill while hovered', async () => {
+    const {user} = renderComponent(
+      <ReactionSummaryButton
+        target={{kind: 'post', id: POST}}
+        summary={mixed}
+        people={[summaryOf(admin)]}
+      />
+    );
+    const button = screen.getByRole('button', {name: /7 reactions/});
+    // S2's avatars draw their rings in the colour of what they sit on, `--s2-container-bg`.
+    const ringColour = classesOf(
+      style({'--s2-container-bg': {type: 'backgroundColor', value: 'gray-100'}})
+    );
+    expect(button.className.split(' ')).not.toEqual(expect.arrayContaining(ringColour));
+
+    await user.hover(button);
+
+    expect(button.className.split(' ')).toEqual(expect.arrayContaining(ringColour));
+    expect(button.className.split(' ')).toEqual(
+      expect.arrayContaining(classesOf(style({backgroundColor: 'gray-100'})))
+    );
   });
 
   it('can be pressed over 24px square, 44px on touch (40px beside a comment’s buttons)', () => {

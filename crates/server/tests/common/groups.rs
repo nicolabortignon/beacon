@@ -243,11 +243,21 @@ pub fn assert_no_media(post: &Value) {
     );
 }
 
-/// A post nobody has engaged with yet: no poll, no reactions, comments or views. (What the
-/// caller may do with it depends on who they are; each test checks that itself.)
+/// A post nobody has engaged with yet: no poll, no reactions, comments or views, and so no
+/// faces. (What the caller may do with it depends on who they are; each test checks that
+/// itself.)
 pub fn assert_no_engagement(post: &Value) {
     assert_eq!(
-        fields_of(post, &["poll", "reactions", "commentCount", "seenCount"]),
+        fields_of(
+            post,
+            &[
+                "poll",
+                "reactions",
+                "commentCount",
+                "seenCount",
+                "recentlySeenBy"
+            ]
+        ),
         json!({
             "poll": null,
             "reactions": {
@@ -257,9 +267,11 @@ pub fn assert_no_engagement(post: &Value) {
                 },
                 "total": 0,
                 "viewerReaction": null,
+                "recent": [],
             },
             "commentCount": 0,
             "seenCount": 0,
+            "recentlySeenBy": [],
         }),
         "{post}"
     );
