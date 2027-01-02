@@ -1051,7 +1051,9 @@ pub(crate) async fn create(
         .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
 
     let mut tx = auth.db.begin().await?;
-    let (group, facts, actor) = groups::lock_visible(&mut tx, &auth, &id).await?;
+    // Posts in the group one at a time, holding its row only `for share` until the end, so
+    // comments and reactions in it aren't held up (see `groups::lock_for_posting`).
+    let (group, facts, actor) = groups::lock_for_posting(&mut tx, &auth, &id).await?;
     policy::post(&facts, &actor)?;
     // A request with the same key may have posted while this one queued for the group's lock:
     // it's a replay, and must be answered as one before its attachments look taken.
@@ -1116,10 +1118,6 @@ pub(crate) async fn create(
         }
         None => false,
     };
-    sqlx::query("update groups set last_post_at = now() where id = $1")
-        .bind(group.id)
-        .execute(&mut *tx)
-        .await?;
     let created = Change::PostCreated {
         post_id,
         author_id: auth.user.id,
@@ -1129,6 +1127,11 @@ pub(crate) async fn create(
         .await?
         .ok_or_else(|| anyhow::anyhow!("a new post vanished"))?;
     let post = into_post(&mut tx, &state, row, &auth.user).await?;
+    // Last, just before committing: the one moment posting takes the group's row for itself.
+    sqlx::query("update groups set last_post_at = now() where id = $1")
+        .bind(group.id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     state.realtime().wake();
     if fetching {

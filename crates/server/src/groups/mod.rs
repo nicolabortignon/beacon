@@ -445,8 +445,9 @@ pub(crate) async fn visible_summaries(
 }
 
 /// Waits for the group's row lock and holds it until the transaction ends, so changes to one
-/// group's members, settings, pins and posts happen one at a time. `for no key update` leaves
-/// rows that only refer to the group, such as new members, free to be written meanwhile.
+/// group's members, settings and pins happen one at a time, and never while a post is written
+/// ([`lock_for_posting`]). `for no key update` leaves rows that only refer to the group, such as
+/// new members, free to be written meanwhile.
 pub(crate) async fn lock_row(conn: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("select 1 from groups where id = $1 for no key update")
         .bind(id)
@@ -480,6 +481,48 @@ pub(crate) async fn lock_visible(
     policy::see_group(&group.facts(), &group.actor(auth.user.org_role)?)?;
     lock_row(&mut *conn, id).await?;
     // A statement of its own, so it sees whatever changed while waiting for the lock.
+    let group = load(&mut *conn, id, auth.user.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let facts = group.facts();
+    let actor = group.actor(auth.user.org_role)?;
+    policy::see_group(&facts, &actor)?;
+    Ok((group, facts, actor))
+}
+
+/// The advisory lock that makes posting in one group happen one post at a time, in the two-key
+/// form: this class, and the hash of the group's ID (groups that share a hash only wait a little
+/// for each other).
+const POSTING_LOCK_CLASS: i32 = 0x504F_5354; // "POST"
+
+/// Like [`lock_visible`], for writing a post, which holds the group's row `for share` rather
+/// than `for no key update` (B4 of the load test): comments and reactions in the group, which
+/// share it too, go ahead while a post is written, and changes to the group (its settings,
+/// archiving, members, roles, pins) still wait for it, as it waits for them. Posts in the group
+/// still happen one at a time, behind an advisory lock taken first, so a repeat with the same
+/// `Idempotency-Key` finds its original, and two posts never both hold the row when each takes it
+/// for itself to update `last_post_at` just before committing (which waits only for the comments
+/// and reactions under way, none of which waits for anything a post holds).
+pub(crate) async fn lock_for_posting(
+    conn: &mut PgConnection,
+    auth: &AuthSession,
+    id: &str,
+) -> Result<(GroupRow, GroupFacts, Actor), ApiError> {
+    let id = parse_id(id)?;
+    let group = load(&mut *conn, id, auth.user.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    policy::see_group(&group.facts(), &group.actor(auth.user.org_role)?)?;
+    sqlx::query("select pg_advisory_xact_lock($1, hashtext($2::text))")
+        .bind(POSTING_LOCK_CLASS)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("select 1 from groups where id = $1 for share")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    // A statement of its own, so it sees whatever changed while waiting for the locks.
     let group = load(&mut *conn, id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;

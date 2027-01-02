@@ -301,3 +301,93 @@ async fn readers_get_their_403_on_pins_without_waiting_for_the_groups_lock(db: P
     }
     drop(held);
 }
+
+/// A post being written holds its group's row only `for share` until its last moment (B4 of the
+/// load test), so comments in the group go ahead meanwhile; changes to the group still wait for
+/// it. The post is held mid-way, at its hashtag's count, by a transaction of the test's own.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_comment_in_the_group_goes_ahead_while_a_post_is_written(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bea = app.person("Bea", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.make_member(&group, &bea, "member").await;
+    let earlier = app.write(&ada, &group, "First #launch").await;
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query(
+        "select 1 from group_hashtag_counts where group_id = $1 and tag = 'launch' for update",
+    )
+    .bind(id_of(&group))
+    .execute(&mut *held)
+    .await
+    .unwrap();
+    let post = send_in_background(
+        &app,
+        ada.post(&group_uri(&group, "/posts"))
+            .json(json!({"body": "Second #launch"})),
+    );
+    until_waiting_for_locks(&app, 1).await;
+
+    let comment = bea
+        .post(&post_uri(&earlier, "/comments"))
+        .json(json!({"body": "Meanwhile"}));
+    let (status, _) = tokio::time::timeout(NO_WAIT, send_in_background(&app, comment))
+        .await
+        .expect("the comment waited for the post")
+        .unwrap();
+    assert_eq!(status, StatusCode::CREATED);
+    // Archiving the group waits for the post, which then finishes first.
+    let archive = send_in_background(&app, ada.post(&group_uri(&group, "/archive")));
+    until_waiting_for_locks(&app, 2).await;
+    held.commit().await.unwrap();
+
+    let (status, posted) = post.await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{posted}");
+    let (status, archived) = archive.await.unwrap();
+    assert!(status.is_success(), "{status}: {archived}");
+    let (last_post_at, archived): (time::OffsetDateTime, bool) =
+        sqlx::query_as("select last_post_at, archived_at is not null from groups where id = $1")
+            .bind(id_of(&group))
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert!(archived);
+    let created = time::OffsetDateTime::parse(
+        posted["createdAt"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    assert!(last_post_at >= created, "{last_post_at} < {created}");
+}
+
+/// Posts in one group are still written one at a time, so two at once both go through: neither
+/// waits at its last moment for the other's hold on the group's row.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn two_posts_at_once_in_one_group_both_go_through(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bea = app.person("Bea", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.make_member(&group, &bea, "member").await;
+
+    let post = |who: &common::groups::Person, body: &str| {
+        who.post(&group_uri(&group, "/posts"))
+            .json(json!({"body": body}))
+    };
+    let answers = queued_behind_the_group(
+        &app,
+        &group,
+        [post(&ada, "Mine #launch"), post(&bea, "Also mine #launch")],
+    )
+    .await;
+
+    assert_eq!(
+        (answers[0].0, answers[1].0),
+        (StatusCode::CREATED, StatusCode::CREATED),
+        "{answers:?}"
+    );
+}
