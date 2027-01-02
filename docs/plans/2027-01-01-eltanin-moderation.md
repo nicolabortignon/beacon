@@ -39,6 +39,7 @@ Made by the coordinator (2027-01-01) unless marked *(plan)*, which are this plan
    - **Organisation owners and admins:** every case.
    - **A group's admins and moderators:** cases about posts and comments in that group, while they hold the role. *(plan)* Moderators are included because `policy::delete_post` and `delete_comment` already let them remove others' posts and comments: reports go to whoever can already act.
    - **Chat messages:** owners and admins only. They see **only that message's snapshot** (its author, the conversation's kind, when it was sent), never the conversation's other messages, its name, its ID or its members. Opening such a case is audited every time (`moderation.message_viewed`). This is the reporter choosing to show one message to moderators, not the compliance flow (F66).
+   - **Moderators see who reported**, for chat messages and secret groups too: a reporter chose to show the item to moderators, and their own name with it. That's the only thing a chat case shows about the conversation's people besides the message's author.
    - **Nobody moderates their own content** *(plan)*: a case about something you wrote is hidden from you (`404`), even as an owner, so an author who moderates never sees who reported them. If nobody else can moderate it (a one-owner organisation reporting the owner's chat message), it waits.
    - **No organisation "moderator" role exists yet** (the research's Moderator). `policy::moderation_scope` is the one place to add it.
 8. **Secret groups** *(plan)*, following Elnath's rule that secret groups stay private to their members: owners and admins outside a secret group see its cases (a member reported the content to them, as with chat), but the place reads `secret_group`, without the group's name or ID, and they can't open the live item. Its members who moderate see everything.
@@ -103,11 +104,11 @@ export const REPORT_REASON_LABELS: Readonly<Record<ReportReason, string>>;
 export const REPORT_REASON_OPTIONS: readonly { value: ReportReason; label: string; description: string }[];
 export type ReportedContentKind = 'post' | 'comment' | 'message';
 
-export interface CreateReportRequest { reason: ReportReason; note?: string }
+export interface CreateReportRequest { reason: ReportReason; note?: string | null }
 /** The reporter's own report. Nothing about the case or other reporters. */
 export interface Report {
   id: string; contentKind: ReportedContentKind; reason: ReportReason;
-  note: string | null; createdAt: string; status: 'open' | 'resolved';
+  note: string | null; createdAt: string; status: CaseStatus;
 }
 
 export type ModerationScope = 'organisation' | 'groups' | 'none';
@@ -115,8 +116,9 @@ export interface ModerationOverview { scope: ModerationScope; openCases: number 
 
 export type CaseStatus = 'open' | 'resolved';
 export type CaseOutcome = 'removed' | 'dismissed';
+export type PlaceKind = 'group' | 'secret_group' | 'conversation';
 export interface ModerationPlace {
-  kind: 'group' | 'secret_group' | 'conversation';
+  kind: PlaceKind;
   group: GroupRef | null;                      // 'group' only
   conversationKind: ConversationKind | null;   // 'conversation' only
 }
@@ -152,28 +154,30 @@ export interface LiveContent {
   // Set only when the caller could open the item anyway:
   postId: string | null; commentId: string | null; commentParentId: string | null;
 }
-export interface ModerationCase extends Omit<ModerationCaseSummary, 'author'> {
-  author: UserSummary;                   // always, here
+export interface ModerationCase extends Omit<ModerationCaseSummary, 'author'> {  // spelled out in full in core
+  author: UserSummary;                   // always, here (excerpt stays null for chat messages)
   snapshots: ContentSnapshot[];          // oldest first
   reports: CaseReport[];                 // newest first, at most 200 (reportCount has them all)
   live: LiveContent;
 }
 export type ModerationCasesPage = Page<ModerationCaseSummary>;
-export interface ResolveCaseRequest { note?: string }
+export interface ResolveCaseRequest { note?: string | null }
 
 export const MODERATION_LIMITS = {
   noteMaxLength: 500, reportsPerHour: 20, decisionsPerMinute: 60,
   maxOpenCasesCount: 100, reportsShown: 200, snapshotsPerCase: 20,
 } as const;
 
-/** Where to send a report: `/posts/{id}/report`, `/comments/{id}/report`, or the message's. */
+/** Where to send a report, under `/api/v1` and percent-encoded (as mobile's `contractPath` writes
+ * paths): `/posts/{id}/report`, `/comments/{id}/report`, or the message's. */
 export type ReportTarget =
   | { kind: 'post'; id: string }
   | { kind: 'comment'; id: string }
   | { kind: 'message'; conversationId: string; id: string };
 export function reportPath(target: ReportTarget): string;
-/** Whether to offer "Report": not on your own content, nor on a removed chat message. */
-export function canReport(content: { authorId: string; removed?: boolean }, me: string): boolean;
+/** Whether to offer "Report": not on your own content, nor on a deleted or removed chat message. */
+export function canReport(
+  content: { authorId: string; deletedAt?: string | null; removedByModerator?: boolean }, me: string): boolean;
 /** The note as the server will keep it (trimmed, blank is none), or why it's refused. */
 export function checkReportNote(note: string): { ok: true; note: string | null } | { ok: false; message: string };
 ```
