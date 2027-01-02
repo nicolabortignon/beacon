@@ -62,7 +62,7 @@ describe('home feed', () => {
     expect(articles[0]?.tabIndex).toBe(0);
     expect(api.calls('GET /api/v1/feed')[0]?.url.search).toBe('?limit=20');
     expect(screen.getByText('You’re all caught up.')).toBeDefined();
-    await waitFor(() => expect(document.title).toBe('Home · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Home · Northwind'));
   });
 
   it('says so when the feed is empty, and points to groups', async () => {

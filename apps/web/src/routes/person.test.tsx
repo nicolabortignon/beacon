@@ -38,7 +38,7 @@ describe('person page', () => {
       'mailto:theo@northwind.example'
     );
     expect(screen.getByText('1 Dec 2026')).toBeDefined();
-    await waitFor(() => expect(document.title).toBe('Theo Mensah · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Theo Mensah · Northwind'));
   });
 
   it('shows the profile’s shape while it loads, then the profile', async () => {

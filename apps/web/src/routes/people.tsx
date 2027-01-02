@@ -18,6 +18,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {useEffect, useRef, useState} from 'react';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {errorMessage} from '../lib/errors';
 import {personHref} from '../lib/links';
@@ -53,7 +54,7 @@ export function PeoplePage() {
   const isChart = tab === 'org-chart';
   return (
     <div className={page({isWide: isChart})}>
-      <title>{isChart ? 'Org chart · People · Beacon' : 'People · Beacon'}</title>
+      <DocumentTitle page={isChart ? 'Org chart · People' : 'People'} />
       <PageHeading styles={heading}>People</PageHeading>
       <Tabs
         aria-label="People"

@@ -1,5 +1,6 @@
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode, RefObject} from 'react';
+import {DocumentTitle} from './DocumentTitle';
 import {PageHeading} from './PageHeading';
 
 const page = style<{isNarrow?: boolean}>({
@@ -49,7 +50,7 @@ export function PageLayout({
 }: PageLayoutProps) {
   return (
     <div className={page({isNarrow})}>
-      <title>{`${title} · Beacon`}</title>
+      <DocumentTitle page={title} />
       <div className={header}>
         <div>
           <PageHeading styles={heading}>{headingText ?? title}</PageHeading>
