@@ -20,6 +20,7 @@ const ana: Notification = {
   commentId: 'c-9',
   commentParentId: 'c-7',
   excerpt: 'Launch on Friday?',
+  moderation: null,
   createdAt: '2027-01-01T09:00:00Z',
   readAt: null,
 };
@@ -150,6 +151,34 @@ describe('parseNotification', () => {
     expect(parseNotification({ ...ana, group: { id: 'g-1' } })).toBeUndefined();
     expect(parseNotification({ ...ana, actor: { id: 'u-1' } })).toBeUndefined();
     expect(parseNotification({ ...ana, createdAt: null })).toBeUndefined();
+  });
+
+  it('reads a moderation notification, which names nobody and may have no group', () => {
+    const resolved = {
+      ...ana,
+      kind: 'report_resolved',
+      actor: null,
+      group: null,
+      postId: null,
+      commentId: null,
+      commentParentId: null,
+      excerpt: null,
+      moderation: { contentKind: 'message', outcome: 'removed' },
+    };
+    expect(parseNotification(resolved)).toEqual(resolved);
+    const removed = { ...resolved, kind: 'content_removed', group: ana.group, moderation: { contentKind: 'post', outcome: 'removed' } };
+    expect(parseNotification(removed)).toEqual(removed);
+    // A kind the app doesn't know, from a newer server, may name nobody too.
+    expect(parseNotification({ ...resolved, kind: 'post_pinned' })).toEqual({ ...resolved, kind: 'unknown', rawKind: 'post_pinned' });
+  });
+
+  it('refuses a kind that names someone without its actor or group, and a malformed moderation', () => {
+    expect(parseNotification({ ...ana, actor: null })).toBeUndefined();
+    expect(parseNotification({ ...ana, group: null })).toBeUndefined();
+    expect(parseNotification({ ...ana, kind: 'report_resolved', actor: null, moderation: { contentKind: 'poll', outcome: 'removed' } })).toBeUndefined();
+    // Missing, as from an older server: none.
+    const { moderation: _moderation, ...older } = ana;
+    expect(parseNotification(older)).toEqual(ana);
   });
 });
 
