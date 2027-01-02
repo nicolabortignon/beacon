@@ -123,7 +123,10 @@ export function AdminSampleDataPage() {
       <SampleData />
       <PageSection heading="What’s included">
         <ul className={list}>
-          <li>People with job titles, departments, cities and reporting lines.</li>
+          <li>
+            People with job titles, departments, cities and reporting lines, most with a placeholder
+            photo.
+          </li>
           <li>Department, interest and secret groups.</li>
           <li>Posts from the last 30 days, with comments, reactions, polls and views.</li>
           <li>Chats between sample people, and a few with you, some of them unread.</li>
