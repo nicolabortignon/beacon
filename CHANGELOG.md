@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Adding people to a group works just like starting a chat.
+
+### Changed
+- Adding people to a group now works like starting a chat: the same list of matches, with each person's job title and department, and choosing someone clears the search, ready for the next person. In both, a spinner shows while Beacon searches, a search that fails says so instead of finding no one, and screen readers hear how many people were found and who was added or removed.
+
 ## [0.0.31] - 2027-01-01
 
 Chat on the web: your conversations, live, with unread counts on the Chat tab.
