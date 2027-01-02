@@ -1,5 +1,6 @@
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type DragEvent, useRef, useState} from 'react';
+import {isDropTakenByText} from '../images/drops';
 
 /** The composer's frame while files are dragged over it. */
 export const dropTarget = style({
@@ -24,7 +25,8 @@ function isOverArea(event: DragEvent): boolean {
 /**
  * Files dropped anywhere on the composer. A drop is always taken, so the browser never opens the
  * file in place of the page (and the post being written); while `isDisabled`, or when it lands on
- * a dialog opened from inside (the image viewer, say), it's ignored.
+ * a dialog opened from inside (the image viewer, say), it's ignored. Files dropped into the text
+ * were taken there already (images go in at the drop point; see ComposerImages).
  */
 export function useFileDrop({
   onFiles,
@@ -60,7 +62,9 @@ export function useFileDrop({
       if (!isOverArea(event)) return;
       depth.current = 0;
       setDropTarget(false);
-      if (!isDisabled) onFiles(Array.from(event.dataTransfer.files));
+      if (!isDisabled && !isDropTakenByText(event.nativeEvent)) {
+        onFiles(Array.from(event.dataTransfer.files));
+      }
     }
   };
   return {dropProps, isDropTarget};

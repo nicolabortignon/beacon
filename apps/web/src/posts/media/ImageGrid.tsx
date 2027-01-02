@@ -110,7 +110,7 @@ function cellName(image: Attachment, cell: GridCell, count: number): string {
 }
 
 export interface ImageGridProps {
-  images: Attachment[];
+  images: readonly Attachment[];
   /** Opens the image at `index` (in the lightbox). */
   onOpen: (index: number) => void;
   /** The pointer or focus has reached an image: a chance to get the lightbox ready. */
@@ -150,12 +150,6 @@ export function ImageGrid({
 
   if (kind === 'single') {
     const image = images[0]!;
-    const width = image.width ?? 4;
-    const height = image.height ?? 3;
-    const frame: CSSProperties = {
-      aspectRatio: `${width} / ${height}`,
-      width: `min(100%, ${Math.round((maxHeight * width) / height)}px)`
-    };
     return (
       <div
         role="group"
@@ -163,13 +157,12 @@ export function ImageGrid({
         data-layout={kind}
         onPointerEnter={onReach}
         onFocus={onReach}>
-        <Button
-          aria-label={cellName(image, cells[0]!, 1)}
-          className={renderProps => singleButton(renderProps)}
-          style={frame}
-          onPress={() => onOpen(0)}>
-          <CellContent image={image} cell={cells[0]!} box={box} />
-        </Button>
+        <SingleImage
+          image={image}
+          name={cellName(image, cells[0]!, 1)}
+          onOpen={() => onOpen(0)}
+          box={box}
+        />
       </div>
     );
   }
@@ -207,6 +200,47 @@ interface GridBox {
   /** The width holds at any window width (a chat message's), rather than the feed's. */
   isFixed: boolean;
 }
+
+/** A post's: the feed's width, and 480 pixels tall on its own. */
+const FEED_BOX: GridBox = {maxWidth: MEDIA_MAX_WIDTH, maxHeight: SINGLE_MAX_HEIGHT, isFixed: false};
+
+/**
+ * One image at its own shape, as wide as the column allows and no taller than 480 pixels (or
+ * `box`'s height, in a smaller frame), at its `large` variant: a button named `name` that opens it
+ * (in the lightbox). A post's or a chat message's only grid image, and each image a post's body
+ * places (see PlacedImage).
+ */
+export function SingleImage({
+  image,
+  name,
+  onOpen,
+  box = FEED_BOX
+}: {
+  image: Attachment;
+  name: string;
+  onOpen: () => void;
+  /** The frame it fits: a post's unless given (ImageGrid's, for a chat message). */
+  box?: GridBox;
+}) {
+  const width = image.width ?? 4;
+  const height = image.height ?? 3;
+  const frame: CSSProperties = {
+    aspectRatio: `${width} / ${height}`,
+    width: `min(100%, ${Math.round((box.maxHeight * width) / height)}px)`
+  };
+  return (
+    <Button
+      aria-label={name}
+      className={renderProps => singleButton(renderProps)}
+      style={frame}
+      onPress={onOpen}>
+      <CellContent image={image} cell={SINGLE_CELL} box={box} />
+    </Button>
+  );
+}
+
+/** The cell of an image on its own (see gridLayout). */
+const SINGLE_CELL: GridCell = {index: 0, variant: 'large', more: 0, box: null};
 
 /**
  * How wide `cell`'s image shows, for the browser to choose its variant: on its own, at its shape

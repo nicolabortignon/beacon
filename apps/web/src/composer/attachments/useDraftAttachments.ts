@@ -25,7 +25,7 @@ export type DraftStatus = 'uploading' | 'uploaded' | 'failed';
 
 /** A file in the composer: on its way to the server, there, or refused. */
 export interface DraftAttachment {
-  /** Stable for the item's life in the composer. */
+  /** Stable for the item's life in the composer, and made by no other page (see newKey). */
   key: string;
   /** From the file's type until the server answers, then the server's. */
   kind: AttachmentKind;
@@ -50,8 +50,13 @@ export interface DraftAttachment {
 
 export interface DraftAttachments {
   items: readonly DraftAttachment[];
-  /** Adds files and starts uploading them, up to the limit. */
-  add: (files: readonly File[]) => void;
+  /** The list as it is now, between renders too. */
+  latest: () => readonly DraftAttachment[];
+  /**
+   * Adds files and starts uploading them, up to the limit. Returns the items it took, in order,
+   * so images can be placed in the text as they upload.
+   */
+  add: (files: readonly File[]) => readonly DraftAttachment[];
   /** Stops an upload, and deletes the file from the server if it had arrived. */
   cancel: (key: string) => void;
   /** Takes an item out, deleting a new upload from the server. */
@@ -80,8 +85,16 @@ export interface DraftAttachments {
   attachments: () => Attachment[];
 }
 
-let lastKey = 0;
-const newKey = () => `attachment-${++lastKey}`;
+/**
+ * A key no other composer, tab or page load makes: image nodes carry theirs in Lexical's clipboard
+ * (ImageNode), so an image copied in one composer and pasted into another finds none of that one's
+ * attachments, and shows as removed. 32 random hex digits (not `crypto.randomUUID`, which browsers
+ * only offer on HTTPS pages, and a Beacon server may be reached over plain HTTP).
+ */
+function newKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return `attachment-${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
+}
 
 /** A description as the server keeps it: one line, trimmed. */
 export function cleanAltText(altText: string): string {
@@ -304,8 +317,8 @@ export function useDraftAttachments({
   );
 
   const add = useCallback(
-    (added: readonly File[]) => {
-      if (added.length === 0) return;
+    (added: readonly File[]): readonly DraftAttachment[] => {
+      if (added.length === 0) return [];
       const room = Math.max(0, limit - current.current.length);
       const accepted = added.slice(0, room);
       const left = added.length - accepted.length;
@@ -315,7 +328,7 @@ export function useDraftAttachments({
           : `You can attach up to ${limit} files. ` +
               `${left === 1 ? '1 wasn’t' : `${left} weren’t`} added.`
       );
-      if (accepted.length === 0) return;
+      if (accepted.length === 0) return [];
       const fresh = accepted.map((file): DraftAttachment => {
         const isEmpty = file.size === 0;
         return {
@@ -346,6 +359,7 @@ export function useDraftAttachments({
           `Uploading ${uploading.length === 1 ? uploading[0]!.name : `${uploading.length} files`}.`
         );
       }
+      return fresh;
     },
     [commit, start, limit]
   );
@@ -426,6 +440,7 @@ export function useDraftAttachments({
     []
   );
 
+  const latest = useCallback(() => current.current, []);
   const inputs = useCallback(() => uploadedOf(current.current).map(inputOf), []);
   const attachments = useCallback(
     () =>
@@ -452,6 +467,7 @@ export function useDraftAttachments({
 
   return {
     items,
+    latest,
     add,
     cancel,
     remove,

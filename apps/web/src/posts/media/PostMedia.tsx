@@ -1,19 +1,26 @@
-import type {Attachment, LinkPreview} from '@beacon/core';
-import {Content, InlineAlert} from '@react-spectrum/s2';
+import type {Attachment, Block, LinkPreview} from '@beacon/core';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {memo, useMemo, useState} from 'react';
+import {memo, useMemo} from 'react';
 import {FileList} from './FileList';
 import {ImageGrid} from './ImageGrid';
 import {LinkPreviewCard} from './LinkPreviewCard';
-import {loadedLightbox, loadLightbox} from './loadLightbox';
+import {type PostImages, usePostImages} from './usePostImages';
 
 const section = style({display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0});
+
+const NO_BLOCKS: readonly Block[] = [];
 
 export interface PostMediaProps {
   /** In display order: images go in the grid, files in rows below it. */
   attachments: readonly Attachment[];
   /** Shown only when the post has no attachments. */
   linkPreview?: LinkPreview | null;
+  /**
+   * The post's images as its body places them (usePostImages): the grid shows only the ones it
+   * doesn't place, and opens them in that viewer, after the placed ones; the caller renders its
+   * `viewer`. Without it, every image is in the grid, with a viewer of its own.
+   */
+  images?: PostImages;
   /**
    * The widest its images show and the tallest one shows on its own, in pixels (ImageGrid's
    * `maxWidth` and `maxHeight`): a post's unless it sits somewhere smaller, such as a chat message.
@@ -28,65 +35,29 @@ export interface PostMediaProps {
 export const PostMedia = memo(function PostMedia({
   attachments,
   linkPreview = null,
+  images: shared,
   imageSize
 }: PostMediaProps) {
-  const images = useMemo(() => attachments.filter(item => item.kind === 'image'), [attachments]);
+  const own = usePostImages(NO_BLOCKS, attachments);
+  const images = shared ?? own;
   const files = useMemo(() => attachments.filter(item => item.kind === 'file'), [attachments]);
-  const [viewer, setViewer] = useState(loadedLightbox);
-  const [open, setOpen] = useState<number | null>(null);
-  const [viewerFailed, setViewerFailed] = useState(false);
   const preview = attachments.length === 0 ? linkPreview : null;
+  const grid = images.grid;
+  const placedCount = images.placed.length;
 
-  // The lightbox's chunk loads when the reader reaches for an image, or at the latest when they
-  // open one. If it can't, the page stays as it is and says why; opening an image tries again.
-  const openImage = (index: number) => {
-    if (viewer) {
-      setOpen(index);
-      return;
-    }
-    loadLightbox().then(
-      module => {
-        setViewer(module);
-        setViewerFailed(false);
-        setOpen(index);
-      },
-      () => setViewerFailed(true)
-    );
-  };
-  const preloadViewer = () => {
-    if (!viewer) loadLightbox().catch(() => {});
-  };
-
-  if (images.length === 0 && files.length === 0 && !preview) return null;
+  if (grid.length === 0 && files.length === 0 && !preview) return shared ? null : own.viewer;
   return (
     <div className={section}>
-      {images.length > 0 && (
-        <>
-          <ImageGrid
-            images={images}
-            onOpen={openImage}
-            onReach={preloadViewer}
-            maxWidth={imageSize?.maxWidth}
-            maxHeight={imageSize?.maxHeight}
-          />
-          {viewerFailed && (
-            <InlineAlert variant="negative">
-              <Content>
-                The image viewer couldn’t load. Check your connection, then try again. If it keeps
-                happening, reload the page.
-              </Content>
-            </InlineAlert>
-          )}
-          {open !== null && viewer && (
-            <viewer.Lightbox
-              images={images}
-              index={open}
-              onIndexChange={setOpen}
-              onClose={() => setOpen(null)}
-            />
-          )}
-        </>
+      {grid.length > 0 && (
+        <ImageGrid
+          images={grid}
+          onOpen={index => images.open(placedCount + index)}
+          onReach={images.preload}
+          maxWidth={imageSize?.maxWidth}
+          maxHeight={imageSize?.maxHeight}
+        />
       )}
+      {!shared && own.viewer}
       <FileList files={files} />
       {preview && <LinkPreviewCard preview={preview} />}
     </div>

@@ -32,6 +32,8 @@ function runsOf(blocks: readonly Block[]): InlineRun[][] {
       case 'code':
         return [[{ kind: 'text', text: codeBlockText(block.text), strong: false, em: false, del: false, code: true }]];
       case 'divider':
+      // An image block adds nothing to the text: the post card draws its image.
+      case 'image':
         return [];
     }
   });
