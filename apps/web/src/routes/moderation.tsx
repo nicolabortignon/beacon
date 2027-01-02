@@ -23,7 +23,13 @@ import {CaseTable} from '../moderation/CaseTable';
 // The tabs, and the wide table in them, never widen the page: the table scrolls inside itself.
 const tabs = style({width: 'full', minWidth: 0});
 
-const panel = style({paddingTop: 16, display: 'flex', flexDirection: 'column', gap: 16});
+const panel = style({
+  paddingTop: 16,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 16,
+  minWidth: 0
+});
 
 /**
  * The moderation queue (Eltanin): reports gathered into cases, in Open and Resolved tabs (the tab
