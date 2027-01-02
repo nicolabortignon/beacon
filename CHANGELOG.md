@@ -11,6 +11,7 @@ A post's reaction count and faces always agree, and removing sample data is fast
 
 ### Fixed
 - A post's reaction and "Seen by" counts and the faces beside them are read at the same moment, in feeds, single posts, Saved and live updates, so a reaction arriving mid-answer can no longer show, say, one reaction with two faces.
+- Removing sample data straight after adding it no longer sometimes takes minutes: adding brings the database's statistics up to date for what it added (under half a second at 3,000 people), and removing no longer depends on them.
 
 ### Changed
 - Removing sample data takes about 2 seconds for 3,000 people instead of about 5 (new database indexes, added by an automatic migration on upgrade).

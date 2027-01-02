@@ -9,6 +9,9 @@
 //!   lock, with it) shows as failed.
 //! - **Atomic.** Adding is one transaction and so is removing, on the run's connection. Progress
 //!   is written through other connections, so it can be read while the run works.
+//! - **Statistics.** Once adding has committed, and before the run lets go, the tables it filled
+//!   are analysed (`write::analyse`), so nothing after it, removing included, is planned for the
+//!   empty tables Postgres may still believe in.
 //! - **Photos.** Two thirds of sample people have a profile photo, from photos bundled with the
 //!   server (see `photos`). Their rows are on record, nobody's yet, before adding's transaction,
 //!   which gives them to their people; a failed run takes them back, and the clean-up takes those
@@ -533,7 +536,11 @@ pub(crate) async fn add(
         )
         .await;
         match result {
-            Ok(()) => lock.release().await,
+            Ok(()) => {
+                // Before letting go, so a removal never plans on the statistics from before.
+                write::analyse(&mut lock.conn).await;
+                lock.release().await;
+            }
             Err(error) => {
                 tracing::error!(error = format!("{error:#}"), "adding sample data failed");
                 lock.fail(&db, ADD_FAILED).await;

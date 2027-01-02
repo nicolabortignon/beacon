@@ -21,6 +21,12 @@ use crate::media::Media;
 /// Rows per statement.
 pub(super) const BATCH: usize = 5_000;
 
+/// Takes the planner's statistics of every table adding fills (see [`analyse`]).
+pub(super) const ANALYSE: &str = "analyze users, media, groups, group_members, posts, \
+    post_mentions, post_hashtags, polls, poll_options, poll_votes, comments, comment_mentions, \
+    post_reactions, comment_reactions, post_views, post_subscriptions, conversations, \
+    conversation_members, chat_messages, group_hashtag_counts";
+
 /// Adds a sample organisation of `size` people, audits it as `requester`'s and marks the status
 /// ready, all in one transaction on `conn` (the run's connection). With `media`, two thirds of
 /// the people have photos: made and stored before the transaction, and taken back if it fails.
@@ -59,6 +65,18 @@ pub(super) async fn add(
         stored.take_back(conn, media).await;
     }
     added
+}
+
+/// Brings the planner's statistics of every table adding filled up to date, once its transaction
+/// has committed. Until autovacuum analyses them (a minute or more later, longer on a busy
+/// server), Postgres plans with what it last saw: nothing at all if autovacuum analysed them
+/// while adding was under way (an analyse counts no uncommitted rows, and an earlier removal's
+/// deletes set it off), so every query on the new rows is planned for one row, removing them
+/// among them. Only for speed: if it fails, sample data is there all the same.
+pub(super) async fn analyse(conn: &mut PgConnection) {
+    if let Err(error) = sqlx::raw_sql(ANALYSE).execute(conn).await {
+        tracing::warn!(error = %error, "analysing the tables sample data filled");
+    }
 }
 
 /// Writes `org`, with its people's `photos`, in one transaction, with the audit entry and the
