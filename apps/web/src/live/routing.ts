@@ -8,6 +8,7 @@ import {
   type Post,
   REACTION_TYPES,
   type ReactionSummary,
+  type SessionResponse,
   type UserSummary
 } from '@beacon/core';
 import type {PollChangedData, RealtimeClient, ReactionCounts} from '@beacon/realtime';
@@ -26,6 +27,7 @@ import {
   postQuery,
   refreshShownPosts
 } from '../lib/posts';
+import {isAdminRole, sessionQueryKey} from '../lib/session';
 import {writeOverFetches} from '../posts/engagement/cacheWrites';
 import {
   commentFilters,
@@ -398,13 +400,17 @@ export function routeLiveEvents(
     client.on('membership.changed', ({groupId, role}) => {
       if (role === null) {
         // No longer a member: the group's posts go from the home feed and, unless it's open (or
-        // it isn't known to be), from everywhere.
+        // it isn't known to be) or the reader is an owner or admin, who reads every group
+        // (Peacock), from everywhere.
         const group =
           queryClient.getQueryData<Group>(groupKeys.detail(groupId)) ??
           queryClient
             .getQueryData<Page<GroupSummary>>(groupKeys.mine)
             ?.items.find(item => item.id === groupId);
-        forgetGroupPosts(queryClient, groupId, {stillReadable: group?.privacy === 'open'});
+        const reader = queryClient.getQueryData<SessionResponse>(sessionQueryKey)?.user;
+        forgetGroupPosts(queryClient, groupId, {
+          stillReadable: group?.privacy === 'open' || isAdminRole(reader?.orgRole)
+        });
       }
       const spread = LIVE_REFETCH_SPREAD_MS.personal;
       invalidateSoon(groupKeys.all, spread);

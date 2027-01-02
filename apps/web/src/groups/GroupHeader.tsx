@@ -50,13 +50,16 @@ const facts = style({
 
 const actions = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8});
 
-type OpenDialog = 'settings' | 'archive' | 'unarchive' | 'leave';
+type OpenDialog = 'settings' | 'archive' | 'unarchive' | 'leave' | 'join';
 
 /**
  * The top of a group's page: its name, privacy and size, and what the reader can do there. Every
- * action shown comes from the server's `group.viewer` flags. Organisation owners and admins may
- * join closed groups without asking, so for them Join replaces Ask to join, and it shows beside a
- * request they made before. A member the organisation requires to be in the group
+ * action shown comes from the server's `group.viewer` flags. Organisation owners and admins read
+ * every group without joining (Peacock) and may join closed and secret groups without asking, so
+ * for them Join replaces Ask to join, and it shows beside a request they made before. Outside a
+ * closed or secret group, a notice under the header tells them they're reading it as an owner or
+ * admin, and what joining is for; joining a secret group is confirmed first, since its members
+ * are told and it's recorded. A member the organisation requires to be in the group
  * (`viewer.isRequired`) sees Leave as unavailable, with why, rather than not at all.
  */
 export function GroupHeader({group}: {group: Group}) {
@@ -64,9 +67,12 @@ export function GroupHeader({group}: {group: Group}) {
   const me = useCurrentUser();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const {viewer} = group;
-  // Coming back after leaving: the flags only say what a member may do now, but organisation
-  // owners and admins will be able to join this closed group again without asking.
-  const rejoinsWithoutAsking = group.privacy === 'closed' && isAdminRole(me?.orgRole);
+  // Owners and admins read every group, in it or not: leaving only takes it out of their feed,
+  // and they can join again at any time.
+  const readsEveryGroup = isAdminRole(me?.orgRole);
+  // Reading a closed or secret group they aren't in, which members of the organisation can't.
+  const readsAsOrgAdmin =
+    readsEveryGroup && group.viewerRole === null && group.privacy !== 'open';
 
   /** After joining or leaving: the group's posts, members and feeds look different now. */
   function refreshMembership() {
@@ -96,6 +102,12 @@ export function GroupHeader({group}: {group: Group}) {
     }
   });
 
+  /** Join, or, for a secret group (only owners and admins may join one), confirm it first. */
+  function startJoining() {
+    if (group.privacy === 'secret') setDialog('join');
+    else join.mutate();
+  }
+
   const cancelRequest = useMutation({
     mutationFn: () => groupsApi.cancelJoinRequest(group.id),
     onSuccess: () => {
@@ -113,8 +125,11 @@ export function GroupHeader({group}: {group: Group}) {
   const leave = useMutation({
     mutationFn: () => groupsApi.removeMember(group.id, me?.id ?? ''),
     onSuccess: () => {
-      // Members-only posts mustn't stay on screen, here or in other feeds.
-      forgetGroupPosts(queryClient, group.id, {stillReadable: group.privacy === 'open'});
+      // Members-only posts mustn't stay on screen, here or in other feeds, unless the reader
+      // reads every group.
+      forgetGroupPosts(queryClient, group.id, {
+        stillReadable: group.privacy === 'open' || readsEveryGroup
+      });
       refreshMembership();
       toast('positive', `You left ${group.name}.`);
     },
@@ -229,7 +244,7 @@ export function GroupHeader({group}: {group: Group}) {
             </>
           )}
           {viewer.canJoin && (
-            <Button variant="accent" isPending={join.isPending} onPress={() => join.mutate()}>
+            <Button variant="accent" isPending={join.isPending} onPress={startJoining}>
               Join group
             </Button>
           )}
@@ -259,6 +274,9 @@ export function GroupHeader({group}: {group: Group}) {
           </InlineAlert>
         </div>
       )}
+      {readsAsOrgAdmin && (
+        <OutsiderNotice group={group} isJoining={join.isPending} onJoin={startJoining} />
+      )}
       <DialogContainer onDismiss={() => setDialog(null)}>
         {dialog === 'settings' ? (
           <GroupSettingsDialog group={group} close={() => setDialog(null)} />
@@ -271,9 +289,22 @@ export function GroupHeader({group}: {group: Group}) {
             onPrimaryAction={() => leave.mutate()}>
             {group.privacy === 'open'
               ? 'Its posts will stop appearing in your feed. You can join again at any time.'
-              : rejoinsWithoutAsking
-                ? 'You’ll stop seeing its posts. You can join again at any time.'
-                : 'You’ll stop seeing its posts. To come back, ask to join or be added again.'}
+              : readsEveryGroup
+                ? 'Its posts will stop appearing in your feed. As an owner or admin you can ' +
+                  'still open it and join again at any time.'
+                : group.privacy === 'secret'
+                  ? 'You’ll stop seeing it. To come back, someone will need to add you.'
+                  : 'You’ll stop seeing its posts. To come back, ask to join or be added again.'}
+          </AlertDialog>
+        ) : dialog === 'join' ? (
+          <AlertDialog
+            title={`Join ${group.name}?`}
+            variant="confirmation"
+            primaryActionLabel="Join"
+            cancelLabel="Cancel"
+            onPrimaryAction={() => join.mutate()}>
+            {`${group.name} is a secret group. Its members will be told you joined, and it’s ` +
+              'recorded in the audit log.'}
           </AlertDialog>
         ) : dialog === 'archive' ? (
           <AlertDialog
@@ -297,5 +328,46 @@ export function GroupHeader({group}: {group: Group}) {
         ) : null}
       </DialogContainer>
     </>
+  );
+}
+
+/**
+ * For an organisation owner or admin outside a closed or secret group, which they read as its
+ * members do (Peacock): that they aren't in it, and that taking part needs joining, with Join
+ * (which, for a secret group, the header's confirmation follows). Nobody can join an archived
+ * group, so there it only says they're reading. In reading order under the header, at a
+ * readable length.
+ */
+function OutsiderNotice({
+  group,
+  isJoining,
+  onJoin
+}: {
+  group: Group;
+  isJoining: boolean;
+  onJoin: () => void;
+}) {
+  const {canJoin} = group.viewer;
+  const joining = canJoin
+    ? ' Join to post, comment, react or vote.' +
+      (group.privacy === 'secret' ? ' Its members will be told.' : '')
+    : '';
+  return (
+    <div className={style({...measure()})}>
+      <InlineAlert variant="neutral">
+        <Heading>{`You’re not in ${group.name}`}</Heading>
+        <Content>
+          {`As an organisation owner or admin you can read it.${joining}`}
+          {canJoin && (
+            <>
+              {' '}
+              <Button variant="secondary" isPending={isJoining} onPress={onJoin}>
+                Join group
+              </Button>
+            </>
+          )}
+        </Content>
+      </InlineAlert>
+    </div>
   );
 }

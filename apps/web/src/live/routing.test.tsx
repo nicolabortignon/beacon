@@ -32,6 +32,7 @@ import {
   postQuery
 } from '../lib/posts';
 import {createQueryClient} from '../lib/queryClient';
+import {sessionQueryKey} from '../lib/session';
 import {
   commentKeys,
   commentMutationKeys,
@@ -53,6 +54,7 @@ import {
 } from '../test/engagementFixtures';
 import {latestSocket} from '../test/fakeWebSocket';
 import {
+  admin,
   design,
   everyone,
   groupRefOf,
@@ -64,6 +66,7 @@ import {
   postFixture,
   postId,
   postsFixture,
+  sessionFor,
   summaryOf
 } from '../test/fixtures';
 import {
@@ -1091,6 +1094,18 @@ describe('leaving a group', () => {
     expect(posts(queryClient, home).map(post => post.id)).toEqual([postId(4)]);
     const leadershipFeed = feedKey({kind: 'group', groupId: leadership.id});
     expect(queryClient.getQueryData(leadershipFeed)).toBeUndefined();
+  });
+
+  it('keeps a closed group’s posts in its own feed for an owner or admin, who reads every group', async () => {
+    const {queryClient} = seededGroup(leadership.id);
+    queryClient.setQueryData(groupKeys.detail(leadership.id), leadership);
+    queryClient.setQueryData(sessionQueryKey, sessionFor(admin));
+
+    left(null, leadership.id);
+    await settle();
+
+    expect(posts(queryClient, home).map(post => post.id)).toEqual([postId(4)]);
+    expect(posts(queryClient, feedKey({kind: 'group', groupId: leadership.id}))).toHaveLength(1);
   });
 
   it('keeps an open group’s posts in its own feed, which anyone may read', async () => {

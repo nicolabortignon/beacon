@@ -223,6 +223,8 @@ describe('group page', () => {
     };
     let current: Group = leadership;
     const {user, api} = renderApp(`/groups/${leadership.id}`, {
+      // Owners and admins join closed groups without asking.
+      user: member,
       routes: groupRoutes(leadership, {
         'GET /api/v1/groups/:id': () => json(current),
         'GET /api/v1/groups/:id/posts': () => problem(403, 'forbidden'),
@@ -253,18 +255,26 @@ describe('group page', () => {
     expect(await screen.findByRole('button', {name: 'Ask to join'})).toBeDefined();
   });
 
-  describe('for org owners and admins, a closed group', () => {
+  describe('for org owners and admins outside a closed or secret group (Peacock)', () => {
     /** Board as the server shows it to an organisation owner or admin who isn't in it. */
-    function boardOutside(viewer: Partial<Group['viewer']> = {}): Group {
+    function boardOutside(
+      privacy: 'closed' | 'secret',
+      viewer: Partial<Group['viewer']> = {},
+      fields: Partial<Omit<Group, 'viewer'>> = {}
+    ): Group {
       return groupFixture(9, {
         name: 'Board',
-        privacy: 'closed',
+        privacy,
         viewerRole: null,
+        ...fields,
         viewer: {...viewerAs.outsider, canJoin: true, canRequest: false, ...viewer}
       });
     }
 
-    /** Routes where joining makes the reader a member, whose posts they can then read. */
+    /**
+     * Routes where the reader reads Board's posts without being in it, as owners and admins do,
+     * and joining makes them a member.
+     */
     function joinableRoutes(outside: Group): MockRoutes {
       const joined: Group = {
         ...outside,
@@ -276,13 +286,11 @@ describe('group page', () => {
       return groupRoutes(outside, {
         'GET /api/v1/groups/:id': () => json(current),
         'GET /api/v1/groups/:id/posts': () =>
-          current === outside
-            ? problem(403, 'forbidden')
-            : json({
-                pinned: [],
-                items: postsFixture(1, 1, {group: groupRefOf(outside)}),
-                nextCursor: null
-              }),
+          json({
+            pinned: [],
+            items: postsFixture(1, 1, {group: groupRefOf(outside)}),
+            nextCursor: null
+          }),
         'POST /api/v1/groups/:id/join': () => {
           current = joined;
           return json({group: joined, request: null});
@@ -290,50 +298,251 @@ describe('group page', () => {
       });
     }
 
-    it('is joined straight away, without asking', async () => {
-      const board = boardOutside();
+    /** The notice telling an owner or admin they're reading a group they aren't in. */
+    const outsiderNotice = async () =>
+      (await screen.findByRole('heading', {name: 'You’re not in Board'})).closest<HTMLElement>(
+        '[role="alert"]'
+      )!;
+
+    /** The header's Join, the page's first: the notice has its own after it. */
+    const headerJoin = () => screen.getAllByRole('button', {name: 'Join group'})[0]!;
+
+    it('says they’re reading a secret group as an owner or admin, above its posts', async () => {
+      const board = boardOutside('secret');
+      renderApp(`/groups/${board.id}`, {user: admin, routes: joinableRoutes(board)});
+
+      const notice = await outsiderNotice();
+      expect(notice.textContent).toContain(
+        'As an organisation owner or admin you can read it. Join to post, comment, react or ' +
+          'vote. Its members will be told.'
+      );
+      expect(within(notice).getByRole('button', {name: 'Join group'})).toBeDefined();
+      const feed = await screen.findByRole('feed', {name: 'Posts in Board'});
+      expect(within(feed).getAllByRole('article')).toHaveLength(1);
+      expect(notice.compareDocumentPosition(feed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // Taking part needs joining: no composer until then.
+      expect(screen.queryByRole('textbox', {name: 'Write a post'})).toBeNull();
+    });
+
+    it('says so in a closed group too, where nobody is told of their joining', async () => {
+      const board = boardOutside('closed');
+      renderApp(`/groups/${board.id}`, {routes: joinableRoutes(board)});
+
+      const notice = await outsiderNotice();
+      expect(notice.textContent).toContain(
+        'As an organisation owner or admin you can read it. Join to post, comment, react or vote.'
+      );
+      expect(notice.textContent).not.toContain('Its members will be told.');
+    });
+
+    it('offers no joining in an archived group, which nobody can join', async () => {
+      const board = boardOutside(
+        'secret',
+        {canJoin: false},
+        {archivedAt: '2027-01-01T09:00:00Z'}
+      );
+      renderApp(`/groups/${board.id}`, {routes: joinableRoutes(board)});
+
+      const notice = await outsiderNotice();
+      expect(notice.textContent).toContain('As an organisation owner or admin you can read it.');
+      expect(notice.textContent).not.toContain('Join to post');
+      expect(within(notice).queryByRole('button')).toBeNull();
+      expect(screen.queryByRole('button', {name: 'Join group'})).toBeNull();
+    });
+
+    it.each([
+      [
+        'a member of the organisation outside a closed group',
+        member,
+        groupFixture(9, {
+          name: 'Board',
+          privacy: 'closed',
+          viewerRole: null,
+          viewer: {...viewerAs.outsider, canJoin: false, canRequest: true}
+        })
+      ],
+      [
+        'an owner outside an open group',
+        owner,
+        groupFixture(9, {name: 'Board', viewerRole: null, viewer: viewerAs.outsider})
+      ],
+      ['an owner in a secret group', owner, groupFixture(9, {name: 'Board', privacy: 'secret'})]
+    ])('isn’t shown to %s', async (_, reader, board) => {
+      renderApp(`/groups/${board.id}`, {user: reader, routes: groupRoutes(board)});
+
+      await groupHeading('Board');
+      expect(screen.queryByRole('heading', {name: 'You’re not in Board'})).toBeNull();
+    });
+
+    it('joins a closed group straight away, without asking or confirming', async () => {
+      const board = boardOutside('closed');
       const {user, api} = renderApp(`/groups/${board.id}`, {
         user: admin,
         routes: joinableRoutes(board)
       });
 
-      expect(await screen.findByText('Join the group to see its posts.')).toBeDefined();
+      await outsiderNotice();
       expect(screen.queryByRole('button', {name: 'Ask to join'})).toBeNull();
-      await user.click(screen.getByRole('button', {name: 'Join group'}));
+      await user.click(headerJoin());
+
+      expect(await screen.findByText('You joined Board.')).toBeDefined();
+      expect(screen.queryByRole('alertdialog', {name: 'Join Board?'})).toBeNull();
+      expect(api.calls('POST /api/v1/groups/:id/join')).toHaveLength(1);
+      await waitFor(() => expect(screen.getByText('13 members')).toBeDefined());
+      expect(screen.queryByRole('button', {name: 'Join group'})).toBeNull();
+      expect(screen.queryByRole('heading', {name: 'You’re not in Board'})).toBeNull();
+    });
+
+    it('confirms joining a secret group, saying its members are told and it’s recorded', async () => {
+      const board = boardOutside('secret');
+      const {user, api} = renderApp(`/groups/${board.id}`, {
+        user: admin,
+        routes: joinableRoutes(board)
+      });
+      await outsiderNotice();
+
+      await user.click(headerJoin());
+      let dialog = await screen.findByRole('alertdialog', {name: 'Join Board?'});
+      expect(
+        within(dialog).getByText(
+          'Board is a secret group. Its members will be told you joined, and it’s recorded in ' +
+            'the audit log.'
+        )
+      ).toBeDefined();
+      await user.click(within(dialog).getByRole('button', {name: 'Cancel'}));
+
+      await waitFor(() =>
+        expect(screen.queryByRole('alertdialog', {name: 'Join Board?'})).toBeNull()
+      );
+      expect(api.calls('POST /api/v1/groups/:id/join')).toHaveLength(0);
+      await waitFor(() => expect(document.activeElement).toBe(headerJoin()));
+
+      await user.click(headerJoin());
+      dialog = await screen.findByRole('alertdialog', {name: 'Join Board?'});
+      const groupFetches = api.calls('GET /api/v1/groups/:id').length;
+      await user.click(within(dialog).getByRole('button', {name: 'Join'}));
 
       expect(await screen.findByText('You joined Board.')).toBeDefined();
       expect(api.calls('POST /api/v1/groups/:id/join')).toHaveLength(1);
-      const feed = await screen.findByRole('feed', {name: 'Posts in Board'});
-      expect(within(feed).getAllByRole('article')).toHaveLength(1);
-      expect(screen.getByText('13 members')).toBeDefined();
+      await waitFor(() =>
+        expect(api.calls('GET /api/v1/groups/:id').length).toBeGreaterThan(groupFetches)
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole('heading', {name: 'You’re not in Board'})).toBeNull()
+      );
       expect(screen.queryByRole('button', {name: 'Join group'})).toBeNull();
     });
 
+    it('confirms joining from the notice as from the header', async () => {
+      const board = boardOutside('secret');
+      const {user, api} = renderApp(`/groups/${board.id}`, {
+        user: admin,
+        routes: joinableRoutes(board)
+      });
+
+      await user.click(within(await outsiderNotice()).getByRole('button', {name: 'Join group'}));
+      const dialog = await screen.findByRole('alertdialog', {name: 'Join Board?'});
+      await user.click(within(dialog).getByRole('button', {name: 'Join'}));
+
+      expect(await screen.findByText('You joined Board.')).toBeDefined();
+      expect(api.calls('POST /api/v1/groups/:id/join')).toHaveLength(1);
+    });
+
     it('offers Join beside a request they made before', async () => {
-      const board = boardOutside({pendingRequest: true});
+      const board = boardOutside('closed', {pendingRequest: true});
       const {user} = renderApp(`/groups/${board.id}`, {routes: joinableRoutes(board)});
 
       expect(await screen.findByText('Request sent')).toBeDefined();
       expect(screen.getByRole('button', {name: 'Cancel request'})).toBeDefined();
-      expect(await screen.findByText('Join the group to see its posts.')).toBeDefined();
-      await user.click(screen.getByRole('button', {name: 'Join group'}));
+      await user.click(headerJoin());
 
       expect(await screen.findByText('You joined Board.')).toBeDefined();
-      await screen.findByRole('feed', {name: 'Posts in Board'});
-      expect(screen.queryByText('Request sent')).toBeNull();
+      await waitFor(() => expect(screen.queryByText('Request sent')).toBeNull());
       expect(screen.queryByRole('button', {name: 'Cancel request'})).toBeNull();
+    });
+
+    it('keeps the group’s posts readable after they leave, but not in the home feed', async () => {
+      const board = groupFixture(9, {name: 'Board', privacy: 'secret'});
+      const boardPosts = postsFixture(2, 2, {group: groupRefOf(board)});
+      const elsewhere = postFixture(9, {group: groupRefOf(design)});
+      let isMember = true;
+      const {user, queryClient} = renderApp(`/groups/${board.id}`, {
+        user: admin,
+        routes: groupRoutes(board, {
+          'GET /api/v1/groups/:id': () =>
+            json(isMember ? board : boardOutside('secret', {}, {memberCount: 11})),
+          'GET /api/v1/groups/:id/posts': () =>
+            json({pinned: [], items: boardPosts, nextCursor: null}),
+          'DELETE /api/v1/groups/:id/members/:userId': () => {
+            isMember = false;
+            return noContent();
+          },
+          // Held back: whatever the home feed shows comes from the reader leaving.
+          'GET /api/v1/feed': () => new Promise<Response>(() => {})
+        })
+      });
+      const page = (items: Post[]) => ({items, nextCursor: null, seenPostId: null});
+      const homeKey = feedKey({kind: 'home'});
+      const hashtagKey = feedKey({kind: 'hashtag', tag: 'launch'});
+      queryClient.setQueryData<FeedData>(homeKey, {
+        pages: [page([...boardPosts, elsewhere])],
+        pageParams: [null]
+      });
+      queryClient.setQueryData<FeedData>(hashtagKey, {
+        pages: [page([boardPosts[0]!, elsewhere])],
+        pageParams: [null]
+      });
+      await screen.findByRole('feed', {name: 'Posts in Board'});
+
+      await user.click(
+        within(await openMoreActions(user)).getByRole('menuitem', {name: 'Leave group…'})
+      );
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Leave'})
+      );
+
+      expect(await screen.findByText('You left Board.')).toBeDefined();
+      const ids = (key: readonly unknown[]) =>
+        queryClient
+          .getQueryData<FeedData>(key)
+          ?.pages.flatMap(feedPage => feedPage.items.map(post => post.id));
+      expect(ids(homeKey)).toEqual([elsewhere.id]);
+      expect(ids(hashtagKey)).toEqual([boardPosts[0]!.id, elsewhere.id]);
+      await outsiderNotice();
+      const feed = await screen.findByRole('feed', {name: 'Posts in Board'});
+      expect(within(feed).getAllByRole('article')).toHaveLength(2);
     });
   });
 
   it.each([
-    ['an org admin', admin, 'You’ll stop seeing its posts. You can join again at any time.'],
     [
-      'a member of the organisation',
+      'an org admin leaving a closed group',
+      admin,
+      'closed',
+      'Its posts will stop appearing in your feed. As an owner or admin you can still open it ' +
+        'and join again at any time.'
+    ],
+    [
+      'an org owner leaving a secret group',
+      owner,
+      'secret',
+      'Its posts will stop appearing in your feed. As an owner or admin you can still open it ' +
+        'and join again at any time.'
+    ],
+    [
+      'a member of the organisation leaving a closed group',
       member,
+      'closed',
       'You’ll stop seeing its posts. To come back, ask to join or be added again.'
+    ],
+    [
+      'a member of the organisation leaving a secret group',
+      member,
+      'secret',
+      'You’ll stop seeing it. To come back, someone will need to add you.'
     ]
-  ])('tells %s leaving a closed group what coming back takes', async (_, reader, message) => {
-    const board = groupFixture(9, {name: 'Board', privacy: 'closed'});
+  ] as const)('tells %s what coming back takes', async (_, reader, privacy, message) => {
+    const board = groupFixture(9, {name: 'Board', privacy});
     const {user} = renderApp(`/groups/${board.id}`, {user: reader, routes: groupRoutes(board)});
 
     await user.click(
@@ -421,21 +630,25 @@ describe('group page', () => {
 
     it('disappear once the reader leaves, here and in other feeds', async () => {
       let isMember = true;
-      const {user, queryClient} = renderGroup(board, {
-        'GET /api/v1/groups/:id': () =>
-          json(
+      // Owners and admins keep reading it (Peacock).
+      const {user, queryClient} = renderApp(`/groups/${board.id}`, {
+        user: member,
+        routes: groupRoutes(board, {
+          'GET /api/v1/groups/:id': () =>
+            json(
+              isMember
+                ? board
+                : {...board, viewerRole: null, viewer: {...viewerAs.outsider, canJoin: false}}
+            ),
+          'GET /api/v1/groups/:id/posts': () =>
             isMember
-              ? board
-              : {...board, viewerRole: null, viewer: {...viewerAs.outsider, canJoin: false}}
-          ),
-        'GET /api/v1/groups/:id/posts': () =>
-          isMember
-            ? json({pinned: [], items: boardPosts, nextCursor: null})
-            : problem(403, 'forbidden'),
-        'DELETE /api/v1/groups/:id/members/:userId': () => {
-          isMember = false;
-          return noContent();
-        }
+              ? json({pinned: [], items: boardPosts, nextCursor: null})
+              : problem(403, 'forbidden'),
+          'DELETE /api/v1/groups/:id/members/:userId': () => {
+            isMember = false;
+            return noContent();
+          }
+        })
       });
       cacheOtherFeeds(queryClient);
       const feed = await screen.findByRole('feed', {name: 'Posts in Board'});
