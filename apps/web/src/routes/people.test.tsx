@@ -1,9 +1,11 @@
 import type {UserSummary} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {giveElementsASize, removeElementSizes} from '../test/elementSize';
 import {colleagues, member, owner, profileOf, summaryOf} from '../test/fixtures';
-import {json, type MockRoutes} from '../test/mockApi';
+import {json, type MockRoutes, personPhoto, withPhoto} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 function page(items: UserSummary[], nextCursor: string | null = null) {
   return json({items, nextCursor});
@@ -68,6 +70,11 @@ function watchScrolling() {
 const directory = () => screen.findByRole('grid', {name: 'People'});
 
 describe('people directory', () => {
+  // Phones and tablets held upright: the directory is a list. From 1024px it's cards (below).
+  beforeEach(() => {
+    setScreenWidth(390);
+  });
+
   it('lists people with their job and department, each linking to their profile', async () => {
     const {api} = renderPeople('/people', {
       'GET /api/v1/users': () => page([summaryOf(owner), summaryOf(member)])
@@ -268,5 +275,150 @@ describe('people directory', () => {
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
     expect(await screen.findByRole('row', {name: /Maya Lindqvist/})).toBeDefined();
+  });
+});
+
+describe('people directory on wide screens', () => {
+  beforeEach(() => {
+    setScreenWidth(1024);
+    // S2's CardView lays its cards out from its own width, which jsdom doesn't have.
+    giveElementsASize();
+  });
+  afterEach(removeElementSizes);
+
+  /** The cards in S2's CardView named `name`, once `first` is among them. */
+  async function cards(name: string, first: RegExp) {
+    const grid = await screen.findByRole('grid', {name});
+    await within(grid).findByRole('row', {name: first});
+    // A grid of cards (React Aria's grid layout, with arrow keys both ways), not a list.
+    expect(grid.dataset.layout).toBe('grid');
+    return {grid, rows: within(grid).getAllByRole('row')};
+  }
+
+  it('shows people as cards, each a link with their face, name and role', async () => {
+    renderPeople('/people', {
+      'GET /api/v1/users': () => page([withPhoto(summaryOf(owner)), summaryOf(member)])
+    });
+
+    const {rows} = await cards('People', /Theo Mensah/);
+    expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
+      'Maya Lindqvist',
+      'Theo Mensah'
+    ]);
+    expect(rows.map(row => row.getAttribute('data-href'))).toEqual([
+      `/people/${owner.id}`,
+      `/people/${member.id}`
+    ]);
+    expect(within(rows[0]!).getByText('Maya Lindqvist')).toBeDefined();
+    expect(within(rows[0]!).getByText('Chief Operating Officer · Operations')).toBeDefined();
+    expect(within(rows[1]!).getByText('Software Engineer · Engineering')).toBeDefined();
+    // Their photo, or their initials in their colour: decorative, as the name is beside it.
+    expect(rows[0]!.querySelector('img')?.getAttribute('src')).toBe(personPhoto().thumb);
+    expect(rows[1]!.querySelector('[data-hue]')?.textContent).toBe('TM');
+    expect(rows[1]!.querySelector('[data-hue]')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('moves between cards with the arrow keys, and opens one with Enter', async () => {
+    const {user, router} = renderPeople('/people', {
+      'GET /api/v1/users': () => page([summaryOf(owner), summaryOf(member)]),
+      'GET /api/v1/users/:id': () => json(profileOf(member, {manager: owner}))
+    });
+    const {rows} = await cards('People', /Theo Mensah/);
+    screen.getByRole('searchbox', {name: 'Search people'}).focus();
+
+    // From the search field into the grid: one stop for all its cards.
+    await user.tab();
+    if (document.activeElement !== rows[0]) await user.tab();
+    expect(document.activeElement).toBe(rows[0]);
+    await user.keyboard('{ArrowRight}');
+    expect(document.activeElement).toBe(rows[1]);
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
+    expect(router.state.location.pathname).toBe(`/people/${member.id}`);
+  });
+
+  it('shows more people under the cards, with focus on the first new one', async () => {
+    const {user, api} = renderPeople('/people', {'GET /api/v1/users': threePages});
+    const {grid} = await cards('People', /Colleague 124/);
+
+    await user.click(screen.getByRole('button', {name: 'Show more people'}));
+
+    const first = await within(grid).findByRole('row', {name: /Colleague 125/});
+    expect(within(grid).getAllByRole('row').map(row => row.getAttribute('data-key'))).toEqual(
+      colleagues(50, 100).map(person => person.id)
+    );
+    expect(api.calls('GET /api/v1/users')[1]?.url.searchParams.get('cursor')).toBe('page-2');
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    const more = screen.getByRole('button', {name: 'Show more people'});
+    expect(grid.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('says so when nobody is in the directory, not while it loads', async () => {
+    let answer = () => {};
+    const answered = new Promise<void>(resolve => (answer = resolve));
+    renderPeople('/people', {
+      'GET /api/v1/users': async () => {
+        await answered;
+        return page([]);
+      }
+    });
+
+    expect(await screen.findByRole('grid', {name: 'People'})).toBeDefined();
+    await settle();
+    expect(screen.queryByRole('heading', {name: 'No one’s here yet'})).toBeNull();
+
+    answer();
+
+    expect(await screen.findByRole('heading', {name: 'No one’s here yet'})).toBeDefined();
+  });
+
+  it('says when nobody matches the search', async () => {
+    renderPeople('/people?q=zebra', {'GET /api/v1/users': () => page([])});
+
+    expect(await screen.findByRole('heading', {name: 'No one matches “zebra”'})).toBeDefined();
+  });
+
+  it('turns the cards into a list below 1024px, and back', async () => {
+    const display = setScreenWidth(1024);
+    renderPeople('/people', {'GET /api/v1/users': () => page([summaryOf(member)])});
+    await cards('People', /Theo Mensah/);
+
+    display.resize(390);
+
+    const list = await screen.findByRole('grid', {name: 'People'});
+    await waitFor(() => expect(list.dataset.layout).not.toBe('grid'));
+    expect(within(list).getByRole('row', {name: /Theo Mensah/}).textContent).toBe(
+      'Theo MensahSoftware Engineer · Engineering'
+    );
+
+    display.resize(1024);
+
+    await waitFor(() =>
+      expect(screen.getByRole('grid', {name: 'People'}).dataset.layout).toBe('grid')
+    );
+  });
+
+  it('spans the page, with one heading, on both tabs', async () => {
+    const {user} = renderPeople('/people', {
+      'GET /api/v1/users': () => page([summaryOf(member)]),
+      'GET /api/v1/org-chart': () => page([])
+    });
+    await cards('People', /Theo Mensah/);
+
+    const pageWidth = () =>
+      document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+    expect(pageWidth()).toBe('full');
+    expect(screen.getAllByRole('heading', {level: 1}).map(heading => heading.textContent)).toEqual(
+      ['People']
+    );
+
+    await user.click(screen.getByRole('tab', {name: 'Org chart'}));
+
+    await waitFor(() => expect(document.title).toBe('Org chart · People · Northwind'));
+    expect(pageWidth()).toBe('full');
+    expect(screen.getAllByRole('heading', {level: 1}).map(heading => heading.textContent)).toEqual(
+      ['People']
+    );
   });
 });

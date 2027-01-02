@@ -91,7 +91,8 @@ const mono = style({
   margin: 0
 });
 
-const column = style({display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560});
+// As wide as the page's form column.
+const column = style({display: 'flex', flexDirection: 'column', gap: 16});
 
 const countList = style({
   display: 'grid',
@@ -119,7 +120,8 @@ export function AdminSampleDataPage() {
       description={
         'Fill Beacon with a realistic, made-up organisation to try it out or show it to others, ' +
         'then remove it all in one go.'
-      }>
+      }
+      width="form">
       <SampleData />
       <PageSection heading="What’s included">
         <ul className={list}>

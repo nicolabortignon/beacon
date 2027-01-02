@@ -372,3 +372,16 @@ describe('admin: sample data', () => {
     expect(await screen.findByRole('heading', {level: 2, name: 'Add sample data'})).toBeDefined();
   });
 });
+
+/** What the page element says about its width. */
+const pageWidth = () =>
+  document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+describe('admin: sample data’s width', () => {
+  it('keeps to a form’s width', async () => {
+    renderSampleData({[STATUS]: statusAnswers(noSampleData).handler});
+
+    await screen.findByRole('button', {name: 'Add sample data'});
+    expect(pageWidth()).toBe('form');
+  });
+});

@@ -6,6 +6,8 @@ import {admin, owner} from '../test/fixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {listed, peopleRoutes} from '../test/peopleAdminFixtures';
 import {renderApp} from '../test/renderApp';
+import {giveElementsASize, removeElementSizes} from '../test/elementSize';
+import {setScreenWidth} from '../test/screenWidth';
 
 const PREVIEW = 'POST /api/v1/admin/people/import/preview';
 const IMPORT = 'POST /api/v1/admin/people/import';
@@ -329,5 +331,38 @@ describe('admin: importing people', () => {
     expect(within(table).getAllByRole('row')).toHaveLength(101);
     await user.click(screen.getByRole('button', {name: 'Show more rows (150 more)'}));
     await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(201));
+  });
+});
+
+/** What the page element says about its width. */
+const pageWidth = () =>
+  document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+describe('admin: importing people, across the page', () => {
+  beforeEach(() => closeAllToasts());
+  afterEach(removeElementSizes);
+
+  it('spans the page, the preview’s details taking the most of it', async () => {
+    setScreenWidth(1440);
+    // S2's table shares its width among its columns, and jsdom has none to share. It draws only
+    // the columns inside the window, which jsdom makes 1024px wide.
+    giveElementsASize({width: 1120});
+    vi.stubGlobal('innerWidth', 1440);
+    const {user} = renderImport({routes: {[PREVIEW]: () => json(cleanPreview)}});
+
+    await user.upload(await filePicker(), csvFile());
+
+    const table = await screen.findByRole('grid', {name: 'Rows of people.csv'});
+    expect(pageWidth()).toBe('full');
+    const widths = Object.fromEntries(
+      within(table)
+        .getAllByRole('columnheader')
+        .map(header => [header.textContent, parseFloat(header.style.width)])
+    );
+    expect(widths.Line).toBe(64);
+    expect(widths.Result).toBe(128);
+    expect(widths.Name).toBeLessThanOrEqual(320);
+    expect(widths.Details).toBeGreaterThan(widths.Email!);
+    expect(Object.values(widths).reduce((sum, width) => sum + width, 0)).toBe(1120);
   });
 });
