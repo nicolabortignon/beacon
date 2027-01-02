@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgExecutor, PgPool};
+use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -180,7 +180,7 @@ async fn present<'e>(
 /// the realtime stream delivers with `message.created`, the same for every recipient. Messages
 /// since removed come as their tombstones, without attachments.
 pub(crate) async fn for_delivery(
-    db: &PgPool,
+    conn: &mut PgConnection,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, (i64, ConversationMessage)>, sqlx::Error> {
     if ids.is_empty() {
@@ -189,9 +189,9 @@ pub(crate) async fn for_delivery(
     let rows: Vec<MessageRow> =
         sqlx::query_as(concat!(select_messages!(), "where msg.id = any($1)"))
             .bind(ids)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?;
-    Ok(present(db, rows)
+    Ok(present(&mut *conn, rows)
         .await?
         .into_iter()
         .map(|(seq, message)| (message.id, (seq, message)))
