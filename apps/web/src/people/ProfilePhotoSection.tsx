@@ -33,7 +33,6 @@ import {sessionQuery, sessionQueryKey} from '../lib/session';
 import {toast} from '../lib/toast';
 import {PersonAvatar} from '../ui/PersonAvatar';
 
-const section = style({maxWidth: 560});
 const photoRow = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 24});
 // Beside the photo while there's room for its button and heading, under it when there isn't.
 const dropZone = style({flexGrow: 1, minWidth: 240});
@@ -145,79 +144,77 @@ export function ProfilePhotoSection({user}: {user: User}) {
   }
 
   return (
-    <div className={section}>
-      <PageSection heading="Profile photo" description={PHOTO_DESCRIPTION}>
-        {failure && (
-          <InlineAlert key={failure.id} variant="negative" autoFocus>
-            <Content>{failure.message}</Content>
-          </InlineAlert>
-        )}
-        <div className={photoRow}>
-          <PersonAvatar name={user.displayName} id={user.id} photo={user.photo} size="L" />
-          <DropZone
-            size="S"
-            styles={dropZone}
-            isFilled={hasPhoto}
-            replaceMessage="Drop a photo to replace yours"
-            aria-label="Drop a photo to use as your profile photo"
-            // S2's DropZone has no isDisabled: while busy, a drag shows it can't be dropped, and a
-            // drop or paste that comes anyway is ignored by onFile.
-            getDropOperation={busy ? () => 'cancel' : undefined}
-            onDrop={async event => {
-              const item = event.items.find(item => item.kind === 'file');
-              if (item?.kind === 'file') onFile(await item.getFile());
-            }}>
-            <IllustratedMessage>
-              <Heading>Drag and drop your photo</Heading>
-              <ButtonGroup>
-                <FileTrigger
-                  acceptedFileTypes={[...PHOTO_FILE_TYPES]}
-                  onSelect={files => {
-                    const file = files?.[0];
-                    if (file) onFile(file);
-                  }}>
-                  <Button
-                    ref={choose}
-                    variant="secondary"
-                    isPending={set.isPending}
-                    isDisabled={remove.isPending}>
-                    {hasPhoto ? 'Change photo' : 'Upload photo'}
-                  </Button>
-                </FileTrigger>
-              </ButtonGroup>
-            </IllustratedMessage>
-          </DropZone>
-        </div>
-        {progress !== null && (
-          <ProgressBar label="Uploading your photo" value={Math.round(progress * 100)} />
-        )}
-        {hasPhoto && (
-          <div>
-            <DialogTrigger>
-              <Button
-                variant="secondary"
-                isPending={remove.isPending}
-                isDisabled={set.isPending}>
-                Remove photo…
-              </Button>
-              <AlertDialog
-                title="Remove your photo?"
-                variant="destructive"
-                primaryActionLabel="Remove photo"
-                cancelLabel="Cancel"
-                onPrimaryAction={() => {
-                  if (working.current) return;
-                  working.current = true;
-                  setFailure(null);
-                  remove.mutate();
+    <PageSection heading="Profile photo" description={PHOTO_DESCRIPTION}>
+      {failure && (
+        <InlineAlert key={failure.id} variant="negative" autoFocus>
+          <Content>{failure.message}</Content>
+        </InlineAlert>
+      )}
+      <div className={photoRow}>
+        <PersonAvatar name={user.displayName} id={user.id} photo={user.photo} size="L" />
+        <DropZone
+          size="S"
+          styles={dropZone}
+          isFilled={hasPhoto}
+          replaceMessage="Drop a photo to replace yours"
+          aria-label="Drop a photo to use as your profile photo"
+          // S2's DropZone has no isDisabled: while busy, a drag shows it can't be dropped, and a
+          // drop or paste that comes anyway is ignored by onFile.
+          getDropOperation={busy ? () => 'cancel' : undefined}
+          onDrop={async event => {
+            const item = event.items.find(item => item.kind === 'file');
+            if (item?.kind === 'file') onFile(await item.getFile());
+          }}>
+          <IllustratedMessage>
+            <Heading>Drag and drop your photo</Heading>
+            <ButtonGroup>
+              <FileTrigger
+                acceptedFileTypes={[...PHOTO_FILE_TYPES]}
+                onSelect={files => {
+                  const file = files?.[0];
+                  if (file) onFile(file);
                 }}>
-                Your initials show instead.
-              </AlertDialog>
-            </DialogTrigger>
-          </div>
-        )}
-      </PageSection>
-    </div>
+                <Button
+                  ref={choose}
+                  variant="secondary"
+                  isPending={set.isPending}
+                  isDisabled={remove.isPending}>
+                  {hasPhoto ? 'Change photo' : 'Upload photo'}
+                </Button>
+              </FileTrigger>
+            </ButtonGroup>
+          </IllustratedMessage>
+        </DropZone>
+      </div>
+      {progress !== null && (
+        <ProgressBar label="Uploading your photo" value={Math.round(progress * 100)} />
+      )}
+      {hasPhoto && (
+        <div>
+          <DialogTrigger>
+            <Button
+              variant="secondary"
+              isPending={remove.isPending}
+              isDisabled={set.isPending}>
+              Remove photo…
+            </Button>
+            <AlertDialog
+              title="Remove your photo?"
+              variant="destructive"
+              primaryActionLabel="Remove photo"
+              cancelLabel="Cancel"
+              onPrimaryAction={() => {
+                if (working.current) return;
+                working.current = true;
+                setFailure(null);
+                remove.mutate();
+              }}>
+              Your initials show instead.
+            </AlertDialog>
+          </DialogTrigger>
+        </div>
+      )}
+    </PageSection>
   );
 }
 
