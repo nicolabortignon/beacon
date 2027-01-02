@@ -213,7 +213,9 @@ describe('admin: sample data', () => {
       'Comments',
       'Reactions',
       'Votes',
-      'Views'
+      'Views',
+      'Chats',
+      'Chat messages'
     ]);
     expect(screen.getAllByRole('definition').map(count => count.textContent)).toEqual([
       '3,000',
@@ -223,7 +225,9 @@ describe('admin: sample data', () => {
       '9,874',
       '23,456',
       '4,321',
-      '123,456'
+      '123,456',
+      '2,345',
+      '17,890'
     ]);
     expect(screen.getByRole('button', {name: 'Remove sample data'})).toBeDefined();
     expect(screen.queryByRole('button', {name: 'Add sample data'})).toBeNull();
@@ -251,7 +255,11 @@ describe('admin: sample data', () => {
       expect(dialog.textContent).toContain(
         'Nothing real is deleted, except what real people did in sample groups or on sample ' +
           'posts: posts, comments, replies, reactions, votes and views, and memberships of and ' +
-          'requests to join sample groups.'
+          'requests to join sample groups, and one-to-one chats with sample people, with both ' +
+          'sides’ messages.'
+      );
+      expect(dialog.textContent).toContain(
+        'Sample people leave other group chats, with their messages.'
       );
       expect(dialog.textContent).toContain(
         'Real posts and comments that mention a sample person stay as they are.'

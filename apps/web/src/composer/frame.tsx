@@ -91,11 +91,24 @@ const audience = style({
   color: 'gray-700'
 });
 
+// Keyboard shortcuts mean nothing on a touch screen, where they'd only take room from Post.
 export const hint = style({
+  display: {default: 'inline', touch: 'none'},
   fontFamily: '--beacon-font-mono',
   fontSize: '[12px]',
   lineHeight: '[16px]',
   color: 'gray-700'
+});
+
+// What goes with Post wraps onto a second line rather than pushing Post out of the frame.
+const footerActions = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  justifyContent: 'end',
+  gap: 12,
+  minWidth: 0,
+  marginStart: 'auto'
 });
 
 /**
@@ -129,7 +142,7 @@ export function NewPostFooter({
         )}
         {group ? audienceOf(group, orgName) : 'Choose a group to see who can read your post.'}
       </span>
-      <div className={style({display: 'flex', alignItems: 'center', gap: 12})}>
+      <div className={footerActions}>
         {actions}
         <span id={hintId} className={hint}>{`${shortcut('Enter')} to post`}</span>
         <Button

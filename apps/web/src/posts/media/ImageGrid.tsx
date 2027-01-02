@@ -87,8 +87,9 @@ const moreOverlay = style({
   alignItems: 'center',
   justifyContent: 'center',
   backgroundColor: 'transparent-black-600',
-  color: 'white',
   font: 'heading',
+  // After `font`, which sets its own colour.
+  color: 'white',
   pointerEvents: 'none'
 });
 
