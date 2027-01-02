@@ -233,6 +233,10 @@ describe('serializeImage', () => {
     expect(cleanImageAlt('\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e')).toBe('\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e');
     roundTrip('  Two\nlines\u202e  ', 'Two lines');
   });
+
+  it('drops noncharacters U+FDD0 to U+FDEF, which composers use as stand-ins', () => {
+    expect(cleanImageAlt('a\ufdd0b\ufddfc\ufdefd\ufdcf\ufdf0')).toBe('abcd\ufdcf\ufdf0');
+  });
 });
 
 describe('activeTokenAt', () => {

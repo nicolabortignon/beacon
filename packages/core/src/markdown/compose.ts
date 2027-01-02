@@ -41,18 +41,27 @@ export function serializeMention(name: string, userId: string): string {
 // embeddings, overrides and isolates, and the byte order mark. Joiners stay: emoji need them.
 const SEPARATORS = /[\u2028\u2029\t]/g;
 const INVISIBLE_FORMATTING = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+// Noncharacters, which no text needs: the web composer's export uses them as stand-ins for
+// Markdown characters in the text, and one in an alt text would come back as one of those.
+const STAND_INS = /[\ufdd0-\ufdef]/g;
 
 /** The longest description of an image placed in a post, in code points (the server's limit). */
 export const MAX_IMAGE_ALT_LENGTH = 300;
 
 /**
  * An image's description as a placed image keeps it, and as the server accepts it: one line
- * (line breaks and tabs become spaces), without control characters or invisible formatting, and
- * trimmed. Composers clean what's typed with this, and keep the attachment's description the same.
+ * (line breaks and tabs become spaces), without control characters, invisible formatting or the
+ * noncharacters U+FDD0 to U+FDEF, and trimmed. Composers clean what's typed with this, and keep
+ * the attachment's description the same.
  */
 export function cleanImageAlt(alt: string): string {
   return trimWhiteSpace(
-    alt.replace(LINE_BREAK, ' ').replace(SEPARATORS, ' ').replace(CONTROL, '').replace(INVISIBLE_FORMATTING, ''),
+    alt
+      .replace(LINE_BREAK, ' ')
+      .replace(SEPARATORS, ' ')
+      .replace(CONTROL, '')
+      .replace(INVISIBLE_FORMATTING, '')
+      .replace(STAND_INS, ''),
   );
 }
 

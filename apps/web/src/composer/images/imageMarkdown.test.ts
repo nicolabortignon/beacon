@@ -129,6 +129,19 @@ describe('writing images placed in the text', () => {
     expect(extractBeaconMarkdown(body).images).toEqual([{attachmentId: A, alt: 'One line'}]);
   });
 
+  it('keeps the characters that stand in for Markdown out of alt text', () => {
+    // The export writes `*` in the text as a stand-in (U+FDD0–U+FDEF), then puts it back; one in
+    // the alt text would come back as a backslash.
+    const body = exported(() => {
+      $getRoot().append(
+        paragraph('a*b'),
+        $createImageNode({attachmentId: A, alt: 'x\ufdd0y\ufdefz'})
+      );
+    });
+
+    expect(extractBeaconMarkdown(body).images).toEqual([{attachmentId: A, alt: 'xyz'}]);
+  });
+
   it('writes, with the composer’s attachments, only images that can be placed, each once', () => {
     const ids: Record<string, string> = {'attachment-1': A, 'attachment-2': B};
     const body = exported(
