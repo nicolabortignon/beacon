@@ -291,8 +291,14 @@ describe('images in a new post’s text', () => {
     await user.click(within(dialog).getByRole('button', {name: 'Save'}));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(image('Image: The new office, [level 3]')).toBeDefined();
-    expect(screen.getByRole('button', {name: 'Edit alt text'})).toBeDefined();
+    const placed = image('Image: The new office, [level 3]');
+    // Named by the alt text, as every image has them.
+    expect(
+      within(placed).getByRole('button', {name: 'Edit alt text: The new office, [level 3]'})
+    ).toBeDefined();
+    expect(
+      within(placed).getByRole('button', {name: 'Remove image: The new office, [level 3]'})
+    ).toBeDefined();
     await user.click(screen.getByRole('button', {name: 'Post'}));
     await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
     expect(api.calls(CREATE)[0]?.body).toEqual({
@@ -410,12 +416,15 @@ describe('images in a new post’s text', () => {
     const photo = localFile('office.png', 'image/png');
     const {user, box} = await insertAfterText([photo]);
     answerUploads([photo]);
+    const placed = image('Image without alt text');
+    const buttons = within(placed).getAllByRole('button');
+    // Out of the Tab order until the image is selected, so Tab doesn't stop twice at every image.
+    expect(buttons.map(button => button.tabIndex)).toEqual([-1, -1]);
     await user.keyboard('{Backspace}');
     await announced('Image selected, without alt text');
 
     await user.tab();
 
-    const placed = image('Image without alt text');
     expect(document.activeElement).toBe(within(placed).getByRole('button', {name: 'Add alt text'}));
     await user.tab();
     expect(document.activeElement).toBe(within(placed).getByRole('button', {name: 'Remove image'}));
@@ -500,7 +509,7 @@ describe('images in a post being edited', () => {
     const {api, user, editor} = renderEditor();
     await editor();
 
-    await user.click(screen.getByRole('button', {name: 'Edit alt text'}));
+    await user.click(screen.getByRole('button', {name: 'Edit alt text: The office'}));
     const field = await screen.findByRole('textbox', {
       name: 'Describe the image for people who can’t see it'
     });
@@ -525,7 +534,7 @@ describe('images in a post being edited', () => {
     await editor();
 
     const placed = image('Image: The office');
-    await user.click(within(placed).getByRole('button', {name: 'Remove image'}));
+    await user.click(within(placed).getByRole('button', {name: 'Remove image: The office'}));
     await waitFor(() => expect(images()).toHaveLength(0));
     await user.click(screen.getByRole('button', {name: 'Save'}));
 

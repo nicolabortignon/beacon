@@ -47,7 +47,9 @@ import {itemOf} from './placement';
 // notes in Beacon's meta type (Geist Mono 12px), `negative` for a failed upload.
 // Behaviour: the block is one stop in the text. Clicking the image, or reaching it with the arrow
 // keys, selects it (a Lexical node selection, announced); Delete or Backspace then removes it, and
-// Tab goes to its buttons (ComposerImages). Its group is named by its alt text.
+// Tab goes to its buttons (ComposerImages). Its buttons are out of the Tab order otherwise, so Tab
+// through the composer doesn't stop twice at every image. Its group and its buttons are named by
+// its alt text.
 // Exit: an S2 rich-text editor, or an S2 image block for one.
 
 /** The tallest an image shows in the composer: enough to recognise it, leaving room to write. */
@@ -182,12 +184,19 @@ export function ImageBlock({
   const remove = () => images?.removeImage(nodeKey, 'backward');
   const canDescribe = shown.kind === 'draft' || shown.kind === 'fixed';
   const item = shown.kind === 'draft' ? shown.item : null;
+  // Tab from the selected image reaches its buttons, and Tab goes on from one to the next.
+  const [hasFocus, setFocus] = useState(false);
+  const excludeFromTabOrder = !isSelected && !hasFocus;
 
   return (
     <div
       role="group"
       aria-label={alt ? `Image: ${alt}` : 'Image without alt text'}
-      className={block}>
+      className={block}
+      onFocus={() => setFocus(true)}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false);
+      }}>
       <div className={frame({isSelected})} style={frameSize(shown)}>
         <Picture shown={shown} />
         {item?.status === 'uploading' && (
@@ -216,20 +225,30 @@ export function ImageBlock({
       )}
       <div className={controls}>
         {canDescribe && (
-          <AltTextButton alt={alt} onSave={next => images?.setAlt(nodeKey, next)} />
+          <AltTextButton
+            alt={alt}
+            excludeFromTabOrder={excludeFromTabOrder}
+            onSave={next => images?.setAlt(nodeKey, next)}
+          />
         )}
         {item?.status === 'failed' && item.canRetry && (
           <ActionButton
             isQuiet
             size="S"
             aria-label={`Try again to upload ${item.name}`}
+            excludeFromTabOrder={excludeFromTabOrder}
             onPress={() => media?.attachments.retry(item.key)}>
             Try again
           </ActionButton>
         )}
         {images && (
           <TooltipTrigger>
-            <ActionButton isQuiet size="S" aria-label="Remove image" onPress={remove}>
+            <ActionButton
+              isQuiet
+              size="S"
+              aria-label={alt ? `Remove image: ${alt}` : 'Remove image'}
+              excludeFromTabOrder={excludeFromTabOrder}
+              onPress={remove}>
               <DeleteIcon />
             </ActionButton>
             <Tooltip>Remove image</Tooltip>
@@ -287,12 +306,20 @@ function Picture({shown}: {shown: Shown}) {
 }
 
 /**
- * "Add alt text" (or "Edit alt text"), and its dialog: what the image shows, for people who can't
- * see it, on one line and up to MAX_IMAGE_ALT_LENGTH characters (the server's limit). It starts
- * from the image's alt text each time it opens. (The draft lives here, outside the dialog: S2's
- * Dialog renders its content once for each of its slots.)
+ * "Add alt text" (or "Edit alt text", named with the alt text), and its dialog: what the image
+ * shows, for people who can't see it, on one line and up to MAX_IMAGE_ALT_LENGTH characters (the
+ * server's limit). It starts from the image's alt text each time it opens. (The draft lives here,
+ * outside the dialog: S2's Dialog renders its content once for each of its slots.)
  */
-function AltTextButton({alt, onSave}: {alt: string; onSave: (alt: string) => void}) {
+function AltTextButton({
+  alt,
+  excludeFromTabOrder,
+  onSave
+}: {
+  alt: string;
+  excludeFromTabOrder: boolean;
+  onSave: (alt: string) => void;
+}) {
   const [isOpen, setOpen] = useState(false);
   const [draft, setDraft] = useState(alt);
   const clean = cleanImageAlt(draft);
@@ -309,7 +336,11 @@ function AltTextButton({alt, onSave}: {alt: string; onSave: (alt: string) => voi
         if (open) setDraft(alt);
         setOpen(open);
       }}>
-      <ActionButton isQuiet size="S">
+      <ActionButton
+        isQuiet
+        size="S"
+        aria-label={alt ? `Edit alt text: ${alt}` : undefined}
+        excludeFromTabOrder={excludeFromTabOrder}>
         {alt ? 'Edit alt text' : 'Add alt text'}
       </ActionButton>
       <Dialog size="M">
