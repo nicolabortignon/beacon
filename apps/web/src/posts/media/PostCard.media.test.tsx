@@ -110,6 +110,8 @@ describe('PostCard: media', () => {
       const dialog = await screen.findByRole('dialog', {name: 'Image viewer'});
       const shown = () => within(dialog).getByRole('img').getAttribute('src');
       expect(shown()).toBe(`/api/v1/media/${mediaId(3)}/full`);
+      // Named as the text names it.
+      expect(within(dialog).getByRole('img').getAttribute('alt')).toBe('The new office');
       const next = () => fireEvent.keyDown(dialog, {key: 'ArrowRight'});
       next();
       expect(shown()).toBe(`/api/v1/media/${mediaId(1)}/full`);

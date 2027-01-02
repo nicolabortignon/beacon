@@ -35,13 +35,21 @@ export function usePostImages(
   attachments: readonly Attachment[]
 ): PostImages {
   const {placed, grid} = useMemo(() => placedImages(blocks, attachments), [blocks, attachments]);
-  const all = useMemo(() => [...placed, ...grid], [placed, grid]);
+  // Each placed image's first block, and its place in the viewer.
+  const firstBlocks = useMemo(() => firstPlacements(blocks, placed), [blocks, placed]);
+  // The viewer names a placed image as the text does: by the block's alt text, when it has one.
+  const all = useMemo(() => {
+    const alts = new Map<string, string>();
+    for (const [block] of firstBlocks) alts.set(block.attachmentId, block.alt);
+    const named = placed.map(image => {
+      const alt = alts.get(image.id) ?? '';
+      return alt === '' || alt === image.altText ? image : {...image, altText: alt};
+    });
+    return [...named, ...grid];
+  }, [placed, grid, firstBlocks]);
   const [viewer, setViewer] = useState(loadedLightbox);
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [viewerFailed, setViewerFailed] = useState(false);
-
-  // Each placed image's first block, and its place in the viewer.
-  const firstBlocks = useMemo(() => firstPlacements(blocks, placed), [blocks, placed]);
 
   const open = (index: number) => {
     if (viewer) {
