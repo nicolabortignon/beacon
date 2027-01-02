@@ -4855,7 +4855,7 @@
           "chat"
         ],
         "summary": "Send a message",
-        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). A message can carry up to 10 images and files:\nupload each with `POST /uploads`, then list them in `attachments`; with attachments the body\nmay be empty. They're the members' whose history includes the message, and can't be changed\nafterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body,\nsame attachments in the same order with the same descriptions) returns the message already\nsent with `200` instead of sending it again (a message deleted since comes back as its\ntombstone); reusing the key in the same conversation for a different message is\n`validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per\nperson.",
+        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). A message can carry up to 10 images and files:\nupload each with `POST /uploads`, then list them in `attachments`; with attachments the body\nmay be empty. They're the members' whose history includes the message, and can't be changed\nafterwards. With `replyToId` it quotes an earlier message of the conversation, as each reader\nmay see it (`replyTo`). With an `Idempotency-Key`, repeating the request (same conversation,\nsame body, same `replyToId`, same attachments in the same order with the same descriptions)\nreturns the message already sent with `200` instead of sending it again (a message deleted\nsince comes back as its tombstone, and one edited since as it is now, its body no longer\ncompared); reusing the key in the same conversation for a different message is\n`validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per\nperson.",
         "operationId": "sendMessage",
         "parameters": [
           {
@@ -4943,7 +4943,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); or an `Idempotency-Key` that's malformed or was used for a different message.",
+            "description": "`validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); `replyToId` (not a message of this conversation in the caller's history, or deleted); or an `Idempotency-Key` that's malformed or was used for a different message.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4954,6 +4954,525 @@
           },
           "429": {
             "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{id}/messages/{messageId}": {
+      "delete": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Delete a message",
+        "description": "Deletes one of the caller's own messages for everyone, at any time while they can see it.\nIts text, quote, reactions and attachments are erased (the attachments stop loading at once,\nand their files are purged within the hour), and it stays in its place as a tombstone: its\nauthor and time, shown as \"This message was deleted\". One a moderator removed is erased the\nsame way and stays \"Removed by a moderator\" (moderators keep the snapshots reports took).\nNobody else can delete it: not a group's admins, nor any organisation role. Deleting it again\nchanges nothing. The members whose history includes it get `message.deleted`, unless a\nmoderator removed it: they already see it removed. Edits and deletions share the limit on\nediting: 30 a minute per person.",
+        "operationId": "deleteMessage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "description": "The message's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted (or already deleted)."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: someone else's message.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in, or no such message in their history.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Edit a message",
+        "description": "Changes the body of one of the caller's own messages, for 24 hours after it was sent, while\nthey could send to the conversation. The body follows the rules of sending (it may be empty\nwhen the message has attachments, which can't be changed). `editedAt` is set and the earlier\ntext isn't kept; the same body again changes nothing. The members whose history includes the\nmessage get `message.updated`. An edit doesn't move the conversation in the list, count as\nunread, or notify anyone mentioned. Edits and deletions share the limit on editing: 30 a minute\nper person.",
+        "operationId": "editMessage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "description": "The message's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The message, as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationMessage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: someone else's message, a deleted one, one sent more than 24 hours ago, or a one-to-one with someone whose account is deactivated.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in, or no such message in their history.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: the body (empty without attachments, or the Markdown rules).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{id}/messages/{messageId}/reaction": {
+      "put": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "React to a message",
+        "description": "Sets the caller's reaction to a message in their history, replacing any other they had on\nit. For members who could send to the conversation (not in a one-to-one with someone whose\naccount is deactivated), and not on a deleted message. Its members get\n`message.reactions.changed`, and the caller's other devices `message.own_reaction.changed`.\nNobody is notified. Reactions share one limit with posts' reactions and votes: 120 a minute\nper person.",
+        "operationId": "setMessageReaction",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "description": "The message's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetReactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The message's reactions now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a deleted message, or a one-to-one with someone whose account is deactivated.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in, or no such message in their history.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `type`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Take back a reaction to a message",
+        "description": "Removes the caller's reaction to a message, if they have one. For whoever may react to it.",
+        "operationId": "deleteMessageReaction",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "description": "The message's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The message's reactions now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a deleted message, or a one-to-one with someone whose account is deactivated.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in, or no such message in their history.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{id}/messages/{messageId}/reactions": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Who reacted to a message",
+        "description": "Everyone who reacted to a message in the caller's history, newest first, optionally only\nthose who reacted with `type`; none once it's deleted. People who have left the conversation,\nor been deactivated, are still listed.",
+        "operationId": "listMessageReactions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "description": "The message's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Only people who reacted with this.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Beacon's reaction set, in display order. Each person has at most one reaction on a post or\ncomment.",
+              "enum": [
+                "like",
+                "love",
+                "celebrate",
+                "thanks",
+                "insightful",
+                "funny",
+                "sad"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of who reacted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactorsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in, or no such message in their history.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `type`, `limit` or `cursor`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14200,7 +14719,10 @@
           "author",
           "body",
           "attachments",
+          "replyTo",
+          "reactions",
           "createdAt",
+          "editedAt",
           "deletedAt",
           "removedByModerator"
         ],
@@ -14217,7 +14739,7 @@
           },
           "body": {
             "type": "string",
-            "description": "Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.\nEmpty once the message is deleted.",
+            "description": "Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.\nEmpty once the message is deleted, and may be empty when it has attachments.",
             "example": "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
           },
           "conversationId": {
@@ -14234,15 +14756,38 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its\nauthor and time, with `body` empty and no attachments."
+            "description": "When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its\nauthor and time, with `body` empty, no attachments, quote or reactions."
+          },
+          "editedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its author last edited it, or `null`: show \"Edited\". The earlier text isn't kept."
           },
           "id": {
             "type": "string",
             "format": "uuid"
           },
+          "reactions": {
+            "$ref": "#/components/schemas/ReactionSummary",
+            "description": "Its reactions: zeros once it's deleted. `viewerReaction` is the caller's in answers, and\nalways `null` in realtime events (your own comes in `message.own_reaction.changed`)."
+          },
           "removedByModerator": {
             "type": "boolean",
             "description": "A moderator removed it (after someone reported it): show \"Removed by a moderator\"."
+          },
+          "replyTo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConversationMessageQuote",
+                "description": "The message it answers, as the caller may see it, or `null`: not a reply, the quoted\nmessage no longer exists, or this one is deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -14296,6 +14841,56 @@
           "removedByModerator": {
             "type": "boolean",
             "description": "A moderator removed it: \"Removed by a moderator\"."
+          }
+        }
+      },
+      "ConversationMessageQuote": {
+        "type": "object",
+        "description": "The message a reply quotes, as the reader may see it, read when the reply is loaded (so it\nfollows edits and deletions). Plain text only: never render Markdown or HTML from it.",
+        "required": [
+          "state",
+          "id",
+          "author",
+          "excerpt",
+          "attachmentCount"
+        ],
+        "properties": {
+          "attachmentCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many images and files it has; 0 unless `visible`.",
+            "maximum": 10,
+            "minimum": 0
+          },
+          "author": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserSummary",
+                "description": "Who wrote it; `null` when `unavailable`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "excerpt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its plain text, at most 140 characters (the rules of notification excerpts); `null` unless\n`visible` and it has text.",
+            "example": "See you at 3?"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The quoted message's ID; `null` when `unavailable`."
+          },
+          "state": {
+            "$ref": "#/components/schemas/QuoteState"
           }
         }
       },
@@ -15094,6 +15689,21 @@
             "description": "The locations of active people in the department chosen (everyone's without one): the\n500 with the most people, in name order."
           }
         }
+      },
+      "EditMessageRequest": {
+        "type": "object",
+        "description": "Edit a message's body.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown, under the rules of sending: 1 to 4,000 characters after trimming, or 0 to\n4,000 when the message has attachments.",
+            "example": "Lunch at 13:00 instead?"
+          }
+        },
+        "additionalProperties": false
       },
       "EmptyData": {
         "type": "object",
@@ -16385,6 +16995,99 @@
           },
           "removedByModerator": {
             "type": "boolean"
+          }
+        }
+      },
+      "MessageOwnReactionChangedData": {
+        "type": "object",
+        "description": "`message.own_reaction.changed`: the person's reaction to the message now.",
+        "required": [
+          "conversationId",
+          "messageId",
+          "reaction"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reaction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReactionType",
+                "description": "`null` once they've taken it back."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MessageReactionsChangedData": {
+        "type": "object",
+        "description": "`message.reactions.changed`: the reactions now, without anyone's own.",
+        "required": [
+          "conversationId",
+          "messageId",
+          "counts",
+          "total"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/ReactionCounts"
+          },
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MessageUpdatedData": {
+        "type": "object",
+        "description": "`message.updated`: what an edit changes, read when it's delivered (several edits in a batch\nsend the last): the body, its excerpt and when it was edited. Nothing in it differs by reader.",
+        "required": [
+          "conversationId",
+          "messageId",
+          "body",
+          "excerpt",
+          "editedAt"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown source, as it is now; never render it as HTML."
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "editedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "excerpt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its plain text, at most 140 characters, as quotes of it and the list's preview show it;\n`null` when it has no text."
+          },
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -17717,6 +18420,15 @@
         },
         "additionalProperties": false
       },
+      "QuoteState": {
+        "type": "string",
+        "description": "How a reply's quote shows to whoever reads it.",
+        "enum": [
+          "visible",
+          "deleted",
+          "unavailable"
+        ]
+      },
       "ReactionCounts": {
         "type": "object",
         "description": "How many people reacted with each type: all seven, zeros included.",
@@ -17762,7 +18474,7 @@
       },
       "ReactionSummary": {
         "type": "object",
-        "description": "Reactions on a post or comment.",
+        "description": "Reactions on a post, a comment or a chat message.",
         "required": [
           "counts",
           "total",
@@ -18231,7 +18943,27 @@
           },
           {
             "type": "object",
-            "description": "A chat message was deleted for everyone: show a tombstone in its place (\"Removed by a\nmoderator\" when `removedByModerator`). The same for every reader.",
+            "description": "A chat message's body was edited: update it, quotes of it and the list's preview. The same\nfor every reader.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/MessageUpdatedData",
+                "description": "A chat message's body was edited: update it, quotes of it and the list's preview. The same\nfor every reader."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "message.updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A chat message was deleted for everyone: show a tombstone in its place (\"Removed by a\nmoderator\" when `removedByModerator`), and quotes of it as deleted. The same for every\nreader.",
             "required": [
               "data",
               "type"
@@ -18239,12 +18971,52 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/MessageDeletedData",
-                "description": "A chat message was deleted for everyone: show a tombstone in its place (\"Removed by a\nmoderator\" when `removedByModerator`). The same for every reader."
+                "description": "A chat message was deleted for everyone: show a tombstone in its place (\"Removed by a\nmoderator\" when `removedByModerator`), and quotes of it as deleted. The same for every\nreader."
               },
               "type": {
                 "type": "string",
                 "enum": [
                   "message.deleted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The reactions to a chat message changed: the counts now, without anyone's own (keep your\n`viewerReaction`).",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/MessageReactionsChangedData",
+                "description": "The reactions to a chat message changed: the counts now, without anyone's own (keep your\n`viewerReaction`)."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "message.reactions.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The person set, changed or took back their reaction to a chat message on one device: show\nit on the others.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/MessageOwnReactionChangedData",
+                "description": "The person set, changed or took back their reaction to a chat message on one device: show\nit on the others."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "message.own_reaction.changed"
                 ]
               }
             }
@@ -18350,7 +19122,7 @@
             }
           }
         ],
-        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created`,\n`message.deleted` and `conversation.updated` reach whoever is in the conversation then (a\nmessage only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,\n`notification.created` and `conversation.membership.changed` reach only the person they're\nabout; `resync`, `ready` and `heartbeat` belong to the socket."
+        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created`,\n`message.updated`, `message.deleted`, `message.reactions.changed` and `conversation.updated`\nreach whoever is in the conversation then (the message events only those whose history\nincludes the message); `membership.changed`, `announcement.acknowledged`,\n`notification.created`, `conversation.membership.changed` and `message.own_reaction.changed`\nreach only the person they're about; `resync`, `ready` and `heartbeat` belong to the socket."
       },
       "RealtimeMessage": {
         "allOf": [
@@ -19061,6 +19833,11 @@
             "type": "string",
             "description": "Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. With attachments it may be\nempty (`''`). Only posts place images in their text: an image block\n(`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.",
             "example": "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
+          },
+          "replyToId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The message this one answers: one of this conversation's, in the caller's history, that\nisn't deleted. It's quoted, as each reader may see it."
           }
         },
         "additionalProperties": false

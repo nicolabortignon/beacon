@@ -24,12 +24,16 @@ use super::cursor::{CursorKey, Position};
 use super::events::{
     AnnouncementAcknowledgedData, AnnouncementEndedData, AnnouncementPublishedData, Change,
     CommentChangedData, CommentCreatedData, CommentDeletedData, ConversationMembershipChangedData,
-    ConversationUpdatedData, MembershipChangedData, MessageCreatedData, MessageDeletedData,
-    NotificationCreatedData, PollChangedData, PollOptionCount, PostChangedData, PostCreatedData,
-    ReactionsChangedData, RealtimeEvent, RealtimeMessage, Scope, SeenChangedData, merge,
+    ConversationUpdatedData, MembershipChangedData, MergeKey, MessageCreatedData,
+    MessageDeletedData, MessageOwnReactionChangedData, MessageReactionsChangedData,
+    MessageUpdatedData, NotificationCreatedData, PollChangedData, PollOptionCount, PostChangedData,
+    PostCreatedData, ReactionsChangedData, RealtimeEvent, RealtimeMessage, Scope, SeenChangedData,
+    merge,
 };
 use super::hub::{Audience, Outgoing, Prepared, Realtime};
-use crate::chat::{self, ChatRole, ConversationMessage};
+use crate::chat::messages::Delivered;
+use crate::chat::{self, ChatRole};
+use crate::engagement::ReactionType;
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::policy::{self, Actor, GroupFacts, sql_comment_listed};
 use crate::users::{OrgRole, UserSummary};
@@ -115,6 +119,13 @@ struct EventRow {
     data: serde_json::Value,
     occurred_at: OffsetDateTime,
     created_at: OffsetDateTime,
+}
+
+impl StoredEvent {
+    /// What it may be merged on with later events, if anything.
+    pub(crate) fn merge_key(&self) -> Option<MergeKey> {
+        self.change.merge_key(self.scope)
+    }
 }
 
 impl EventRow {
@@ -276,10 +287,14 @@ struct Facts {
     polls: HashMap<Uuid, polls::PollResults>,
     /// The notifications that still show to their recipients.
     showing_notifications: HashSet<Uuid>,
-    /// The recipients' memberships of the batch's conversations.
+    /// The recipients' memberships of the batch's conversations (those of conversation events,
+    /// and those person events are about).
     chat_members: HashMap<(Uuid, Uuid), ChatMembership>,
-    /// The messages of `message.created` events, with their numbers.
-    messages: HashMap<Uuid, (i64, ConversationMessage)>,
+    /// The chat messages events are about, as they are now, with their numbers.
+    messages: HashMap<Uuid, Delivered>,
+    /// People's own reactions to messages, by message and person, for
+    /// `message.own_reaction.changed`.
+    own_reactions: HashMap<(Uuid, Uuid), ReactionType>,
 }
 
 impl Facts {
@@ -298,7 +313,8 @@ impl Facts {
         let mut poll_posts = HashSet::new();
         let mut notified = Vec::new();
         let mut conversations = HashSet::new();
-        let mut messages = Vec::new();
+        let mut messages = HashSet::new();
+        let mut own_reactions = Vec::new();
         for event in events {
             match event.scope {
                 Scope::Group(group) => {
@@ -364,7 +380,22 @@ impl Facts {
                 Change::NotificationCreated {
                     notification_id, ..
                 } => notified.push(notification_id),
-                Change::MessageCreated { message_id } => messages.push(message_id),
+                Change::MessageCreated { message_id }
+                | Change::MessageUpdated { message_id }
+                | Change::MessageReactionsChanged { message_id } => {
+                    messages.insert(message_id);
+                }
+                Change::MessageOwnReactionChanged {
+                    conversation_id,
+                    message_id,
+                } => {
+                    messages.insert(message_id);
+                    // About a conversation: its membership is read with the others'.
+                    conversations.insert(conversation_id);
+                    if let Scope::Person(person) = event.scope {
+                        own_reactions.push((message_id, person));
+                    }
+                }
                 Change::MessageDeleted { .. }
                 | Change::ConversationUpdated {}
                 | Change::ConversationMembershipChanged { .. } => {}
@@ -481,7 +512,8 @@ impl Facts {
                 );
             }
         }
-        facts.messages = chat::messages::for_delivery(&mut *conn, &messages).await?;
+        facts.messages = chat::messages::for_delivery(&mut *conn, &list(messages)).await?;
+        facts.own_reactions = reactions::own_on_messages(&mut *conn, &own_reactions).await?;
         snapshot.commit().await?;
         Ok(facts)
     }
@@ -500,17 +532,11 @@ pub(crate) async fn prepare(
     if events.is_empty() || recipients.is_empty() {
         return Ok(Vec::new());
     }
-    let events = merge(events, |event| &event.change);
+    let events = merge(events, StoredEvent::merge_key);
     let facts = Facts::read(db, &events, recipients).await?;
     let now = OffsetDateTime::now_utc().unix_timestamp();
     let mut prepared = Vec::with_capacity(events.len());
     for event in events {
-        let Some(audience) = audience(&facts, &event) else {
-            continue;
-        };
-        let Some(message) = message(&facts, &event) else {
-            continue;
-        };
         // The database's clock and this server's may differ: an event is never sealed as
         // newer than now here, so cursors are judged by one clock, and a fast database clock
         // can't make them look ahead of the stream.
@@ -518,22 +544,120 @@ pub(crate) async fn prepare(
             id: event.id,
             at: event.created_at.unix_timestamp().min(now),
         };
-        let text = serde_json::to_string(&RealtimeMessage {
-            id: key.seal(position),
-            event: message,
-            at: event.occurred_at,
-        })
-        .expect("messages serialize");
-        prepared.push(Prepared {
-            outgoing: Outgoing {
-                position,
-                text: Utf8Bytes::from(text),
-            },
-            audience,
-            merge: event.change.merge_key(),
-        });
+        // Usually one text for everyone; a reply whose quote some recipients can't see has two,
+        // at the same position, for audiences that don't overlap.
+        for (audience, message) in deliveries(&facts, &event) {
+            let text = serde_json::to_string(&RealtimeMessage {
+                id: key.seal(position),
+                event: message,
+                at: event.occurred_at,
+            })
+            .expect("messages serialize");
+            prepared.push(Prepared {
+                outgoing: Outgoing {
+                    position,
+                    text: Utf8Bytes::from(text),
+                },
+                audience,
+                merge: event.merge_key(),
+            });
+        }
     }
     Ok(prepared)
+}
+
+/// What `event` says and to whom among the recipients: nothing when nobody may receive it or
+/// what it's about is gone; one message for everyone who may receive it; or, for a reply whose
+/// quoted message is outside some recipients' history, two: the quote for those who see it, and
+/// `unavailable` for the rest ([`policy::quote_state`]), decided from facts already loaded.
+fn deliveries(facts: &Facts, event: &StoredEvent) -> Vec<(Audience, RealtimeEvent)> {
+    if let (Scope::Conversation(conversation_id), Change::MessageCreated { message_id }) =
+        (event.scope, &event.change)
+    {
+        return message_created(facts, conversation_id, *message_id);
+    }
+    let Some(audience) = audience(facts, event) else {
+        return Vec::new();
+    };
+    let Some(message) = message(facts, event) else {
+        return Vec::new();
+    };
+    vec![(audience, message)]
+}
+
+/// The members among the recipients who may receive an event about `conversation` that happened
+/// at `occurred_at`, with their memberships: nothing from before someone joined reaches them,
+/// even replayed, and an event about message number `seq` only those whose history includes it.
+fn conversation_recipients<'f>(
+    facts: &'f Facts,
+    conversation: Uuid,
+    occurred_at: OffsetDateTime,
+    seq: Option<i64>,
+) -> impl Iterator<Item = (Uuid, &'f ChatMembership)> + 'f {
+    facts.people.keys().filter_map(move |user| {
+        let member = facts.chat_members.get(&(conversation, *user));
+        policy::receive_conversation_events(member.map(|member| member.role)).then_some(())?;
+        let member = member?;
+        (occurred_at >= member.joined_at
+            && seq.is_none_or(|seq| policy::see_message(member.history_from, seq)))
+        .then_some((*user, member))
+    })
+}
+
+/// `message.created`: the message as it is now (a tombstone if it was deleted meanwhile), to the
+/// members who joined before it was numbered and whose history includes it
+/// ([`policy::deliver_new_message`]), in at most two versions (see [`deliveries`]).
+fn message_created(
+    facts: &Facts,
+    conversation_id: Uuid,
+    message_id: Uuid,
+) -> Vec<(Audience, RealtimeEvent)> {
+    let Some(delivered) = facts.messages.get(&message_id) else {
+        return Vec::new();
+    };
+    if delivered.message.conversation_id != conversation_id {
+        return Vec::new();
+    }
+    let (mut quoted, mut unquoted) = (HashSet::new(), HashSet::new());
+    for &user in facts.people.keys() {
+        let member = facts.chat_members.get(&(conversation_id, user));
+        if !policy::receive_conversation_events(member.map(|member| member.role)) {
+            continue;
+        }
+        let Some(member) = member else {
+            continue;
+        };
+        // Its number alone decides, not when it was sent: a message numbered after someone
+        // joined reaches them even if its send began before they were added, and one numbered
+        // before never does, shared history included (they read that in pages).
+        if !policy::deliver_new_message(member.history_from, member.joined_seq, delivered.seq) {
+            continue;
+        }
+        let sees_quote = delivered
+            .quote_seq
+            .is_none_or(|seq| policy::see_message(member.history_from, seq));
+        if sees_quote {
+            quoted.insert(user);
+        } else {
+            unquoted.insert(user);
+        }
+    }
+    let version = |history_from: i64| {
+        RealtimeEvent::MessageCreated(MessageCreatedData {
+            conversation_id,
+            message: Box::new(delivered.for_recipient(history_from).into_owned()),
+        })
+    };
+    let mut deliveries = Vec::with_capacity(2);
+    if !quoted.is_empty() {
+        deliveries.push((Audience::People(quoted), version(0)));
+    }
+    if !unquoted.is_empty() {
+        // Their history starts after the quoted message: any such number gives the same version.
+        let after_quote = delivered.quote_seq.unwrap_or(0);
+        deliveries.push((Audience::People(unquoted), version(after_quote)));
+    }
+    deliveries
 }
 
 /// Who among the recipients may receive `event` now: the person it's about; whoever may receive
@@ -541,10 +665,27 @@ pub(crate) async fn prepare(
 /// for a message, whose history includes it. `None` when nobody.
 fn audience(facts: &Facts, event: &StoredEvent) -> Option<Audience> {
     match event.scope {
-        Scope::Person(user) => facts
-            .people
-            .contains_key(&user)
-            .then_some(Audience::Person(user)),
+        Scope::Person(user) => {
+            facts.people.contains_key(&user).then_some(())?;
+            if let Change::MessageOwnReactionChanged {
+                conversation_id,
+                message_id,
+            } = event.change
+            {
+                // About a conversation: only while they're a member whose history includes the
+                // message, and only if it happened since they joined.
+                let member = facts.chat_members.get(&(conversation_id, user));
+                let seq = facts.messages.get(&message_id)?.seq;
+                let receives = policy::receive_own_conversation_event(
+                    member.map(|member| member.role),
+                    member.map_or(OffsetDateTime::UNIX_EPOCH, |member| member.joined_at),
+                    event.occurred_at,
+                ) && member
+                    .is_some_and(|member| policy::see_message(member.history_from, seq));
+                receives.then_some(())?;
+            }
+            Some(Audience::Person(user))
+        }
         Scope::Group(group) => {
             let group_facts = facts.groups.get(&group)?;
             let people: HashSet<Uuid> = facts
@@ -562,36 +703,22 @@ fn audience(facts: &Facts, event: &StoredEvent) -> Option<Audience> {
             (!people.is_empty()).then_some(Audience::People(people))
         }
         Scope::Conversation(conversation) => {
-            // A message goes only to those whose history includes it, and nothing from before
-            // someone joined (a rename, say) reaches them, even replayed. A new message only to
-            // those who joined before it: shared history is read in pages, never sent.
-            let (seq, new_message) = match event.change {
-                Change::MessageCreated { message_id } => {
-                    (Some(facts.messages.get(&message_id)?.0), true)
+            // An event about a message goes only to those whose history includes it, and nothing
+            // from before someone joined (a rename, say) reaches them, even replayed.
+            let seq = match event.change {
+                // Decided by its number alone, in `message_created`.
+                Change::MessageCreated { .. } => return None,
+                Change::MessageUpdated { message_id }
+                | Change::MessageReactionsChanged { message_id } => {
+                    Some(facts.messages.get(&message_id)?.seq)
                 }
-                Change::MessageDeleted { seq, .. } => (Some(seq), false),
-                _ => (None, false),
+                Change::MessageDeleted { seq, .. } => Some(seq),
+                _ => None,
             };
-            let people: HashSet<Uuid> = facts
-                .people
-                .keys()
-                .filter(|user| {
-                    let Some(member) = facts.chat_members.get(&(conversation, **user)) else {
-                        return policy::receive_conversation_events(None);
-                    };
-                    let sees = |seq: i64| {
-                        if new_message {
-                            policy::deliver_new_message(member.history_from, member.joined_seq, seq)
-                        } else {
-                            policy::see_message(member.history_from, seq)
-                        }
-                    };
-                    policy::receive_conversation_events(Some(member.role))
-                        && event.occurred_at >= member.joined_at
-                        && seq.is_none_or(sees)
-                })
-                .copied()
-                .collect();
+            let people: HashSet<Uuid> =
+                conversation_recipients(facts, conversation, event.occurred_at, seq)
+                    .map(|(user, _)| user)
+                    .collect();
             (!people.is_empty()).then_some(Audience::People(people))
         }
     }
@@ -644,6 +771,23 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
             conversation_id,
             role,
         }),
+        (
+            Change::MessageOwnReactionChanged {
+                conversation_id,
+                message_id,
+            },
+            None,
+        ) => {
+            let Scope::Person(person) = event.scope else {
+                return None;
+            };
+            let delivered = live_message(facts, conversation_id, message_id)?;
+            RealtimeEvent::MessageOwnReactionChanged(MessageOwnReactionChangedData {
+                conversation_id,
+                message_id: delivered.message.id,
+                reaction: facts.own_reactions.get(&(message_id, person)).copied(),
+            })
+        }
         (_, None)
         | (
             Change::MembershipChanged { .. }
@@ -651,7 +795,10 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
             | Change::NotificationCreated { .. }
             | Change::ConversationMembershipChanged { .. }
             | Change::MessageCreated { .. }
+            | Change::MessageUpdated { .. }
             | Change::MessageDeleted { .. }
+            | Change::MessageReactionsChanged { .. }
+            | Change::MessageOwnReactionChanged { .. }
             | Change::ConversationUpdated {},
             Some(_),
         ) => {
@@ -797,21 +944,43 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
     })
 }
 
-/// What an event about a conversation says: the message as it is now (`None` once it's gone, or
-/// if it isn't this conversation's), or that the conversation changed.
+/// Message `message_id` of `conversation_id` as it is now, unless it's gone or deleted.
+fn live_message(facts: &Facts, conversation_id: Uuid, message_id: Uuid) -> Option<&Delivered> {
+    facts.messages.get(&message_id).filter(|delivered| {
+        delivered.message.conversation_id == conversation_id
+            && delivered.message.deleted_at.is_none()
+    })
+}
+
+/// What an event about a conversation says, as it is now: an edit or reactions (`None` once the
+/// message is deleted, or if it isn't this conversation's), a deletion, or that the conversation
+/// changed. (`message.created` has its own versions: see [`message_created`].)
 fn conversation_message(
     facts: &Facts,
     conversation_id: Uuid,
     change: &Change,
 ) -> Option<RealtimeEvent> {
     match *change {
-        Change::MessageCreated { message_id } => {
-            let (_, message) = facts.messages.get(&message_id)?;
-            (message.conversation_id == conversation_id).then_some(())?;
-            Some(RealtimeEvent::MessageCreated(MessageCreatedData {
+        Change::MessageUpdated { message_id } => {
+            let delivered = live_message(facts, conversation_id, message_id)?;
+            Some(RealtimeEvent::MessageUpdated(MessageUpdatedData {
                 conversation_id,
-                message: message.clone(),
+                message_id,
+                body: delivered.message.body.clone(),
+                excerpt: delivered.excerpt.clone(),
+                edited_at: delivered.message.edited_at?,
             }))
+        }
+        Change::MessageReactionsChanged { message_id } => {
+            let delivered = live_message(facts, conversation_id, message_id)?;
+            Some(RealtimeEvent::MessageReactionsChanged(
+                MessageReactionsChangedData {
+                    conversation_id,
+                    message_id,
+                    counts: delivered.message.reactions.counts,
+                    total: delivered.message.reactions.total,
+                },
+            ))
         }
         Change::MessageDeleted {
             message_id,
@@ -954,5 +1123,166 @@ pub async fn run(state: AppState, db: PgPool) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn person(db: &PgPool, name: &str) -> Uuid {
+        sqlx::query_scalar(
+            "insert into users (id, email, display_name, org_role) \
+             values (uuidv7(), uuidv7() || '@example.com', $1, 'member') returning id",
+        )
+        .bind(name)
+        .fetch_one(db)
+        .await
+        .unwrap()
+    }
+
+    fn stored(id: i64, conversation: Uuid, change: Change) -> StoredEvent {
+        let now = OffsetDateTime::now_utc();
+        StoredEvent {
+            id,
+            scope: Scope::Conversation(conversation),
+            change,
+            occurred_at: now,
+            created_at: now,
+        }
+    }
+
+    /// Each Bellatrix event is prepared once for everyone, but a reply whose quoted message is
+    /// outside some recipients' history: that one is prepared twice, at the same position, for
+    /// audiences that don't overlap, from the facts already loaded.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn only_a_reply_some_cant_see_the_quote_of_is_prepared_twice(db: PgPool) {
+        let (ada, bo, cy) = (
+            person(&db, "Ada").await,
+            person(&db, "Bo").await,
+            person(&db, "Cy").await,
+        );
+        let conversation = Uuid::now_v7();
+        sqlx::query("insert into conversations (id, kind, last_seq) values ($1, 'group', 3)")
+            .bind(conversation)
+            .execute(&db)
+            .await
+            .unwrap();
+        // Cy joined after the first message, with only new messages.
+        for (user, history_from, history) in [
+            (ada, 0_i64, "from_start"),
+            (bo, 0, "from_start"),
+            (cy, 1, "since_joining"),
+        ] {
+            sqlx::query(
+                "insert into conversation_members \
+                     (conversation_id, user_id, role, history_from, joined_seq, history, \
+                      last_read_seq, joined_at) \
+                 values ($1, $2, 'member', $3, $3, $4, $3, now() - interval '1 hour')",
+            )
+            .bind(conversation)
+            .bind(user)
+            .bind(history_from)
+            .bind(history)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        let (first, second, third) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        for (id, seq, reply_to) in [
+            (first, 1_i64, None),
+            (second, 2, Some(first)),
+            (third, 3, Some(second)),
+        ] {
+            sqlx::query(
+                "insert into chat_messages (id, conversation_id, seq, author_id, body, reply_to_id) \
+                 values ($1, $2, $3, $4, 'Hi', $5)",
+            )
+            .bind(id)
+            .bind(conversation)
+            .bind(seq)
+            .bind(ada)
+            .bind(reply_to)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        sqlx::query("update chat_messages set edited_at = now() where id = $1")
+            .bind(second)
+            .execute(&db)
+            .await
+            .unwrap();
+        let events = vec![
+            stored(
+                1,
+                conversation,
+                Change::MessageCreated { message_id: second },
+            ),
+            stored(
+                2,
+                conversation,
+                Change::MessageCreated { message_id: third },
+            ),
+            stored(
+                3,
+                conversation,
+                Change::MessageUpdated { message_id: second },
+            ),
+            stored(
+                4,
+                conversation,
+                Change::MessageReactionsChanged { message_id: second },
+            ),
+        ];
+        let key = CursorKey::new(&[7; 32]).unwrap();
+
+        let prepared = prepare(&db, &key, events, &[ada, bo, cy]).await.unwrap();
+
+        let at = |id: i64| -> Vec<&Prepared> {
+            prepared
+                .iter()
+                .filter(|prepared| prepared.outgoing.position.id == id)
+                .collect()
+        };
+        let people = |prepared: &Prepared| match &prepared.audience {
+            Audience::People(people) => {
+                let mut people: Vec<Uuid> = people.iter().copied().collect();
+                people.sort();
+                people
+            }
+            Audience::Person(person) => vec![*person],
+        };
+        let sorted = |mut ids: Vec<Uuid>| {
+            ids.sort();
+            ids
+        };
+        // The reply to the first message: the quote for Ada and Bo, `unavailable` for Cy.
+        let split = at(1);
+        assert_eq!(split.len(), 2);
+        assert_eq!(people(split[0]), sorted(vec![ada, bo]));
+        assert_eq!(people(split[1]), vec![cy]);
+        let text = |prepared: &Prepared| -> serde_json::Value {
+            serde_json::from_str(prepared.outgoing.text.as_str()).unwrap()
+        };
+        assert_eq!(
+            text(split[0])["data"]["message"]["replyTo"]["id"],
+            json(first)
+        );
+        assert_eq!(
+            text(split[1])["data"]["message"]["replyTo"],
+            serde_json::json!({"state": "unavailable", "id": null, "author": null,
+                               "excerpt": null, "attachmentCount": 0})
+        );
+        // Everything else once, for everyone.
+        for id in 2..=4 {
+            let once = at(id);
+            assert_eq!(once.len(), 1, "event {id}");
+            assert_eq!(people(once[0]), sorted(vec![ada, bo, cy]), "event {id}");
+        }
+    }
+
+    fn json(id: Uuid) -> serde_json::Value {
+        serde_json::json!(id)
     }
 }

@@ -13,7 +13,7 @@ const PHOTO = '01940000-0000-7000-8000-00000000000a';
 const paragraph = (...children: Inline[]): Block => ({type: 'paragraph', children});
 
 // The atomic class the style macro gives a style of one property (leaving out its per-style marker
-// class): `display: flex`, and the readable measure (`measure()` in ui/layout.ts, 66ch).
+// class): `display: flex`, and the readable measure (`measure()` in ui/layout.ts, 72ch).
 const classOf = (styles: string) =>
   styles.split(/\s+/).find(name => name !== '' && !name.startsWith('-macro'))!;
 const FLEX = classOf(style({display: 'flex'}));

@@ -640,8 +640,11 @@ async fn messages_are_beacon_markdown_under_the_body_rules(db: PgPool) {
             "conversationId",
             "createdAt",
             "deletedAt",
+            "editedAt",
             "id",
-            "removedByModerator"
+            "reactions",
+            "removedByModerator",
+            "replyTo"
         ]
     );
     assert_eq!(message["deletedAt"], Value::Null);

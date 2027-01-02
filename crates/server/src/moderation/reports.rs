@@ -312,6 +312,7 @@ struct MessageRow {
     seq: i64,
     body: String,
     created_at: OffsetDateTime,
+    edited_at: Option<OffsetDateTime>,
     author_id: Uuid,
     deleted: bool,
 }
@@ -327,7 +328,8 @@ async fn message_item(
     let member = chat::membership(&mut *conn, conversation, viewer.id).await?;
     let id = parse_id(message)?;
     let message = sqlx::query_as::<_, MessageRow>(
-        "select id, seq, body, created_at, author_id, deleted_at is not null as deleted \
+        "select id, seq, body, created_at, edited_at, author_id, \
+                deleted_at is not null as deleted \
          from chat_messages where id = $1 and conversation_id = $2 for share",
     )
     .bind(id)
@@ -363,7 +365,8 @@ async fn message_item(
             attachments,
             poll_options: None,
             created_at: message.created_at,
-            edited_at: None,
+            // A report after its author edits it takes a new snapshot.
+            edited_at: message.edited_at,
         },
     })
 }

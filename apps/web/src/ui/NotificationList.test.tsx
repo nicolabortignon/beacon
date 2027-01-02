@@ -54,7 +54,7 @@ function renderList(items: NotificationItem[], navigate = vi.fn(), onAction = vi
 const list = () => screen.getByRole('grid', {name: 'Notifications'});
 const rows = () => within(list()).getAllByRole('row');
 
-// The atomic class of the readable measure (`measure()` in ui/layout.ts, 66ch), leaving out the
+// The atomic class of the readable measure (`measure()` in ui/layout.ts, 72ch), leaving out the
 // style's marker class.
 const MEASURE = style({...measure()})
   .split(/\s+/)

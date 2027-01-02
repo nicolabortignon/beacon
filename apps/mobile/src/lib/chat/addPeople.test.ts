@@ -79,14 +79,14 @@ describe('when the matches offer nobody', () => {
 
   it('shows progress until every page has answered, not “no one matches”', () => {
     expect(noOneShown(directory({ status: 'loading' }), 'Design team')).toEqual({ kind: 'searching' });
-    expect(noOneShown(directory({ query: 'ada', items: everyoneIn, nextCursor: 'c2' }), 'Design team')).toEqual({ kind: 'searching' });
-    expect(noOneShown(directory({ query: 'ada', items: everyoneIn, nextCursor: 'c2', status: 'loading', request: 'load-more' }), 'Design team')).toEqual({
+    expect(noOneShown(directory({ query: { q: 'ada' }, items: everyoneIn, nextCursor: 'c2' }), 'Design team')).toEqual({ kind: 'searching' });
+    expect(noOneShown(directory({ query: { q: 'ada' }, items: everyoneIn, nextCursor: 'c2', status: 'loading', request: 'load-more' }), 'Design team')).toEqual({
       kind: 'searching',
     });
   });
 
   it('says everyone who matches is in the chat already, once the last page has answered', () => {
-    expect(noOneShown(directory({ query: 'ada', items: everyoneIn }), 'Design team')).toEqual({
+    expect(noOneShown(directory({ query: { q: 'ada' }, items: everyoneIn }), 'Design team')).toEqual({
       kind: 'text',
       text: 'Everyone matching ‘ada’ is already in Design team.',
     });
@@ -94,15 +94,15 @@ describe('when the matches offer nobody', () => {
   });
 
   it('says no one matches only when the directory found no one', () => {
-    expect(noOneShown(directory({ query: 'zed' }), 'Design team')).toEqual({ kind: 'text', text: 'No one matches ‘zed’.' });
+    expect(noOneShown(directory({ query: { q: 'zed' } }), 'Design team')).toEqual({ kind: 'text', text: 'No one matches ‘zed’.' });
     expect(noOneShown(directory({}), 'Design team')).toEqual({ kind: 'text', text: 'No one to add yet.' });
   });
 
   it('gives the failure, of the search or of a next page', () => {
     const error: ApiError = { kind: 'network' };
-    expect(noOneShown(directory({ query: 'ada', status: 'error', error }), 'Design team')).toEqual({ kind: 'failed', error });
+    expect(noOneShown(directory({ query: { q: 'ada' }, status: 'error', error }), 'Design team')).toEqual({ kind: 'failed', error });
     // A next page asked for by itself failed: everyone listed so far is in the chat.
-    expect(noOneShown(directory({ query: 'ada', items: everyoneIn, nextCursor: 'c2', status: 'error', error, request: 'load-more' }), 'Design team')).toEqual({
+    expect(noOneShown(directory({ query: { q: 'ada' }, items: everyoneIn, nextCursor: 'c2', status: 'error', error, request: 'load-more' }), 'Design team')).toEqual({
       kind: 'failed',
       error,
     });

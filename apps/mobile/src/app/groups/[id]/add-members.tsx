@@ -38,7 +38,7 @@ export default function AddMembersScreen() {
       const controller = new AbortController();
       inFlight.current = controller;
       const requestId = ++requestCount.current;
-      dispatch({ type: 'start', request, query, requestId });
+      dispatch({ type: 'start', request, query: { q: query }, requestId });
       const result = await listUsers(api, { q: query, cursor }, controller.signal);
       if (result.ok) dispatch({ type: 'page', requestId, page: result.data });
       else if (result.error.kind !== 'aborted') dispatch({ type: 'failed', requestId, error: result.error });
@@ -108,10 +108,10 @@ export default function AddMembersScreen() {
       <ProgressCircle label="Searching people" />
     </View>
   ) : state.status === 'error' && state.items.length === 0 && state.error !== null ? (
-    <ErrorNotice error={state.error} onRetry={() => run('search', state.query, null)} />
+    <ErrorNotice error={state.error} onRetry={() => run('search', state.query.q, null)} />
   ) : state.status === 'done' ? (
     <Text tone="subdued" style={{ textAlign: 'center', paddingVertical: spacing[600] }}>
-      {state.query !== '' ? `No one matches ‘${state.query}’.` : 'No one to add yet.'}
+      {state.query.q !== '' ? `No one matches ‘${state.query.q}’.` : 'No one to add yet.'}
     </Text>
   ) : undefined;
 
@@ -143,7 +143,7 @@ export default function AddMembersScreen() {
           <ChoosablePerson person={item} chosen={chosen.has(item.id)} disabled={full && !chosen.has(item.id)} onPress={() => toggle(item)} />
         )}
         onEndReached={() => {
-          if (canLoadMore(state)) run('load-more', state.query, state.nextCursor);
+          if (canLoadMore(state)) run('load-more', state.query.q, state.nextCursor);
         }}
         onEndReachedThreshold={0.5}
         ListEmptyComponent={empty}

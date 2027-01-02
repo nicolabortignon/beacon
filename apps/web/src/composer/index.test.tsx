@@ -165,7 +165,11 @@ describe('PostComposer', () => {
     finishLoading();
 
     await waitFor(() => expect(isEditor(writeBox())).toBe(true), editorLoads);
-    expect(screen.getByText('Only members of Leadership can see this post.')).toBeDefined();
+    expect(
+      screen.getByText(
+        'Only members of Leadership and your organisation’s owners and admins can see this post.'
+      )
+    ).toBeDefined();
   });
 
   it('says so in place when the editor can’t load, and tries again when asked', async () => {

@@ -11,7 +11,6 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {type KeyboardEvent, useCallback, useEffect, useRef, useState} from 'react';
 import {PageLayout} from '../app/PageLayout';
-import {FEED_ASIDE_LABEL, FeedAside} from '../home/FeedAside';
 import {errorMessage} from '../lib/errors';
 import {savedPostsQuery} from '../lib/posts';
 import {type RowFinder, useShowMore} from '../lib/useShowMore';
@@ -37,7 +36,7 @@ const findArticle: RowFinder = (list, id) =>
  * A post removed from Saved here stays, with "Save post" in its menu, until the page is opened
  * again: nothing moves under the reader, and a mistake is one press to undo.
  *
- * From 1280px the feeds' side column sits beside the posts (FeedAside), as on Home.
+ * One reading column, centred, with nothing beside it, as on Home.
  */
 export function SavedPage() {
   const saved = useInfiniteQuery(savedPostsQuery);
@@ -117,9 +116,7 @@ export function SavedPage() {
     <PageLayout
       title="Saved"
       description="Posts you’ve saved to come back to. Only you can see what you’ve saved."
-      aside={<FeedAside />}
-      asideLabel={FEED_ASIDE_LABEL}
-      narrowAside="hide">
+      width="reading">
       <div className={listArea}>
         {body}
         {saved.hasNextPage && posts.length > 0 && (

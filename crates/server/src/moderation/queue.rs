@@ -734,20 +734,22 @@ async fn live(
             let Some(message) = row.message_id else {
                 return Ok(gone);
             };
-            let item: Option<(bool, bool)> = sqlx::query_as(
-                "select deleted_at is not null, removed_by_moderator from chat_messages \
-                 where id = $1",
+            // Its author may have edited it since the latest snapshot (Bellatrix), as posts.
+            let item: Option<(bool, bool, Option<OffsetDateTime>)> = sqlx::query_as(
+                "select deleted_at is not null, removed_by_moderator, edited_at \
+                 from chat_messages where id = $1",
             )
             .bind(message)
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((deleted, removed)) = item else {
+            let Some((deleted, removed, edited_at)) = item else {
                 return Ok(gone);
             };
+            let state = state(deleted, removed, edited_at);
             // Messages have no address to open, and moderators get no conversation ID.
             Ok(LiveContent {
-                state: state(deleted, removed, None),
-                edited_at: None,
+                state,
+                edited_at: if shows(state) { edited_at } else { None },
                 post_id: None,
                 comment_id: None,
                 comment_parent_id: None,

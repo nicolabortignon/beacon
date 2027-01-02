@@ -19,7 +19,7 @@ import {conversationQuery} from './lib/chat';
 import {groupQuery} from './lib/groups';
 import {groupsFiltersFrom} from './lib/groupsAdmin';
 import {moderationCaseQuery, moderationSearchFrom} from './lib/moderation';
-import {profileQuery} from './lib/people';
+import {directoryFiltersFrom, profileQuery} from './lib/people';
 import {peopleFiltersFrom} from './lib/peopleAdmin';
 import {
   loadSession,
@@ -329,13 +329,21 @@ const peopleRoute = createRoute({
   path: 'people',
   // The router merges what this returns over the raw parameters, so every key is set explicitly.
   // (A search for "123" arrives as a number, since parameters are parsed as JSON.) `focus` is the
-  // person the org chart opens at: a UUID, or nothing.
+  // person the org chart opens at: a UUID, or nothing. The directory's filters (Canopus) drop
+  // what the server would refuse, so a hand-edited address lists everyone rather than failing.
   validateSearch: (
     search: Record<string, unknown>
-  ): {q?: string; tab?: 'org-chart'; focus?: string} => ({
+  ): {
+    q?: string;
+    tab?: 'org-chart';
+    focus?: string;
+    department?: string;
+    location?: string;
+  } => ({
     q: searchText(search.q),
     tab: search.tab === 'org-chart' ? 'org-chart' : undefined,
-    focus: typeof search.focus === 'string' && UUID.test(search.focus) ? search.focus : undefined
+    focus: typeof search.focus === 'string' && UUID.test(search.focus) ? search.focus : undefined,
+    ...directoryFiltersFrom(search)
   }),
   component: pages.people
 });

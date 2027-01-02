@@ -408,6 +408,53 @@ async fn sharing_reaches_back_only_as_far_as_the_adder_can_read(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn sharing_a_history_with_nothing_in_it_is_only_new_messages(db: PgPool) {
+    let (app, _) = org(db).await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let cy = app.person("Cy Twombly", "member").await;
+    let dee = app.person("Dee Dee", "member").await;
+    let eve = app.person("Eve Arden", "member").await;
+    let group = app.group_chat(&ada, &[&bo], None).await;
+
+    // Nothing has been said yet: there's no history to share.
+    add(&app, &ada, &group, &[&cy], true).await;
+    assert_eq!(
+        choice(&members(&app, &bo, &group).await, &cy),
+        since_joining(&ada)
+    );
+    // An admin added with only new messages, when nothing has been said since, can't share
+    // what came before either.
+    app.say(&bo, &group, "Before Dee").await;
+    add(&app, &ada, &group, &[&dee], false).await;
+    assert_eq!(
+        code(app.send(make_admin(&ada, &group, &dee)).await).await.0,
+        StatusCode::OK
+    );
+    add(&app, &dee, &group, &[&eve], true).await;
+    assert_eq!(
+        choice(&members(&app, &bo, &group).await, &eve),
+        since_joining(&dee)
+    );
+    assert!(
+        app.messages(&eve, &group).await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // Once there is something, sharing is sharing.
+    app.say(&bo, &group, "After Dee").await;
+    let fay = app.person("Fay Wray", "member").await;
+    add(&app, &dee, &group, &[&fay], true).await;
+    assert_eq!(
+        choice(&members(&app, &bo, &group).await, &fay),
+        shared(&dee)
+    );
+    assert_eq!(bodies(&app.messages(&fay, &group).await), ["After Dee"]);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn the_choice_is_one_per_addition_and_people_already_in_keep_theirs(db: PgPool) {
     let (app, _) = org(db).await;
     let ada = app.person("Ada Lovelace", "member").await;
@@ -888,6 +935,7 @@ async fn deleting_whoever_added_someone_leaves_them_added_by_nobody(db: PgPool) 
     .await
     .unwrap();
     let cy = app.person("Cy Twombly", "member").await;
+    app.say(&ada, &group, "Something to share").await;
     add(&app, &ada, &group, &[&cy], true).await;
     sqlx::query(
         "update conversation_members set added_by = $3 where conversation_id = $1 and user_id = $2",

@@ -1,7 +1,7 @@
 // Chat records for tests: people, conversations and messages, each a fresh object with the fields a
 // test cares about set. Only tests import this file.
 
-import type { Attachment, Conversation, ConversationMember, ConversationMessage, UserSummary } from '@beacon/core';
+import type { Attachment, Conversation, ConversationMember, ConversationMessage, ReactionSummary, UserSummary } from '@beacon/core';
 
 export const me: UserSummary = { id: 'u-me', displayName: 'Mo Reader', jobTitle: null, department: null, photo: null };
 export const ada: UserSummary = { id: 'u-ada', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: 'R&D', photo: null };
@@ -59,10 +59,22 @@ export function message(n: number, author: UserSummary = ada, overrides: Partial
     author,
     body: `Message ${n}`,
     attachments: [],
+    replyTo: null,
+    reactions: noMessageReactions(),
     createdAt: `2027-01-01T10:${minute}:00Z`,
+    editedAt: null,
     deletedAt: null,
     removedByModerator: false,
     ...overrides,
+  };
+}
+
+/** A message's reactions when there are none. */
+export function noMessageReactions(): ReactionSummary {
+  return {
+    counts: { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 },
+    total: 0,
+    viewerReaction: null,
   };
 }
 
