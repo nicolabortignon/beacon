@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+The list of reports and a report's page read better: the right typeface throughout, and shorter rows (Eltanin).
+
+### Fixed
+- The people who reported something show in the right typeface on a report's page, and long excerpts in the list of reports stop after two lines (the whole excerpt shows when you point at it, and on the report's page).
+
 ## [0.0.55] - 2027-01-02
 
 Reports sit under Admin for owners and admins (Eltanin).
