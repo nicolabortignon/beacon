@@ -233,6 +233,25 @@ describe('ChatThread', () => {
     expect(onRetry).toHaveBeenCalledWith('m1');
   });
 
+  it('offers to discard a failed message, when asked to, and keeps focus in the thread', async () => {
+    const onDiscard = vi.fn();
+    const {user, rerender} = renderThread({
+      messages: [mine('m1', at(8, 9, 0), 'First', 'failed')]
+    });
+    expect(within(items()[0]!).queryByRole('button', {name: 'Discard'})).toBeNull();
+
+    rerender({messages: [mine('m1', at(8, 9, 0), 'First', 'failed')], onDiscard});
+    const discard = within(items()[0]!).getByRole('button', {name: 'Discard'});
+    // Which message it discards is said with it, as "Try again"'s is.
+    expect(discard.getAttribute('aria-describedby')).toBe(
+      items()[0]!.querySelector('[id]')?.id
+    );
+    await user.click(discard);
+
+    expect(onDiscard).toHaveBeenCalledWith('m1');
+    expect(document.activeElement).toBe(screen.getByRole('region'));
+  });
+
   it('shows who is typing below the last message, without announcing it', () => {
     const {rerender} = renderThread();
 

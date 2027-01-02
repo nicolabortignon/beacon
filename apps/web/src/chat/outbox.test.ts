@@ -23,14 +23,33 @@ import {
 } from '../test/chatFixtures';
 import {summaryOf} from '../test/fixtures';
 import {fileFixture, imageFixture, mediaId} from '../test/mediaFixtures';
-import {json, mockApi, type MockRequest, problem} from '../test/mockApi';
+import {json, mockApi, type MockRequest, noContent, problem} from '../test/mockApi';
+import {ApiProblemError} from '../lib/http';
 import {addMessage} from './chatCache';
-import {type OutboxEntry, retryMessage, sendMessage} from './outbox';
+import {
+  discardMessage,
+  type OutboxEntry,
+  retryMessage,
+  sendMessage,
+  sendRefusal
+} from './outbox';
 
 vi.mock('../lib/toast', () => ({toast: vi.fn(), closeAllToasts: vi.fn()}));
 
 const SEND = 'POST /api/v1/conversations/:id/messages';
+const DELETE_UPLOAD = 'DELETE /api/v1/uploads/:id';
 const id = conversationId(1);
+
+/** The server refusing `field` of a send, in `message`. */
+function problemError(field: string, message: string) {
+  return new ApiProblemError(422, {
+    type: 'about:blank',
+    title: 'Validation failed',
+    status: 422,
+    code: 'validation_failed',
+    errors: [{field, message}]
+  });
+}
 
 /** The server's answer to a send: message `n` from the reader, with the body sent. */
 function sent(n: number) {
@@ -216,28 +235,36 @@ describe('sendMessage', () => {
     expect(outbox()).toEqual([]);
   });
 
-  it('says why the server refused an attachment, in its words, and keeps them to try again', async () => {
+  it('says which file the server refused, in its words, and keeps them to try again', async () => {
     const api = mockApi({
       routes: {
         [SEND]: () =>
           problem(422, 'validation_failed', {
-            errors: [{field: 'attachments[0].id', message: 'This upload isn’t available.'}]
+            errors: [{field: 'attachments[1].id', message: 'This upload isn’t available.'}]
           })
       }
     });
 
-    await sendMessage(queryClient, id, 'Look', [imageFixture(1)]);
+    await sendMessage(queryClient, id, 'Look', [imageFixture(1), fileFixture(2)]);
 
     expect(toast).toHaveBeenCalledWith(
       'negative',
-      'Your message wasn’t sent. This upload isn’t available.'
+      'Your message wasn’t sent. report-2.pdf couldn’t be attached. This upload isn’t available.'
     );
+    expect(sendRefusal(problemError('attachments', 'Attach at most 10.'), [])).toBe(
+      'Attach at most 10.'
+    );
+    expect(
+      sendRefusal(problemError('attachments[0].altText', 'Keep it on one line.'), [
+        imageFixture(1)
+      ])
+    ).toBe('photo-1.jpg couldn’t be attached. Keep it on one line.');
     const [failed] = outbox();
     api.on(SEND, sent(2));
     await retryMessage(queryClient, id, failed?.id ?? '');
     expect(api.calls(SEND)[1]?.body).toEqual({
       body: 'Look',
-      attachments: [{id: mediaId(1), altText: ''}]
+      attachments: [{id: mediaId(1), altText: ''}, {id: mediaId(2)}]
     });
   });
 
@@ -304,5 +331,48 @@ describe('retryMessage', () => {
     const api = mockApi({routes: {[SEND]: sent(2)}});
     await retryMessage(queryClient, id, 'outbox:unknown');
     expect(api.calls(SEND)).toEqual([]);
+  });
+});
+
+describe('discardMessage', () => {
+  it('takes a failed message out, deleting its uploads, and leaves the rest', async () => {
+    const api = mockApi({
+      routes: {[SEND]: () => problem(503, 'busy'), [DELETE_UPLOAD]: () => noContent()}
+    });
+    await sendMessage(queryClient, id, 'First', [imageFixture(1), fileFixture(2)]);
+    await sendMessage(queryClient, id, 'Second');
+    const [first, second] = outbox();
+
+    discardMessage(queryClient, id, first?.id ?? '');
+
+    expect(outbox()).toEqual([second]);
+    await vi.waitFor(() =>
+      expect(api.calls(DELETE_UPLOAD).map(call => call.params.id)).toEqual([
+        mediaId(1),
+        mediaId(2)
+      ])
+    );
+    expect(messageIds()).toEqual([messageId(1)]);
+  });
+
+  it('leaves a message on its way alone', async () => {
+    const answer = held();
+    mockApi({
+      routes: {
+        [SEND]: async request => {
+          await answer.until;
+          return sent(2)(request);
+        }
+      }
+    });
+    const sending = sendMessage(queryClient, id, 'Wait');
+    const [entry] = outbox();
+
+    discardMessage(queryClient, id, entry?.id ?? '');
+
+    expect(outbox()).toEqual([entry]);
+    answer.release();
+    await sending;
+    expect(messageIds()).toEqual([messageId(1), messageId(2)]);
   });
 });

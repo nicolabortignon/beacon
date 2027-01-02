@@ -48,6 +48,11 @@ export interface ChatThreadProps {
   typingNames?: readonly string[];
   /** "Try again" on a message that wasn't sent. */
   onRetry?: (messageId: string) => void;
+  /**
+   * "Discard" on a message that wasn't sent, to take it out for good (one the server refused
+   * would be refused again). Focus goes to the thread, as the message goes.
+   */
+  onDiscard?: (messageId: string) => void;
   /** Called near the top, for older messages. Leave it out when there are none. */
   onLoadOlder?: () => void;
   /** Older messages are on their way: progress shows at the top. */
@@ -280,11 +285,12 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   virtualised in a box of fixed height, with no bubbles, no grouping by author and day, and no
  *   "stay at the latest message" scrolling; the playbook counts chat bubbles among the patterns
  *   S2 doesn't have (§5.1).
- * - Composes: S2 `Button` ("New messages"), `ActionButton` ("Try again"), `ProgressCircle` and
- *   `Text`; React Aria `Heading` (day separators and the unread line, so screen readers can jump
- *   to them) and `VisuallyHidden`; Beacon's `PersonAvatar` (photo or initials); an ordered list per
- *   day; a message's images and files from `renderAttachments` (posts' image grid, viewer and
- *   file rows, in Atria), up to 320px wide in the bubble, above its text.
+ * - Composes: S2 `Button` ("New messages"), `ActionButton`s ("Try again", "Discard"),
+ *   `ProgressCircle` and `Text`; React Aria `Heading` (day separators and the unread line, so
+ *   screen readers can jump to them) and `VisuallyHidden`; Beacon's `PersonAvatar` (photo or
+ *   initials); an ordered list per day; a message's images and files from `renderAttachments`
+ *   (posts' image grid, viewer and file rows, in Atria), up to 320px wide in the bubble, above its
+ *   text.
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
  *   `lg` radius, a `ButtonBorder` outline in forced colours; a deleted message's bubble a dashed
  *   1px `gray-400` outline with no fill; names in `ui` bold; times, day separators, receipts, the
@@ -294,7 +300,7 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   item that reads "Ada Lovelace, 14:05: Lunch?"; a deleted one keeps its place, group and time
  *   and reads "Ada Lovelace, 14:05: Removed by a moderator" (or "This message was deleted" when
  *   its author deleted it), with no receipt; others' new messages are announced through the
- *   shared announcer, once; "New messages" takes focus back to the region.
+ *   shared announcer, once; "New messages" and "Discard" take focus back to the region.
  * - Exit: an S2 chat or message-list component.
  */
 
@@ -315,6 +321,7 @@ export function ChatThread({
   'aria-label': label,
   typingNames = [],
   onRetry,
+  onDiscard,
   onLoadOlder,
   isLoadingOlder = false,
   renderBody,
@@ -420,6 +427,17 @@ export function ChatThread({
     requestOlder(metrics);
   }
 
+  // The message and its button go: focus stays in the thread, where the reader was.
+  const discard = useMemo(
+    () =>
+      onDiscard &&
+      ((messageId: string) => {
+        onDiscard(messageId);
+        scroller.current?.focus({preventScroll: true});
+      }),
+    [onDiscard]
+  );
+
   function showLatest() {
     const element = scroller.current;
     if (!element) return;
@@ -467,6 +485,7 @@ export function ChatThread({
                           isFirstInDay={groupIndex === 0 && index === 0}
                           receipt={receiptFor(message, lastOwnId)}
                           onRetry={onRetry}
+                          onDiscard={discard}
                           renderBody={renderBody}
                           renderAttachments={renderAttachments}
                         />
@@ -500,6 +519,7 @@ interface MessageItemProps {
   isFirstInDay: boolean;
   receipt: ChatReceipt | null;
   onRetry?: (messageId: string) => void;
+  onDiscard?: (messageId: string) => void;
   renderBody?: (message: ChatMessage) => ReactNode;
   renderAttachments?: (message: ChatMessage) => ReactNode;
 }
@@ -516,6 +536,7 @@ function MessageItem({
   isFirstInDay,
   receipt,
   onRetry,
+  onDiscard,
   renderBody,
   renderAttachments
 }: MessageItemProps) {
@@ -576,6 +597,14 @@ function MessageItem({
           aria-describedby={bubbleId}
           onPress={() => onRetry(message.id)}>
           <Text>Try again</Text>
+        </ActionButton>
+      )}
+      {receipt.canRetry && onDiscard && (
+        <ActionButton
+          isQuiet
+          aria-describedby={bubbleId}
+          onPress={() => onDiscard(message.id)}>
+          <Text>Discard</Text>
         </ActionButton>
       )}
     </div>

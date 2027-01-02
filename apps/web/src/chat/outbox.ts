@@ -10,6 +10,7 @@ import {chatApi, chatKeys} from '../lib/chat';
 import {errorMessage} from '../lib/errors';
 import {formatWait} from '../lib/format';
 import {problemOf} from '../lib/http';
+import {deleteUpload} from '../lib/mediaApi';
 import {notificationKeys} from '../lib/notifications';
 import {newIdempotencyKey} from '../lib/posts';
 import {sendAsMutation} from '../lib/sendAsMutation';
@@ -128,6 +129,24 @@ export function retryMessage(
   return enqueue(queryClient, conversationId, () => deliver(queryClient, conversationId, id));
 }
 
+/**
+ * Takes a failed message out of the outbox, for good: one the server refused (a file it won't
+ * attach, say) would be refused again. Its uploads are deleted, as best it can, without waiting:
+ * the server deletes only those no message has, so one that went after all keeps its own.
+ * Whether it was there to take out; a message on its way stays.
+ */
+export function discardMessage(
+  queryClient: QueryClient,
+  conversationId: string,
+  id: string
+): boolean {
+  const entry = entries(queryClient, conversationId).find(candidate => candidate.id === id);
+  if (entry?.status !== 'failed') return false;
+  writeEntries(queryClient, conversationId, list => list.filter(item => item.id !== id));
+  for (const attachment of entry.attachments) void deleteUpload(attachment.id).catch(() => {});
+  return true;
+}
+
 /** The server refused the key because it went with another message. */
 function isReusedKey(error: unknown): boolean {
   const problem = problemOf(error);
@@ -162,7 +181,7 @@ async function deliver(queryClient: QueryClient, conversationId: string, id: str
     }
   } catch (error) {
     updateEntry(queryClient, conversationId, id, {status: 'failed'});
-    toast('negative', `Your message wasn’t sent. ${sendRefusal(error)}`);
+    toast('negative', `Your message wasn’t sent. ${sendRefusal(error, entry.attachments)}`);
     return;
   }
   const excerpt = await loadExcerpt(message);
@@ -184,16 +203,28 @@ async function deliver(queryClient: QueryClient, conversationId: string, id: str
   });
 }
 
-/** Why a message wasn't sent, for the reader: the server's own words about its text or files. */
-export function sendRefusal(error: unknown): string {
+/** `attachments[2].id` or `attachments[2].altText`: which of the message's files, from 0. */
+const ATTACHMENT_FIELD = /^attachments\[(\d+)\]\./;
+
+/**
+ * Why a message wasn't sent, for the reader: the server's own words about its text or files,
+ * naming the file it refused ("report.pdf couldn't be attached. …") from the message's
+ * `attachments`, in the order sent.
+ */
+export function sendRefusal(error: unknown, attachments: readonly Attachment[] = []): string {
   const problem = problemOf(error);
   if (problem?.code === 'rate_limited') {
     return `You’re sending messages quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`;
   }
   const fields = problem?.fieldErrors ?? {};
-  const field =
-    fields.body ?? Object.entries(fields).find(([name]) => name.startsWith('attachments'))?.[1];
-  if (problem?.code === 'validation_failed' && field) return field;
+  if (problem?.code === 'validation_failed' && fields.body) return fields.body;
+  const refused = Object.entries(fields).find(([name]) => name.startsWith('attachments'));
+  if (problem?.code === 'validation_failed' && refused) {
+    const [name, reason] = refused;
+    const position = ATTACHMENT_FIELD.exec(name)?.[1];
+    const file = position === undefined ? undefined : attachments[Number(position)];
+    return file ? `${file.name} couldn’t be attached. ${reason}` : reason;
+  }
   return errorMessage(error, {
     forbidden: 'You can’t send messages in this conversation.',
     not_found: 'This conversation isn’t available any more.'

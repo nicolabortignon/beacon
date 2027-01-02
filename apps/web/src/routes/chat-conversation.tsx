@@ -22,7 +22,7 @@ import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {ConversationHeader} from '../chat/ConversationHeader';
-import {outboxQuery, retryMessage, sendMessage} from '../chat/outbox';
+import {discardMessage, outboxQuery, retryMessage, sendMessage} from '../chat/outbox';
 import {threadContent} from '../chat/threadMessages';
 import {useMarkRead} from '../chat/useMarkRead';
 import {useMessageAttachments} from '../chat/useMessageAttachments';
@@ -42,6 +42,7 @@ import {useCurrentUser} from '../lib/session';
 import {useLivePollInterval} from '../live';
 import {BeaconMarkdown} from '../posts/BeaconMarkdown';
 import {PostMedia} from '../posts/media/PostMedia';
+import {announce} from '../ui/announce';
 import {CHAT_MEDIA_WIDTH, ChatComposer, ChatThread} from '../ui/chat';
 
 const centred = style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32});
@@ -175,6 +176,12 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
   const media = useMessageAttachments({isDisabled: !canSend});
   const field = useRef<HTMLTextAreaElement>(null);
   const backToField = useCallback(() => field.current?.focus(), []);
+  const discard = useCallback(
+    (messageId: string) => {
+      if (discardMessage(queryClient, id, messageId)) announce('Message discarded.');
+    },
+    [queryClient, id]
+  );
   useMarkRead(id, {
     newest: newest && {id: newest.id, isOwn: newest.author.id === reader.id},
     lastReadMessageId: conversation.lastReadMessageId
@@ -210,6 +217,7 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
               onLoadOlder={messages.hasNextPage ? () => void messages.fetchNextPage() : undefined}
               isLoadingOlder={messages.isFetchingNextPage}
               onRetry={messageId => void retryMessage(queryClient, id, messageId)}
+              onDiscard={discard}
               renderBody={message => (
                 <BeaconMarkdown blocks={content.blocks.get(message.id) ?? []} />
               )}

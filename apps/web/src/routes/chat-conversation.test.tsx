@@ -357,6 +357,24 @@ describe('a conversation', () => {
     expect(api.calls(CONVERSATION)).toEqual([]);
   });
 
+  it('discards a message that wasn’t sent, saying so, with focus back on the messages', async () => {
+    const {user, api} = renderConversation(directFixture(), [messageFixture(1)], {
+      [SEND]: () => problem(503, 'busy')
+    });
+
+    await user.type(await screen.findByRole('textbox', {name: 'Message Theo Mensah'}), 'Hello');
+    await user.keyboard('{Enter}');
+    expect(await within(thread()).findByText('Not sent')).toBeDefined();
+    await user.click(within(thread()).getByRole('button', {name: 'Discard'}));
+
+    await waitFor(() => expect(within(thread()).queryByText('Hello')).toBeNull());
+    expect(within(thread()).queryByText('Not sent')).toBeNull();
+    expect(within(thread()).getAllByRole('listitem')).toHaveLength(1);
+    expect(document.activeElement).toBe(thread());
+    await waitFor(() => expect(lastAnnouncement()).toBe('Message discarded.'));
+    expect(api.calls(SEND)).toHaveLength(1);
+  });
+
   it('fills the window, with the thread scrolling inside it', async () => {
     const {container} = renderConversation(directFixture(), []);
 
