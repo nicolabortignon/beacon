@@ -1209,7 +1209,7 @@ async fn org_admins_delete_a_group_once_they_type_its_name(db: PgPool) {
     assert!(deleted["deletedAt"].is_string(), "{deleted}");
     assert_eq!(
         deleted["deletedBy"],
-        json!({"id": ada.id, "displayName": "Ada Admin", "jobTitle": null, "department": null})
+        json!({"id": ada.id, "displayName": "Ada Admin", "jobTitle": null, "department": null, "photo": null})
     );
     assert_eq!(
         deleted["viewer"],

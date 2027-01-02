@@ -10,8 +10,8 @@
  *   buttons and details are `Text` (and icon) placeholders in boxes the size of the real ones.
  * - Composes: S2 `Skeleton`, `Text` and the buttons' own S2 icons; React Aria `VisuallyHidden`;
  *   Beacon's `PageHeading`, `PageLayout` and `PageColumns` (the pages' own widths and side
- *   columns, so nothing jumps sideways on arrival) and `Initials` (grey, without a name, where the
- *   person's circle will be).
+ *   columns, so nothing jumps sideways on arrival) and `PersonAvatar` (grey initials, without a
+ *   name or a photo, where the person's circle will be).
  * - Tokens: the real pages' own: `PageLayout`'s padding, gaps and columns, `heading-xl`, `title`,
  *   `title-lg`, `ui`, `body`, Beacon's metadata size (`metaFont()`, Geist Mono 12/16), tabs 48px
  *   high, the post card's 16px padding, `lg` radius and `gray-200` border, and S2's size M
@@ -47,12 +47,12 @@ import ThumbUpIcon from '@react-spectrum/s2/icons/ThumbUp';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode} from 'react';
 import {VisuallyHidden} from 'react-aria-components';
-import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageColumns, PageLayout} from '../app/PageLayout';
 import {useCurrentUser} from '../lib/session';
 import {autoColumns} from './layout' with {type: 'macro'};
 import {metaFont} from './meta' with {type: 'macro'};
+import {PersonAvatar} from './PersonAvatar';
 
 const heading = style({font: 'heading-xl', color: 'heading', margin: 0});
 
@@ -165,7 +165,7 @@ export function PostPlaceholders({count = 1}: {count?: number}) {
       {Array.from({length: count}, (_, index) => (
         <div key={index} className={postCard}>
           <div className={style({display: 'flex', alignItems: 'start', gap: 12})}>
-            <Initials name="" />
+            <PersonAvatar name="" photo={null} />
             <div
               className={style({
                 display: 'flex',
@@ -341,7 +341,7 @@ export function ProfilePageSkeleton({personId}: {personId?: string}) {
       title="Profile"
       header={
         <div className={style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 24})}>
-          <Initials name="" size="L" />
+          <PersonAvatar name="" photo={null} size="L" />
           <div className={style({flexGrow: 1, minWidth: 0})}>
             <PageHeading styles={heading}>
               <LoadingHeadingText status="Loading profile…" placeholder="Their full name" />

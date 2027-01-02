@@ -2,7 +2,7 @@
 // for an option. Pull to refresh, the next page near the end, and what an empty or failed list means.
 
 import type { UserSummary } from '@beacon/core';
-import { Avatar, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, useTheme } from '@beacon/ui-native';
+import { ListItem, MAX_CONTENT_WIDTH, ProgressCircle, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import type { ReactElement, ReactNode } from 'react';
 import { FlatList, View } from 'react-native';
@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import type { IconName } from '@/components/Icon';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import type { ApiError } from '@/lib/api';
 import type { PagedList } from '@/lib/engagement/usePagedList';
 import { jobLine } from '@/lib/profile';
@@ -71,7 +72,7 @@ export function PeopleList<T>({ list, personOf, metaOf, trailingOf, labelOf, hea
             strong
             description={jobLine(person)}
             meta={meta === null ? [] : [meta]}
-            leading={<Avatar name={person.displayName} id={person.id} size={44} />}
+            leading={<PersonAvatar person={person} size={44} />}
             trailing={trailingOf?.(item)}
             accessibilityLabel={labelOf?.(item)}
             accessibilityHint="Opens their profile"

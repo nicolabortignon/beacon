@@ -33,6 +33,7 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy;
 use crate::realtime::{self, Change, Scope};
 use crate::users::UserSummary;
@@ -417,6 +418,7 @@ struct ConversationRow {
     last_author_display_name: Option<String>,
     last_author_job_title: Option<String>,
     last_author_department: Option<String>,
+    last_author_photo: Option<PersonPhoto>,
     last_deleted_at: Option<OffsetDateTime>,
     last_removed_by_moderator: Option<bool>,
 }
@@ -455,6 +457,7 @@ macro_rules! select_conversations {
                     lm.display_name as last_author_display_name, \
                     lm.job_title as last_author_job_title, \
                     lm.department as last_author_department, \
+                    lm.photo_media_id as last_author_photo, \
                     lm.deleted_at as last_deleted_at, \
                     lm.removed_by_moderator as last_removed_by_moderator \
              from conversation_members m \
@@ -464,7 +467,8 @@ macro_rules! select_conversations {
                         left(case when msg.deleted_at is null then msg.body else '' end, $3) \
                             as body_start, \
                         msg.created_at, msg.author_id, msg.deleted_at, \
-                        msg.removed_by_moderator, a.display_name, a.job_title, a.department \
+                        msg.removed_by_moderator, a.display_name, a.job_title, a.department, \
+                        a.photo_media_id \
                  from chat_messages msg join users a on a.id = msg.author_id \
                  where msg.conversation_id = c.id and ",
             $crate::policy::sql_sees_message!(),
@@ -491,6 +495,7 @@ impl ConversationRow {
                         display_name,
                         job_title: self.last_author_job_title,
                         department: self.last_author_department,
+                        photo: self.last_author_photo,
                     },
                     excerpt: self
                         .last_body_start
@@ -531,6 +536,8 @@ struct MemberRow {
     display_name: String,
     job_title: Option<String>,
     department: Option<String>,
+    #[sqlx(rename = "photo_media_id")]
+    photo: Option<PersonPhoto>,
     #[sqlx(try_from = "String")]
     role: ChatRole,
     joined_at: OffsetDateTime,
@@ -545,6 +552,7 @@ impl MemberRow {
                 display_name: self.display_name,
                 job_title: self.job_title,
                 department: self.department,
+                photo: self.photo,
             },
             role: self.role,
             joined_at: self.joined_at,
@@ -562,7 +570,8 @@ async fn present<'e>(
 ) -> Result<Vec<Conversation>, ApiError> {
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let members: Vec<MemberRow> = sqlx::query_as(concat!(
-        "select p.conversation_id, u.id, u.display_name, u.job_title, u.department, p.role, \
+        "select p.conversation_id, u.id, u.display_name, u.job_title, u.department, \
+                u.photo_media_id, p.role, \
                 case when ",
         sql_unsaid_direct!(),
         " then now() else p.joined_at end as joined_at, u.status = 'active' as active \

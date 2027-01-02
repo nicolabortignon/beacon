@@ -2,6 +2,7 @@
 // avatars show, the "+N" after them, the group's accessible name, and its sizes.
 
 import { borderWidth, fontSize, spacing, type ColorPalette } from '@beacon/tokens';
+import type { AvatarPhoto } from './avatarModel';
 
 /** S2's AvatarGroup sizes, in points: each avatar's diameter. */
 export type AvatarGroupSize = 16 | 20 | 24 | 28 | 32 | 36 | 40;
@@ -9,8 +10,8 @@ export type AvatarGroupSize = 16 | 20 | 24 | 28 | 32 | 36 | 40;
 export interface AvatarGroupPerson {
   readonly id: string;
   readonly name: string;
-  /** Their photo. Not shown yet: the kit's avatars are initials until photos come (audit item 8). */
-  readonly avatarId?: string | null;
+  /** Their photo, over their initials, as `Avatar` takes it. */
+  readonly photo?: AvatarPhoto | null;
 }
 
 export interface AvatarGroupContents<P> {

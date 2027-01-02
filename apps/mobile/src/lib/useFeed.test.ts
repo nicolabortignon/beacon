@@ -44,7 +44,7 @@ const pid = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, '0'
 const post = (n: number, overrides: Partial<Post> = {}): Post => ({
   id: pid(n),
   group: { id: 'g-1', name: 'Design', privacy: 'open' },
-  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null },
   body: `Post ${n}`,
   createdAt: '2026-12-31T09:00:00Z',
   editedAt: null,

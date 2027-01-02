@@ -1,4 +1,6 @@
 import type {LiveState, ModerationCase} from '@beacon/core';
+// The style macro, called as a plain function, names the classes a macro call would make.
+import {style} from '@react-spectrum/s2/style';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {formatDateTime} from '../lib/format';
@@ -30,6 +32,11 @@ function renderCase(c: ModerationCase, routes: MockRoutes = {}) {
 }
 
 const main = () => screen.getByRole('main');
+
+/** The classes a style sets, without the marker each style() call adds for itself. */
+function classesOf(styles: string): string[] {
+  return styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+}
 
 /** A live item the case gives no IDs for. */
 const NOT_OPENABLE = {
@@ -142,6 +149,23 @@ describe('moderation case', () => {
     expect(items[1]?.textContent).toContain('Spam');
     expect(screen.getByText(`Opened ${formatDateTime(c.openedAt)}`)).toBeDefined();
     expect(screen.getByText(/· 2 reports/)).toBeDefined();
+  });
+
+  it('sets who reported it, and why, in the body type rather than the browser’s default', async () => {
+    const c = moderationCase(1, {reports: [caseReport(1, owner, {reason: 'harassment'})]});
+    renderCase(c);
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+
+    const reporters = within(main()).getByRole('region', {name: 'Who reported it'});
+    const reporter = within(reporters).getByRole('link', {name: owner.displayName});
+    const reason = within(reporters).getByText('Harassment or bullying');
+    // The inline link and the reason inherit their type from the line that holds them, which
+    // must set it: without a font, the browser's default (a serif) showed through.
+    const line = reason.parentElement!;
+    expect(reporter.parentElement).toBe(line);
+    const body = classesOf(style({font: 'body'}));
+    expect(body.length).toBeGreaterThan(0);
+    expect(line.className.split(' ')).toEqual(expect.arrayContaining(body));
   });
 
   it('keeps earlier versions behind a disclosure, newest first', async () => {

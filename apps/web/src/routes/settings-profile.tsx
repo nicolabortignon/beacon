@@ -22,6 +22,7 @@ import {personHref} from '../lib/links';
 import {sessionQueryKey, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
 import {required} from '../lib/validation';
+import {ProfilePhotoSection} from '../people/ProfilePhotoSection';
 
 const EDITABLE = [
   'displayName',
@@ -71,6 +72,7 @@ export function ProfileSettingsPage() {
           </Link>
         )
       }>
+      {user && <ProfilePhotoSection user={user} />}
       {user && <ProfileForm user={user} />}
     </PageLayout>
   );

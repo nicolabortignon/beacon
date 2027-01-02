@@ -49,6 +49,7 @@ use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRole, GroupRow};
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::notifications;
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy::{self, Actor, GroupFacts, sql_group_live, sql_privacy_shows_group};
 use crate::realtime::{self, Change, Scope};
 use crate::required_groups::{self, RequiredScope};
@@ -280,6 +281,7 @@ struct Row {
     deleted_by_display_name: Option<String>,
     deleted_by_job_title: Option<String>,
     deleted_by_department: Option<String>,
+    deleted_by_photo: Option<PersonPhoto>,
     created_at: OffsetDateTime,
     last_post_at: Option<OffsetDateTime>,
     viewer_role: Option<String>,
@@ -322,7 +324,7 @@ macro_rules! select_groups {
             "select g.id, g.name, g.privacy, g.posting, g.is_company, g.is_sample, \
                     g.archived_at, g.deleted_at, d.id as deleted_by_id, \
                     d.display_name as deleted_by_display_name, \
-                    d.job_title as deleted_by_job_title, d.department as deleted_by_department, \
+                    d.job_title as deleted_by_job_title, d.department as deleted_by_department, d.photo_media_id as deleted_by_photo, \
                     g.created_at, g.last_post_at, vm.role as viewer_role, \
                     (select rq.scope from group_requirements rq where rq.group_id = g.id) \
                         as required_scope, \
@@ -617,6 +619,7 @@ fn admin_group(
             display_name: row.deleted_by_display_name.unwrap_or_default(),
             job_title: row.deleted_by_job_title,
             department: row.deleted_by_department,
+            photo: row.deleted_by_photo,
         });
     Ok(AdminGroup {
         id: row.id,

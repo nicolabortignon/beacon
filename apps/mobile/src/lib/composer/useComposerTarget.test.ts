@@ -108,7 +108,7 @@ describe('useComposerTarget', () => {
     const post: Post = {
       id: 'p-1',
       group: { id: 'a', name: 'Group a', privacy: 'open' },
-      author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+      author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null },
       body: 'Hello',
       createdAt: '',
       editedAt: null,

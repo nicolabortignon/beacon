@@ -112,7 +112,10 @@ async fn a_mention_in_a_post_tells_whoever_is_mentioned(db: PgPool) {
         fields,
         json!({
             "kind": "post_mention",
-            "actor": {"id": ada.id, "displayName": "Ada Lovelace", "jobTitle": null, "department": null},
+            "actor": {
+                "id": ada.id, "displayName": "Ada Lovelace", "jobTitle": null, "department": null,
+                "photo": null,
+            },
             "group": {"id": group["id"], "name": "Engines", "privacy": "open"},
             "postId": post["id"],
             "commentId": null,

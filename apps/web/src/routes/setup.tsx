@@ -24,7 +24,7 @@ import {
   newPasswordError,
   PASSWORD_RULES,
   required,
-  WEAK_PASSWORD_MESSAGE
+  weakPasswordMessage
 } from '../lib/validation';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
@@ -143,7 +143,7 @@ export function SetupPage() {
             'one.';
           break;
         case 'weak_password':
-          errors.password = WEAK_PASSWORD_MESSAGE;
+          errors.password = weakPasswordMessage(problem);
           break;
         case 'validation_failed':
           for (const [serverField, message] of Object.entries(problem.fieldErrors)) {

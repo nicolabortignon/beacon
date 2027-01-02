@@ -152,12 +152,22 @@ export interface NotificationCreatedData {
   kind: NotificationKind;
 }
 
+/**
+ * A person's profile photo: square paths under the server's origin (`thumb` 128 px, `large` up
+ * to 512 px), or `null` on a person without one.
+ */
+export interface PersonPhoto {
+  thumb: string;
+  large: string;
+}
+
 /** A person, as messages name their authors. */
 export interface UserSummary {
   id: string;
   displayName: string;
   jobTitle: string | null;
   department: string | null;
+  photo: PersonPhoto | null;
 }
 
 export type ChatRole = 'admin' | 'member';

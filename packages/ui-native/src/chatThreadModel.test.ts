@@ -759,6 +759,12 @@ describe('showsNewMessages', () => {
 
 describe('messageAvatar', () => {
   it('gives the author’s initials their own colour, through their account id', () => {
-    expect(messageAvatar({ authorId: 'u-ada', authorName: 'Ada Lovelace' })).toEqual({ name: 'Ada Lovelace', id: 'u-ada' });
+    expect(messageAvatar({ authorId: 'u-ada', authorName: 'Ada Lovelace' })).toEqual({ name: 'Ada Lovelace', id: 'u-ada', photo: null });
+  });
+
+  it('draws the author’s photo over their initials when the message carries it', () => {
+    const photo = { uri: 'https://beacon.example.com/api/v1/media/m1/thumb', headers: { Authorization: 'Bearer t' } };
+    expect(messageAvatar({ authorId: 'u-ada', authorName: 'Ada Lovelace', authorPhoto: photo })).toEqual({ name: 'Ada Lovelace', id: 'u-ada', photo });
+    expect(messageAvatar({ authorId: 'u-ada', authorName: 'Ada Lovelace', authorPhoto: null }).photo).toBeNull();
   });
 });

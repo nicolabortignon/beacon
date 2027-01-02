@@ -52,7 +52,7 @@ const group = (viewer: Partial<GroupViewer> = {}, overrides: Partial<Group> = {}
 });
 
 const member = (id: string, role: GroupRole, isRequired: boolean | null = null): GroupMember => ({
-  user: { id, displayName: `Person ${id}`, jobTitle: null, department: null },
+  user: { id, displayName: `Person ${id}`, jobTitle: null, department: null, photo: null },
   role,
   joinedAt: '',
   isRequired,

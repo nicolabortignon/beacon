@@ -30,6 +30,7 @@ pub mod organisation;
 mod page;
 pub mod people_admin;
 pub mod people_import;
+pub mod photos;
 pub mod policy;
 pub mod polls;
 pub mod post_settings;

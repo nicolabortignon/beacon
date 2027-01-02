@@ -31,7 +31,7 @@ const panel = style({paddingTop: 16, display: 'flex', flexDirection: 'column', g
  * who moderate nothing (the server refuses them the list) are told so.
  */
 export function ModerationPage() {
-  const {tab} = useSearch({from: '/shell/moderation'});
+  const {tab} = useSearch({from: '/shell/reports/moderation'});
   const status: CaseStatus = tab ?? 'open';
   const navigate = useNavigate({from: '/moderation'});
   const cases = useModerationCases(status);
