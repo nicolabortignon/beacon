@@ -1199,13 +1199,25 @@ async fn chat_attachments_at_3000_people(db: PgPool) {
         .execute(&app.db)
         .await
         .unwrap();
+    // About a year of everyone's other uploads, as the plan reckons them (1.1 million files a
+    // year; half of that here): rows only.
+    sqlx::query(
+        "insert into media (id, owner_id, kind, name, content_type, size, storage_key, attached_at) \
+         select uuidv7(), (select id from users where is_sample limit 1), 'file', 'other.pdf', \
+                'application/pdf', 100, 'other/' || n, now() \
+         from generate_series(1, 500000) n",
+    )
+    .execute(&app.db)
+    .await
+    .unwrap();
     // Ada's own real file on the newest message, to fetch.
     let notes = app.upload(&ada, "notes.pdf", PDF).await;
     sent(&app, &ada, &chat, "Notes", listing(&[&notes])).await;
     sqlx::query("analyze").execute(&app.db).await.unwrap();
 
+    // Over HTTP in tests, where each request also builds the whole router: an upper bound.
     let time = |label: &'static str, took: Duration, count: u32| {
-        println!("{label}: {:?} a request", took / count);
+        println!("{label} (HTTP in tests): {:?} a request", took / count);
     };
     let page_uri = conversation_uri(&chat, "/messages?limit=50");
     let started = Instant::now();
@@ -1269,5 +1281,16 @@ async fn chat_attachments_at_3000_people(db: PgPool) {
                     || line.contains("Seq Scan on media")),
             "{label} reads by index"
         );
+        // The query alone, as the server runs it.
+        let started = Instant::now();
+        for _ in 0..200 {
+            let query = sqlx::query(AssertSqlSafe(sql.to_owned()));
+            let query = match label {
+                "may read" => query.bind(id_of(&notes)).bind(ada.id),
+                _ => query.bind(&ids),
+            };
+            query.fetch_all(&app.db).await.unwrap();
+        }
+        println!("{label} (the query): {:?} a run", started.elapsed() / 200);
     }
 }
