@@ -1,7 +1,7 @@
 import type { MediaUrls, PersonPhoto } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import { createApiClient } from '../api';
-import { createPhotoSource, downloadRequest, imagePathFor, mediaRequest, photoPathFor } from './urls';
+import { createPhotoSource, downloadRequest, imagePathFor, largeImagePath, mediaRequest, photoPathFor } from './urls';
 
 const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 'tok_123', userAgent: 'Beacon/0.0.4 (iOS 18.2; iPhone)' });
 const ID = '0190a3c4-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
@@ -55,6 +55,13 @@ describe('imagePathFor', () => {
     expect(imagePathFor({ full: '/full', large: '/large', thumb: null }, 100)).toBe('/large');
     expect(imagePathFor({ full: '/full', large: null, thumb: null }, 100)).toBe('/full');
     expect(imagePathFor({ full: '/full', large: null, thumb: '/thumb' }, 900)).toBe('/full');
+  });
+});
+
+describe('largeImagePath', () => {
+  it('uses large, as a placed image and the grid’s single image do, or full when there is none', () => {
+    expect(largeImagePath({ full: '/full', large: '/large', thumb: '/thumb' })).toBe('/large');
+    expect(largeImagePath({ full: '/full', large: null, thumb: null })).toBe('/full');
   });
 });
 

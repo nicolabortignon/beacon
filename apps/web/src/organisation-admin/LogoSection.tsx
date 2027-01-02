@@ -30,7 +30,9 @@ import {setupQueryKey} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
-const section = style({display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 720});
+// As wide as the page's form column (Admin › Organisation is a form page): the two previews, a
+// 192px and a 96px square each, sit one above the other in it.
+const section = style({display: 'flex', flexDirection: 'column', gap: 16});
 const heading = style({font: 'title-lg', color: 'heading', margin: 0});
 const dropZone = style({width: 'full'});
 const previews = style({display: 'flex', flexWrap: 'wrap', gap: 16});

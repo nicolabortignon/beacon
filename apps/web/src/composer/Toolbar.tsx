@@ -58,6 +58,7 @@ import {type FormEvent, type Key, type ReactNode, useCallback, useEffect, useSta
 import {Toolbar as AriaToolbar} from 'react-aria-components';
 import {shortcut, toolbar} from './frame';
 import {CodeBlockIcon, QuoteIcon} from './icons';
+import {InsertImageButton} from './images/InsertImageButton';
 
 /** Link destinations the composer accepts (the renderer links nothing else). */
 export function isAllowedUrl(url: string): boolean {
@@ -293,6 +294,7 @@ export function Toolbar() {
         onChange={() => setBlock('code')}>
         <CodeBlockIcon />
       </FormatButton>
+      <InsertImageButton />
     </AriaToolbar>
   );
 }

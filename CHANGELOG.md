@@ -7,6 +7,85 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.67] - 2027-01-02
+
+On the web, pages use the whole width beside the navigation, with side columns, card grids and full-width tables, while text keeps a comfortable line length (Hadar).
+
+### Changed
+- On screens 1024px and wider, pages use the space beside the navigation instead of stopping at a fixed width.
+- Home, saved posts and hashtags show announcements, your groups and your latest chats beside the feed from 1280px.
+- Groups and people show as card grids from 1024px.
+- Group pages, posts, profiles and moderation cases get a second column from 1280px: a group's About and members, a post's group, a person's reporting line, a case's decision and reports.
+- Chat shows your conversations beside the open one from 1280px.
+- Admin and moderation tables use the full width, with more room for names, emails and what happened, and scroll within themselves when the window is narrow.
+- Settings and admin forms keep a form's width, and text keeps a comfortable line length everywhere, notification excerpts included.
+
+### Fixed
+- Admin › People no longer leaves a large empty space under the last row, and emails no longer break mid-word.
+- Admin and moderation tables no longer run into the page's edge at 1024px.
+- The audit log's filters line up.
+
+## [0.0.66] - 2027-01-02
+
+Send photos and files in chat on the web (Bellatrix, part 2 of 9).
+
+### Added
+- Attach up to 10 photos and files to a chat message on the web, with Attach or by dropping or pasting them into the message box, each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
+- Chat messages show their images in a grid that opens the image viewer, and their files as rows to download, above the message's text.
+- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" when the thread announces it, and "Attachment" or "3 attachments" in the conversation list.
+
+## [0.0.65] - 2027-01-02
+
+Send photos and files in chat in the mobile app (Bellatrix, part 3 of 9).
+
+### Added
+- Attach up to 10 photos and files to a chat message in the app, with "Add photos or files" (the photo library, the camera or a document), each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
+- Chat messages show their images in a grid that opens the image viewer, and their files as rows that download and open the share sheet. Chat images are kept in memory only, never saved on the device.
+- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" in the thread, and "Attachment" or "3 attachments" in the conversation list.
+
+## [0.0.64] - 2027-01-02
+
+Sample data's made-up people have faces now: two thirds of them get a placeholder profile photo, so the directory, posts and chats look like a real organisation's (Canopus).
+
+### Added
+- Sample data gives two thirds of its sample people a profile photo, one of 40 placeholder photos that come with Beacon: people, animals, plants, food and places. They're from Lorem Picsum, which serves photos from Unsplash under the Unsplash Licence; each photographer is credited in Beacon's source code. A photo of a woman or of a man only goes to someone whose first name fits. They're real profile photos, shown and served like anyone's, and removing sample data removes them too, files and all. Nothing is fetched from the internet while Beacon runs: the photos are part of it. Adding 3,000 sample people takes a few seconds longer.
+
+### Changed
+- Current deployment says what "Media stored" is: the photos' and files' sizes added up, which isn't the disk they take, since a file stored once for several people (as sample people's photos are) counts for each.
+
+## [0.0.63] - 2027-01-02
+
+Directory filters on the server: the People directory can be filtered by department and by location, and the server lists the departments and locations to choose from. Nothing shows them yet (Canopus, slice 2: directory filters (server)).
+
+### Added
+- The People directory filters by one department and one location, alone or together and with a search, matching whatever their case; deactivated people are never listed. The API: `GET /api/v1/users?department=&location=` (with `q`, `cursor` and `limit` as before; a cursor works only with the filters it came from).
+- The choices for those filters: the departments of people in the location chosen and the locations of people in the department chosen, each with how many people it has, spellings that differ only in case counted as one, in name order (at most 500 each). The API: `GET /api/v1/users/facets?department=&location=`. Filtered lists and the choices count against the same limit as directory searches (300 a minute). Nothing in the web or mobile app uses them yet.
+
+## [0.0.62] - 2027-01-02
+
+Images can go anywhere in a post: on the web, writers put them between paragraphs, where the text talks about them, and everyone sees them there, on the web and in the app (Mirfak).
+
+### Added
+- Put images in a post's text on the web: "Insert image" in the composer's toolbar, or pasting or dropping an image into the text, uploads it as before and puts it on a line of its own where the cursor is. Each image in the text has "Add alt text" ("Describe the image for people who can't see it", up to 300 characters) and Remove; Delete or Backspace removes it too. Images you don't put in the text, and files, stay below the post as before.
+- Readers see those images where the writer put them, at their large size, on the web and in the app. Tapping or clicking one opens the image viewer, which goes through the post's images in the order they appear: those in the text, then those below it. Screen readers read each by its description, or as "Image" when it has none.
+- Search finds posts by what their images' descriptions say, whether the image is in the text or below it.
+- A report shows an image from the reported post's text as a placeholder with its description ("Image: …"); reports never show the image itself.
+- The API: a post's body places one of the post's own image attachments with a line of its own, `![alt text](attachment:<id>)` (an image block in Beacon Markdown). `@beacon/core` reads it as an `image` block, lists them in `images`, and writes one with `serializeImage`.
+
+### Changed
+- The server refuses (`validation_failed`) a post whose text places anything but its own images, a file, or the same image twice, or describes one in more than 300 characters or with line breaks or invisible formatting; and an edit that removes an attachment its text still shows. Comments and chat messages can't place images.
+- Older versions of the mobile app show images placed in a post's text below it, with the rest, and their description as a line of text where the image is, until they're updated.
+- Names, titles and image descriptions count the Arabic letter mark (U+061C) as invisible formatting, as they do the left-to-right and right-to-left marks.
+
+## [0.0.61] - 2027-01-02
+
+Chat messages on the server can carry images and files, which only the people in the conversation who can see the message can open (Bellatrix, part 1 of 9: chat attachments (server)).
+
+### Added
+- Chat attachments on the server (not yet in the apps): a message can carry up to 10 images and files, uploaded as for posts (images are cleaned in the sandboxed image worker, with their location removed), with a description on each image, and no text at all if you like. They can't be changed once sent. Only the people in the conversation whose history includes the message can open them: not someone added afterwards, not the organisation's owners and admins, not moderators, and not even the person who sent them once they've left. They stop loading the moment their message is removed or you leave the conversation, even from the browser's cache, and the files of messages that go (a conversation everyone has left, say) are deleted within the hour.
+- A reported chat message's snapshot lists what its attachments were (names, types, sizes and descriptions), never the files, as for posts.
+- The API: `SendMessageRequest.attachments`, `ConversationMessage.attachments` (in `message.created` too) and `ConversationMessagePreview.attachmentCount`; `GET /media/{id}/{variant}` serves chat attachments `Cache-Control: private, no-cache`, so every display checks they may still be read, and uploads not attached yet too, since an attachment keeps its upload's address. Retrying a send with the same `Idempotency-Key` compares the attachments' descriptions as well.
+
 ## [0.0.60] - 2027-01-02
 
 Posts show the faces of the last people to react, and of the last people to see them for those who may see who (Canopus, part 5).

@@ -24,6 +24,7 @@ const lastBy = (author: typeof owner, excerpt: string | null = 'See you at ten')
   id: messageId(9),
   author: summaryOf(author),
   excerpt,
+  attachmentCount: 0,
   createdAt: messageTime(9),
   deletedAt: null,
   removedByModerator: false
@@ -125,6 +126,30 @@ describe('excerptLine', () => {
     expect(
       excerptLine(groupChatFixture(2, {lastMessage: lastBy(admin, null)}), owner.id)
     ).toBeUndefined();
+  });
+
+  it('says a message with no text has attachments, in @beacon/core’s words', () => {
+    const photos = (author: typeof owner, attachmentCount: number) => ({
+      ...lastBy(author, null),
+      attachmentCount
+    });
+    // The preview counts them without their kinds: never "Photo", which a refresh would change.
+    expect(excerptLine(directFixture(1, {lastMessage: photos(owner, 1)}), owner.id)).toBe(
+      'You: Attachment'
+    );
+    expect(excerptLine(groupChatFixture(2, {lastMessage: photos(admin, 3)}), owner.id)).toBe(
+      'Priya Raman: 3 attachments'
+    );
+    expect(excerptLine(directFixture(1, {lastMessage: photos(member, 2)}), owner.id)).toBe(
+      '2 attachments'
+    );
+  });
+
+  it('keeps to the text of a message that has attachments too', () => {
+    const captioned = {...lastBy(member, 'The new office'), attachmentCount: 2};
+    expect(excerptLine(directFixture(1, {lastMessage: captioned}), owner.id)).toBe(
+      'The new office'
+    );
   });
 });
 

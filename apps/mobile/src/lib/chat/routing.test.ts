@@ -4,7 +4,7 @@
 
 import type { Conversation } from '@beacon/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ada, directConversation, groupConversation, me, message, messageId, withLastMessage } from '../../test/chatFixtures';
+import { ada, directConversation, file, groupConversation, me, message, messageId, photo, withLastMessage } from '../../test/chatFixtures';
 import { fakeRealtimeClient } from '../../test/fakeRealtime';
 import { createApiClient, type ApiFetch } from '../api';
 import { createNotificationsStore } from '../notifications';
@@ -64,6 +64,29 @@ describe('message.created', () => {
     expect(store.snapshot().items[0]).toMatchObject({ id: 'k-2', lastMessage: { id: sent.id } });
   });
 
+  it('reads the message as REST does: a malformed attachment is dropped, the message and its text kept', () => {
+    const { socket, store, received } = setup();
+    const sent = message(5, ada, { conversationId: 'k-2', body: 'Look', attachments: [photo('m-1', 'A cat'), file('m-3')] });
+    // The second has no description and the third no urls: either would break the thread's rendering.
+    const live = { ...sent, attachments: [photo('m-1', 'A cat'), { ...photo('m-2'), altText: undefined }, { ...file('m-4'), urls: null }, file('m-3')] };
+    socket().send('message.created', { conversationId: 'k-2', message: live as never });
+    const read = { ...sent, attachments: [photo('m-1', 'A cat'), file('m-3')] };
+    expect(received).toEqual([{ type: 'message', message: read }]);
+    expect(store.snapshot().items[0]).toMatchObject({ id: 'k-2', lastMessage: { id: sent.id, excerpt: 'Look', attachmentCount: 2 } });
+  });
+
+  it('ignores a message it can’t read at all, as a page of them would', async () => {
+    const { socket, store, counts, received, requests, waits } = setup();
+    const before = store.snapshot();
+    socket().send('message.created', { conversationId: 'k-1', message: { ...message(5, ada), body: 3 } as never });
+    socket().send('message.created', { conversationId: 'k-1', message: null as never });
+    await waits();
+    expect(received).toEqual([]);
+    expect(store.snapshot()).toBe(before);
+    expect(counts.counts()!.chat).toBe(1);
+    expect(requests).toEqual([]);
+  });
+
   it('counts someone else’s message off screen: one more conversation with unread messages, without asking', async () => {
     const { socket, store, counts, requests, waits } = setup();
     socket().send('message.created', { conversationId: 'k-1', message: message(5, ada) });
@@ -94,7 +117,7 @@ describe('message.created', () => {
     socket().send('message.created', { conversationId: 'k-9', message: unknown });
     await waits();
     expect(requests.map((request) => request.path).sort()).toEqual(['/api/v1/conversations/k-9', '/api/v1/me/unread-counts']);
-    const fetched = groupConversation({ id: 'k-9', lastMessage: { id: unknown.id, author: ada, excerpt: 'Hi', createdAt: unknown.createdAt, deletedAt: null, removedByModerator: false }, lastActivityAt: unknown.createdAt, unreadCount: 1 });
+    const fetched = groupConversation({ id: 'k-9', lastMessage: { id: unknown.id, author: ada, excerpt: 'Hi', attachmentCount: 0, createdAt: unknown.createdAt, deletedAt: null, removedByModerator: false }, lastActivityAt: unknown.createdAt, unreadCount: 1 });
     await requests.find((request) => request.path.endsWith('k-9'))!.answer(200, fetched);
     await requests.find((request) => request.path.endsWith('unread-counts'))!.answer(200, { notifications: 0, chat: 2 });
     expect(store.snapshot().items[0]).toEqual(fetched);

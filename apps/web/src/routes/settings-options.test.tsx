@@ -85,3 +85,17 @@ describe('options settings', () => {
     expect(await screen.findByRole('heading', {level: 1, name: 'Options'})).toBeDefined();
   });
 });
+
+/** What the page element says about its width. */
+const pageWidth = () =>
+  document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+describe('options settings’ width', () => {
+  it('keeps to a form’s width, beside the settings navigation', async () => {
+    renderOptions();
+
+    await screen.findByRole('heading', {level: 1, name: 'Options'});
+    expect(pageWidth()).toBe('form');
+    expect(screen.getByRole('navigation', {name: 'Settings'})).toBeDefined();
+  });
+});

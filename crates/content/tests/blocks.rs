@@ -99,3 +99,19 @@ fn plain_text_is_the_blocks_joined_by_line_breaks() {
         );
     }
 }
+
+#[test]
+fn image_blocks_are_no_blocks_and_split_the_paragraph_around_them() {
+    let source = "Look at this:\n![The office](attachment:01940000-0000-7000-8000-00000000000a)\n\
+                  More text\nand more\n\n![Alone](attachment:01940000-0000-7000-8000-00000000000b)\n\n\
+                  # ![In a heading](attachment:01940000-0000-7000-8000-00000000000a)";
+
+    assert_eq!(
+        blocks(source),
+        expected(&[
+            (BlockKind::Paragraph, "Look at this:"),
+            (BlockKind::Paragraph, "More text\nand more"),
+            (BlockKind::Heading, "In a heading"),
+        ])
+    );
+}

@@ -1,9 +1,11 @@
 import {initialsHueFor} from '@beacon/tokens';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {screen, within} from '@testing-library/react';
 import {RouterProvider} from 'react-aria-components';
 import {describe, expect, it, vi} from 'vitest';
 import {postHref} from '../lib/links';
 import {renderComponent} from '../test/renderComponent';
+import {measure} from './layout' with {type: 'macro'};
 import {type NotificationItem, NotificationList} from './NotificationList';
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -52,6 +54,12 @@ function renderList(items: NotificationItem[], navigate = vi.fn(), onAction = vi
 const list = () => screen.getByRole('grid', {name: 'Notifications'});
 const rows = () => within(list()).getAllByRole('row');
 
+// The atomic class of the readable measure (`measure()` in ui/layout.ts, 66ch), leaving out the
+// style's marker class.
+const MEASURE = style({...measure()})
+  .split(/\s+/)
+  .find(name => name !== '' && !name.startsWith('-macro'))!;
+
 describe('NotificationList', () => {
   it('is a list named "Notifications", with one row per notification', () => {
     renderList([mention, reply, announcement]);
@@ -80,6 +88,13 @@ describe('NotificationList', () => {
     expect(circleIn(rows()[0]!)?.getAttribute('data-hue')).toBe(initialsHueFor(actorId));
     expect(circleIn(rows()[1]!)?.textContent).toBe('TM');
     expect(circleIn(rows()[1]!)?.hasAttribute('data-hue')).toBe(false);
+  });
+
+  it('keeps the excerpt to a readable line length on wide pages', () => {
+    renderList([mention]);
+    const excerpt = within(rows()[0]!).getByText(mention.excerpt!);
+
+    expect(excerpt.className.split(/\s+/)).toContain(MEASURE);
   });
 
   it('shows the actor and the target in bold, the excerpt and the time', () => {

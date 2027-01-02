@@ -19,6 +19,7 @@ use beacon_server::jobs;
 use beacon_server::media::sandbox::{WORKER_NAME, Worker};
 use common::accounts::{Call, TestApp, test_media};
 use common::body_bytes;
+use common::chat::conversation_uri;
 use common::groups::{
     Person, answer, group_uri, id_of, post_uri, send_in_background, until_waiting_for_locks,
 };
@@ -1306,5 +1307,317 @@ async fn a_photo_row_on_a_post_is_served_only_to_those_who_can_read_the_post(db:
         status_of(&app, &owner, photo["thumb"].as_str().unwrap()).await,
         StatusCode::OK,
         "in the group"
+    );
+}
+
+// Waiting for the media worker, and racing an owner's or admin's removal.
+
+/// Waits, a little at a time, until `done` holds.
+async fn until(mut done: impl FnMut() -> bool) {
+    for _ in 0..3000 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("it never happened");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_photo_is_refused_while_ten_of_the_persons_images_wait(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = test_media(root.path());
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let mo = app.person("Mo Member", "member").await;
+    let upload = app.upload(&mo, "mo.png", &solid_png(200, 200)).await;
+    let files_before = stored_files(&app);
+    // Other images take both slots, and a post's worth of Mo's wait behind them.
+    let slots = media.hold_image_slots().await;
+    let waiting: Vec<_> = (0..10)
+        .map(|n| send_in_background(&app, mo.upload(&format!("{n}.jpg"), &jpeg(32, 32))))
+        .collect();
+    until(|| media.images_queued() == 10).await;
+
+    let response = app.send(set_photo(&mo, &upload)).await;
+    let retry_after = response.headers()[header::RETRY_AFTER].clone();
+    let (status, body) = answer(response).await;
+
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["code"], "rate_limited");
+    assert_eq!(
+        body["detail"],
+        "You're sending a lot of photos at once. Wait for some to finish, then try again."
+    );
+    assert_eq!(retry_after, "15");
+    assert_eq!(photo_columns(&app, mo.id).await, (None, None, false));
+    assert_eq!(
+        media_ids(&app).await,
+        [Uuid::parse_str(upload["id"].as_str().unwrap()).unwrap()],
+        "nothing was made; the upload stays, to try again"
+    );
+    assert_eq!(detached(&app, media_ids(&app).await[0]).await, Some(false));
+    assert_eq!(stored_files(&app), files_before);
+    assert!(app.audit("user.updated").await.is_empty());
+
+    drop(slots);
+    for upload in waiting {
+        assert_eq!(upload.await.unwrap().0, StatusCode::CREATED);
+    }
+    let (status, body) = answer(app.send(set_photo(&mo, &upload)).await).await;
+    assert_eq!(status, StatusCode::OK, "once they're done: {body}");
+    assert_eq!(media.images_queued(), 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_photo_that_waits_too_long_for_its_turn_is_refused_as_busy(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = test_media(root.path()).with_image_wait(std::time::Duration::from_millis(300));
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let mo = app.person("Mo Member", "member").await;
+    let before = photo_from(&app, &mo, "before.png", &solid_png(200, 200)).await["photo"].clone();
+    let upload = app.upload(&mo, "after.png", &solid_png(300, 300)).await;
+    let rows_before = media_ids(&app).await;
+    let files_before = stored_files(&app);
+    // Other images hold both slots for longer than a photo waits.
+    let _slots = media.hold_image_slots().await;
+
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        app.send(set_photo(&mo, &upload)),
+    )
+    .await
+    .expect("refused once its wait is over");
+    let retry_after = response.headers()[header::RETRY_AFTER].clone();
+    let (status, body) = answer(response).await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "busy");
+    assert_eq!(
+        body["detail"],
+        "The server is busy processing other images. Try again in 30 seconds."
+    );
+    assert_eq!(retry_after, "30");
+    assert_eq!(
+        photo_columns(&app, mo.id).await.0,
+        Some(media_id(&before)),
+        "the old photo stays"
+    );
+    assert_eq!(
+        status_of(&app, &mo, before["large"].as_str().unwrap()).await,
+        StatusCode::OK
+    );
+    assert_eq!(media_ids(&app).await, rows_before, "nothing was made");
+    let upload_id = Uuid::parse_str(upload["id"].as_str().unwrap()).unwrap();
+    assert_eq!(detached(&app, upload_id).await, Some(false), "to try again");
+    assert_eq!(stored_files(&app), files_before);
+    assert_eq!(
+        app.audited("user.updated", mo.id).await.len(),
+        1,
+        "only the first"
+    );
+    assert_eq!(media.images_queued(), 0);
+}
+
+/// Holds `person`'s row as a photo change does, until the transaction ends.
+async fn hold_person(app: &TestApp, person: Uuid) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query("select 1 from users where id = $1 for no key update")
+        .bind(person)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_removal_that_waits_for_a_new_photo_removes_the_new_one(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let admin = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let first = photo_from(&app, &mo, "first.png", &solid_png(200, 200)).await["photo"].clone();
+    let upload = app.upload(&mo, "second.png", &solid_png(300, 300)).await;
+    let held = hold_person(&app, mo.id).await;
+    // Made and stored, the new photo waits for Mo's row; then the removal queues behind it.
+    let setting = send_in_background(&app, set_photo(&mo, &upload));
+    until_waiting_for_locks(&app, 1).await;
+    let removing = send_in_background(&app, admin.delete(&photo_of(mo.id)));
+    until_waiting_for_locks(&app, 2).await;
+    held.rollback().await.unwrap();
+
+    let (status, set) = setting.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{set}");
+    let (status, body) = removing.await.unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    // One at a time, in that order: the removal took the new photo, and blocks Entra's.
+    let second = media_id(&set["photo"]);
+    assert_eq!(photo_columns(&app, mo.id).await, (None, None, true));
+    for photo in [media_id(&first), second] {
+        assert_eq!(detached(&app, photo).await, Some(true), "{photo}");
+    }
+    assert_eq!(
+        status_of(&app, &admin, set["photo"]["large"].as_str().unwrap()).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(app.audited("user.updated", mo.id).await.len(), 2);
+    assert_eq!(
+        app.audited("user.photo_removed", mo.id).await,
+        [json!({"source": "upload"})]
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_new_photo_that_waits_for_a_removal_is_kept(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let admin = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let first = photo_from(&app, &mo, "first.png", &solid_png(200, 200)).await["photo"].clone();
+    let upload = app.upload(&mo, "second.png", &solid_png(300, 300)).await;
+    let held = hold_person(&app, mo.id).await;
+    // The removal waits for Mo's row; then the new photo, once made, queues behind it.
+    let removing = send_in_background(&app, admin.delete(&photo_of(mo.id)));
+    until_waiting_for_locks(&app, 1).await;
+    let setting = send_in_background(&app, set_photo(&mo, &upload));
+    until_waiting_for_locks(&app, 2).await;
+    held.rollback().await.unwrap();
+
+    let (status, body) = removing.await.unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, set) = setting.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{set}");
+
+    // The removal took the first photo; Mo's own upload then lifted its block on Entra's.
+    let second = media_id(&set["photo"]);
+    assert_eq!(
+        photo_columns(&app, mo.id).await,
+        (Some(second), Some("upload".to_owned()), false)
+    );
+    assert_eq!(detached(&app, media_id(&first)).await, Some(true));
+    assert_eq!(detached(&app, second).await, Some(false));
+    assert_eq!(
+        status_of(&app, &admin, set["photo"]["large"].as_str().unwrap()).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status_of(&app, &admin, first["large"].as_str().unwrap()).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(app.audited("user.photo_removed", mo.id).await.len(), 1);
+    assert_eq!(app.audited("user.updated", mo.id).await.len(), 2);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_photo_row_on_a_chat_message_is_served_only_to_those_who_see_the_message(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Member", "member").await;
+    let cy = app.person("Cy Member", "member").await;
+    let photo = photo_from(&app, &ada, "ada.jpg", &jpeg(300, 300)).await["photo"].clone();
+    // A photo is never on a chat message. Were one put on a message of a conversation between
+    // Bo and Cy (by a bug, say), only the conversation decides: not the photo's "anyone signed
+    // in", and not even for Ada, whose photo it is.
+    let chat = app.direct(&bo, &cy).await;
+    let message = app.say(&bo, &chat, "Look").await;
+    sqlx::query(
+        "insert into chat_message_attachments (message_id, media_id, position) values ($1, $2, 0)",
+    )
+    .bind(id_of(&message))
+    .bind(media_id(&photo))
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    for variant in ["thumb", "large"] {
+        let path = photo[variant].as_str().unwrap();
+        for outsider in [&owner, &ada] {
+            assert_eq!(
+                status_of(&app, outsider, path).await,
+                StatusCode::NOT_FOUND,
+                "{variant}, outside the conversation"
+            );
+        }
+        for member in [&bo, &cy] {
+            let (status, headers, _) = fetch(&app, Some(member), path).await;
+            assert_eq!(status, StatusCode::OK, "{variant}, in the conversation");
+            assert_eq!(
+                headers[header::CACHE_CONTROL],
+                "private, no-cache",
+                "revalidated as chat attachments are"
+            );
+        }
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_upload_sent_in_a_chat_message_never_becomes_a_photo(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Member", "member").await;
+    let cy = app.person("Cy Member", "member").await;
+    let chat = app.direct(&ada, &bo).await;
+    let sent = app.upload(&ada, "sent.png", &solid_png(200, 200)).await;
+    let (status, message) = answer(
+        app.send(
+            ada.post(&conversation_uri(&chat, "/messages"))
+                .json(json!({"body": "For you", "attachments": [{"id": sent["id"]}]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{message}");
+    let posted = app.upload(&ada, "posted.png", &solid_png(200, 200)).await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let (status, post) = answer(
+        app.send(
+            ada.post(&group_uri(&group, "/posts"))
+                .json(json!({"body": "Hello", "attachments": [{"id": posted["id"]}]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{post}");
+    let again = json!([{
+        "field": "uploadId",
+        "message": "This upload isn't available. Upload the photo again.",
+    }]);
+
+    // Taken, as every attachment is.
+    let (status, body) = answer(app.send(set_photo(&ada, &sent)).await).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["errors"], again);
+    // And by its attachment row alone, were it ever marked free (by a bug, say): nothing on a
+    // chat message or a post becomes something anyone signed in can see.
+    sqlx::query("update media set attached_at = null where id = any($1)")
+        .bind(vec![id_of(&sent), id_of(&posted)])
+        .execute(&app.db)
+        .await
+        .unwrap();
+    for (what, upload) in [("on a chat message", &sent), ("on a post", &posted)] {
+        let (status, body) = answer(app.send(set_photo(&ada, upload)).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{what}: {body}");
+        assert_eq!(body["errors"], again, "{what}");
+    }
+    assert_eq!(photo_columns(&app, ada.id).await, (None, None, false));
+    assert!(app.audit("user.updated").await.is_empty());
+    // Still on its message, for the conversation only.
+    assert_eq!(
+        status_of(&app, &bo, &media_uri(&sent, "thumb")).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status_of(&app, &cy, &media_uri(&sent, "thumb")).await,
+        StatusCode::NOT_FOUND
     );
 }

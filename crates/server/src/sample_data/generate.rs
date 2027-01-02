@@ -25,9 +25,10 @@ use uuid::Uuid;
 use super::SampleDataCounts;
 use super::names::{
     CITIES, DEPARTMENTS, Department, EMAIL_DOMAIN, FIRST_NAMES, HELP_WITH, HOBBIES,
-    INTEREST_GROUPS, REPORTS_TO_DEPARTMENT, SAMPLE_GROUP_JOIN_NOTE, SAMPLE_GROUP_NOTE, SURNAMES,
-    pronouns,
+    INTEREST_GROUPS, REPORTS_TO_DEPARTMENT, Reading, SAMPLE_GROUP_JOIN_NOTE, SAMPLE_GROUP_NOTE,
+    SURNAMES, pronouns,
 };
+use super::photos;
 use super::text::{self, Mention, Topic};
 use crate::{chat, comments, posts, search};
 
@@ -151,6 +152,11 @@ pub struct Person {
     /// Their manager, by index; every manager comes before the people who report to them.
     pub manager: Option<usize>,
     pub created_at: OffsetDateTime,
+    /// How their first name is usually read, so a photo of someone fits it.
+    pub(super) reading: Reading,
+    /// Their profile photo, by index into the photos bundled with the server
+    /// ([`super::photos::BUNDLED`]); two thirds of people have one.
+    pub photo: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -370,6 +376,7 @@ pub fn generate(people: u32, seed: u64, now: OffsetDateTime) -> anyhow::Result<S
     build_posts(&mut d, &mut org, &structure, now)?;
     build_engagement(&mut d, &mut org, now)?;
     build_chats(&mut d, &mut org, &structure, now);
+    photos::choose(&mut org.people, seed);
     Ok(org)
 }
 
@@ -436,6 +443,8 @@ fn build_people(d: &mut Dice, org: &mut SampleOrg, total: usize, now: OffsetDate
                 bio: None,
                 manager,
                 created_at,
+                reading,
+                photo: None,
             });
             org.people.len() - 1
         };
@@ -612,7 +621,7 @@ struct NamePicker {
 }
 
 impl NamePicker {
-    fn next(&mut self, d: &mut Dice) -> (String, String, super::names::Reading) {
+    fn next(&mut self, d: &mut Dice) -> (String, String, Reading) {
         let (first, first_ascii, reading) = *d.pick(FIRST_NAMES);
         let (surname, surname_ascii) = *d.pick(SURNAMES);
         let local = format!("{first_ascii}.{surname_ascii}");

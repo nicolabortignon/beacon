@@ -1,6 +1,9 @@
 //! The hourly clean-up. One replica runs it at a time, holding a Postgres advisory lock. It
 //! deletes:
 //!
+//! - chat attachments whose message went (`purge_at`, set when their rows go), files and rows,
+//!   within the hour: nobody could read them from the moment their message went; and sample
+//!   people's photos whose removal couldn't delete them after its commit (`purge_at` too);
 //! - unattached uploads older than 24 hours, files and rows;
 //! - attachments detached more than 30 days ago, files and rows (nothing refers to them any
 //!   more: an edit removed them from their post);
@@ -11,8 +14,9 @@
 //! - spooled upload files older than an hour, left by uploads cut off by a crash (uploads give up
 //!   after 30 minutes).
 //!
-//! Rows go first, then their files, so no row ever points at deleted files. A file whose
-//! deletion fails is only wasted space, and the failure is logged.
+//! Rows go first, then their files, so no row ever points at deleted files; each deletion's
+//! files go straight after it, so a later step that fails leaves no file without its row. A file
+//! whose deletion fails is only wasted space, and the failure is logged.
 //!
 //! Then it indexes, for search, posts and comments that have no reader's text yet
 //! ([`search::backfill`]): those written before search, after a start whose indexing was cut
@@ -37,6 +41,9 @@ const LOCK: i64 = 0x6265_6163_6f6e_2e63;
 /// What one clean-up deleted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Report {
+    /// Media due for purging: chat attachments whose message went, and sample people's photos
+    /// a removal of sample data let go of but couldn't delete.
+    pub purged_chat_attachments: u64,
     pub unattached_uploads: u64,
     pub detached_attachments: u64,
     pub expired_previews: u64,
@@ -89,6 +96,11 @@ pub async fn run_hourly(db: PgPool, media: Media) {
 }
 
 async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
+    let purged: Vec<String> =
+        sqlx::query_scalar("delete from media where purge_at <= now() returning storage_key")
+            .fetch_all(db)
+            .await?;
+    delete_files(media, &purged).await;
     let unattached: Vec<String> = sqlx::query_scalar(
         "delete from media \
          where owner_id is not null and attached_at is null and detached_at is null \
@@ -97,11 +109,13 @@ async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
     )
     .fetch_all(db)
     .await?;
+    delete_files(media, &unattached).await;
     let detached: Vec<String> = sqlx::query_scalar(
         "delete from media where detached_at < now() - interval '30 days' returning storage_key",
     )
     .fetch_all(db)
     .await?;
+    delete_files(media, &detached).await;
     let expired_previews =
         sqlx::query("delete from link_previews where expires_at < now() - interval '30 days'")
             .execute(db)
@@ -118,21 +132,17 @@ async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
     )
     .fetch_all(db)
     .await?;
+    delete_files(media, &unused_images).await;
     let failed_jobs = sqlx::query("delete from jobs where failed_at < now() - interval '7 days'")
         .execute(db)
         .await?
         .rows_affected();
     let old_notifications = notifications::delete_old(db).await?;
-
-    for key in unattached.iter().chain(&detached).chain(&unused_images) {
-        if let Err(error) = media.store().delete_prefix(key).await {
-            tracing::warn!(%error, key, "can't delete the files of deleted media");
-        }
-    }
     let stale_spools = media.store().remove_stale_spools(STALE_SPOOL).await?;
     let search_indexed = search::backfill(db.clone()).await?;
 
     Ok(Report {
+        purged_chat_attachments: purged.len() as u64,
         unattached_uploads: unattached.len() as u64,
         detached_attachments: detached.len() as u64,
         expired_previews,
@@ -142,4 +152,13 @@ async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
         old_notifications,
         search_indexed,
     })
+}
+
+/// Deletes the files of media whose rows have just gone, logging any it can't.
+async fn delete_files(media: &Media, keys: &[String]) {
+    for key in keys {
+        if let Err(error) = media.store().delete_prefix(key).await {
+            tracing::warn!(%error, key, "can't delete the files of deleted media");
+        }
+    }
 }

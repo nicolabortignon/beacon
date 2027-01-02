@@ -1,12 +1,14 @@
 // Typed calls for chat (Arcturus), compiled against the server's OpenAPI contract as generated into
 // @beacon/api (../contract.ts). Every answer is parsed before screens see it: a malformed answer
 // becomes an `invalid-response` error instead of a crash while rendering, and one malformed
-// conversation or message in a list is dropped rather than hiding the rest.
+// conversation, message or attachment in a list is dropped rather than hiding the rest. Live
+// messages go through the same parser (routing.ts).
 
 import {
   CHAT_ROLES,
   CONVERSATION_KINDS,
   IDEMPOTENCY_KEY_HEADER,
+  type AttachmentInput,
   type ChatRole,
   type Conversation,
   type ConversationKind,
@@ -23,6 +25,7 @@ import { parseUserSummary } from '../accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from '../api';
 import { contractPath, type QueryParams, type RequestJson } from '../contract';
 import { parseUnreadCounts } from '../notificationsApi';
+import { parseAttachment } from '../mediaApi';
 import { nullableText, parseList, wholeNumber } from '../parsing';
 
 /** Conversations asked for at a time (the server's default; it allows up to 50). */
@@ -97,11 +100,19 @@ export function listMessages(
 }
 
 /**
- * `POST /conversations/{id}/messages`. Sending the same `Idempotency-Key` again with the same body (a
- * retry after a lost answer) returns the message already sent, not a second one.
+ * `POST /conversations/{id}/messages`. Sending the same `Idempotency-Key` again with the same body and
+ * attachments (a retry after a lost answer) returns the message already sent, not a second one.
+ * `attachments`: up to 10 of the sender's finished uploads, in display order, with descriptions for
+ * images; with some, `body` may be `''`. Left out when there are none.
  */
-export function sendMessage(api: ApiClient, id: string, body: string, idempotencyKey: string): Promise<ApiResult<ConversationMessage>> {
-  const request: RequestJson<'/conversations/{id}/messages', 'post'> = { body };
+export function sendMessage(
+  api: ApiClient,
+  id: string,
+  body: string,
+  idempotencyKey: string,
+  attachments: readonly AttachmentInput[] = [],
+): Promise<ApiResult<ConversationMessage>> {
+  const request: RequestJson<'/conversations/{id}/messages', 'post'> = attachments.length > 0 ? { body, attachments: [...attachments] } : { body };
   return api.request('POST', contractPath('/conversations/{id}/messages', { id }), {
     body: request,
     headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
@@ -145,8 +156,11 @@ export function parseConversationMessage(data: unknown): ConversationMessage | u
   // A tombstone's fields (Eltanin); a message without them is one that's there.
   const deletedAt = nullableText(data.deletedAt);
   const removedByModerator = data.removedByModerator ?? false;
+  // Attachments (Bellatrix): a message without them has none. Read leniently: a malformed one is
+  // dropped and the message kept, so its text and other attachments still show.
+  const attachments = parseList(data.attachments, parseAttachment) ?? [];
   if (author === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
-  return { id: data.id, conversationId: data.conversationId, author, body: data.body, createdAt: data.createdAt, deletedAt, removedByModerator };
+  return { id: data.id, conversationId: data.conversationId, author, body: data.body, attachments, createdAt: data.createdAt, deletedAt, removedByModerator };
 }
 
 function parsePreview(data: unknown): ConversationMessagePreview | null | undefined {
@@ -157,8 +171,12 @@ function parsePreview(data: unknown): ConversationMessagePreview | null | undefi
   // As on messages (Eltanin): a preview without them is of a message that's there.
   const deletedAt = nullableText(data.deletedAt);
   const removedByModerator = data.removedByModerator ?? false;
-  if (author === undefined || excerpt === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
-  return { id: data.id, author, excerpt, createdAt: data.createdAt, deletedAt, removedByModerator };
+  // As on messages (Bellatrix): a preview without a count is of a message without attachments.
+  const attachmentCount = data.attachmentCount === undefined ? 0 : wholeNumber(data.attachmentCount);
+  if (author === undefined || excerpt === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean' || attachmentCount === undefined) {
+    return undefined;
+  }
+  return { id: data.id, author, excerpt, attachmentCount, createdAt: data.createdAt, deletedAt, removedByModerator };
 }
 
 function parseViewer(data: unknown): ConversationViewer | undefined {

@@ -111,9 +111,9 @@ function convertBlocks(tokens: Token[], md: MarkdownItInstance, encodeHref: (url
         break;
       }
       case 'inline': {
-        const children = convertInline(token.children ?? [], encodeHref);
-        if (pending?.type === 'heading') add({ type: 'heading', level: pending.level, children });
-        else add({ type: 'paragraph', children });
+        const inline = token.children ?? [];
+        if (pending?.type === 'heading') add({ type: 'heading', level: pending.level, children: convertInline(inline, encodeHref) });
+        else for (const block of convertParagraph(inline, encodeHref)) add(block);
         pending = null;
         break;
       }
@@ -198,7 +198,9 @@ type RawInline =
   | { type: 'code'; text: string }
   | { type: 'link'; href: string; children: RawInline[] }
   | { type: 'mention'; userId: string; name: string }
-  | { type: 'break' };
+  | { type: 'break' }
+  /** An image placed on a line of its own, which becomes an image block (see convertParagraph). */
+  | { type: 'image'; attachmentId: string; alt: string };
 
 /**
  * Formatting nested deeper than this adds no structure: its content joins the level above. It keeps
@@ -254,12 +256,117 @@ function plainName(nodes: RawInline[]): string {
     if (node.type === 'text' || node.type === 'code') name += node.text;
     else if (node.type === 'break') name += ' ';
     else if (node.type === 'mention') name += `@${node.name}`;
+    else if (node.type === 'image') name += node.alt;
     else name += plainName(node.children);
   }
   return name;
 }
 
+/** No image token is placed: every image is a link or its alt text. */
+const NONE_PLACED: ReadonlySet<Token> = new Set();
+
 function convertInline(tokens: Token[], encodeHref: (url: string) => string | null): Inline[] {
+  return finishInline(buildInline(tokens, encodeHref, NONE_PLACED), true);
+}
+
+function isWhiteSpaceOnly(text: string): boolean {
+  return trimWhiteSpace(text) === '';
+}
+
+/**
+ * The image tokens of a paragraph that become image blocks: an image with an `attachment:`
+ * destination, alone on its line at the paragraph's top level (outside emphasis, strikethrough,
+ * links and mentions), with nothing else between the line breaks around it but whitespace. Lines
+ * are read on markdown-it's flat tokens, whose nesting says what's open; an image inside
+ * formatting or a link that spans lines starts its line inside it.
+ */
+function placedImageTokens(tokens: Token[]): Set<Token> {
+  const placed = new Set<Token>();
+  let depth = 0;
+  let depthAtLineStart = 0;
+  let candidate: Token | null = null;
+  let alone = true;
+  const endLine = () => {
+    if (alone && candidate !== null && depthAtLineStart === 0) placed.add(candidate);
+    candidate = null;
+    alone = true;
+    depthAtLineStart = depth;
+  };
+  for (const token of tokens) {
+    if (token.type === 'softbreak' || token.type === 'hardbreak') {
+      endLine();
+      continue;
+    }
+    depth += token.nesting;
+    if (!alone) continue;
+    if ((token.type === 'text' || token.type === 'text_special') && isWhiteSpaceOnly(token.content)) continue;
+    if (token.type === 'image' && candidate === null && classifyDestination(String(token.attrGet('src') ?? '')).kind === 'attachment') {
+      candidate = token;
+      continue;
+    }
+    alone = false;
+  }
+  endLine();
+  return placed;
+}
+
+function isWhiteSpaceText(node: RawInline | undefined): boolean {
+  return node?.type === 'text' && isWhiteSpaceOnly(node.text);
+}
+
+/**
+ * A paragraph's blocks: the paragraph itself, or, when images stand alone on some of its lines,
+ * the image blocks with the lines between them as paragraphs of their own. The line breaks next to
+ * an image go with it, and a part left with only whitespace goes too.
+ */
+function convertParagraph(tokens: Token[], encodeHref: (url: string) => string | null): Block[] {
+  const placed = placedImageTokens(tokens);
+  if (placed.size === 0) return [{ type: 'paragraph', children: convertInline(tokens, encodeHref) }];
+  const blocks: Block[] = [];
+  let part: RawInline[] = [];
+  let afterImage = false;
+  const endPart = () => {
+    if (part.some((node) => node.type !== 'break' && !isWhiteSpaceText(node))) {
+      blocks.push({ type: 'paragraph', children: finishInline(part, true) });
+    }
+    part = [];
+  };
+  for (const node of buildInline(tokens, encodeHref, placed)) {
+    if (node.type === 'image') {
+      // Before it on its line there's only whitespace, after the break that ends the line before.
+      while (isWhiteSpaceText(part[part.length - 1])) part.pop();
+      if (part[part.length - 1]?.type === 'break') part.pop();
+      endPart();
+      blocks.push({ type: 'image', attachmentId: node.attachmentId, alt: node.alt });
+      afterImage = true;
+      continue;
+    }
+    if (afterImage) {
+      // After it on its line there's only whitespace, then the break that ends its line.
+      if (isWhiteSpaceText(node)) continue;
+      afterImage = false;
+      if (node.type === 'break') continue;
+    }
+    part.push(node);
+  }
+  endPart();
+  return blocks;
+}
+
+/** The text of an image description, as an image block's `alt`: plain text, trimmed. */
+function altString(token: Token): string {
+  const alt: RawInline[] = [];
+  altText(token.children ?? [], alt);
+  let text = '';
+  for (const node of alt) if (node.type === 'text') text += node.text;
+  return trimWhiteSpace(text);
+}
+
+/**
+ * Builds a paragraph's or heading's inline nodes, before hashtags are found. The image tokens in
+ * `placed` (see placedImageTokens) become image nodes; every other image is a link or its alt text.
+ */
+function buildInline(tokens: Token[], encodeHref: (url: string) => string | null, placed: ReadonlySet<Token>): RawInline[] {
   const root: InlineFrame = { kind: 'root', children: [] };
   const stack: InlineFrame[] = [root];
   const top = () => stack[stack.length - 1] ?? root;
@@ -369,6 +476,13 @@ function convertInline(tokens: Token[], encodeHref: (url: string) => string | nu
         closeLink();
         break;
       case 'image': {
+        if (placed.has(token)) {
+          const destination = classifyDestination(String(token.attrGet('src') ?? ''));
+          if (destination.kind === 'attachment') {
+            top().children.push({ type: 'image', attachmentId: destination.attachmentId, alt: altString(token) });
+            break;
+          }
+        }
         const alt: RawInline[] = [];
         altText(token.children ?? [], alt);
         const src = String(token.attrGet('src') ?? '');
@@ -385,7 +499,7 @@ function convertInline(tokens: Token[], encodeHref: (url: string) => string | nu
     }
   }
   while (stack.length > 1) close();
-  return finishInline(root.children, true);
+  return root.children;
 }
 
 /** Turns built nodes into the public tree, finding hashtags in text outside links and mentions. */
@@ -406,6 +520,10 @@ function finishInline(nodes: RawInline[], hashtags: boolean): Inline[] {
         break;
       case 'link':
         out.push({ type: 'link', href: node.href, children: finishInline(node.children, false) });
+        break;
+      case 'image':
+        // convertParagraph takes every image node out first; this keeps the tree whole regardless.
+        if (node.alt !== '') out.push({ type: 'text', text: node.alt });
         break;
       default:
         out.push(node);

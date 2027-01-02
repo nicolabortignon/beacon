@@ -1,18 +1,20 @@
 // A post in a feed: its group (on feeds that mix groups), author, time, labels and body, with a
 // "More" action sheet (the person's own settings, then what the post's viewer flags allow), then its
 // photos, files and link preview or its poll, and its engagement footer (reactions, comments, seen
-// by).
+// by). Images the body places show in it, the rest in the grid, and one viewer pages through both.
 
-import { parseBeaconMarkdown, type Post } from '@beacon/core';
+import { parseBeaconMarkdown, type ImageBlock, type Post } from '@beacon/core';
 import { ActionButton, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, Linking, Pressable, View } from 'react-native';
 import { useActionSheet } from '@/components/ActionSheetHost';
-import { BeaconMarkdown } from '@/components/BeaconMarkdown';
+import { BeaconMarkdown, ImageAltText } from '@/components/BeaconMarkdown';
 import { PollView } from '@/components/engagement/PollView';
 import { PostEngagement } from '@/components/engagement/PostEngagement';
 import { Icon } from '@/components/Icon';
+import { MediaViewer } from '@/components/media/MediaViewer';
+import { PlacedImage } from '@/components/media/PlacedImage';
 import { PostMedia } from '@/components/media/PostMedia';
 import { PersonAvatar } from '@/components/PersonAvatar';
 import { useReportSheet } from '@/components/moderation/ReportSheet';
@@ -20,6 +22,7 @@ import { announcementsStore, mayPublishAnnouncement } from '@/lib/announcements'
 import { appEvents } from '@/lib/events';
 import { postMenuActions, type PostMenuAction } from '@/lib/groups';
 import { deletePost, pinPost, unpinPost } from '@/lib/groupsApi';
+import { usePostImages } from '@/lib/media/usePostImages';
 import { POST_SETTINGS_COPY, changePostSetting, postSettingsMarker, type PostSettingsAction } from '@/lib/postSettings';
 import { mayReport } from '@/lib/reports';
 import { useApi, useSession } from '@/lib/session';
@@ -186,6 +189,19 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
   const openPerson = useCallback((userId: string) => router.push({ pathname: '/people/[id]', params: { id: userId } }), [router]);
   const openHashtag = useCallback((tag: string) => router.push({ pathname: '/hashtags/[tag]', params: { tag } }), [router]);
 
+  // An image block shows the post's image it places, or its alt text when it isn't one of them.
+  const images = usePostImages(blocks, post.attachments);
+  const { placedImage, isFirstPlacement, openPlaced } = images;
+  const viewerCount = images.viewerImages.length;
+  const renderImage = useCallback(
+    (block: ImageBlock, key: number) => {
+      const image = placedImage(block.attachmentId);
+      if (image === undefined || !isFirstPlacement(block)) return <ImageAltText key={key} block={block} />;
+      return <PlacedImage key={key} image={image} alt={block.alt} viewerCount={viewerCount} onPress={() => openPlaced(block.attachmentId)} />;
+    },
+    [placedImage, isFirstPlacement, openPlaced, viewerCount],
+  );
+
   // The author's link says who wrote it, and when: screen readers start there.
   const authorLink = useRef<ComponentRef<typeof Pressable>>(null);
   useEffect(() => {
@@ -278,11 +294,12 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
         ) : null}
       </View>
       {/* A post of photos or files alone has no body. */}
-      {blocks.length > 0 ? <BeaconMarkdown blocks={blocks} onPressLink={openLink} onPressMention={openPerson} onPressHashtag={openHashtag} /> : null}
+      {blocks.length > 0 ? <BeaconMarkdown blocks={blocks} onPressLink={openLink} onPressMention={openPerson} onPressHashtag={openHashtag} renderImage={renderImage} /> : null}
       {/* Media or a poll, never both. */}
-      <PostMedia post={post} />
+      <PostMedia post={post} images={images.grid} onOpenImage={images.openGrid} />
       {post.poll !== null ? <PollView post={post} poll={post.poll} /> : null}
       <PostEngagement post={post} />
+      {images.viewerIndex !== null ? <MediaViewer images={images.viewerImages} initialIndex={images.viewerIndex} onClose={images.closeViewer} /> : null}
     </View>
   );
 });

@@ -12,8 +12,9 @@ export { Button, type ButtonProps } from './Button';
 export type { ButtonFillStyle, ButtonVariant } from './buttonStyle';
 export { ChatComposer, type ChatComposerProps } from './ChatComposer';
 export { TYPING_INTERVAL_MS } from './chatComposerModel';
-export { ChatThread, type ChatThreadProps } from './ChatThread';
+export { ChatThread, type ChatAttachmentsContext, type ChatThreadProps } from './ChatThread';
 export {
+  BUBBLE_MAX_WIDTH_RATIO,
   dayLabel,
   formatMessageTime,
   groupMessages,

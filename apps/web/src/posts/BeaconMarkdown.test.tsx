@@ -2,18 +2,22 @@ import type {Block, Inline} from '@beacon/core';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {render, screen, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {BeaconMarkdown} from './BeaconMarkdown';
 
 // These tests build ASTs by hand to pin details of the rendering. BeaconMarkdown.fixtures.test.tsx
 // runs the renderer over every case of the shared fixtures.
 
 const text = (value: string): Inline => ({type: 'text', text: value});
+const PHOTO = '01940000-0000-7000-8000-00000000000a';
 const paragraph = (...children: Inline[]): Block => ({type: 'paragraph', children});
 
-// The atomic class the style macro gives `display: flex` (leaving out its per-style marker class).
-const FLEX = style({display: 'flex'})
-  .split(/\s+/)
-  .find(name => name !== '' && !name.startsWith('-macro'))!;
+// The atomic class the style macro gives a style of one property (leaving out its per-style marker
+// class): `display: flex`, and the readable measure (`measure()` in ui/layout.ts, 66ch).
+const classOf = (styles: string) =>
+  styles.split(/\s+/).find(name => name !== '' && !name.startsWith('-macro'))!;
+const FLEX = classOf(style({display: 'flex'}));
+const MEASURE = classOf(style({...measure()}));
 
 function renderBlocks(...blocks: Block[]) {
   return render(<BeaconMarkdown blocks={blocks} />).container;
@@ -117,6 +121,27 @@ describe('BeaconMarkdown', () => {
     expect(container.querySelector('hr')).not.toBeNull();
   });
 
+  it('keeps text blocks to a readable line length, and lets code and dividers run wide', () => {
+    const container = renderBlocks(
+      paragraph(text('A paragraph')),
+      {type: 'heading', level: 1, children: [text('A heading')]},
+      {type: 'quote', children: [paragraph(text('Quoted'))]},
+      {type: 'list', ordered: true, start: null, items: [[paragraph(text('First'))]]},
+      {type: 'list', ordered: false, start: null, items: [[paragraph(text('Point'))]]},
+      {type: 'code', lang: null, text: 'const measure = 66;'},
+      {type: 'divider'}
+    );
+    const hasMeasure = (selector: string) =>
+      container.querySelector(selector)!.className.split(/\s+/).includes(MEASURE);
+
+    for (const selector of ['p', 'h3', 'blockquote', 'ol', 'ul']) {
+      expect(hasMeasure(selector), selector).toBe(true);
+    }
+    for (const selector of ['pre', 'hr']) {
+      expect(hasMeasure(selector), selector).toBe(false);
+    }
+  });
+
   it('sets dir="auto" on every block, so right-to-left text reads correctly', () => {
     const container = renderBlocks(
       paragraph(text('שלום עולם')),
@@ -185,5 +210,44 @@ describe('BeaconMarkdown', () => {
 
     expect(container.querySelector('img')).toBeNull();
     expect(container.textContent).toBe('<img src=x onerror=alert(1)>');
+  });
+
+  it('draws image blocks with the image renderer, wherever they are', () => {
+    const image = (alt: string): Block => ({type: 'image', attachmentId: PHOTO, alt});
+    const {container} = render(
+      <BeaconMarkdown
+        blocks={[
+          paragraph(text('Before')),
+          image('The office'),
+          {type: 'quote', children: [image('Quoted')]},
+          paragraph(text('After'))
+        ]}
+        renderImage={(block, key) => (
+          <figure key={key} data-attachment={block.attachmentId}>
+            {block.alt}
+          </figure>
+        )}
+      />
+    );
+
+    const figures = [...container.querySelectorAll('figure')];
+    expect(figures.map(figure => figure.textContent)).toEqual(['The office', 'Quoted']);
+    expect(figures.every(figure => figure.dataset.attachment === PHOTO)).toBe(true);
+    expect(container.querySelector('blockquote figure')).not.toBeNull();
+  });
+
+  it('shows an image block as its alt text where there is no image to show', () => {
+    const container = renderBlocks(
+      paragraph(text('Before')),
+      {type: 'image', attachmentId: PHOTO, alt: 'The new office'},
+      {type: 'image', attachmentId: PHOTO, alt: ''}
+    );
+
+    expect([...container.querySelectorAll('p')].map(p => p.textContent)).toEqual([
+      'Before',
+      'The new office'
+    ]);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('p:last-child')?.getAttribute('dir')).toBe('auto');
   });
 });

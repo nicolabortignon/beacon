@@ -105,6 +105,7 @@ export function conversationsReducer(state: ConversationsState, action: Conversa
           id: message.id,
           author: message.author,
           excerpt: message.deletedAt === null ? chatExcerpt(message.body) : null,
+          attachmentCount: message.deletedAt === null ? message.attachments.length : 0,
           createdAt: message.createdAt,
           deletedAt: message.deletedAt,
           removedByModerator: message.removedByModerator,
@@ -120,7 +121,7 @@ export function conversationsReducer(state: ConversationsState, action: Conversa
       const last = current?.lastMessage;
       if (current === undefined || last === null || last === undefined || last.id !== action.messageId || last.deletedAt !== null) return state;
       const { deletedAt, removedByModerator } = action.removal;
-      const next: Conversation = { ...current, lastMessage: { ...last, excerpt: null, deletedAt, removedByModerator } };
+      const next: Conversation = { ...current, lastMessage: { ...last, excerpt: null, attachmentCount: 0, deletedAt, removedByModerator } };
       return { ...state, items: state.items.map((item) => (item === current ? next : item)) };
     }
     case 'read': {
