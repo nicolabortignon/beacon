@@ -34,7 +34,8 @@ describe('directoryQuery', () => {
     );
 
     const [plain, searched, filtered] = api.calls('GET /api/v1/users').map(call => call.url);
-    expect(plain?.search).toBe('?limit=25');
+    // Pages of 24, which fill rows of two, three and four cards.
+    expect(plain?.search).toBe('?limit=24');
     expect(searched?.searchParams.get('q')).toBe('ada');
     expect(searched?.searchParams.get('department')).toBe('Engines');
     expect(searched?.searchParams.has('location')).toBe(false);

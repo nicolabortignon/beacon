@@ -93,7 +93,8 @@ describe('people directory', () => {
     expect(maya.textContent).toContain('Chief Operating Officer · Operations');
     expect(maya.getAttribute('data-href')).toBe(`/people/${owner.id}`);
     expect(within(grid).getByRole('row', {name: /Theo Mensah/})).toBeDefined();
-    expect(api.calls('GET /api/v1/users')[0]?.url.search).toBe('?limit=25');
+    // 24 at a time: whole rows of two, three or four cards on wider screens.
+    expect(api.calls('GET /api/v1/users')[0]?.url.search).toBe('?limit=24');
     await waitFor(() => expect(document.title).toBe('People · Northwind'));
   });
 

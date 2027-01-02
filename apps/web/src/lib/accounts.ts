@@ -12,8 +12,12 @@ type AcceptInviteBody = Schemas['AcceptInviteRequest'];
 type ChangePasswordBody = Schemas['ChangePasswordRequest'];
 type CompletePasswordResetBody = Schemas['CompletePasswordResetRequest'];
 
-/** Number of people the directory asks for at a time. */
-export const DIRECTORY_PAGE_SIZE = 25;
+/**
+ * Number of people the directory asks for at a time: 24, which fills whole rows of two, three or
+ * four cards (the server's default, 25, left one card alone on a row of three). The server takes up
+ * to 100.
+ */
+export const DIRECTORY_PAGE_SIZE = 24;
 
 /**
  * Beacon's accounts API (v0.0.2). Every call is typed from the server's OpenAPI contract
