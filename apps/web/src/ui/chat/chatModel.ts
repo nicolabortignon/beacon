@@ -3,6 +3,7 @@
 // thread scrolls. The native chat blocks (packages/ui-native) follow the same behaviour spec.
 
 import {
+  CHAT_LIMITS,
   type MessageActions,
   type PersonPhoto,
   type QuoteState,
@@ -516,8 +517,8 @@ export function pastedFiles(data: PastedData | null): File[] {
   return hasText && data.getData('text/plain').trim() !== '' ? [] : files;
 }
 
-/** Typing is signalled at most this often. */
-export const TYPING_SIGNAL_MS = 3000;
+/** Typing is signalled at most this often (the server's contract, `CHAT_LIMITS.typingSignalMs`). */
+export const TYPING_SIGNAL_MS = CHAT_LIMITS.typingSignalMs;
 
 /** Whether an edit at `now` should signal typing, given when it was last signalled. */
 export function shouldSignalTyping(lastSignalledAt: number | null, now: number): boolean {

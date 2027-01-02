@@ -285,15 +285,23 @@ describe('ChatThread', () => {
     expect(renderBody).toHaveBeenCalledTimes(messages.length + 1);
   });
 
-  it('shows who is typing below the last message, without announcing it', () => {
+  it('shows who is typing below the last message, in a status line screen readers hear change', () => {
     const {rerender} = renderThread();
+    // There before anyone types (so screen readers pick up the change), and holding its line.
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('');
 
     rerender({typingNames: ['Ada Lovelace']});
-
-    const typing = screen.getByText('Ada Lovelace is typing…');
+    expect(line.textContent).toBe('Ada Lovelace is typing…');
     const last = items().at(-1)!;
-    expect(last.compareDocumentPosition(typing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(typing.closest('[aria-live]')).toBeNull();
+    expect(last.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    rerender({typingNames: ['Ada Lovelace', 'Ben Carter']});
+    expect(line.textContent).toBe('Ada Lovelace and Ben Carter are typing…');
+    rerender({typingNames: []});
+    expect(screen.getByRole('status')).toBe(line);
+    expect(line.textContent).toBe('');
+    // The polite line speaks for itself; the shared announcer isn't asked.
     expect(announce).not.toHaveBeenCalled();
   });
 

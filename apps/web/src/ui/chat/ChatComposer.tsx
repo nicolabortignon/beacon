@@ -31,8 +31,16 @@ export interface ChatComposerProps {
   'aria-label': string;
   /** Called with the text, trimmed, when the reader sends it: `''` with only attachments. */
   onSend: (text: string) => void;
-  /** Called at most once every three seconds while the text changes, for typing indicators. */
+  /**
+   * Called at most once every three seconds while the reader writes a message, for typing
+   * indicators: never for an empty (or blank) field, nor while editing a sent message.
+   */
   onTyping?: () => void;
+  /**
+   * Called when the reader stops, after `onTyping`: the field emptied, the message sent, focus
+   * leaving the field, or an edit starting. Typing again after it signals at once.
+   */
+  onTypingStop?: () => void;
   /** The most characters a message may have; the count shows in the last tenth. */
   maxLength?: number;
   isDisabled?: boolean;
@@ -209,6 +217,9 @@ const helper = style({
  *   reply or an edit starting puts focus in the field, which its bar describes; Escape cancels
  *   it; ending it with its bar's buttons ("Cancel reply", Cancel, Save) puts focus back in the
  *   field; the Up arrow in an empty field edits the reader's last message (`onEditLast`).
+ *   Typing signals (`onTyping`, at most every three seconds, and `onTypingStop`) follow what the
+ *   reader writes: never for a blank field or an edit, stopped by emptying it, sending, leaving
+ *   the field or starting an edit.
  * - Exit: an S2 `TextArea` with a maximum height (or `maxRows`).
  */
 
@@ -223,6 +234,7 @@ export function ChatComposer({
   'aria-label': label,
   onSend,
   onTyping,
+  onTypingStop,
   maxLength,
   isDisabled = false,
   disabledReason,
@@ -260,6 +272,7 @@ export function ChatComposer({
   }
   const area = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(ref, () => area.current as HTMLTextAreaElement, []);
+  // When typing was last signalled; null while it isn't (nothing since the last stop).
   const lastTypingSignal = useRef<number | null>(null);
   // A finger (a phone or tablet): Enter adds a line there. Without matchMedia (jsdom), a mouse.
   const isCoarsePointer = useMediaQuery('(pointer: coarse)', false);
@@ -306,6 +319,12 @@ export function ChatComposer({
     element.setSelectionRange(element.value.length, element.value.length);
   }, [modeKey]);
 
+  // Editing a sent message isn't writing a new one: an edit starting stops the typing signals.
+  useEffect(() => {
+    if (isEditing) stopTyping();
+    // Only as an edit starts.
+  }, [isEditing]);
+
   // Whether the edit would lose something: its text, trimmed as it's saved, isn't the message's.
   const isEditChanged = isEditing && text.trim() !== editing.text.trim();
   useEffect(() => {
@@ -335,7 +354,14 @@ export function ChatComposer({
     }
     onSend(text.trim());
     setText('');
+    stopTyping();
     area.current?.focus();
+  }
+
+  function stopTyping() {
+    if (lastTypingSignal.current === null) return;
+    lastTypingSignal.current = null;
+    onTypingStop?.();
   }
 
   function cancel() {
@@ -353,6 +379,11 @@ export function ChatComposer({
 
   function edit(value: string) {
     setText(value);
+    if (isEditing) return;
+    if (value.trim() === '') {
+      stopTyping();
+      return;
+    }
     const now = Date.now();
     if (onTyping && shouldSignalTyping(lastTypingSignal.current, now)) {
       lastTypingSignal.current = now;
@@ -423,6 +454,7 @@ export function ChatComposer({
             placeholder="Write a message"
             onKeyDown={onKeyDown}
             onPaste={onPaste}
+            onBlur={stopTyping}
             className={renderProps => textArea(renderProps)}
           />
         </TextField>

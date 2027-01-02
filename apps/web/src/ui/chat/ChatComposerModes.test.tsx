@@ -218,3 +218,64 @@ describe('focus once a reply or an edit is over', () => {
     elsewhere.remove();
   });
 });
+
+// Betelgeuse, part 5: the typing signals around what the reader writes.
+describe('typing signals', () => {
+  function renderTyping(props: Partial<ChatComposerProps> = {}) {
+    const onTyping = vi.fn();
+    const onTypingStop = vi.fn();
+    const rendered = renderComposer({onTyping, onTypingStop, ...props});
+    return {...rendered, onTyping, onTypingStop};
+  }
+
+  it('never signals typing for an empty draft, and stops when the field is emptied', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(10_000);
+    const {user, onTyping, onTypingStop} = renderTyping();
+
+    await user.type(field(), '   ');
+    expect(onTyping).not.toHaveBeenCalled();
+
+    await user.type(field(), 'Hi');
+    expect(onTyping).toHaveBeenCalledOnce();
+
+    await user.clear(field());
+    expect(onTypingStop).toHaveBeenCalledOnce();
+
+    // Writing again is news at once, within the three seconds.
+    await user.type(field(), 'Yo');
+    expect(onTyping).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops when the message is sent, or when focus leaves the field', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(10_000);
+    const {user, onTyping, onTypingStop} = renderTyping();
+
+    await user.type(field(), 'Lunch?{Enter}');
+    expect(onTyping).toHaveBeenCalledOnce();
+    expect(onTypingStop).toHaveBeenCalledOnce();
+
+    await user.type(field(), 'At noon');
+    expect(onTyping).toHaveBeenCalledTimes(2);
+    await user.tab();
+    expect(onTypingStop).toHaveBeenCalledTimes(2);
+
+    // Leaving again with nothing signalled since says nothing.
+    await user.click(field());
+    await user.tab();
+    expect(onTypingStop).toHaveBeenCalledTimes(2);
+  });
+
+  it('doesn’t signal typing while editing a sent message, and stops when an edit starts', async () => {
+    const editing = {key: 'm2', text: 'Lunch?'};
+    const handlers = {onSaveEdit: vi.fn(), onCancelEdit: vi.fn()};
+    const {user, rerender, onTyping, onTypingStop} = renderTyping(handlers);
+
+    await user.type(field(), 'A draft');
+    expect(onTyping).toHaveBeenCalledOnce();
+
+    rerender({editing, ...handlers});
+    expect(onTypingStop).toHaveBeenCalledOnce();
+    await user.type(field(), ' At noon?');
+    expect(onTyping).toHaveBeenCalledOnce();
+  });
+});

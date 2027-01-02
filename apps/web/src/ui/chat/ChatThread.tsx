@@ -66,7 +66,10 @@ export interface ChatThreadProps {
   messages: readonly ChatMessage[];
   /** Names the scrollable message area, e.g. "Messages in Design team". */
   'aria-label': string;
-  /** Who is typing now, shown (not announced) under the last message. */
+  /**
+   * Who is typing now, in the order they started: shown under the last message, in a polite
+   * status line screen readers hear when it changes (the same names again say nothing).
+   */
   typingNames?: readonly string[];
   /** "Try again" on a message that wasn't sent. */
   onRetry?: (messageId: string) => void;
@@ -357,8 +360,12 @@ const receiptText = style<{isFailed: boolean}>({
   color: {default: 'neutral-subdued', isFailed: 'negative'}
 });
 
+// Who is typing: metadata, so Geist Mono at a fixed 12px. Always there and a line tall, empty
+// while nobody types, so someone starting doesn't move the thread (and screen readers, which
+// only hear changes to a live region already on the page, hear it).
 const typing = style({
   margin: 0,
+  minHeight: '[16px]',
   ...metaFont(),
   color: 'neutral-subdued'
 });
@@ -426,9 +433,9 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
  *   `lg` radius, a `ButtonBorder` outline in forced colours; a deleted message's bubble a dashed
  *   1px `gray-400` outline with no fill; names in `ui` bold; times, day separators, receipts, the
- *   unread line, the first line (`startNote`) and a deleted message's words in Geist Mono 12/16,
- *   `neutral-subdued` (negative for "Not sent"); the unread line's rules in S2's medium Divider
- *   tokens.
+ *   unread line, the first line (`startNote`), the typing line and a deleted message's words in
+ *   Geist Mono 12/16, `neutral-subdued` (negative for "Not sent"); the unread line's rules in S2's
+ *   medium Divider tokens.
  * - Behaviour: a labelled region that keyboard users can focus and scroll; each message is a list
  *   item that reads "Ada Lovelace, 14:05: Lunch?" (", edited" after the time once edited, then its
  *   quote, its text and its reaction chips); a deleted one keeps its place, group and time and
@@ -441,7 +448,10 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   and Shift+F10 or the context menu key opens it from anywhere in the message (the browser's
  *   own menu, which the key also asks for, kept away while it's open). A quote goes to
  *   the message it quotes (loading older ones through `onFindMessage`), which takes focus;
- *   confirming a deletion moves focus to the next message.
+ *   confirming a deletion moves focus to the next message. The typing line (S2 has no typing
+ *   indicator; text, never animated dots) is a `role="status"` line after the last message,
+ *   always there and a line tall, so it never moves the thread, and screen readers hear
+ *   "Ada Lovelace is typing…" politely when who is typing changes, not on every signal.
  * - Gap: each message is its own set of tab stops (its menu button, its chips), where the plan
  *   wants the thread to be one tab stop with arrow keys between messages. Until then, a "Skip to
  *   message box" link starts the thread (shown while it has focus, as the app's "Skip to content"
@@ -460,7 +470,8 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  * while the reader is there; a reader who scrolled up gets a "New
  * messages" button instead. Near the top it calls `onLoadOlder`, and keeps the reader's place
  * when older messages arrive. Messages from others are announced to screen readers through the
- * shared announcer; the typing line isn't. Give it a `key` per conversation.
+ * shared announcer; the typing line is a polite status line of its own, heard as who is typing
+ * changes. Give it a `key` per conversation.
  */
 export function ChatThread({
   messages,
@@ -763,7 +774,9 @@ export function ChatThread({
               ))}
             </div>
           ))}
-          {typingLine && <p className={typing}>{typingLine}</p>}
+          <p role="status" className={typing}>
+            {typingLine}
+          </p>
         </div>
       </section>
       <DialogContainer onDismiss={() => setDeleting(null)}>
