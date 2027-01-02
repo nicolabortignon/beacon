@@ -1343,6 +1343,99 @@ async fn every_action_is_not_found_outside_the_conversation_and_its_history(db: 
     assert_eq!(seen["reactions"]["total"], 0);
 }
 
+// Shared history (part 7).
+
+async fn add_sharing(
+    app: &TestApp,
+    by: &Person,
+    conversation: &Value,
+    person: &Person,
+    share: bool,
+) {
+    let response = app
+        .send(
+            by.post(&conversation_uri(conversation, "/members"))
+                .json(json!({"userIds": [person.id], "shareHistory": share})),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn shared_history_brings_quotes_reactions_and_an_authors_rights_with_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let cy = app.person("Cy Twombly", "member").await;
+    let di = app.person("Di Fosse", "member").await;
+    let chat = app.group_chat(&ada, &[&bo, &cy], None).await;
+    let cys = app.say(&cy, &chat, "Cy's earlier words").await;
+    let before = app.say(&ada, &chat, "Before").await;
+    assert_eq!(
+        app.send(react(&bo, &chat, &before, "like")).await.status(),
+        StatusCode::OK
+    );
+    let answered = reply(&app, &bo, &chat, &cys, "Re Cy").await;
+    assert_eq!(
+        app.send(leave(&cy, &chat)).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    // Cy comes back with the chat's history; Di arrives with only new messages.
+    add_sharing(&app, &ada, &chat, &cy, true).await;
+    add_sharing(&app, &ada, &chat, &di, false).await;
+
+    // Cy sees the shared messages as any member does: quotes, reactions, who reacted.
+    let seen = as_seen_by(&app, &cy, &chat, &before).await;
+    assert_eq!(seen["reactions"], summary(&[("like", 1)], None));
+    let (status, page) = answer(app.send(reactors(&cy, &chat, &before, "")).await).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["items"][0]["user"]["id"], json!(bo.id));
+    assert_eq!(
+        as_seen_by(&app, &cy, &chat, &answered).await["replyTo"]["state"],
+        "visible"
+    );
+    let (status, _) = answer(app.send(react(&cy, &chat, &before, "love")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let quoting = reply(&app, &cy, &chat, &before, "I remember").await;
+    assert_eq!(quoting["replyTo"]["id"], before["id"]);
+    // And has an author's rights over their own earlier message again.
+    assert_eq!(
+        app.send(delete(&cy, &chat, &cys)).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        as_seen_by(&app, &bo, &chat, &answered).await["replyTo"]["state"],
+        "deleted"
+    );
+
+    // Di's history starts on arrival: none of it, not even in quotes.
+    for call in [
+        react(&di, &chat, &before, "like"),
+        reactors(&di, &chat, &before, ""),
+    ] {
+        assert_eq!(
+            code(app.send(call).await).await,
+            (StatusCode::NOT_FOUND, json!("not_found"))
+        );
+    }
+    let (status, body) = answer(
+        app.send(send(
+            &di,
+            &chat,
+            json!({"body": "Re", "replyToId": before["id"]}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        as_seen_by(&app, &di, &chat, &quoting).await["replyTo"]["state"],
+        "unavailable"
+    );
+}
+
 // Moderation.
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
