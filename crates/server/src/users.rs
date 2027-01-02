@@ -388,9 +388,6 @@ pub(crate) async fn update_me(
     if !errors.is_empty() {
         return Err(ApiError::Validation(errors));
     }
-    state
-        .rate_limiter()
-        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
 
     let mut tx = auth.db.begin().await?;
     let current = sqlx::query_as::<_, User>(concat!(
@@ -424,6 +421,10 @@ pub(crate) async fn update_me(
     if changed.is_empty() {
         return Ok(Json(current));
     }
+    // Only a change counts against the limit.
+    state
+        .rate_limiter()
+        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
 
     let updated = sqlx::query_as::<_, User>(concat!(
         "update users as u set display_name = $2, job_title = $3, department = $4, location = $5, \

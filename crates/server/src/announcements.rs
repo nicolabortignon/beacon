@@ -1079,11 +1079,12 @@ pub(crate) async fn end(
     };
     let row = readable(&auth.db, &id, &auth.user).await?;
     may_manage(&row)?;
-    state
-        .rate_limiter()
-        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
     let mut tx = auth.db.begin().await?;
     if row.live() {
+        // Ending one that has ended already changes nothing, and costs nothing.
+        state
+            .rate_limiter()
+            .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
         // Waits for acknowledgements on their way (see `acknowledge`).
         let ended: Option<Uuid> = sqlx::query_scalar(
             "update announcements set ended_at = now(), ended_by = $2 \

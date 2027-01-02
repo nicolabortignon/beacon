@@ -118,14 +118,22 @@ pub(crate) async fn update(
         // There's always a theme; `system` is the way back to the default.
         Some(None) => return Err(ApiError::invalid("theme", CHOOSE_A_THEME)),
     };
+    let current = sqlx::query_as::<_, Preferences>("select theme from users where id = $1")
+        .bind(auth.user.id)
+        .fetch_one(&auth.db)
+        .await?;
+    let Some(theme) = theme.filter(|theme| *theme != current.theme) else {
+        // Nothing changes, so nothing counts against the limit.
+        return Ok(Json(current));
+    };
     state
         .rate_limiter()
         .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
     let preferences = sqlx::query_as::<_, Preferences>(
-        "update users set theme = coalesce($2, theme) where id = $1 returning theme",
+        "update users set theme = $2 where id = $1 returning theme",
     )
     .bind(auth.user.id)
-    .bind(theme.map(Theme::as_str))
+    .bind(theme.as_str())
     .fetch_one(&auth.db)
     .await?;
     Ok(Json(preferences))

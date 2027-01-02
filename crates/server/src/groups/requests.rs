@@ -141,7 +141,6 @@ pub(crate) async fn cancel(
 ) -> Result<StatusCode, ApiError> {
     let group = super::visible(&auth, &id).await?;
     policy::cancel_request(&group.facts(), &group.actor(auth.user.org_role)?)?;
-    super::limit_membership(&state, &auth)?;
     let mut tx = auth.db.begin().await?;
     let cancelled = sqlx::query(
         "update group_join_requests set status = 'cancelled', decided_at = now(), \
@@ -155,6 +154,8 @@ pub(crate) async fn cancel(
     if cancelled.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
+    // Only a request that was pending counts; refused, the cancellation rolls back.
+    super::limit_membership(&state, &auth)?;
     super::membership_changed(&mut tx, group.id, auth.user.id, None).await?;
     tx.commit().await?;
     state.realtime().wake();

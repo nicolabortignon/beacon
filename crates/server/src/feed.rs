@@ -154,6 +154,15 @@ pub(crate) async fn seen(
         .await?
         .ok_or(ApiError::NotFound)?
         .readable_by(&auth.user)?;
+    let marker: Option<Uuid> =
+        sqlx::query_scalar("select seen_post_id from feed_markers where user_id = $1")
+            .bind(auth.user.id)
+            .fetch_optional(&auth.db)
+            .await?;
+    if marker.is_some_and(|marker| marker >= request.post_id) {
+        // The marker only moves forward: this changes nothing, and costs nothing.
+        return Ok(StatusCode::NO_CONTENT);
+    }
     state
         .rate_limiter()
         .check(&[(Limit::MarkRead, rate_limit::user_key(auth.user.id))])?;

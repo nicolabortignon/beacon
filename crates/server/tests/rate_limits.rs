@@ -359,3 +359,146 @@ async fn invite_previews_are_limited_per_address(db: PgPool) {
     assert_eq!(status, StatusCode::OK, "another address: {body}");
     assert_eq!(body["email"], "grace@example.com");
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn changes_that_change_nothing_cost_nothing(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let mo = app.person("Mo Member", "member").await;
+    let group = app.group(&owner, "Design", "closed").await;
+    app.make_member(&group, &mo, "member").await;
+    let company = app.company_group(&owner).await;
+    let older = app.write(&owner, &company, "Older").await;
+    let newer = app.write(&owner, &company, "Newer").await;
+    let comment = app.comment(&owner, &newer, "A comment").await;
+    let poll = app
+        .write_poll(
+            &owner,
+            &group,
+            "Lunch?",
+            json!({"options": ["Pizza", "Salad"]}),
+        )
+        .await;
+    let (status, announcement) = answer(
+        app.send(
+            owner
+                .post("/api/v1/announcements")
+                .json(json!({"postId": older["id"], "title": "The move"})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{announcement}");
+    let announcement = format!("/api/v1/announcements/{}", id_of(&announcement));
+    // What each no-op below leaves as it is, set while the limits are still open.
+    let setting_up = [
+        owner.patch("/api/v1/users/me", json!({"jobTitle": "Pilot"})),
+        owner.patch("/api/v1/me/preferences", json!({"theme": "dark"})),
+        owner.post(&format!("{announcement}/end")),
+        owner.post(&post_uri(&poll, "/poll/close")),
+        owner
+            .post("/api/v1/feed/seen")
+            .json(json!({"postId": newer["id"]})),
+    ];
+    for call in setting_up {
+        let (status, body) = answer(app.send(call).await).await;
+        assert!(status.is_success(), "{status}: {body}");
+    }
+
+    use_up_for(&app, Limit::Edit, &owner);
+    use_up_for(&app, Limit::MarkRead, &owner);
+    use_up_for(&app, Limit::Membership, &owner);
+    use_up_for(&app, Limit::Membership, &mo);
+
+    let no_ops = [
+        (
+            "the same profile",
+            owner.patch("/api/v1/users/me", json!({"jobTitle": "Pilot"})),
+            StatusCode::OK,
+        ),
+        (
+            "the same theme",
+            owner.patch("/api/v1/me/preferences", json!({"theme": "dark"})),
+            StatusCode::OK,
+        ),
+        (
+            "no preference at all",
+            owner.patch("/api/v1/me/preferences", json!({})),
+            StatusCode::OK,
+        ),
+        (
+            "ending an ended announcement",
+            owner.post(&format!("{announcement}/end")),
+            StatusCode::OK,
+        ),
+        (
+            "an older post seen",
+            owner
+                .post("/api/v1/feed/seen")
+                .json(json!({"postId": older["id"]})),
+            StatusCode::NO_CONTENT,
+        ),
+        (
+            "the newest post seen again",
+            owner
+                .post("/api/v1/feed/seen")
+                .json(json!({"postId": newer["id"]})),
+            StatusCode::NO_CONTENT,
+        ),
+        (
+            "cancelling a request there isn't",
+            mo.delete(&group_uri(&group, "/join-request")),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "joining a group one is in",
+            mo.post(&group_uri(&group, "/join")),
+            StatusCode::OK,
+        ),
+        (
+            "the same role",
+            owner.patch(
+                &group_uri(&group, &format!("/members/{}", mo.id)),
+                json!({"role": "member"}),
+            ),
+            StatusCode::OK,
+        ),
+        (
+            "the same group name",
+            owner.patch(&group_uri(&group, ""), json!({"name": "Design"})),
+            StatusCode::OK,
+        ),
+        (
+            "unarchiving a group that isn't archived",
+            owner.post(&group_uri(&group, "/unarchive")),
+            StatusCode::OK,
+        ),
+        (
+            "the same comment",
+            owner.patch(&comment_uri(&comment, ""), json!({"body": "A comment"})),
+            StatusCode::OK,
+        ),
+        (
+            "unpinning a post that isn't pinned",
+            owner.delete(&post_uri(&newer, "/pin")),
+            StatusCode::OK,
+        ),
+        (
+            "closing a closed poll",
+            owner.post(&post_uri(&poll, "/poll/close")),
+            StatusCode::OK,
+        ),
+    ];
+    for (what, call, expected) in no_ops {
+        let (status, body) = answer(app.send(call).await).await;
+        assert_eq!(status, expected, "{what}: {body}");
+    }
+    // A real change is still refused.
+    assert_limited(
+        &app,
+        "a new theme",
+        owner.patch("/api/v1/me/preferences", json!({"theme": "light"})),
+    )
+    .await;
+}
