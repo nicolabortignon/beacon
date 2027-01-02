@@ -135,7 +135,11 @@ const sideColumn = style({
 });
 
 interface PageColumnsProps {
-  /** The side column's panels; `null` while there's nothing to show there. */
+  /**
+   * The side column's panels; `null` while there's nothing to show there. No page passes `null`
+   * today: each side column shows its own loading state, or a skeleton's placeholders. It's for
+   * a page whose side column's content loads separately from the main column's.
+   */
   aside: ReactNode;
   /**
    * The side column's name, which makes it a region landmark ("Reporting line"). `null` only for
@@ -161,10 +165,10 @@ function hasContent(node: ReactNode): boolean {
  * A main (reading) column of up to 800px at the start, and, from `xl` (1280px), a side column at
  * the end: a quarter of the width, at least 320px, its panels one above the other, with what's
  * left over between the two. They line up with what's above them (the page's header), so they
- * belong directly under it, as wide as it. While `aside` is empty (its data still loading), the
- * side column's place is kept from `xl`, empty and hidden from screen readers, so the main column
- * keeps its width when it arrives. `PageLayout` uses it for `aside`; tab panels use it on their
- * own (a group's Posts tab).
+ * belong directly under it, as wide as it. While `aside` is empty (its data still loading
+ * separately; no page does that today), the side column's place is kept from `xl`, empty and
+ * hidden from screen readers, so the main column keeps its width when it arrives. `PageLayout`
+ * uses it for `aside`; tab panels use it on their own (a group's Posts tab).
  */
 export function PageColumns({
   aside,
@@ -227,10 +231,11 @@ interface WithoutAside {
 }
 
 /**
- * A side column from `xl` (1280px): the children become the main (reading) column, up to 800px
- * and lined up with the heading block, which spans the page, at its start. See
- * `PageColumns`. Pass `aside` in every state of the page, `null` while it loads: the layout (and
- * the heading element, which may have focus) then stays put when it arrives.
+ * A side column from `xl` (1280px): the children become the main (reading) column, up to 800px,
+ * at the start of the heading block, which spans the page. See `PageColumns`. Pass `aside` in
+ * every state of the page, `null` while it loads (no page needs to today: their side columns show
+ * their own loading states): the layout (and the heading element, which may have focus) then
+ * stays put when it arrives.
  */
 interface WithAside {
   aside: ReactNode;
