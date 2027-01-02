@@ -25,13 +25,14 @@ use super::groups::Person;
 /// How long tests wait for something that should happen.
 pub const PATIENCE: Duration = Duration::from_secs(5);
 
-/// Limits for tests: the defaults, with no heartbeat or session check during a test (tests that
-/// need them shorten them).
+/// Limits for tests: the defaults, with no heartbeat or session check during a test, and each
+/// count change sent as it comes (tests that need them set them).
 pub fn test_limits() -> Limits {
     Limits {
         heartbeat: Duration::from_secs(3600),
         idle_timeout: Duration::from_secs(3600),
         session_check: Duration::from_secs(3600),
+        count_window: Duration::ZERO,
         ..Limits::default()
     }
 }

@@ -434,6 +434,89 @@ async fn first_views_send_the_seen_count(db: PgPool) {
     assert_eq!(socket.event("post.created").await["postId"], marker["id"]);
 }
 
+/// Reads messages up to the one of type `until`, skipping heartbeats; returns them, it included.
+async fn messages_until(socket: &mut common::realtime::Socket, until: &str) -> Vec<Value> {
+    let mut messages = Vec::new();
+    loop {
+        match socket.read().await {
+            Read::Message(message) if message["type"] == "heartbeat" => {}
+            Read::Message(message) => {
+                let done = message["type"] == until;
+                messages.push(message);
+                if done {
+                    return messages;
+                }
+            }
+            other => panic!("expected {until}, got {other:?}"),
+        }
+    }
+}
+
+/// With the servers' window, a burst of count changes (five people seeing a post within a second)
+/// reaches a socket as at most two `seen.changed`: one at once, then one with every view once the
+/// window has passed. Nothing is numbered before it goes, so a client that heard the first and resumes
+/// from it still hears the last.
+#[sqlx::test]
+async fn a_burst_of_count_changes_arrives_as_its_latest_counts(db: PgPool) {
+    let app = app_with(
+        db,
+        Limits {
+            count_window: Limits::default().count_window,
+            ..test_limits()
+        },
+    );
+    let owner = app.organisation().await;
+    let group = app.group(&owner, "Open", "open").await;
+    let post = app.write(&owner, &group, "Hello").await;
+    let mut readers = Vec::new();
+    for name in ["Ada", "Bea", "Cy", "Di", "Ed"] {
+        readers.push(app.person(name, "member").await);
+    }
+    let server = TestServer::start(&app).await;
+    let mut socket = server.ready(&owner).await;
+
+    // One after another, each with time to go out alone: without the window, five messages.
+    let seen = json!({"postIds": [post["id"]]});
+    for reader in &readers {
+        ok(
+            &app,
+            reader.post("/api/v1/post-views").json(seen.clone()),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Once the outbox is empty, whatever was held has gone.
+    server.caught_up().await;
+    let marker = marker(&app, &owner, &group).await;
+    let live = messages_until(&mut socket, "post.created").await;
+
+    let (counts, last) = live.split_at(live.len() - 1);
+    assert_eq!(last[0]["data"]["postId"], marker["id"]);
+    assert!(
+        (1..=2).contains(&counts.len())
+            && counts
+                .iter()
+                .all(|message| message["type"] == "seen.changed"),
+        "{live:?}"
+    );
+    assert_eq!(counts.last().unwrap()["data"]["seenCount"], 5, "{counts:?}");
+    // Resuming from the first, the rest is replayed.
+    let first = counts[0]["id"].as_str().unwrap();
+    let mut resumed = server.connect_after(&owner, Some(first)).await;
+    let replayed: Vec<Value> = messages_until(&mut resumed, "ready")
+        .await
+        .into_iter()
+        .map(|message| json!([message["type"], message["data"]["seenCount"]]))
+        .collect();
+    let mut expected: Vec<Value> = counts[1..]
+        .iter()
+        .map(|_| json!(["seen.changed", 5]))
+        .collect();
+    expected.extend([json!(["post.created", null]), json!(["ready", null])]);
+    assert_eq!(replayed, expected);
+}
+
 #[sqlx::test]
 async fn membership_changes_reach_only_the_person(db: PgPool) {
     let app = app_with(db, test_limits());

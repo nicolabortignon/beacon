@@ -531,7 +531,20 @@ impl Change {
             _ => None,
         }
     }
+
+    /// Whether it carries only a post's or a comment's counts (`seen.changed`,
+    /// `reactions.changed`), which may wait out [`super::Limits::count_window`] before they're
+    /// numbered, to go as one.
+    pub(crate) fn coalesces(&self) -> bool {
+        matches!(
+            self,
+            Self::SeenChanged { .. } | Self::ReactionsChanged { .. }
+        )
+    }
 }
+
+/// The `kind`s of the changes that [`Change::coalesces`], for the sequencer's query.
+pub(crate) const COALESCED_KINDS: [&str; 2] = ["seen.changed", "reactions.changed"];
 
 /// Keeps, of the changes that may be merged (`reactions.changed`, `poll.changed`,
 /// `seen.changed`, `message.updated`, `message.reactions.changed` and
@@ -681,6 +694,37 @@ mod tests {
         .into_columns();
         assert_eq!(kind, "post.created");
         assert_eq!(data, json!({"postId": id(1), "authorId": id(2)}));
+    }
+
+    /// The sequencer's list of kinds says the same as [`Change::coalesces`]: post and comment
+    /// counts, not chat's, polls' or anything else.
+    #[test]
+    fn only_post_and_comment_counts_coalesce() {
+        let coalescing = [
+            Change::SeenChanged { post_id: id(1) },
+            Change::ReactionsChanged {
+                post_id: id(1),
+                comment_id: None,
+            },
+            Change::ReactionsChanged {
+                post_id: id(1),
+                comment_id: Some(id(2)),
+            },
+        ];
+        let others = [
+            Change::PollChanged { post_id: id(1) },
+            Change::MessageReactionsChanged { message_id: id(3) },
+            Change::MessageUpdated { message_id: id(3) },
+            Change::PostUpdated { post_id: id(1) },
+        ];
+        for change in coalescing {
+            assert!(change.coalesces(), "{change:?}");
+            assert!(COALESCED_KINDS.contains(&change.into_columns().0.as_str()));
+        }
+        for change in others {
+            assert!(!change.coalesces(), "{change:?}");
+            assert!(!COALESCED_KINDS.contains(&change.into_columns().0.as_str()));
+        }
     }
 
     #[test]

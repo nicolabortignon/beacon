@@ -46,6 +46,10 @@ pub struct Limits {
     pub resume_window: Duration,
     /// Most events replayed to one socket; past this it gets `resync`.
     pub max_replay: usize,
+    /// How long a post's or comment's next count changes (`seen.changed`, `reactions.changed`)
+    /// wait after its counts were last numbered, to go as one with the counts as they are then.
+    /// Zero numbers each at once.
+    pub count_window: Duration,
     /// How often the sessions of connected sockets are checked.
     pub session_check: Duration,
     /// How long shutting down waits for sockets to close.
@@ -65,6 +69,7 @@ impl Default for Limits {
             max_message: 1024,
             resume_window: Duration::from_secs(10 * 60),
             max_replay: 1_000,
+            count_window: Duration::from_secs(2),
             session_check: Duration::from_secs(5),
             shutdown_grace: Duration::from_secs(5),
         }

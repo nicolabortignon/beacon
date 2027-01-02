@@ -9,6 +9,9 @@
 //!    has since been deleted, and work out who may receive each one with the policy REST uses.
 //!    Then route them into the queues of the connected sockets.
 //!
+//! A post's or comment's count changes wait in the outbox while its counts were numbered within
+//! [`super::Limits::count_window`], then go as one (see [`sequence`]).
+//!
 //! Every few seconds it also checks the sessions of the connected sockets, and every minute it
 //! deletes events older than [`RETENTION`].
 
@@ -164,18 +167,55 @@ struct OutboxRow {
     created_at: OffsetDateTime,
 }
 
+impl OutboxRow {
+    /// What it's merged on when it's a count change that [`Change::coalesces`].
+    fn coalesce_key(&self) -> Option<MergeKey> {
+        let scope = match (self.group_id, self.user_id, self.conversation_id) {
+            (Some(group), None, None) => Scope::Group(group),
+            (None, Some(user), None) => Scope::Person(user),
+            (None, None, Some(conversation)) => Scope::Conversation(conversation),
+            _ => return None,
+        };
+        let change = Change::from_columns(&self.kind, self.data.clone())?;
+        change
+            .coalesces()
+            .then(|| change.merge_key(scope))
+            .flatten()
+    }
+}
+
 /// Moves up to [`BATCH`] committed outbox rows into the stream, numbered in order. Returns how
-/// many moved.
-pub(crate) async fn sequence(db: &PgPool) -> Result<usize, sqlx::Error> {
+/// many left the outbox.
+///
+/// Count changes that [`Change::coalesces`] are held back by `window` (B1 of the load test:
+/// they were nearly every message sent). One about a post or comment whose counts were numbered
+/// less than `window` ago stays in the outbox, where nothing has a position yet, so no cursor can
+/// pass it (holding a numbered event back while later ones went out would let a client resume
+/// after it and never hear it). Other rows go past it. Once `window` has passed, the next pass
+/// numbers one event for everything held about that post or comment, the last change's, and
+/// deletes the rest: its counts are read on delivery, after all of them committed, so the latest
+/// counts win. Changes about the same thing in one pass are numbered once in the same way. The
+/// window is judged by the database's clock against `realtime_events.created_at`, so replicas
+/// share it. A zero `window` numbers everything as it comes.
+pub(crate) async fn sequence(db: &PgPool, window: Duration) -> Result<usize, sqlx::Error> {
     let mut tx = db.begin().await?;
     let moved: Vec<OutboxRow> = sqlx::query_as(
         "with moved as ( \
              delete from realtime_outbox where id in ( \
-                 select id from realtime_outbox order by id limit $1 for update skip locked) \
+                 select o.id from realtime_outbox o \
+                 where not exists ( \
+                     select from realtime_events e \
+                     where $2 > 0 and e.created_at > now() - make_interval(secs => $2) \
+                       and e.kind = any($3) and e.kind = o.kind and e.data = o.data \
+                       and e.group_id is not distinct from o.group_id \
+                       and e.conversation_id is not distinct from o.conversation_id) \
+                 order by o.id limit $1 for update of o skip locked) \
              returning id, group_id, user_id, conversation_id, kind, data, created_at) \
          select group_id, user_id, conversation_id, kind, data, created_at from moved order by id",
     )
     .bind(BATCH)
+    .bind(window.as_secs_f64())
+    .bind(super::events::COALESCED_KINDS)
     .fetch_all(&mut *tx)
     .await?;
     if moved.is_empty() {
@@ -183,7 +223,12 @@ pub(crate) async fn sequence(db: &PgPool) -> Result<usize, sqlx::Error> {
         return Ok(0);
     }
     let moved_len = moved.len();
-    let count = i64::try_from(moved_len).expect("a batch fits");
+    let moved = if window.is_zero() {
+        moved
+    } else {
+        merge(moved, OutboxRow::coalesce_key)
+    };
+    let count = i64::try_from(moved.len()).expect("a batch fits");
     // Held until this commits, so numbers are committed in the order they're given.
     let last: i64 =
         sqlx::query_scalar("update realtime_state set last_id = last_id + $1 returning last_id")
@@ -1003,7 +1048,8 @@ fn conversation_message(
 /// Sequences whatever the outbox holds, then delivers every event after `delivered`, advancing
 /// it. A failure leaves `delivered` where it got to, so the next attempt picks up from there.
 async fn pump(realtime: &Realtime, db: &PgPool, delivered: &mut i64) -> anyhow::Result<()> {
-    while sequence(db).await? == BATCH_SIZE {}
+    let window = realtime.limits().count_window;
+    while sequence(db, window).await? == BATCH_SIZE {}
     let key = realtime
         .key()
         .expect("the dispatcher starts the stream first");
@@ -1284,5 +1330,114 @@ mod tests {
 
     fn json(id: Uuid) -> serde_json::Value {
         serde_json::json!(id)
+    }
+
+    /// The changes numbered so far, in order.
+    async fn numbered(db: &PgPool) -> Vec<Change> {
+        let rows: Vec<(String, serde_json::Value)> =
+            sqlx::query_as("select kind, data from realtime_events order by id")
+                .fetch_all(db)
+                .await
+                .unwrap();
+        rows.into_iter()
+            .map(|(kind, data)| Change::from_columns(&kind, data).unwrap())
+            .collect()
+    }
+
+    async fn waiting(db: &PgPool) -> i64 {
+        sqlx::query_scalar("select count(*) from realtime_outbox")
+            .fetch_one(db)
+            .await
+            .unwrap()
+    }
+
+    /// A post's or comment's count changes wait in the outbox while a count event about it was
+    /// numbered within the window, holding up nothing else; once it has passed, the next pass
+    /// numbers one event for them all, the last one's. Changes about the same thing in one pass
+    /// are numbered once too. With no window, each is numbered as it comes.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn count_changes_wait_out_their_window_before_they_are_numbered(db: PgPool) {
+        let (group, post, other, comment, author) = (
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+        );
+        let window = Duration::from_secs(60);
+        let seen = |post_id| Change::SeenChanged { post_id };
+        let reactions = |post_id, comment_id| Change::ReactionsChanged {
+            post_id,
+            comment_id,
+        };
+        let created = Change::PostCreated {
+            post_id: other,
+            author_id: author,
+        };
+        let updated = Change::PostUpdated { post_id: other };
+        let emitted = async |changes: Vec<Change>| {
+            let mut conn = db.acquire().await.unwrap();
+            emit(
+                &mut conn,
+                changes
+                    .into_iter()
+                    .map(|change| (Scope::Group(group), change)),
+            )
+            .await
+            .unwrap();
+        };
+
+        emitted(vec![
+            seen(post),
+            seen(post),
+            reactions(post, None),
+            created.clone(),
+            seen(post),
+            reactions(post, Some(comment)),
+        ])
+        .await;
+        assert_eq!(sequence(&db, window).await.unwrap(), 6);
+        assert_eq!(
+            numbered(&db).await,
+            [
+                reactions(post, None),
+                created,
+                seen(post),
+                reactions(post, Some(comment)),
+            ]
+        );
+        assert_eq!(waiting(&db).await, 0);
+
+        // Within the window: held, while everything else goes through.
+        emitted(vec![
+            seen(post),
+            reactions(post, Some(comment)),
+            updated.clone(),
+            seen(other),
+            seen(post),
+        ])
+        .await;
+        assert_eq!(sequence(&db, window).await.unwrap(), 2);
+        assert_eq!(numbered(&db).await[4..], [updated, seen(other)]);
+        assert_eq!(waiting(&db).await, 3);
+        assert_eq!(sequence(&db, window).await.unwrap(), 0);
+
+        // Once it has passed: one event for each, where the last change was.
+        sqlx::query("update realtime_events set created_at = created_at - interval '2 minutes'")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(sequence(&db, window).await.unwrap(), 3);
+        assert_eq!(
+            numbered(&db).await[6..],
+            [reactions(post, Some(comment)), seen(post)]
+        );
+        assert_eq!(waiting(&db).await, 0);
+
+        // No window: each as it comes.
+        emitted(vec![seen(post), seen(post)]).await;
+        assert_eq!(sequence(&db, Duration::ZERO).await.unwrap(), 2);
+        assert_eq!(numbered(&db).await[8..], [seen(post), seen(post)]);
     }
 }
