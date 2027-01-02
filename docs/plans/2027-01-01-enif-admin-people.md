@@ -67,6 +67,7 @@ Made by the coordinator for Enif (2027-01-01), plus what building it needed. Eac
 - `invites.user_id uuid references users (id) on delete set null`, indexed where not null: the invited person.
 - **Backfill:** each open invite (not accepted, revoked or expired), one per email address, the newest, gets an invited person (`display_name` empty, its role, created when the invite was) and points at it.
 - `users_people_admin_idx on users (lower(coalesce(nullif(display_name, ''), email::text)), id)`: the list's order, for every status (the directory's index holds active people only).
+- `sessions_user_idx` now holds every session, not only live ones: "last active" reads each person's latest session, and signing out revokes one (see Performance).
 - An invited person's `display_name` is empty until a name is given (the invite's optional name, part 2's import) or they accept.
 
 ### API (`/api/v1`, JSON, camelCase; tag `admin` unless noted)
@@ -152,11 +153,12 @@ The web labels them ("Changed someone's role", "Deactivated someone", "Reactivat
 
 ### Web: Admin › People (`routes/admin-people.tsx`, components in `people-admin/`, API in `lib/peopleAdmin.ts`)
 
-- **Address:** `/admin/people?q=&status=&role=` (`peopleFiltersFrom` keeps only valid values), so a filtered list can be shared; filters replace the history entry, as the audit log's do. The page already sits in Admin's own navigation (`AdminNav`, in this route file): no change to Aston's shell.
+- **Address:** `/admin/people?q=&status=&role=` (`peopleFiltersFrom` keeps only valid values), so a filtered list can be shared; filters replace the history entry, as the audit log's do. No change to Aston's shell.
+- **Admin's navigation becomes S2 `Tabs`** (the coordinator's visual QA, 2027-01-02): the hand-built links (`AdminNav`) didn't wrap, so below about 400px "Sample data" ran off the edge and widened the page (layout rule 5, WCAG 1.4.10), and the bold current item shifted its neighbours. S2 tabs fold into a picker when they don't fit. Each tab opens its page's address (`keyboardActivation="manual"`, so arrow keys don't navigate on every press), and the page is the tab panel. Pages someone can't use (an admin at Sample data) show without tabs.
 - **Heading** "People", with "Invite people" (the page's one accent button) opening the invite dialog: email address, an optional name ("They can change it when they accept"), and, for owners, the role. Once made, the dialog shows the link with **Copy link** (falling back to selecting it where the clipboard isn't available), as today.
 - **Only owner:** an owner who is the only one sees an informative `InlineAlert`: "You're the only owner. To hand on ownership or step down, make someone else an owner first: choose Change role in their actions."
 - **Filters** in a `search` landmark: `SearchField` "Search people" (name, email, job title or department; 300ms after typing stops), `Picker` "Status" (Any status, Active, Invited, Deactivated), `Picker` "Role" (Any role, Owner, Admin, Member), and "Clear filters" while any is set (focus moves to the search field).
-- **Table** (`TableView`, no height, "Show more people" with `useShowMore`, sideways scrolling inside its own region on narrow screens): **Name** (the row header; a link to the profile for people who have joined; "No name yet" for invited people without one), **Email**, **Job title**, **Department**, **Role**, **Status** (`StatusLight`: Active positive, Invited informative, "Link expired" notice when an invited person's link no longer works, Deactivated neutral; a "Sample" `Badge` for sample people), **Last active** (Geist Mono 12px; "Not known"), and an **Actions** column (`ActionMenu`, labelled "Actions for Ada Lovelace"). Empty states for no people and for filters matching nobody.
+- **Table** (`TableView`, no height, "Show more people" with `useShowMore`, sideways scrolling inside its own region on narrow screens): **Name** (the row header; a link to the profile for people who have joined; an invited person without a name is shown by their email address, quietly, so each row still has a name that tells it apart), **Email**, **Job title**, **Department**, **Role**, **Status** (`StatusLight`: Active positive, Invited informative, "Link expired" notice when an invited person's link no longer works, Deactivated neutral; a "Sample" `Badge` for sample people), **Last active** (Geist Mono 12px; "Not known"), and an **Actions** column (`ActionMenu`, labelled "Actions for Ada Lovelace"). Empty states for no people and for filters matching nobody.
 - **Actions**, only those the reader may take:
   - active people: **Change role…** (a `Dialog` with a `RadioGroup`: Member, Admin, and Owner for owners, each with a one-line description; the only owner's dialog explains how to hand on ownership instead; changing your own role says what you'll lose), **Deactivate…** (not on your own row);
   - deactivated people: **Reactivate…**;
@@ -168,7 +170,8 @@ The web labels them ("Changed someone's role", "Deactivated someone", "Reactivat
 
 - **S2 components used:** `TableView` (with `Column`, `Row`, `Cell`, `TableBody`, `TableHeader`), `ActionMenu`/`MenuItem`, `Dialog`, `DialogTrigger`, `AlertDialog`, `Form`, `TextField`, `SearchField`, `Picker`, `RadioGroup`/`Radio`, `StatusLight`, `Badge`, `InlineAlert`, `IllustratedMessage` (no illustration, §2.5), `Button`, `ButtonGroup`, `Link`, `Toast` (through `lib/toast`).
 - **Considered, not used:** `ActionBar` for bulk actions (see Follow-ups: it sits at the bottom of the `TableView`'s own scroll area, and Beacon's tables have no height, layout rule 1, so on a long list it would be out of view); `TagGroup` for active filters (three filters fit as pickers, and "Clear filters" resets them); `ContextualHelp` next to roles (each radio's own description says it); `SegmentedControl` for status (four options with "Any" read better as a picker, and it would widen the filter bar past 320px).
-- **Custom pieces:** none. The Admin navigation stays as it is (Elnath's, in this route file).
+- **Custom pieces:** none. Admin's navigation, hand-built until now, becomes S2 `Tabs` (see Web).
+- **Style macro trap** (visual QA): `font` sets a colour too, so `color` always comes after `font` in a style object, never before.
 - **Copy** follows Spectrum's writing rules: sentence case, no full stops on short phrases, confirmations as questions that name the person, buttons that repeat the verb ("Deactivate", "Reactivate", "Revoke", "Get new link").
 
 ### Accessibility
@@ -179,6 +182,18 @@ The web labels them ("Changed someone's role", "Deactivated someone", "Reactivat
 - Filters are labelled, in a `search` landmark; their results are announced through the shared announcer ("12 people").
 
 ---
+
+### Performance
+
+3,000 sample people (Acamar), 1,500 sessions for 500 of them, 300 deactivated, measured by `people_admin_query_plans` (ignored; `cargo test -p beacon-server --test people_admin -- --ignored --nocapture`), debug build on the Mac:
+
+| Query | Plan | Execution |
+|---|---|---|
+| Everyone, 100 | `users_people_admin_idx` in order, stopping at 101; per row, the latest session through `sessions_user_idx` and the invite through `invites_user_idx` (only for invited people) | 0.5 ms |
+| Deactivated, 100 | the same index, filtering | 1.0 ms |
+| Search `%an%` | the same index, filtering on `search_text` | 0.5 ms |
+
+Before `sessions_user_idx` held every session, "last active" scanned `sessions` once per row: 3.3 ms a page with 1,500 sessions, growing with them. Requests took 15–25 ms end to end in the debug build, most of it the session check. A search that matches nobody reads all 3,000 rows through the index (under 2 ms); a trigram index over every status could follow if organisations grow tenfold.
 
 ## Tests (part 1)
 
