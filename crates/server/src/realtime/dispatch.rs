@@ -832,18 +832,18 @@ async fn pump(realtime: &Realtime, db: &PgPool, delivered: &mut i64) -> anyhow::
 }
 
 /// Closes the sockets whose sessions have ended since they connected: revoked (a deactivated
-/// person's sessions are revoked by a trigger), expired, or their person no longer active. The
-/// conditions are the session extractor's.
+/// person's sessions are revoked by a trigger), expired or past their cap, or their person no
+/// longer active. The conditions are the session extractor's.
 pub(crate) async fn check_sessions(realtime: &Realtime, db: &PgPool) -> Result<(), sqlx::Error> {
     let sessions = realtime.sessions();
     if sessions.is_empty() {
         return Ok(());
     }
-    let valid: HashSet<Uuid> = sqlx::query_scalar(
-        "select s.id from sessions s join users u on u.id = s.user_id \
-         where s.id = any($1) and s.revoked_at is null and s.expires_at > now() \
-           and u.status = 'active' and not u.is_sample",
-    )
+    let valid: HashSet<Uuid> = sqlx::query_scalar(concat!(
+        "select s.id from sessions s join users u on u.id = s.user_id where s.id = any($1) and ",
+        crate::auth::session::sql_session_live!("s"),
+        " and u.status = 'active' and not u.is_sample"
+    ))
     .bind(&sessions)
     .fetch_all(db)
     .await?

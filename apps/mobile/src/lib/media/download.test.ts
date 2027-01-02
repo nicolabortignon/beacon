@@ -245,7 +245,7 @@ describe('shareAttachment', () => {
     const onUnauthorized = vi.fn();
     fakes.downloadError = new Error('response has status 401');
     await shareAttachment(createApiClient({ baseUrl: 'https://beacon.example.com', token: 'old', onUnauthorized }), pdf);
-    expect(onUnauthorized).toHaveBeenCalledWith('old');
+    expect(onUnauthorized).toHaveBeenCalledWith('old', null);
 
     fakes.downloadError = new Error('offline');
     expect(await shareAttachment(api, pdf)).toEqual({ ok: false, reason: 'download', error: { kind: 'network' } });
