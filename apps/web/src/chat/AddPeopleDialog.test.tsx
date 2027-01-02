@@ -459,7 +459,10 @@ describe('adding people to a group chat', () => {
 
       await user.type(await screen.findByRole('textbox', {name: 'Message Design team'}), 'Hi');
       await user.keyboard('{Enter}');
-      await within(thread()).findByText('Sent');
+      // The thread comes with the messages, after the composer: it may not be there yet.
+      await within(await screen.findByRole('region', {name: 'Messages in Design team'})).findByText(
+        'Sent'
+      );
       expect(lastMessageOf(queryClient)).not.toBeNull();
       await openDialog(user);
 
