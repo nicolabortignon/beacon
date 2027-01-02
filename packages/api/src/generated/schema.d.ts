@@ -1678,7 +1678,7 @@ export interface paths {
          * @description The cases the caller moderates: reports gathered by the post, comment or chat message they're
          *     about. Open cases come oldest first, so nothing waits forever; resolved ones most recently
          *     decided first. Owners and admins see every case, a group's admins and moderators its posts'
-         *     and comments'; nobody sees a case about what they wrote. A chat message's case lists no
+         *     and comments' (not while it's deleted); nobody sees a case about what they wrote. A chat message's case lists no
          *     author or excerpt: open it to see the message (which is audited).
          */
         get: operations["listModerationCases"];
@@ -4052,7 +4052,7 @@ export interface components {
          * @description What kind of place a case's item is in.
          * @enum {string}
          */
-        PlaceKind: "group" | "secret_group" | "conversation";
+        PlaceKind: "group" | "secret_group" | "deleted_group" | "conversation";
         /**
          * @description A post's poll; the post's body is the question. Results and voters are visible to everyone
          *     who can read the post.

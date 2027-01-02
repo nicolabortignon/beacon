@@ -7212,7 +7212,7 @@
           "moderation"
         ],
         "summary": "Moderation cases",
-        "description": "The cases the caller moderates: reports gathered by the post, comment or chat message they're\nabout. Open cases come oldest first, so nothing waits forever; resolved ones most recently\ndecided first. Owners and admins see every case, a group's admins and moderators its posts'\nand comments'; nobody sees a case about what they wrote. A chat message's case lists no\nauthor or excerpt: open it to see the message (which is audited).",
+        "description": "The cases the caller moderates: reports gathered by the post, comment or chat message they're\nabout. Open cases come oldest first, so nothing waits forever; resolved ones most recently\ndecided first. Owners and admins see every case, a group's admins and moderators its posts'\nand comments' (not while it's deleted); nobody sees a case about what they wrote. A chat message's case lists no\nauthor or excerpt: open it to see the message (which is audited).",
         "operationId": "listModerationCases",
         "parameters": [
           {
@@ -14190,7 +14190,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/GroupRef",
-                "description": "The group, for `group`; otherwise `null`."
+                "description": "The group, for `group`, and for `deleted_group` when the caller could see it; otherwise\n`null`."
               },
               {
                 "type": "null"
@@ -14539,6 +14539,7 @@
         "enum": [
           "group",
           "secret_group",
+          "deleted_group",
           "conversation"
         ]
       },

@@ -96,13 +96,16 @@ export interface ModerationOverview {
 export type CaseStatus = 'open' | 'resolved';
 export type CaseOutcome = 'removed' | 'dismissed';
 
-/** What kind of place a case's item is in. */
-export type PlaceKind = 'group' | 'secret_group' | 'conversation';
+/**
+ * What kind of place a case's item is in. `deleted_group`: a group deleted from Admin › Groups
+ * (only owners and admins see its cases until it's restored).
+ */
+export type PlaceKind = 'group' | 'secret_group' | 'deleted_group' | 'conversation';
 
 /** Where a case's item is: a group (named only if the caller can see it), or a chat's kind. */
 export interface ModerationPlace {
   kind: PlaceKind;
-  /** `group` only. */
+  /** `group`, and `deleted_group` when the caller could see the group; otherwise null. */
   group: GroupRef | null;
   /** `conversation` only: never which conversation. */
   conversationKind: ConversationKind | null;

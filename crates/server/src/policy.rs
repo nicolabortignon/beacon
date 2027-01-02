@@ -1057,16 +1057,19 @@ pub fn list_cases(scope: ModerationScope) -> Decision {
 
 /// Reading a case and deciding it, for someone with `org_role` and, for a post or comment,
 /// `group_role` in its group: organisation owners and admins any case; a group's admins and
-/// moderators its posts' and comments' cases; never a case about what they wrote
-/// (`is_author`). `NotFound` otherwise, so nobody learns of a case they can't see.
+/// moderators its posts' and comments' cases, while the group isn't deleted (`group_deleted`:
+/// they can't see it then, and a restore gives the cases back); never a case about what they
+/// wrote (`is_author`). `NotFound` otherwise, so nobody learns of a case they can't see.
 pub fn moderate_case(
     kind: ContentKind,
     org_role: OrgRole,
     group_role: Option<GroupRole>,
     is_author: bool,
+    group_deleted: bool,
 ) -> Decision {
     let org_admin = matches!(org_role, OrgRole::Owner | OrgRole::Admin);
-    let group_moderator = matches!(group_role, Some(GroupRole::Admin | GroupRole::Moderator));
+    let group_moderator =
+        !group_deleted && matches!(group_role, Some(GroupRole::Admin | GroupRole::Moderator));
     let allowed = match kind {
         ContentKind::Post | ContentKind::Comment => org_admin || group_moderator,
         ContentKind::Message => org_admin,
@@ -1199,11 +1202,11 @@ pub(crate) use sql_moderates_any_case;
 
 /// SQL for [`moderate_case`] as it answers group admins and moderators whose organisation role is
 /// member: whether the caller moderates case `mc`, where `gm` is the caller's membership of the
-/// case's group. A literal for `concat!`.
+/// case's group and `mg` that group (not while it's deleted). A literal for `concat!`.
 macro_rules! sql_moderates_group_case {
     () => {
         "(mc.content_kind <> 'message' and gm.role in ('admin', 'moderator') \
-          and mc.author_id <> gm.user_id)"
+          and mc.author_id <> gm.user_id and mg.deleted_at is null)"
     };
 }
 pub(crate) use sql_moderates_group_case;
@@ -3978,12 +3981,42 @@ mod moderation_tests {
     /// One letter per group role (admin, moderator, member, not a member), for each
     /// organisation role (owner, admin, member).
     fn moderators(kind: ContentKind, is_author: bool) -> [String; 3] {
+        moderators_of(kind, is_author, false)
+    }
+
+    /// As [`moderators`], for a group that's deleted or not.
+    fn moderators_of(kind: ContentKind, is_author: bool, group_deleted: bool) -> [String; 3] {
         EVERYONE.map(|org_role| {
             GROUP_ROLES
                 .iter()
-                .map(|&group_role| letter(moderate_case(kind, org_role, group_role, is_author)))
+                .map(|&group_role| {
+                    letter(moderate_case(
+                        kind,
+                        org_role,
+                        group_role,
+                        is_author,
+                        group_deleted,
+                    ))
+                })
                 .collect()
         })
+    }
+
+    #[test]
+    fn a_deleted_groups_cases_stay_with_org_admins_and_leave_its_moderators() {
+        // Its moderators can't see the group while it's deleted; a restore gives them back.
+        for kind in [ContentKind::Post, ContentKind::Comment] {
+            assert_eq!(
+                moderators_of(kind, false, true),
+                ["YYYY", "YYYY", "NNNN"],
+                "{kind:?}"
+            );
+            assert_eq!(
+                moderators_of(kind, true, true),
+                ["NNNN", "NNNN", "NNNN"],
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]
@@ -4071,7 +4104,7 @@ mod moderation_tests {
                     .unwrap();
                     assert_eq!(
                         answer,
-                        moderate_case(kind, org_role, None, is_author).is_ok(),
+                        moderate_case(kind, org_role, None, is_author, false).is_ok(),
                         "{kind:?}, {org_role:?}, author {is_author}"
                     );
                 }
@@ -4091,7 +4124,7 @@ mod moderation_tests {
             ContentKind::Message,
         ] {
             for group_role in GROUP_ROLES {
-                for is_author in [false, true] {
+                for (is_author, deleted) in [(false, false), (true, false), (false, true)] {
                     let role = group_role.map(GroupRole::as_str);
                     let answer: bool = sqlx::query_scalar(concat!(
                         "select coalesce((select ",
@@ -4099,19 +4132,23 @@ mod moderation_tests {
                         " from (select $1::text as content_kind, \
                                        case when $3 then $4::uuid else uuidv7() end as author_id) mc \
                           join (select $4::uuid as user_id, $2::text as role) gm \
-                            on gm.role is not null), false)"
+                            on gm.role is not null \
+                          cross join (select case when $5 then now() end as deleted_at) mg), \
+                          false)"
                     ))
                     .bind(kind.as_str())
                     .bind(role)
                     .bind(is_author)
                     .bind(uuid::Uuid::now_v7())
+                    .bind(deleted)
                     .fetch_one(&db)
                     .await
                     .unwrap();
                     assert_eq!(
                         answer,
-                        moderate_case(kind, OrgRole::Member, group_role, is_author).is_ok(),
-                        "{kind:?}, {group_role:?}, author {is_author}"
+                        moderate_case(kind, OrgRole::Member, group_role, is_author, deleted)
+                            .is_ok(),
+                        "{kind:?}, {group_role:?}, author {is_author}, deleted {deleted}"
                     );
                 }
             }

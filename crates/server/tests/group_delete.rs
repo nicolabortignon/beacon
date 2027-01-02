@@ -306,6 +306,12 @@ impl World {
             ("DELETE", "/follow", by.delete(&post_uri(post, "/follow"))),
             ("PUT", "/mute", by.put(&post_uri(post, "/mute"), json!({}))),
             ("DELETE", "/mute", by.delete(&post_uri(post, "/mute"))),
+            (
+                "POST",
+                "/report",
+                by.post(&post_uri(post, "/report"))
+                    .json(json!({"reason": "spam"})),
+            ),
         ]
         .into_iter()
         .map(|(method, rest, call)| (format!("{method} /posts/{{id}}{rest}"), call));
@@ -338,6 +344,12 @@ impl World {
                 "DELETE",
                 "/reaction",
                 by.delete(&comment_uri(&self.comment, "/reaction")),
+            ),
+            (
+                "POST",
+                "/report",
+                by.post(&comment_uri(&self.comment, "/report"))
+                    .json(json!({"reason": "spam"})),
             ),
         ]
         .into_iter()
@@ -388,7 +400,15 @@ impl World {
         .fetch_one(&app.db)
         .await
         .unwrap();
-        json!(row)
+        let reports: i64 = sqlx::query_scalar(
+            "select count(*) from content_reports r join moderation_cases mc on mc.id = r.case_id \
+             where mc.group_id = $1",
+        )
+        .bind(id_of(&self.group))
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        json!({"group": row, "reports": reports})
     }
 }
 
@@ -733,4 +753,274 @@ async fn restoring_brings_everything_back(db: PgPool) {
     assert_eq!(world.state(&app).await, state_before);
     let requests = read(&app, ada, &group_uri(&world.group, "/join-requests")).await;
     assert_eq!(each(&requests, "items", "id"), [world.request.to_string()]);
+}
+
+// Moderation: owners and admins keep a deleted group's cases, its own moderators lose them until
+// it's restored, and what was decided meanwhile stays decided.
+
+const CASES: &str = "/api/v1/moderation/cases";
+
+fn case_uri(case: &str, rest: &str) -> String {
+    format!("{CASES}/{case}{rest}")
+}
+
+/// Reports `item` (a post's or comment's URI) as `by`, for spam.
+async fn report(app: &TestApp, by: &Person, item: &str) {
+    let (status, body) = answer(
+        app.send(
+            by.post(&format!("{item}/report"))
+                .json(json!({"reason": "spam"})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+/// The case about `content`, by ID.
+async fn case_about(app: &TestApp, content: &Value) -> String {
+    let id: Uuid = sqlx::query_scalar("select id from moderation_cases where content_id = $1")
+        .bind(id_of(content))
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    id.to_string()
+}
+
+/// `viewer`'s open cases, by ID, which must agree with their overview's count; or `None` when
+/// they moderate nothing (the queue `403`, the overview `none` and 0).
+async fn open_cases(app: &TestApp, viewer: &Person) -> Option<Vec<String>> {
+    let overview = read(app, viewer, "/api/v1/moderation/overview").await;
+    let (status, page) = answer(app.send(viewer.get(CASES)).await).await;
+    if overview["scope"] == "none" {
+        assert_eq!(overview["openCases"], 0);
+        assert_eq!(status, StatusCode::FORBIDDEN, "{page}");
+        return None;
+    }
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let cases = each(&page, "items", "id");
+    assert_eq!(
+        overview["openCases"],
+        cases.len(),
+        "the overview counts the list"
+    );
+    Some(cases)
+}
+
+/// The place `viewer` is shown for `case`, listed and opened, which must agree.
+async fn place(app: &TestApp, viewer: &Person, case: &str, status: &str) -> Value {
+    let page = read(app, viewer, &format!("{CASES}?status={status}")).await;
+    let listed = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == case)
+        .unwrap_or_else(|| panic!("{case} isn't listed: {page}"))
+        .clone();
+    let opened = read(app, viewer, &case_uri(case, "")).await;
+    assert_eq!(listed["place"], opened["place"]);
+    opened["place"].clone()
+}
+
+fn deleted_place(group: Option<&Value>) -> Value {
+    json!({
+        "kind": "deleted_group",
+        "group": group.map(|group| json!({
+            "id": group["id"],
+            "name": group["name"],
+            "privacy": group["privacy"],
+        })),
+        "conversationKind": null,
+    })
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn owners_and_admins_keep_a_deleted_groups_cases_and_its_moderators_lose_them(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ann = app.person("Ann Admin", "admin").await;
+    let ada = app.person("Ada", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let design = app.group(&ada, "Design", "open").await;
+    app.make_member(&design, &cy, "moderator").await;
+    app.make_member(&design, &grace, "member").await;
+    // Ada also runs a group that stays, so she still moderates something.
+    let other = app.group(&ada, "Other", "open").await;
+    app.make_member(&other, &grace, "member").await;
+    let post = app.write(&grace, &design, "Buy cheap watches").await;
+    let comment = app.comment(&grace, &post, "Cheaper here").await;
+    let elsewhere = app.write(&grace, &other, "Lunch is at noon").await;
+    for (by, item) in [
+        (&ann, post_uri(&post, "")),
+        (&ann, comment_uri(&comment, "")),
+        (&cy, post_uri(&elsewhere, "")),
+    ] {
+        report(&app, by, &item).await;
+    }
+    let (post_case, comment_case, other_case) = (
+        case_about(&app, &post).await,
+        case_about(&app, &comment).await,
+        case_about(&app, &elsewhere).await,
+    );
+    let everything = open_cases(&app, &owner).await.unwrap();
+
+    delete(&app, &owner, &design).await;
+
+    // Owners and admins: every case still, Design's shown as a deleted group, by name.
+    assert_eq!(open_cases(&app, &owner).await.unwrap(), everything);
+    assert_eq!(open_cases(&app, &ann).await.unwrap(), everything);
+    for case in [&post_case, &comment_case] {
+        let place = place(&app, &owner, case, "open").await;
+        assert_eq!(place, deleted_place(Some(&design)));
+        let opened = read(&app, &owner, &case_uri(case, "")).await;
+        assert_eq!(opened["live"]["postId"], Value::Null, "nobody can open it");
+    }
+    // Its moderators: nothing of Design's, not even by its address.
+    assert_eq!(
+        open_cases(&app, &cy).await,
+        None,
+        "Cy moderated only Design"
+    );
+    assert_eq!(open_cases(&app, &ada).await.unwrap(), [other_case.as_str()]);
+    for moderator in [&ada, &cy] {
+        for case in [&post_case, &comment_case] {
+            for call in [
+                moderator.get(&case_uri(case, "")),
+                moderator.post(&case_uri(case, "/dismiss")).json(json!({})),
+                moderator.post(&case_uri(case, "/remove")).json(json!({})),
+            ] {
+                let (status, body) = answer(app.send(call).await).await;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+            }
+        }
+    }
+    // Owners and admins decide them.
+    let (status, dismissed) = answer(
+        app.send(
+            ann.post(&case_uri(&comment_case, "/dismiss"))
+                .json(json!({})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dismissed}");
+    assert_eq!(dismissed["place"], deleted_place(Some(&design)));
+
+    restore(&app, &owner, &design).await;
+
+    // Its moderators get back what's still open, and see the decision made meanwhile.
+    assert_eq!(open_cases(&app, &cy).await.unwrap(), [post_case.as_str()]);
+    let mut ada_cases = open_cases(&app, &ada).await.unwrap();
+    ada_cases.sort();
+    let mut expected = vec![post_case.clone(), other_case];
+    expected.sort();
+    assert_eq!(ada_cases, expected);
+    let decided = read(&app, &cy, &case_uri(&comment_case, "")).await;
+    assert_eq!(decided["resolution"]["outcome"], "dismissed");
+    assert_eq!(
+        place(&app, &owner, &post_case, "open").await["kind"],
+        "group"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_deleted_secret_groups_cases_keep_its_name_from_outsiders(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ann = app.person("Ann Admin", "admin").await;
+    let grace = app.person("Grace", "member").await;
+    let hush = app.group(&ann, "Hush", "secret").await;
+    app.make_member(&hush, &grace, "member").await;
+    let post = app.write(&grace, &hush, "A secret post").await;
+    report(&app, &ann, &post_uri(&post, "")).await;
+    let case = case_about(&app, &post).await;
+
+    delete(&app, &ann, &hush).await;
+
+    assert_eq!(
+        place(&app, &ann, &case, "open").await,
+        deleted_place(Some(&hush)),
+        "Ann is in Hush"
+    );
+    assert_eq!(
+        place(&app, &owner, &case, "open").await,
+        deleted_place(None),
+        "the owner isn't"
+    );
+    let opened = read(&app, &owner, &case_uri(&case, "")).await.to_string();
+    assert!(!opened.contains("Hush"), "{opened}");
+    assert!(!opened.contains(&id_of(&hush).to_string()), "{opened}");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_removal_decided_while_the_group_is_deleted_stays_after_a_restore(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let design = app.group(&ada, "Design", "open").await;
+    app.make_member(&design, &grace, "member").await;
+    let earlier = app.write(&grace, &design, "Removed before").await;
+    let post = app.write(&grace, &design, "Removed meanwhile").await;
+    for item in [&earlier, &post] {
+        report(&app, &ada, &post_uri(item, "")).await;
+    }
+    let (earlier_case, case) = (
+        case_about(&app, &earlier).await,
+        case_about(&app, &post).await,
+    );
+    let (status, body) = answer(
+        app.send(
+            owner
+                .post(&case_uri(&earlier_case, "/remove"))
+                .json(json!({})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, gone) = answer(app.send(grace.get(&post_uri(&earlier, ""))).await).await;
+    assert_eq!(status, StatusCode::GONE, "{gone}");
+
+    delete(&app, &owner, &design).await;
+
+    // A removed post in a deleted group is a post that doesn't exist, like any other there.
+    let nothing = answer(
+        app.send(grace.get(&format!("/api/v1/posts/{}", Uuid::now_v7())))
+            .await,
+    )
+    .await;
+    assert_eq!(nothing.0, StatusCode::NOT_FOUND);
+    for person in [&grace, &ada, &owner] {
+        for item in [&earlier, &post] {
+            let found = answer(app.send(person.get(&post_uri(item, ""))).await).await;
+            assert_eq!(found, nothing, "not 410: it doesn't say it was removed");
+        }
+    }
+    let (status, removed) = answer(
+        app.send(owner.post(&case_uri(&case, "/remove")).json(json!({})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["resolution"]["outcome"], "removed");
+    assert_eq!(removed["live"]["state"], "removed");
+    assert_eq!(removed["place"], deleted_place(Some(&design)));
+
+    restore(&app, &owner, &design).await;
+
+    for item in [&earlier, &post] {
+        let (status, gone) = answer(app.send(grace.get(&post_uri(item, ""))).await).await;
+        assert_eq!(status, StatusCode::GONE, "{gone}");
+        assert_eq!(gone["code"], "content_removed");
+    }
+    let posts = read(&app, &grace, &group_uri(&design, "/posts")).await;
+    assert_eq!(each(&posts, "items", "id"), Vec::<String>::new());
+    let resolved = read(&app, &ada, &format!("{CASES}?status=resolved")).await;
+    assert_eq!(each(&resolved, "items", "id"), [case, earlier_case]);
+    assert_eq!(open_cases(&app, &ada).await.unwrap(), Vec::<String>::new());
 }

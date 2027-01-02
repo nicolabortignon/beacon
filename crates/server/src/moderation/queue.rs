@@ -2,11 +2,11 @@
 //! first, resolved ones most recently resolved first), and one case in full.
 //!
 //! Who sees what is [`crate::policy::moderation_scope`] and [`crate::policy::moderate_case`]:
-//! owners and admins every case, a group's admins and moderators its posts' and comments', nobody
-//! a case about what they wrote. A case about a chat message lists no author or excerpt; opening
-//! it shows the one message, and each opening is audited. A case in a secret group the caller
-//! isn't in says so without naming it, and no case gives the IDs to open an item the caller
-//! couldn't open anyway.
+//! owners and admins every case, a group's admins and moderators its posts' and comments' (not
+//! while it's deleted), nobody a case about what they wrote. A case about a chat message lists no
+//! author or excerpt; opening it shows the one message, and each opening is audited. A case in a
+//! secret group the caller isn't in says so without naming it, as does one in a deleted group
+//! they couldn't see, and no case gives the IDs to open an item the caller couldn't open anyway.
 
 use std::collections::HashMap;
 
@@ -28,7 +28,9 @@ use crate::groups::{GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::notifications;
 use crate::page::{self, Cursor};
-use crate::policy::{self, Actor, GroupFacts, sql_moderates_any_case, sql_moderates_group_case};
+use crate::policy::{
+    self, Actor, GroupFacts, sql_group_live, sql_moderates_any_case, sql_moderates_group_case,
+};
 use crate::users::{self, User, UserSummary};
 
 /// Open cases are counted up to this: 100 stands for "99+".
@@ -56,6 +58,9 @@ pub enum PlaceKind {
     Group,
     /// A secret group the caller isn't in: which one isn't said.
     SecretGroup,
+    /// A group that's been deleted (restorable from Admin › Groups): `group` names it when the
+    /// caller could see it by its privacy, otherwise `null`, as for a secret group they aren't in.
+    DeletedGroup,
     /// A chat conversation: only its kind is said.
     Conversation,
 }
@@ -65,7 +70,8 @@ pub enum PlaceKind {
 #[serde(rename_all = "camelCase")]
 pub struct ModerationPlace {
     pub kind: PlaceKind,
-    /// The group, for `group`; otherwise `null`.
+    /// The group, for `group`, and for `deleted_group` when the caller could see it; otherwise
+    /// `null`.
     #[schema(required = true)]
     pub group: Option<GroupRef>,
     /// The conversation's kind, for `conversation`; otherwise `null`.
@@ -314,10 +320,11 @@ macro_rules! select_cases {
 }
 
 /// Joins that keep a group moderator's cases, as a literal for `concat!`: `gm` is the caller's
-/// membership of the case's group.
+/// membership of the case's group, and `mg` the group, for [`sql_moderates_group_case!`].
 macro_rules! group_moderator_join {
     () => {
-        "join group_members gm on gm.group_id = mc.group_id and gm.user_id = $1 "
+        "join group_members gm on gm.group_id = mc.group_id and gm.user_id = $1 \
+         join groups mg on mg.id = mc.group_id "
     };
 }
 
@@ -371,6 +378,7 @@ impl CaseRow {
             viewer.org_role,
             self.group_role()?,
             self.author_id == viewer.id,
+            self.group_deleted == Some(true),
         )?)
     }
 
@@ -404,20 +412,26 @@ impl CaseRow {
             org_role: viewer.org_role,
             group_role: self.group_role()?,
         };
-        if !policy::see_case_group(&facts, &actor) {
-            return Ok(ModerationPlace {
-                kind: PlaceKind::SecretGroup,
-                group: None,
-                conversation_kind: None,
-            });
-        }
-        Ok(ModerationPlace {
-            kind: PlaceKind::Group,
-            group: Some(GroupRef {
+        let group = || -> Result<GroupRef, ApiError> {
+            Ok(GroupRef {
                 id: self.group_id.ok_or_else(|| internal("no group ID"))?,
                 name: self.group_name.clone().unwrap_or_default(),
                 privacy: facts.privacy,
-            }),
+            })
+        };
+        let (kind, group) = if facts.deleted {
+            // Only organisation owners and admins get here (group moderators lose a deleted
+            // group's cases), and see its name only if they could see it before.
+            let named = !policy::hidden_by_privacy(&facts, &actor);
+            (PlaceKind::DeletedGroup, named.then(group).transpose()?)
+        } else if policy::see_case_group(&facts, &actor) {
+            (PlaceKind::Group, Some(group()?))
+        } else {
+            (PlaceKind::SecretGroup, None)
+        };
+        Ok(ModerationPlace {
+            kind,
+            group,
             conversation_kind: None,
         })
     }
@@ -531,12 +545,14 @@ fn summarise(
     })
 }
 
-/// Whether `user` is an admin or moderator of any group.
+/// Whether `user` is an admin or moderator of any group that isn't deleted.
 async fn moderates_a_group(conn: &mut PgConnection, user: Uuid) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "select exists (select 1 from group_members \
-                        where user_id = $1 and role in ('admin', 'moderator'))",
-    )
+    sqlx::query_scalar(concat!(
+        "select exists (select 1 from group_members m join groups g on g.id = m.group_id \
+                        where m.user_id = $1 and m.role in ('admin', 'moderator') and ",
+        sql_group_live!(),
+        ")"
+    ))
     .bind(user)
     .fetch_one(conn)
     .await
@@ -867,7 +883,7 @@ pub(crate) async fn overview(auth: AuthSession) -> Result<Json<ModerationOvervie
 /// The cases the caller moderates: reports gathered by the post, comment or chat message they're
 /// about. Open cases come oldest first, so nothing waits forever; resolved ones most recently
 /// decided first. Owners and admins see every case, a group's admins and moderators its posts'
-/// and comments'; nobody sees a case about what they wrote. A chat message's case lists no
+/// and comments' (not while it's deleted); nobody sees a case about what they wrote. A chat message's case lists no
 /// author or excerpt: open it to see the message (which is audited).
 #[utoipa::path(
     get,
