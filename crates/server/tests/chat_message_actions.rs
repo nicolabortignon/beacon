@@ -1237,43 +1237,63 @@ async fn reports_keep_what_was_reported_through_edits_and_deletions(db: PgPool) 
     let cy = app.person("Cy Twombly", "member").await;
     let chat = app.group_chat(&ada, &[&bo, &cy], None).await;
     let message = app.say(&ada, &chat, "Something unkind").await;
+    let opened = |case: Uuid| {
+        let app = app.clone();
+        let owner = owner.clone();
+        async move {
+            let (status, opened) = answer(
+                app.send(owner.get(&format!("/api/v1/moderation/cases/{case}")))
+                    .await,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{opened}");
+            opened
+        }
+    };
 
+    // Reported, then edited: the case shows it edited since the report.
     let case = report(&app, &bo, &chat, &message).await;
-    let (status, _) = answer(
+    assert_eq!(opened(case).await["live"]["state"], "visible");
+    let (status, edited) = answer(
         app.send(edit(&ada, &chat, &message, "Something kind"))
             .await,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // A report after the edit takes a snapshot of its own, marked edited.
+    let live = opened(case).await["live"].clone();
+    assert_eq!(live["state"], "edited");
+    assert_eq!(live["editedAt"], edited["editedAt"]);
+    // A report after the edit takes a snapshot of its own, marked edited: it shows as reported.
     assert_eq!(report(&app, &cy, &chat, &message).await, case);
-    let (status, opened) = answer(
-        app.send(owner.get(&format!("/api/v1/moderation/cases/{case}")))
-            .await,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{opened}");
-    let snapshots = opened["snapshots"].as_array().unwrap();
+    let case_now = opened(case).await;
+    assert_eq!(case_now["live"]["state"], "visible");
+    let snapshots = case_now["snapshots"].as_array().unwrap();
     let bodies: Vec<&str> = snapshots
         .iter()
         .map(|snapshot| snapshot["body"].as_str().unwrap())
         .collect();
     assert_eq!(bodies, ["Something unkind", "Something kind"]);
     assert_eq!(snapshots[0]["editedAt"], Value::Null);
-    assert!(snapshots[1]["editedAt"].is_string());
+    assert_eq!(snapshots[1]["editedAt"], edited["editedAt"]);
+
+    // Edited, then reported: it shows as reported, not as edited since.
+    let other = app.say(&ada, &chat, "Draft").await;
+    let (status, other_edited) = answer(app.send(edit(&ada, &chat, &other, "Rude")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let other_case = report(&app, &bo, &chat, &other).await;
+    let live = opened(other_case).await["live"].clone();
+    assert_eq!(live["state"], "visible");
+    assert_eq!(live["editedAt"], other_edited["editedAt"]);
 
     // Deleted by its author: the snapshots stay for the moderators, and nobody can report it.
     assert_eq!(
         app.send(delete(&ada, &chat, &message)).await.status(),
         StatusCode::NO_CONTENT
     );
-    let (status, opened) = answer(
-        app.send(owner.get(&format!("/api/v1/moderation/cases/{case}")))
-            .await,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{opened}");
-    assert_eq!(opened["snapshots"].as_array().unwrap().len(), 2);
+    let case_now = opened(case).await;
+    assert_eq!(case_now["snapshots"].as_array().unwrap().len(), 2);
+    assert_eq!(case_now["live"]["state"], "deleted");
+    assert_eq!(case_now["live"]["editedAt"], Value::Null);
     let another = app.person("Di Fosse", "member").await;
     add_members(&app, &ada, &chat, &[&another]).await;
     let (status, _) = answer(
