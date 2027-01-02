@@ -35,6 +35,10 @@ pub const SECURE_COOKIE_NAME: &str = "__Host-beacon_session";
 pub const WEB_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Mobile sessions end after 90 days without use.
 pub const MOBILE_LIFETIME: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+/// Web sessions end 90 days after they began, however much they're used.
+pub const WEB_MAX_AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+/// Mobile sessions end 180 days after they began, however much they're used.
+pub const MOBILE_MAX_AGE: Duration = Duration::from_secs(180 * 24 * 60 * 60);
 /// `last_seen_at` (and with it the expiry) is refreshed at most this often.
 const REFRESH_EVERY: Duration = Duration::from_secs(60);
 /// How often ended sessions are pruned.
@@ -66,10 +70,57 @@ impl ClientKind {
         }
     }
 
+    /// How long a session lasts after it began, however much it's used.
+    pub fn max_age(self) -> Duration {
+        match self {
+            Self::Web => WEB_MAX_AGE,
+            Self::Mobile => MOBILE_MAX_AGE,
+        }
+    }
+
     fn lifetime_days(self) -> i32 {
-        i32::try_from(self.lifetime().as_secs() / 86_400).expect("lifetimes are a few days")
+        days(self.lifetime())
+    }
+
+    fn max_age_days(self) -> i32 {
+        days(self.max_age())
     }
 }
+
+fn days(duration: Duration) -> i32 {
+    i32::try_from(duration.as_secs() / 86_400).expect("lifetimes are a few days")
+}
+
+/// SQL: whether the session `$s` (a table alias, as a string literal) can still be used: not
+/// revoked, not expired, and younger than its client's [`ClientKind::max_age`] (which
+/// `expires_at` never passes, but a row from before the cap might). Every query that treats a
+/// session as live uses it, so they agree with the session extractor.
+macro_rules! sql_session_live {
+    ($s:literal) => {
+        concat!(
+            $s,
+            ".revoked_at is null and ",
+            $s,
+            ".expires_at > now() and ",
+            $s,
+            ".created_at > now() - ",
+            $crate::auth::session::sql_session_max_age!($s)
+        )
+    };
+}
+pub(crate) use sql_session_live;
+
+/// SQL: the [`ClientKind::max_age`] of the session `$s`, as an interval.
+macro_rules! sql_session_max_age {
+    ($s:literal) => {
+        concat!(
+            "case ",
+            $s,
+            ".client when 'web' then interval '90 days' else interval '180 days' end"
+        )
+    };
+}
+pub(crate) use sql_session_max_age;
 
 impl TryFrom<String> for ClientKind {
     type Error = String;
@@ -198,14 +249,15 @@ impl FromRequestParts<AppState> for AuthSession {
              s.created_at as session_created_at, s.last_seen_at as session_last_seen_at, \
              s.expires_at as session_expires_at \
              from sessions s join users u on u.id = s.user_id \
-             where s.token_hash = $1 and s.revoked_at is null and s.expires_at > now() \
-             and u.status = 'active' and not u.is_sample"
+             where s.token_hash = $1 and ",
+            sql_session_live!("s"),
+            " and u.status = 'active' and not u.is_sample"
         ))
         .bind(&hash[..])
         .fetch_optional(&db)
         .await?;
         let Some(found) = found else {
-            return Err(rejected);
+            return Err(ended_by_password(&db, &hash[..], rejected).await?);
         };
         let client = ClientKind::try_from(found.session_client).map_err(anyhow::Error::msg)?;
         if client != credential.client() {
@@ -223,9 +275,11 @@ impl FromRequestParts<AppState> for AuthSession {
             current: true,
         };
         if OffsetDateTime::now_utc() - session.last_seen_at >= REFRESH_EVERY {
+            // The expiry slides, but never past the session's cap.
             let refreshed = sqlx::query_as::<_, (OffsetDateTime, OffsetDateTime, Option<String>)>(
                 "update sessions set last_seen_at = now(), \
-                        expires_at = now() + make_interval(days => $2), \
+                        expires_at = least(now() + make_interval(days => $2), \
+                                           created_at + make_interval(days => $4)), \
                         ip = coalesce($3::inet, ip) \
                  where id = $1 and last_seen_at <= now() - interval '1 minute' \
                  returning last_seen_at, expires_at, host(ip)",
@@ -233,6 +287,7 @@ impl FromRequestParts<AppState> for AuthSession {
             .bind(session.id)
             .bind(client.lifetime_days())
             .bind(meta.ip_text())
+            .bind(client.max_age_days())
             .fetch_optional(&db)
             .await?;
             if let Some((last_seen_at, expires_at, ip)) = refreshed {
@@ -241,7 +296,11 @@ impl FromRequestParts<AppState> for AuthSession {
                 if credential == Credential::Cookie {
                     // The cookie's lifetime slides with the session's.
                     if let Some(slot) = parts.extensions.get::<CookieSlot>() {
-                        slot.set(session_cookie(presented, client.lifetime(), meta.https));
+                        slot.set(session_cookie(
+                            presented,
+                            time_left(session.expires_at),
+                            meta.https,
+                        ));
                     }
                 }
             }
@@ -255,6 +314,34 @@ impl FromRequestParts<AppState> for AuthSession {
             meta,
         })
     }
+}
+
+/// The answer for a token that opens no live session: `password_changed` if a password change or
+/// reset ended its session (kept a week after it ended, as every ended session is), so the
+/// device can say why; otherwise `rejected`.
+async fn ended_by_password(
+    db: &PgPool,
+    hash: &[u8],
+    rejected: ApiError,
+) -> Result<ApiError, ApiError> {
+    let by_password: bool = sqlx::query_scalar(
+        "select exists (select 1 from sessions where token_hash = $1 \
+                        and revoked_reason in ('password_changed', 'password_reset'))",
+    )
+    .bind(hash)
+    .fetch_one(db)
+    .await?;
+    Ok(match rejected {
+        ApiError::Unauthorized { clear_cookie } if by_password => {
+            ApiError::PasswordChanged { clear_cookie }
+        }
+        other => other,
+    })
+}
+
+/// How long until `expires_at`, for a cookie's `Max-Age` (nothing once it's past).
+pub(crate) fn time_left(expires_at: OffsetDateTime) -> Duration {
+    Duration::try_from(expires_at - OffsetDateTime::now_utc()).unwrap_or_default()
 }
 
 /// The token a request presents: a bearer token if there's an `Authorization` header (a
@@ -393,16 +480,27 @@ pub(crate) async fn create(
     Ok(token)
 }
 
-/// Deletes sessions that expired or were revoked more than a week ago (kept that long so the
-/// list of signed-in devices can still explain a recent sign-out). Returns how many went.
+/// Deletes sessions that expired, reached their cap or were revoked more than a week ago (kept
+/// that long so a device signed out by a password change can be told so), and password reset
+/// links that were used, revoked or expired as long ago. Returns how many rows went.
 pub async fn prune(db: &PgPool) -> Result<u64, sqlx::Error> {
-    let deleted = sqlx::query(
-        "delete from sessions \
-         where expires_at < now() - interval '7 days' or revoked_at < now() - interval '7 days'",
+    let sessions = sqlx::query(concat!(
+        "delete from sessions s \
+         where s.expires_at < now() - interval '7 days' \
+            or s.revoked_at < now() - interval '7 days' \
+            or s.created_at < now() - interval '7 days' - ",
+        sql_session_max_age!("s")
+    ))
+    .execute(db)
+    .await?;
+    let links = sqlx::query(
+        "delete from password_resets \
+         where expires_at < now() - interval '7 days' or used_at < now() - interval '7 days' \
+            or revoked_at < now() - interval '7 days'",
     )
     .execute(db)
     .await?;
-    Ok(deleted.rows_affected())
+    Ok(sessions.rows_affected() + links.rows_affected())
 }
 
 /// Prunes ended sessions now and then every hour, until the task is aborted.
@@ -542,6 +640,32 @@ mod tests {
                 ),
                 "{value}"
             );
+        }
+    }
+
+    #[test]
+    fn the_sql_cap_is_the_clients_max_age() {
+        let sql = sql_session_max_age!("s");
+        for client in [ClientKind::Web, ClientKind::Mobile] {
+            let interval = format!(
+                "when '{}' then interval '{} days'",
+                client.as_str(),
+                client.max_age_days()
+            );
+            let otherwise = format!("else interval '{} days'", client.max_age_days());
+            assert!(
+                sql.contains(&interval)
+                    || (client == ClientKind::Mobile && sql.contains(&otherwise)),
+                "{client:?}: {sql}"
+            );
+        }
+        assert!(sql_session_live!("s").contains(sql_session_max_age!("s")));
+    }
+
+    #[test]
+    fn idle_expiry_comes_before_the_cap() {
+        for client in [ClientKind::Web, ClientKind::Mobile] {
+            assert!(client.lifetime() < client.max_age(), "{client:?}");
         }
     }
 

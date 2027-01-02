@@ -2900,7 +2900,7 @@ export interface components {
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "last_owner" | "saved_limit" | "content_removed" | "case_resolved" | "required_group";
+        ApiErrorCode: "unauthorized" | "password_changed" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "reset_link_invalid" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "last_owner" | "saved_limit" | "content_removed" | "case_resolved" | "required_group";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */

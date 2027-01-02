@@ -328,7 +328,10 @@ export type ApiErrorCode =
   | 'content_removed'
   | 'case_resolved'
   // Gacrux: required groups
-  | 'required_group';
+  | 'required_group'
+  // Hadar: password change and reset links
+  | 'password_changed'
+  | 'reset_link_invalid';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

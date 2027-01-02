@@ -41,6 +41,8 @@ const KNOWN_CODES: Readonly<Record<ApiErrorCode, true>> = {
   content_removed: true,
   case_resolved: true,
   required_group: true,
+  password_changed: true,
+  reset_link_invalid: true,
 };
 const ERROR_CODES: ReadonlySet<string> = new Set(Object.keys(KNOWN_CODES));
 
@@ -230,11 +232,16 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 }
 
 /**
- * True when the server rejected the session token: a 401 with code `unauthorized`, or with no
- * problem body (a proxy). Other 401 codes, such as wrong sign-in details, don't end a session.
+ * True when the server rejected the session token: a 401 with code `unauthorized` or
+ * `password_changed` (a password change or reset ended it), or with no problem body (a proxy).
+ * Other 401 codes, such as wrong sign-in details, don't end a session.
  */
 export function endsSession(error: ApiError): boolean {
-  return error.kind === 'http' && error.status === 401 && (error.code === 'unauthorized' || error.code === null);
+  return (
+    error.kind === 'http' &&
+    error.status === 401 &&
+    (error.code === 'unauthorized' || error.code === 'password_changed' || error.code === null)
+  );
 }
 
 /**

@@ -349,6 +349,10 @@ describe('endsSession', () => {
     expect(endsSession(http(401, null))).toBe(true);
   });
 
+  it('is true when a password change or reset ended the session', () => {
+    expect(endsSession(http(401, 'password_changed'))).toBe(true);
+  });
+
   it('is false for wrong sign-in details, other statuses and failures without an answer', () => {
     expect(endsSession(http(401, 'invalid_credentials'))).toBe(false);
     expect(endsSession(http(403, 'forbidden'))).toBe(false);

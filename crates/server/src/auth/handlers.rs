@@ -197,8 +197,9 @@ pub(crate) async fn list_sessions(auth: AuthSession) -> Result<Json<SessionList>
     let items = sqlx::query_as::<_, Session>(concat!(
         "select ",
         session::session_columns!(),
-        " from sessions s where s.user_id = $2 and s.revoked_at is null and s.expires_at > now() \
-         order by s.last_seen_at desc, s.id desc"
+        " from sessions s where s.user_id = $2 and ",
+        session::sql_session_live!("s"),
+        " order by s.last_seen_at desc, s.id desc"
     ))
     .bind(auth.session.id)
     .bind(auth.user.id)
@@ -231,11 +232,11 @@ pub(crate) async fn revoke_session(
 ) -> Result<Response, ApiError> {
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
     let mut tx = auth.db.begin().await?;
-    let revoked: Option<String> = sqlx::query_scalar(
-        "update sessions set revoked_at = now() \
-         where id = $1 and user_id = $2 and revoked_at is null and expires_at > now() \
-         returning client",
-    )
+    let revoked: Option<String> = sqlx::query_scalar(concat!(
+        "update sessions s set revoked_at = now() where s.id = $1 and s.user_id = $2 and ",
+        session::sql_session_live!("s"),
+        " returning s.client"
+    ))
     .bind(id)
     .bind(auth.user.id)
     .fetch_optional(&mut *tx)
@@ -283,11 +284,11 @@ pub(crate) async fn revoke_other_sessions(
     auth: AuthSession,
 ) -> Result<Json<RevokeOthersResponse>, ApiError> {
     let mut tx = auth.db.begin().await?;
-    let revoked: Vec<(Uuid, String)> = sqlx::query_as(
-        "update sessions set revoked_at = now() \
-         where user_id = $1 and id <> $2 and revoked_at is null and expires_at > now() \
-         returning id, client",
-    )
+    let revoked: Vec<(Uuid, String)> = sqlx::query_as(concat!(
+        "update sessions s set revoked_at = now() where s.user_id = $1 and s.id <> $2 and ",
+        session::sql_session_live!("s"),
+        " returning s.id, s.client"
+    ))
     .bind(auth.user.id)
     .bind(auth.session.id)
     .fetch_all(&mut *tx)

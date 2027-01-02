@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
-use crate::auth::session::AuthSession;
+use crate::auth::session::{self, AuthSession};
 use crate::chat::members as chat_members;
 use crate::groups::{self, GroupRole};
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
@@ -692,13 +692,13 @@ pub(crate) async fn deactivate(
     rate_limit(&state, &auth)?;
     let others = active_owners(&mut tx, Some(target.id)).await?;
     policy::keep_an_owner(target.org_role, None, others)?;
-    let (sessions, invites): (i64, i64) = sqlx::query_as(
-        "select (select count(*) from sessions \
-                 where user_id = $1 and revoked_at is null and expires_at > now()), \
-                (select count(*) from invites \
-                 where invited_by = $1 and accepted_at is null and revoked_at is null \
-                   and expires_at > now())",
-    )
+    let (sessions, invites): (i64, i64) = sqlx::query_as(concat!(
+        "select (select count(*) from sessions s where s.user_id = $1 and ",
+        session::sql_session_live!("s"),
+        "), (select count(*) from invites \
+             where invited_by = $1 and accepted_at is null and revoked_at is null \
+               and expires_at > now())"
+    ))
     .bind(target.id)
     .fetch_one(&mut *tx)
     .await?;

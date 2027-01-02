@@ -43,6 +43,9 @@ pub struct Problem {
 pub enum ErrorCode {
     /// Not signed in, or the session has ended.
     Unauthorized,
+    /// The session ended because the password was changed (on another device, or with a reset
+    /// link): sign in again with the new password. Handle it as `unauthorized`.
+    PasswordChanged,
     /// The email or password is wrong (one message for both, by design).
     InvalidCredentials,
     /// The organisation hasn't been set up yet.
@@ -55,6 +58,9 @@ pub enum ErrorCode {
     InviteInvalid,
     /// The invite has expired.
     InviteExpired,
+    /// The password reset link doesn't exist, has expired, was used or revoked, or its issuer may
+    /// no longer create it: one answer for all of them.
+    ResetLinkInvalid,
     /// The password doesn't meet the password rules.
     WeakPassword,
     /// An account or a pending invite already uses this email.
@@ -206,6 +212,9 @@ pub enum ApiError {
     /// Not signed in. `clear_cookie` removes a session cookie that no longer works.
     #[error("not signed in")]
     Unauthorized { clear_cookie: bool },
+    /// Not signed in any more: a password change or reset ended the session. As `Unauthorized`.
+    #[error("signed out by a password change")]
+    PasswordChanged { clear_cookie: bool },
     #[error("invalid credentials")]
     InvalidCredentials,
     #[error("setup required")]
@@ -218,6 +227,8 @@ pub enum ApiError {
     InviteInvalid,
     #[error("invite expired")]
     InviteExpired,
+    #[error("reset link invalid")]
+    ResetLinkInvalid,
     #[error("weak password")]
     WeakPassword(FieldError),
     #[error("email taken")]
@@ -318,6 +329,8 @@ impl ApiError {
         match self {
             Self::Unauthorized { .. } => problem(StatusCode::UNAUTHORIZED, C::Unauthorized)
                 .with_detail("Sign in to continue."),
+            Self::PasswordChanged { .. } => problem(StatusCode::UNAUTHORIZED, C::PasswordChanged)
+                .with_detail("Your password was changed. Sign in again."),
             Self::InvalidCredentials => problem(StatusCode::UNAUTHORIZED, C::InvalidCredentials)
                 .with_detail("The email or password is incorrect."),
             Self::SetupRequired => problem(StatusCode::CONFLICT, C::SetupRequired)
@@ -333,6 +346,10 @@ impl ApiError {
                 .with_detail("This invite link isn't valid. It may have been used or revoked."),
             Self::InviteExpired => problem(StatusCode::GONE, C::InviteExpired)
                 .with_detail("This invite link has expired. Ask for a new one."),
+            Self::ResetLinkInvalid => problem(StatusCode::NOT_FOUND, C::ResetLinkInvalid)
+                .with_detail(
+                    "This link has expired or was already used. Ask an admin for a new one.",
+                ),
             Self::WeakPassword(error) => problem(StatusCode::UNPROCESSABLE_ENTITY, C::WeakPassword)
                 .with_detail(error.message.clone())
                 .with_errors(vec![error.clone()]),
@@ -453,7 +470,8 @@ impl IntoResponse for ApiError {
             } => {
                 headers.insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs));
             }
-            Self::Unauthorized { clear_cookie: true } => {
+            Self::Unauthorized { clear_cookie: true }
+            | Self::PasswordChanged { clear_cookie: true } => {
                 for cookie in crate::auth::session::clear_cookie_headers() {
                     headers.append(header::SET_COOKIE, cookie);
                 }
