@@ -247,6 +247,52 @@ describe('ChatThread', () => {
     expect(spoken(items()[1]!).trim()).toBe('Ada Lovelace, 09:00: LUNCH?');
   });
 
+  it('shows a message’s attachments above its text, with renderAttachments', () => {
+    const renderAttachments = vi.fn((message: ChatMessage) => <span>{`Media of ${message.id}`}</span>);
+    renderThread({
+      renderAttachments,
+      messages: [
+        {...ada('m1', at(8, 9, 0), 'The agenda'), attachmentCount: 1},
+        ada('m2', at(8, 9, 1), 'Lunch?')
+      ]
+    });
+
+    expect(spoken(items()[0]!).trim()).toBe('Ada Lovelace, 09:00: Media of m1The agenda');
+    // Asked only for a message that has some.
+    expect(renderAttachments.mock.calls.map(([message]) => message.id)).toEqual(['m1']);
+    expect(spoken(items()[1]!).trim()).toBe('Ada Lovelace, 09:01: Lunch?');
+  });
+
+  it('shows only the attachments of a message that has no text', () => {
+    const renderBody = vi.fn((message: ChatMessage) => <strong>{message.text}</strong>);
+    renderThread({
+      renderBody,
+      renderAttachments: message => <span>{`Media of ${message.id}`}</span>,
+      messages: [{...mine('m1', at(8, 9, 0), '', 'sending'), attachmentCount: 2}]
+    });
+
+    expect(spoken(items()[0]!).trim()).toBe('You, 09:00: Media of m1Sending…');
+    expect(renderBody).not.toHaveBeenCalled();
+  });
+
+  it('shows no attachments on a deleted message, only its tombstone', () => {
+    const renderAttachments = vi.fn(() => <span>Media</span>);
+    renderThread({
+      renderAttachments,
+      messages: [
+        {
+          ...ada('m1', at(8, 9, 0), ''),
+          attachmentCount: 1,
+          deletedAt: at(8, 10, 0),
+          removedByModerator: false
+        }
+      ]
+    });
+
+    expect(spoken(items()[0]!).trim()).toBe('Ada Lovelace, 09:00: This message was deleted');
+    expect(renderAttachments).not.toHaveBeenCalled();
+  });
+
   it('shows a message a moderator removed as a tombstone in its place, with its time', () => {
     const renderBody = vi.fn((message: ChatMessage) => <strong>{message.text}</strong>);
     renderThread({

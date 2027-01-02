@@ -282,6 +282,15 @@ describe('messageLabel', () => {
       'You, 14:05: Yes, Not sent'
     );
   });
+
+  it('counts the attachments of a message that has no text', () => {
+    expect(messageLabel(ada(at(8, 14, 5), {text: '', attachmentCount: 2}))).toBe(
+      'Ada Lovelace, 14:05: 2 attachments'
+    );
+    expect(messageLabel(ada(at(8, 14, 5), {text: 'The office', attachmentCount: 1}))).toBe(
+      'Ada Lovelace, 14:05: The office'
+    );
+  });
 });
 
 describe('tombstones', () => {
@@ -420,6 +429,12 @@ describe('announcementFor', () => {
     expect(announcementFor(messagesChange([a], [a, mine(at(8, 9, 2))]))).toBeNull();
     expect(announcementFor(messagesChange([b], [a, b]))).toBeNull();
     expect(announcementFor(messagesChange([a], [b]))).toBeNull();
+  });
+
+  it('counts the attachments of a message that has no text', () => {
+    const change = messagesChange([], [ada(at(8, 9, 0), {text: '', attachmentCount: 3})]);
+
+    expect(announcementFor(change)).toBe('Ada Lovelace: 3 attachments');
   });
 
   it('skips the reader’s own message to say the one from someone else before it', () => {

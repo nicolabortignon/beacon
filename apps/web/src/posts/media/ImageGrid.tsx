@@ -115,15 +115,29 @@ export interface ImageGridProps {
   onOpen: (index: number) => void;
   /** The pointer or focus has reached an image: a chance to get the lightbox ready. */
   onReach?: () => void;
+  /**
+   * The widest the images show, in pixels, for the browser to choose their size: the feed's
+   * (MEDIA_MAX_WIDTH) unless the grid sits somewhere narrower, such as a chat message.
+   */
+  maxWidth?: number;
+  /** The tallest an image on its own shows, in pixels: 480 unless somewhere smaller. */
+  maxHeight?: number;
 }
 
 /**
  * A post's images: one at its own shape (no taller than 480 pixels), two side by side, three as
  * one large and two stacked, four as two by two, and more as two by two with "+N" on the last.
  * Each is a button that opens it in the lightbox. Animated GIFs show as stills, marked "GIF";
- * they play in the lightbox.
+ * they play in the lightbox. A chat message shows them smaller (`maxWidth`, `maxHeight`).
  */
-export function ImageGrid({images, onOpen, onReach}: ImageGridProps) {
+export function ImageGrid({
+  images,
+  onOpen,
+  onReach,
+  maxWidth = MEDIA_MAX_WIDTH,
+  maxHeight = SINGLE_MAX_HEIGHT
+}: ImageGridProps) {
+  const box = {maxWidth, maxHeight};
   const {kind, cells} = gridLayout(images.length);
   if (kind === 'none') return null;
   const label = images.length === 1 ? '1 image' : `${images.length} images`;
@@ -134,7 +148,7 @@ export function ImageGrid({images, onOpen, onReach}: ImageGridProps) {
     const height = image.height ?? 3;
     const frame: CSSProperties = {
       aspectRatio: `${width} / ${height}`,
-      width: `min(100%, ${Math.round((SINGLE_MAX_HEIGHT * width) / height)}px)`
+      width: `min(100%, ${Math.round((maxHeight * width) / height)}px)`
     };
     return (
       <div
@@ -148,7 +162,7 @@ export function ImageGrid({images, onOpen, onReach}: ImageGridProps) {
           className={renderProps => singleButton(renderProps)}
           style={frame}
           onPress={() => onOpen(0)}>
-          <CellContent image={image} cell={cells[0]!} />
+          <CellContent image={image} cell={cells[0]!} box={box} />
         </Button>
       </div>
     );
@@ -172,7 +186,7 @@ export function ImageGrid({images, onOpen, onReach}: ImageGridProps) {
               cellButton({...renderProps, isFirstOfTriple: kind === 'triple' && cell.index === 0})
             }
             onPress={() => onOpen(cell.index)}>
-            <CellContent image={image} cell={cell} />
+            <CellContent image={image} cell={cell} box={box} />
           </Button>
         );
       })}
@@ -180,26 +194,32 @@ export function ImageGrid({images, onOpen, onReach}: ImageGridProps) {
   );
 }
 
-/**
- * How wide `cell`'s image shows, for the browser to choose its variant: on its own, at its shape
- * up to 480 pixels tall; in the grid, filling its cell, so wider than the cell when it's wider
- * than the cell's shape (the sides are cropped).
- */
-function sizesOf(cell: GridCell, size: {width: number; height: number}): string {
-  const ratio = size.width / size.height;
-  if (!cell.box) return imageSizes(Math.min(MEDIA_MAX_WIDTH, SINGLE_MAX_HEIGHT * ratio), 1);
-  const share = Math.max(cell.box.width, cell.box.height * ratio);
-  return imageSizes(share * MEDIA_MAX_WIDTH, share);
+/** The most the grid takes: its width, and the height of an image on its own. */
+interface GridBox {
+  maxWidth: number;
+  maxHeight: number;
 }
 
-function CellContent({image, cell}: {image: Attachment; cell: GridCell}) {
+/**
+ * How wide `cell`'s image shows, for the browser to choose its variant: on its own, at its shape
+ * up to `box.maxHeight` tall; in the grid, filling its cell, so wider than the cell when it's
+ * wider than the cell's shape (the sides are cropped).
+ */
+function sizesOf(cell: GridCell, size: {width: number; height: number}, box: GridBox): string {
+  const ratio = size.width / size.height;
+  if (!cell.box) return imageSizes(Math.min(box.maxWidth, box.maxHeight * ratio), 1);
+  const share = Math.max(cell.box.width, cell.box.height * ratio);
+  return imageSizes(share * box.maxWidth, share);
+}
+
+function CellContent({image, cell, box}: {image: Attachment; cell: GridCell; box: GridBox}) {
   const size = image.width && image.height ? {width: image.width, height: image.height} : null;
   return (
     <>
       <MediaImage
         src={imageSrc(image, cell.variant)}
         srcSet={imageSrcSet(image)}
-        sizes={size ? sizesOf(cell, size) : undefined}
+        sizes={size ? sizesOf(cell, size, box) : undefined}
         alt=""
         width={size ? variantWidth(size, cell.variant) : undefined}
         height={size ? variantHeight(size, cell.variant) : undefined}

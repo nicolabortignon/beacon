@@ -2,6 +2,7 @@
 // day separators, receipts and typing indicator say, what screen readers hear, and where the
 // thread scrolls. The native chat blocks (packages/ui-native) follow the same behaviour spec.
 
+import {attachmentsSummary} from '@beacon/core';
 import {formatDate, plural} from '../../lib/format';
 
 /** A chat message, as the thread shows it. Plain props: the thread knows nothing of the API. */
@@ -237,13 +238,23 @@ export function hasFailed(message: ChatMessage): boolean {
 }
 
 /**
+ * What a message says in words: its plain text, or for one that has only attachments, how many
+ * ("2 attachments", `@beacon/core`'s words, as the chat list says them).
+ */
+export function messageWords(message: Pick<ChatMessage, 'text' | 'attachmentCount'>): string {
+  if (message.text !== '') return message.text;
+  return attachmentsSummary(message.attachmentCount ?? 0) ?? '';
+}
+
+/**
  * What a screen reader says for a message: "Ada Lovelace, 14:05: Lunch?", or for the reader's
- * own "You, 14:05: Yes", with ", Not sent" when it failed. A deleted one says what its tombstone
- * does: "Ada Lovelace, 14:05: Removed by a moderator".
+ * own "You, 14:05: Yes", with ", Not sent" when it failed. One with only attachments counts them:
+ * "Ada Lovelace, 14:05: 2 attachments". A deleted one says what its tombstone does: "Ada
+ * Lovelace, 14:05: Removed by a moderator".
  */
 export function messageLabel(message: ChatMessage): string {
   const who = message.isOwn ? 'You' : message.authorName;
-  const text = tombstoneText(message) ?? message.text;
+  const text = tombstoneText(message) ?? messageWords(message);
   const label = `${who}, ${formatMessageTime(message.sentAt)}: ${text}`;
   return hasFailed(message) ? `${label}, Not sent` : label;
 }
@@ -288,12 +299,14 @@ export function shortenForAnnouncement(text: string): string {
 
 /**
  * What to tell screen readers about `change`: the newest appended message from someone else,
- * "Ada Lovelace: Lunch?". Nothing for the reader's own messages, deleted ones, or older ones
- * loaded at the top.
+ * "Ada Lovelace: Lunch?" (or "Ada Lovelace: 2 attachments" for one with only attachments).
+ * Nothing for the reader's own messages, deleted ones, or older ones loaded at the top.
  */
 export function announcementFor(change: MessagesChange): string | null {
   const message = change.appended.findLast(appended => !appended.isOwn && !isTombstone(appended));
-  return message ? `${message.authorName}: ${shortenForAnnouncement(message.text)}` : null;
+  return message
+    ? `${message.authorName}: ${shortenForAnnouncement(messageWords(message))}`
+    : null;
 }
 
 /** Where the thread's scroll area is, as the DOM reports it. */

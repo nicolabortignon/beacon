@@ -36,16 +36,21 @@ import {problemOf} from '../lib/http';
 import {useCurrentUser} from '../lib/session';
 import {useLivePollInterval} from '../live';
 import {BeaconMarkdown} from '../posts/BeaconMarkdown';
-import {ChatComposer, ChatThread} from '../ui/chat';
+import {PostMedia} from '../posts/media/PostMedia';
+import {CHAT_MEDIA_WIDTH, ChatComposer, ChatThread} from '../ui/chat';
 
 const centred = style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32});
+
+/** A message's images: posts' grid, as wide as a bubble allows and no taller. */
+const MESSAGE_IMAGE_SIZE = {maxWidth: CHAT_MEDIA_WIDTH, maxHeight: CHAT_MEDIA_WIDTH};
 
 /*
  * The conversation page's column.
  * - S2 gap (S2 1.9.0): S2 has no layout for a page that fills the window (its guidance, and
  *   Beacon's layout rule 1, have pages scroll as one unit; a chat is the one exception).
- * - Composes: `ConversationHeader`, Aston's `ChatThread` and `ChatComposer` blocks, S2
- *   `InlineAlert`, `ProgressCircle`, `IllustratedMessage`.
+ * - Composes: `ConversationHeader`, Aston's `ChatThread` and `ChatComposer` blocks (messages'
+ *   images and files through posts' `PostMedia`), S2 `InlineAlert`, `ProgressCircle`,
+ *   `IllustratedMessage`.
  * - Tokens: gap 12, padding 16 (32 from md), a 720px reading column.
  * - Behaviour: the route asks the app frame for the window's height (`staticData.fillsWindow`,
  *   see AppShell); the header and composer take what they need and the thread, which scrolls
@@ -180,6 +185,12 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
             isLoadingOlder={messages.isFetchingNextPage}
             onRetry={messageId => void retryMessage(queryClient, id, messageId)}
             renderBody={message => <BeaconMarkdown blocks={content.blocks.get(message.id) ?? []} />}
+            renderAttachments={message => (
+              <PostMedia
+                attachments={content.attachments.get(message.id) ?? []}
+                imageSize={MESSAGE_IMAGE_SIZE}
+              />
+            )}
           />
         ) : messages.isError ? (
           <InlineAlert variant="negative">

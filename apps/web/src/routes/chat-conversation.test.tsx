@@ -18,6 +18,7 @@ import {
 } from '../test/chatFixtures';
 import {latestSocket} from '../test/fakeWebSocket';
 import {summaryOf} from '../test/fixtures';
+import {fileFixture, imageFixture} from '../test/mediaFixtures';
 import {json, type MockRequest, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
@@ -87,6 +88,43 @@ describe('a conversation', () => {
     const heading = screen.getByRole('heading', {level: 1, name: 'Theo Mensah'});
     const header = heading.closest('div')?.parentElement as HTMLElement;
     expect(within(header).getByText('TM').dataset.hue).toBe(initialsHueFor(member.id));
+  });
+
+  it('shows a message’s images in a grid that opens the viewer, and its files as rows', async () => {
+    const {user} = renderConversation(directFixture(), [
+      messageFixture(1, {
+        body: '',
+        attachments: [
+          imageFixture(1, {altText: 'The new office'}),
+          imageFixture(2),
+          fileFixture(3, {name: 'Floor plan <b>v2</b>.pdf'})
+        ]
+      }),
+      messageFixture(2, {body: 'Plans attached', attachments: [fileFixture(4)]})
+    ]);
+
+    const region = await screen.findByRole('region', {name: 'Messages in Theo Mensah'});
+    // The messages, not the rows of files inside them.
+    const [photos, captioned] = region.querySelectorAll<HTMLElement>('ol > li');
+    const grid = within(photos!).getByRole('group', {name: '2 images'});
+    // Described images are named by their descriptions; the rest by their place, as in posts.
+    expect(
+      within(grid)
+        .getAllByRole('button')
+        .map(button => button.getAttribute('aria-label'))
+    ).toEqual(['The new office', 'Image 2 of 2']);
+    const files = within(photos!).getByRole('list', {name: '1 file'});
+    expect(within(files).getByRole('link').getAttribute('aria-label')).toBe(
+      'Download Floor plan <b>v2</b>.pdf, 2.4 MB'
+    );
+    // A name is text, never markup.
+    expect(region.querySelector('b')).toBeNull();
+    expect(within(captioned!).getByText('Plans attached')).toBeDefined();
+    expect(within(captioned!).getByRole('list', {name: '1 file'})).toBeDefined();
+
+    await user.click(within(grid).getByRole('button', {name: 'The new office'}));
+    const viewer = await screen.findByRole('dialog', {name: 'Image viewer'});
+    expect(within(viewer).getByRole('img').getAttribute('alt')).toBe('The new office');
   });
 
   it('explains when its messages can’t be loaded, and tries again', async () => {

@@ -14,6 +14,11 @@ export interface PostMediaProps {
   attachments: readonly Attachment[];
   /** Shown only when the post has no attachments. */
   linkPreview?: LinkPreview | null;
+  /**
+   * The widest its images show and the tallest one shows on its own, in pixels (ImageGrid's
+   * `maxWidth` and `maxHeight`): a post's unless it sits somewhere smaller, such as a chat message.
+   */
+  imageSize?: {maxWidth: number; maxHeight: number};
 }
 
 /**
@@ -22,7 +27,8 @@ export interface PostMediaProps {
  */
 export const PostMedia = memo(function PostMedia({
   attachments,
-  linkPreview = null
+  linkPreview = null,
+  imageSize
 }: PostMediaProps) {
   const images = useMemo(() => attachments.filter(item => item.kind === 'image'), [attachments]);
   const files = useMemo(() => attachments.filter(item => item.kind === 'file'), [attachments]);
@@ -56,7 +62,13 @@ export const PostMedia = memo(function PostMedia({
     <div className={section}>
       {images.length > 0 && (
         <>
-          <ImageGrid images={images} onOpen={openImage} onReach={preloadViewer} />
+          <ImageGrid
+            images={images}
+            onOpen={openImage}
+            onReach={preloadViewer}
+            maxWidth={imageSize?.maxWidth}
+            maxHeight={imageSize?.maxHeight}
+          />
           {viewerFailed && (
             <InlineAlert variant="negative">
               <Content>
