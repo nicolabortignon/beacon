@@ -11,10 +11,10 @@ use uuid::Uuid;
 
 use super::Secret;
 use super::session::{self, AuthResponse, AuthSession, ClientKind, Credential, Session};
-use crate::AppState;
 use crate::audit::{self, Action};
 use crate::http::{ApiError, ApiJson, Db, Problem, RequestMeta};
 use crate::users::{User, user_columns};
+use crate::{AppState, password_resets};
 
 /// Longest email accepted at sign-in (longer ones can't exist).
 const MAX_EMAIL_LEN: usize = 254;
@@ -280,7 +280,7 @@ pub(crate) async fn revoke_session(
 /// Sign out other devices
 ///
 /// Ends every session of the caller's except the one making the request. Their realtime sockets
-/// close with `4001`.
+/// close with `4001`. Password reset links issued by or for the caller stop working too.
 #[utoipa::path(
     post,
     path = "/v1/me/sessions/revoke-others",
@@ -297,6 +297,9 @@ pub(crate) async fn revoke_other_sessions(
     auth: AuthSession,
 ) -> Result<Json<RevokeOthersResponse>, ApiError> {
     let mut tx = auth.db.begin().await?;
+    // Back in control: reset links issued by or for them end too (links first, as a password
+    // change and deactivation lock them).
+    password_resets::revoke_links_by_or_for(&mut tx, auth.user.id).await?;
     let revoked: Vec<(Uuid, String)> = sqlx::query_as(concat!(
         "update sessions s set revoked_at = now() where s.user_id = $1 and s.id <> $2 and ",
         session::sql_session_live!("s"),

@@ -3,7 +3,7 @@
 //! The current password is verified on every attempt, whatever else is wrong with the request, so
 //! each attempt is a guess at it: failures are limited per person and per address, as sign-ins
 //! are. A change ends every other session of the person's (closing their sockets), ends any reset
-//! link issued for them, and gives the session making it a new token: the same session row, so its
+//! link issued by or for them, and gives the session making it a new token: the same session row, so its
 //! lifetime cap still counts from the original sign-in.
 
 use axum::Json;
@@ -21,9 +21,9 @@ use super::password;
 use super::rate_limit::{self, Limit};
 use super::session::{self, AuthSession, ClientKind};
 use super::token::Token;
-use crate::AppState;
 use crate::audit::{self, Action};
 use crate::http::{ApiError, ApiJson, FieldError, Problem};
+use crate::{AppState, password_resets};
 
 const WRONG_CURRENT: &str = "Your current password is incorrect.";
 const SAME_AS_CURRENT: &str = "Choose a new password, not your current one.";
@@ -57,7 +57,7 @@ pub struct ChangePasswordResponse {
 ///
 /// Sets a new password, given the current one. Every other session of yours ends (their realtime
 /// sockets close with `4001`, and they're answered `401 password_changed`), and so does any
-/// password reset link issued for you. This session goes on with a new token: web clients get a
+/// password reset link issued by or for you. This session goes on with a new token: web clients get a
 /// new session cookie, mobile clients the new token in the answer.
 ///
 /// The current password is checked on every attempt: a wrong one is `422 validation_failed` on
@@ -135,9 +135,10 @@ pub(crate) async fn change(
         .await?;
 
     let mut tx = auth.db.begin().await?;
-    // Their reset links first, then the password, then their sessions: the order using a link and
-    // deactivating them lock the same rows in, so those and a change queue rather than deadlock.
-    revoke_reset_links_for(&mut tx, auth.user.id).await?;
+    // The reset links issued by or for them first (links they issued carry their authority, and
+    // end when they take their account back), then the password, then their sessions: the order
+    // using a link and deactivating them lock the same rows in.
+    password_resets::revoke_links_by_or_for(&mut tx, auth.user.id).await?;
     // Only over the password that was verified: a change or reset that committed meanwhile means
     // the current password given is no longer the current one.
     let replaced = sqlx::query(
@@ -230,21 +231,6 @@ pub(crate) async fn end_sessions(
     .bind(reason)
     .fetch_all(conn)
     .await
-}
-
-/// Revokes every unused reset link issued for `user`.
-pub(crate) async fn revoke_reset_links_for(
-    conn: &mut PgConnection,
-    user: Uuid,
-) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::query(
-        "update password_resets set revoked_at = now() \
-         where user_id = $1 and used_at is null and revoked_at is null",
-    )
-    .bind(user)
-    .execute(conn)
-    .await?
-    .rows_affected())
 }
 
 #[cfg(test)]

@@ -25,7 +25,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::audit::{self, Action};
-use crate::auth::password_change::{end_sessions, revoke_reset_links_for};
+use crate::auth::password_change::end_sessions;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::{self, AuthResponse, AuthSession, ClientKind};
 use crate::auth::token::{self, Token, TokenHash};
@@ -115,7 +115,7 @@ pub(crate) async fn create(
     state
         .rate_limiter()
         .check(&[(Limit::ManagePeople, rate_limit::user_key(auth.user.id))])?;
-    revoke_reset_links_for(&mut tx, target.id).await?;
+    revoke_links_for(&mut tx, target.id).await?;
     let token = Token::generate();
     let expires_at: OffsetDateTime = sqlx::query_scalar(
         "insert into password_resets (user_id, issued_by, token_hash, expires_at) \
@@ -327,7 +327,14 @@ pub(crate) async fn complete(
     if !now.usable() {
         return Err(ApiError::ResetLinkInvalid);
     }
-    // The password first: a sign-in holding the old one (`for share`) finishes before this, and
+    // The links first, as a password change and deactivation lock them: this one is used, and the
+    // others issued by or for the person end (those they issued carry their authority).
+    sqlx::query("update password_resets set used_at = now() where id = $1")
+        .bind(now.id)
+        .execute(&mut *tx)
+        .await?;
+    revoke_links_by_or_for(&mut tx, now.user_id).await?;
+    // Then the password: a sign-in holding the old one (`for share`) finishes before this, and
     // its session is ended with the others below.
     sqlx::query(
         "insert into password_credentials (user_id, password_hash) values ($1, $2) \
@@ -339,11 +346,6 @@ pub(crate) async fn complete(
     .execute(&mut *tx)
     .await?;
     let ended = end_sessions(&mut tx, now.user_id, None, "password_reset").await?;
-    sqlx::query("update password_resets set used_at = now() where id = $1")
-        .bind(now.id)
-        .execute(&mut *tx)
-        .await?;
-    revoke_reset_links_for(&mut tx, now.user_id).await?;
     audit::record(
         &mut tx,
         audit::Entry {
@@ -374,6 +376,40 @@ pub(crate) async fn complete(
         session_token,
         &meta,
     ))
+}
+
+/// Revokes every unused reset link for `person`: a new link replaces the earlier one. Returns how
+/// many were revoked.
+pub(crate) async fn revoke_links_for(
+    conn: &mut PgConnection,
+    person: Uuid,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "update password_resets set revoked_at = now() \
+         where user_id = $1 and used_at is null and revoked_at is null",
+    )
+    .bind(person)
+    .execute(conn)
+    .await?
+    .rows_affected())
+}
+
+/// Revokes every unused reset link issued by or for `person`, as deactivating them does (0032's
+/// trigger, with the same predicate): when they change their password, use a reset link or sign
+/// out their other devices, they're back in control, and links they issued from a session that
+/// may have been stolen end with it. Returns how many were revoked.
+pub(crate) async fn revoke_links_by_or_for(
+    conn: &mut PgConnection,
+    person: Uuid,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "update password_resets set revoked_at = now() \
+         where (issued_by = $1 or user_id = $1) and used_at is null and revoked_at is null",
+    )
+    .bind(person)
+    .execute(conn)
+    .await?
+    .rows_affected())
 }
 
 /// Revokes the open reset links a role change leaves without their issuer's authority: those

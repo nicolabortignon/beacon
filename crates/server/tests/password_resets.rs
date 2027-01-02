@@ -502,6 +502,71 @@ async fn changing_your_own_password_ends_links_issued_for_you(db: PgPool) {
     assert!(!works(&app, &token).await);
 }
 
+// A stolen session could create links for others, then outlive its own end: the links someone
+// issued carry their authority, so they end whenever that person takes their account back.
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn changing_your_own_password_ends_links_you_issued(db: PgPool) {
+    let app = TestApp::new(db);
+    let (owner, ada) = owner_and_ada(&app).await;
+    let mia = app.person("Mia Member", "member").await;
+    let for_ada = link_for(&app, &owner, ada.id()).await;
+    let for_mia = link_for(&app, &owner, mia.id).await;
+
+    let response = app
+        .send(
+            owner
+                .post("/api/v1/me/password")
+                .json(json!({"currentPassword": PASSWORD, "newPassword": NEW_PASSWORD})),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    assert!(!works(&app, &for_ada).await);
+    assert!(!works(&app, &for_mia).await);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_reset_ends_the_links_the_person_issued(db: PgPool) {
+    let app = TestApp::new(db);
+    let olive = app.organisation().await;
+    let adam = app.person("Adam Admin", "admin").await;
+    let mia = app.person("Mia Member", "member").await;
+    let for_mia = link_for(&app, &adam, mia.id).await;
+    let for_adam = link_for(&app, &olive, adam.id).await;
+
+    let (status, body) = answer(app.send(complete(&for_adam, NEW_PASSWORD, "web")).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    assert!(!works(&app, &for_mia).await);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn signing_out_other_devices_ends_links_issued_by_or_for_you(db: PgPool) {
+    let app = TestApp::new(db);
+    let olive = app.organisation().await;
+    let adam = app.person("Adam Admin", "admin").await;
+    let mia = app.person("Mia Member", "member").await;
+    let max = app.person("Max Member", "member").await;
+    let for_mia = link_for(&app, &adam, mia.id).await;
+    let for_adam = link_for(&app, &olive, adam.id).await;
+    let not_adams = link_for(&app, &olive, max.id).await;
+
+    let (status, body) = answer(
+        app.send(adam.post("/api/v1/me/sessions/revoke-others"))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    assert!(!works(&app, &for_mia).await, "issued by them");
+    assert!(!works(&app, &for_adam).await, "issued for them");
+    assert!(works(&app, &not_adams).await, "nobody else's");
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn creating_and_using_links_are_audited_without_them(db: PgPool) {
