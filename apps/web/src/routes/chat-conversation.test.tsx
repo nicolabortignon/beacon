@@ -362,6 +362,8 @@ describe('a conversation beside the list', () => {
       ['Theo Mensah']
     );
     expect(within(nav).getByRole('heading', {level: 2, name: 'Chat'})).toBeDefined();
+    // The list beside it is the way back up, so the header has no "Chat ›" breadcrumbs.
+    expect(screen.queryByRole('navigation', {name: 'Breadcrumbs'})).toBeNull();
     expect(container.querySelector('[data-fills-window]')).not.toBeNull();
   });
 

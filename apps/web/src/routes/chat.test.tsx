@@ -198,9 +198,11 @@ describe('the chat split view, from 1280px', () => {
     const title = await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
     await waitFor(() => expect(document.activeElement).toBe(title));
 
-    // S2 draws the crumbs twice, once to measure them.
-    const breadcrumbs = screen.getByRole('navigation', {name: 'Breadcrumbs'});
-    const [chat] = within(breadcrumbs).getAllByRole('link', {name: 'Chat'});
+    // Beside the list there are no breadcrumbs; the app's own Chat link goes back to /chat.
+    expect(screen.queryByRole('navigation', {name: 'Breadcrumbs'})).toBeNull();
+    const [chat] = within(screen.getByRole('navigation', {name: 'Main'})).getAllByRole('link', {
+      name: /^Chat/
+    });
     await user.click(chat!);
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/chat'));
