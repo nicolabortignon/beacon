@@ -459,6 +459,27 @@ async fn post_faces_query_plans(db: PgPool) {
         "home feed of 20, as the owner: {:?} a request",
         started.elapsed() / 20
     );
+    // What the faces add to a page's JSON, for the owner (who sees the company group's viewers).
+    let feed = app.read(&owner, uri).await;
+    let items = feed["items"].as_array().unwrap();
+    let bytes = |value: &Value| serde_json::to_string(value).unwrap().len();
+    let faces: usize = items
+        .iter()
+        .map(|post| bytes(&post["reactions"]["recent"]) + bytes(&post["recentlySeenBy"]))
+        .sum();
+    let people: usize = items
+        .iter()
+        .map(|post| {
+            post["reactions"]["recent"].as_array().unwrap().len()
+                + post["recentlySeenBy"].as_array().unwrap().len()
+        })
+        .sum();
+    println!(
+        "a page of {} posts: {} bytes, {faces} of them faces ({people} people, {} bytes a post)",
+        items.len(),
+        bytes(&feed),
+        faces / items.len().max(1)
+    );
 
     for (label, sql) in [
         ("reactions.recent", reactions::RECENT_SQL),
