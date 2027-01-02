@@ -4,6 +4,8 @@ Tests run without a layout engine, so they can't see these. Check them in the co
 
 These rules sit on top of Spectrum 2's layout guidance and components: read `docs/ui/spectrum-playbook.md` (foundations §2.3, patterns §4, and its check of these rules in §6).
 
+**Coming with Hadar's full-width layout** (`docs/plans/2027-01-02-hadar-full-width.md`): a new rule that page widths come only from `PageLayout`'s variants and the readable measure; a change to rule 1, so the chat split view from 1280px also fills the window on `/chat`; and 1440 and 1920 added to the screenshot widths. Until that plan's closing task lands, the rules below stand as written.
+
 1. **Pages grow with their content, and the window scrolls.**
    - Never size a page to the viewport (`100vh`/`100dvh`, `height: 'screen'`) or scroll a list inside the page.
    - Paginate with a "Show more" button (`lib/useShowMore.ts`). A fixed-height Groups page once let its list spill over the footer.
