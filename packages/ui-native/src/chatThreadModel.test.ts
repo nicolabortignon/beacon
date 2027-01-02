@@ -30,6 +30,8 @@ import {
   tombstoneColors,
   tombstoneText,
   typingText,
+  announcesTyping,
+  TYPING_ANNOUNCEMENT_GAP_MS,
   unreadLineColors,
   unreadLineScrollOffset,
   type ChatMessage,
@@ -246,6 +248,27 @@ describe('typingText', () => {
 
   it('is nothing when nobody is typing', () => {
     expect(typingText([])).toBeNull();
+  });
+});
+
+describe('announcesTyping', () => {
+  const line = 'Ada Lovelace is typing…';
+
+  it('reads the line out when it appears', () => {
+    expect(announcesTyping(null, line, null, 10_000)).toBe(true);
+  });
+
+  it('says nothing while it stays, changes, or goes', () => {
+    expect(announcesTyping(line, line, 0, 10_000)).toBe(false);
+    expect(announcesTyping(line, 'Ada Lovelace and Ben Carter are typing…', 0, 10_000)).toBe(false);
+    expect(announcesTyping(line, null, 0, 10_000)).toBe(false);
+    expect(announcesTyping(null, null, null, 10_000)).toBe(false);
+  });
+
+  it('reads it out at most once in 30 seconds, however often it comes back', () => {
+    expect(TYPING_ANNOUNCEMENT_GAP_MS).toBe(30_000);
+    expect(announcesTyping(null, line, 10_000, 39_999)).toBe(false);
+    expect(announcesTyping(null, line, 10_000, 40_000)).toBe(true);
   });
 });
 

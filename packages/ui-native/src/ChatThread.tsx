@@ -68,6 +68,7 @@ import {
   threadRows,
   tombstoneColors,
   typingText,
+  announcesTyping,
   unreadLineColors,
   type ChatMessage,
   type ChatMessageActionItem,
@@ -88,8 +89,18 @@ export interface ChatThreadProps {
    * app's `useNow()`, so the labels move on at midnight; defaults to the time of the render.
    */
   now?: Date | number;
-  /** Names of the people typing, not counting the signed-in person. */
+  /**
+   * Names of the people typing, not counting the signed-in person: "Ada Lovelace is typing…", two
+   * names, then "Several people are typing…", on a line under the last message. The app decides who
+   * (and when each stops); the thread only shows them.
+   */
   typingNames?: readonly string[];
+  /**
+   * Keeps the typing line's place under the last message while nobody is typing, so the line comes
+   * and goes without moving the messages (Betelgeuse). For conversations where people can type;
+   * without it, the line takes its place only while it shows.
+   */
+  reservesTypingLine?: boolean;
   /** Sends a failed message again: called with its id from its "Try again" action. */
   onRetry?: (messageId: string) => void;
   /** Called when the person scrolls up to the oldest loaded message, to load older ones. */
@@ -264,13 +275,21 @@ const UnreadLineLayout = createContext<((y: number) => void) | null>(null);
  * it first if it isn't loaded. An edited message says "Edited" by its time. Reactions are chips under
  * it (S2 toggle buttons, the reader's own on), which toggle the reader's reaction; a long press on one
  * shows who reacted.
+ *
  * With `startNote`, a first line sits above the oldest message once there are no older ones: text
  * in the list's header rather than a row, so screen readers reach it before the first message.
+ *
+ * Typing (Betelgeuse): `typingNames` shows "Ada Lovelace is typing…" under the last message, in
+ * Geist Mono `meta` text, with no animated dots (S2 has no typing indicator: it's text). Screen
+ * readers hear it once as it appears (a polite live region on Android; on iOS an announcement, at
+ * most every 30 seconds) and never as it's kept up; focus and scrolling stay where they are, and
+ * with `reservesTypingLine` the messages don't move as it comes and goes.
  */
 export function ChatThread({
   messages,
   now,
   typingNames = [],
+  reservesTypingLine = false,
   onRetry,
   onLoadOlder,
   hasOlder = true,
@@ -302,6 +321,7 @@ export function ChatThread({
   const rows = useMemo(() => threadRows(messages, today, firstUnreadId), [messages, today, firstUnreadId]);
   const unreadIndex = useMemo(() => rows.findIndex((row) => row.kind === 'unread'), [rows]);
   const typing = typingText(typingNames);
+  const typingLineHeight = theme.textStyle('meta').lineHeight ?? 0;
   const firstLine = startLine(startNote, hasOlder);
 
   const list = useRef<FlatList<ChatThreadRow>>(null);
@@ -332,6 +352,20 @@ export function ChatThread({
     // Queued, so it doesn't cut off whatever the screen reader is saying.
     if (announcement !== null) AccessibilityInfo.announceForAccessibilityWithOptions(announcement, { queue: true });
   }, [messages]);
+
+  // The typing line, read out on iOS when it appears, at most every 30 seconds (Android's screen
+  // readers say it by themselves: the line is a polite live region). Queued, as messages are.
+  const shownTyping = useRef<string | null>(null);
+  const typingAnnouncedAt = useRef<number | null>(null);
+  useEffect(() => {
+    const previous = shownTyping.current;
+    shownTyping.current = typing;
+    if (Platform.OS !== 'ios' || typing === null) return;
+    const at = Date.now();
+    if (!announcesTyping(previous, typing, typingAnnouncedAt.current, at)) return;
+    typingAnnouncedAt.current = at;
+    AccessibilityInfo.announceForAccessibilityWithOptions(typing, { queue: true });
+  }, [typing]);
 
   const showLatest = () => list.current?.scrollToEnd({ animated: false });
 
@@ -604,12 +638,19 @@ export function ChatThread({
             ) : undefined
           }
           ListFooterComponent={
-            typing !== null ? (
-              // Visible, and readable when someone moves to it, but not announced: it changes too often.
-              <Text variant="meta" style={{ paddingHorizontal: spacing[300], paddingTop: spacing[200] }}>
-                {typing}
-              </Text>
-            ) : undefined
+            // Always there, so Android's screen readers hear the line as it comes (a live region says
+            // what changes inside it); readable when someone moves to it. With `reservesTypingLine`
+            // its place is kept, so the messages don't move as it comes and goes.
+            <View
+              accessibilityLiveRegion="polite"
+              style={
+                typing !== null || reservesTypingLine
+                  ? { paddingHorizontal: spacing[300], paddingTop: spacing[200], minHeight: spacing[200] + typingLineHeight }
+                  : undefined
+              }
+            >
+              {typing !== null ? <Text variant="meta">{typing}</Text> : null}
+            </View>
           }
           maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
           onStartReached={handleStartReached}

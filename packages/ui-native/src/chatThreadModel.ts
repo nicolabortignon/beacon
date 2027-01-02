@@ -420,6 +420,20 @@ export function typingText(names: readonly string[]): string | null {
   return 'Several people are typing…';
 }
 
+/** iOS reads the typing line out at most once in this long (Betelgeuse). */
+export const TYPING_ANNOUNCEMENT_GAP_MS = 30_000;
+
+/**
+ * Whether iOS reads the typing line out, with `AccessibilityInfo` (Android's polite live region says
+ * it by itself): when it appears (`previous` null, `next` some words), unless it was last read out
+ * (`lastAnnouncedAt`) less than TYPING_ANNOUNCEMENT_GAP_MS before `now`. Not while it stays or
+ * changes, nor when it goes: in a lively conversation it would talk over the messages.
+ */
+export function announcesTyping(previous: string | null, next: string | null, lastAnnouncedAt: number | null, now: number): boolean {
+  if (previous !== null || next === null) return false;
+  return lastAnnouncedAt === null || now - lastAnnouncedAt >= TYPING_ANNOUNCEMENT_GAP_MS;
+}
+
 /**
  * The avatar beside the first message of a group: the author's initials in their own colour, which
  * their account id picks (as everywhere a person's initials show), and their photo over them when
