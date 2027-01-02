@@ -101,7 +101,8 @@ describe('admin: sample data', () => {
 
     expect(await screen.findByRole('heading', {level: 2, name: 'Add sample data'})).toBeDefined();
     expect(screen.getByRole('list').textContent).toContain(
-      'People with job titles, departments, cities and reporting lines.'
+      'People with job titles, departments, cities and reporting lines, most with a placeholder ' +
+        'photo.'
     );
     expect(screen.getByText('@sample.invalid').tagName).toBe('CODE');
     const sizes = screen.getByRole('radiogroup', {name: 'Size'});

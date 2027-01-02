@@ -9,9 +9,14 @@
 //!   lock, with it) shows as failed.
 //! - **Atomic.** Adding is one transaction and so is removing, on the run's connection. Progress
 //!   is written through other connections, so it can be read while the run works.
+//! - **Photos.** Two thirds of sample people have a profile photo, from photos bundled with the
+//!   server (see `photos`). Their rows are on record, nobody's yet, before adding's transaction,
+//!   which gives them to their people; a failed run takes them back, and the clean-up takes those
+//!   of a run cut off. Removing deletes them, rows in its transaction and files after it.
 
 pub mod generate;
 mod names;
+mod photos;
 mod remove;
 mod text;
 mod write;
@@ -516,9 +521,17 @@ pub(crate) async fn add(
         ip: auth.meta.ip,
     };
     let db = auth.db.clone();
+    let media = state.media().cloned();
     tokio::spawn(async move {
         let mut progress = Progress::new(db.clone());
-        let result = write::add(&mut lock.conn, &mut progress, size, requester).await;
+        let result = write::add(
+            &mut lock.conn,
+            &mut progress,
+            size,
+            requester,
+            media.as_ref(),
+        )
+        .await;
         match result {
             Ok(()) => lock.release().await,
             Err(error) => {
@@ -589,9 +602,10 @@ pub(crate) async fn remove(
         ip: auth.meta.ip,
     };
     let db = auth.db.clone();
+    let media = state.media().cloned();
     tokio::spawn(async move {
         let mut progress = Progress::new(db.clone());
-        let result = remove::remove(&mut lock.conn, &mut progress, requester).await;
+        let result = remove::remove(&mut lock.conn, &mut progress, requester, media.as_ref()).await;
         match result {
             Ok(()) => lock.release().await,
             Err(error) => match error.downcast_ref::<remove::Refusal>() {

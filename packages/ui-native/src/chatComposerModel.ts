@@ -15,15 +15,28 @@ export const COMPOSER_MAX_LINES = 6;
 /** `onTyping` is called at most once in this many milliseconds. */
 export const TYPING_INTERVAL_MS = 3000;
 
-/** Whether Send is enabled: the text is more than whitespace and the composer isn't disabled. */
-export function canSend(text: string, isDisabled: boolean): boolean {
-  return !isDisabled && text.trim() !== '';
+export interface SendConditions {
+  /** Attachments are ready to go with the message: it needs no text. */
+  readonly hasAttachments?: boolean;
+  /** Something must finish first, such as an upload. */
+  readonly isBlocked?: boolean;
 }
 
-/** The text `onSend` receives: trimmed at both ends, with the line breaks inside kept. Null when there's only whitespace. */
-export function textToSend(text: string): string | null {
+/**
+ * Whether Send is enabled: the text is more than whitespace, or attachments are ready to go, and the
+ * composer isn't disabled or waiting for something (an upload) to finish.
+ */
+export function canSend(text: string, isDisabled: boolean, { hasAttachments = false, isBlocked = false }: SendConditions = {}): boolean {
+  return !isDisabled && !isBlocked && (hasAttachments || text.trim() !== '');
+}
+
+/**
+ * The text `onSend` receives: trimmed at both ends, with the line breaks inside kept. Null when there's
+ * only whitespace, or `''` when attachments go without text (`allowEmpty`).
+ */
+export function textToSend(text: string, allowEmpty = false): string | null {
   const trimmed = text.trim();
-  return trimmed === '' ? null : trimmed;
+  return trimmed === '' && !allowEmpty ? null : trimmed;
 }
 
 /**

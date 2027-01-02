@@ -1,14 +1,19 @@
-// Feedback the screens give: what's said to screen reader users, the alert when something fails, and
-// haptic taps.
+// Feedback the screens give: what's said to screen reader users and where their focus goes, the
+// alert when something fails, and haptic taps.
 
 import * as Haptics from 'expo-haptics';
-import { AccessibilityInfo, Alert } from 'react-native';
+import { AccessibilityInfo, Alert, type HostInstance } from 'react-native';
 import type { ApiError } from './api';
 import { failureDialog } from './messages';
 
 /** Says `message` to screen reader users, after anything already being said. */
 export function announce(message: string): void {
   AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+}
+
+/** Moves screen reader focus to `target`, leaving the keyboard as it is; nothing when it isn't there. */
+export function focusForScreenReader(target: HostInstance | null | undefined): void {
+  if (target !== null && target !== undefined) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
 }
 
 /** An alert saying what failed and why. Nothing opens when the session ended: sign-in is already showing. */

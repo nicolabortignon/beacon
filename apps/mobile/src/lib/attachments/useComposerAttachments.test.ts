@@ -322,4 +322,46 @@ describe('useComposerAttachments', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(deletes).toEqual([]);
   });
+
+  it('starts empty again once a chat message has taken its uploads, leaving them on the server', async () => {
+    const { hook, server, deletes, discarded } = setup();
+    act(() => {
+      hook.result.current.add([picked('a.jpg'), picked('b.jpg')]);
+    });
+    await settle();
+    server.pending[0]!.answer(201, uploaded('m-a'));
+    server.pending[1]!.answer(201, uploaded('m-b'));
+    await settle();
+
+    act(() => hook.result.current.clearSent());
+    expect(hook.result.current.items).toEqual([]);
+    expect(hook.result.current.remaining).toBe(10);
+    // The device copies go; the uploads are the message's now.
+    expect(discarded.map((uri) => uri.split('/').pop()).sort()).toEqual(['a.jpg', 'b.jpg']);
+    hook.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(deletes).toEqual([]);
+  });
+
+  it('keeps working after clearing: a new pick uploads, and closing deletes only that one', async () => {
+    const { hook, server, deletes } = setup();
+    act(() => {
+      hook.result.current.add([picked('a.jpg')]);
+    });
+    await settle();
+    server.pending[0]!.answer(201, uploaded('m-a'));
+    await settle();
+    act(() => hook.result.current.clearSent());
+
+    act(() => {
+      hook.result.current.add([picked('c.jpg')]);
+    });
+    await settle();
+    server.pending[1]!.answer(201, uploaded('m-c'));
+    await settle();
+    expect(hook.result.current.inputs).toEqual([{ id: 'm-c', altText: '' }]);
+    hook.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(deletes).toEqual(['https://beacon.example.com/api/v1/uploads/m-c']);
+  });
 });
