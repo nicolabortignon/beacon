@@ -1680,6 +1680,7 @@ cmd_status() {
   newest="$(ls -1 "$BACKUP_DIR" 2>/dev/null | grep '\.sql\.gz$' | sort -r | head -n 1 || true)"
   echo "Backups    ${count:-0} in backups/${newest:+, newest $newest}"
   full_status
+  restore_leftovers_status
   last_main="$(cat "$STACK_DIR/updater/last-main" 2>/dev/null || true)"
   failed="$(cat "$STACK_DIR/updater/failed" 2>/dev/null || true)"
   echo "Updater    last main handled: ${last_main:-none}${failed:+; failed (not retried until main moves): $failed}"
@@ -1724,6 +1725,31 @@ full_status() {
   else
     echo "           WARNING: the backup service isn't running (start it: beaconctl compose up -d --no-deps backup)"
   fi
+}
+
+# restore_leftovers_status: a status line for each database a full-backup restore left, so the
+# space it takes isn't forgotten. (The media folders next to them are in the media volume, which
+# beaconctl can't see from here; discard-restore-leftovers lists them too.) Silent when
+# PostgreSQL can't be asked.
+restore_leftovers_status() {
+  local names n s
+  names="$(psql_value postgres "SELECT string_agg(datname, ',' ORDER BY datname) FROM pg_database WHERE datname ~ '^beacon_(restore|before_restore_[0-9]{14}|restored_[0-9]{14})\$'")" ||
+    return 0
+  for n in ${names//,/ }; do
+    case "$n" in
+      beacon_restore)
+        echo "Restores   a restore's staged copy is left (beacon_restore): beaconctl discard-restore-leftovers --yes removes it"
+        ;;
+      beacon_before_restore_*)
+        s="${n#beacon_before_restore_}"
+        echo "Restores   the data from before restore $s is kept: once you're happy, beaconctl discard-restore-leftovers --stamp $s --yes (or go back: beaconctl undo-restore $s --yes)"
+        ;;
+      beacon_restored_*)
+        s="${n#beacon_restored_}"
+        echo "Restores   restore $s was undone, and the restored copy is kept: beaconctl discard-restore-leftovers --stamp $s --yes removes it"
+        ;;
+    esac
+  done
 }
 
 # resolve: a person has dealt with what NEEDS_ATTENTION describes; let deploys run again.

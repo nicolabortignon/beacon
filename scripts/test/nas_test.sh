@@ -1636,6 +1636,9 @@ assert_eq "data+$R1" "$(db)" "...with the backup's database in use"
 stamp="$(sed -n 's/.*undo-restore \([0-9]\{14\}\) --yes.*/\1/p' "$OUT" | head -n 1)"
 
 section "beaconctl undo-restore and discard-restore-leftovers"
+ctl status
+assert_ok "status says the data from before the restore is kept, and how to discard it" \
+  grep -q "^Restores   the data from before restore $stamp is kept.*discard-restore-leftovers --stamp $stamp --yes" "$OUT"
 assert_eq 1 "$(rc undo-restore "$stamp")" "undo-restore without --yes refuses"
 assert_eq "data+$R1" "$(db)" "...changing nothing"
 assert_eq 64 "$(rc undo-restore 123 --yes)" "...and so does a stamp that isn't one"
@@ -1646,6 +1649,8 @@ assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects/0a/item-9/full
 assert_eq "data+$R1" "$(cat "$FAKE/dbs/beacon_restored_$stamp" 2> /dev/null)" "the restored database is kept"
 assert_ok "...Beacon stopped and started around it" in_order "stop beacon" "run restore restore-unswitch" "start beacon" "health"
 assert_eq "sha256:$R1" "$(running)" "...and runs"
+ctl status
+assert_ok "status says the restored copy is kept" grep -q "^Restores   restore $stamp was undone, and the restored copy is kept" "$OUT"
 if ctl discard-restore-leftovers; then pass; else fail "discard-restore-leftovers lists what restores kept"; show_output; fi
 assert_ok "...the database" grep -q "database beacon_restored_$stamp" "$OUT"
 assert_ok "...and the media" grep -q "media objects.restored-$stamp" "$OUT"
@@ -1657,6 +1662,8 @@ rm -f "$STACK/RESTORING"
 if ctl discard-restore-leftovers --yes; then pass; else fail "discard-restore-leftovers --yes succeeds"; show_output; fi
 assert_eq "" "$(dbs)" "...removing the databases restores kept"
 assert_eq "objects" "$(ls -1 "$FAKE/media" | tr '\n' ' ' | sed 's/ $//')" "...and their media folders"
+ctl status
+assert_fails "status has nothing about restores any more" grep -q "^Restores" "$OUT"
 
 section "beaconctl restore-backup: a switch that fails"
 echo "data+$R1+later" > "$FAKE/db"
