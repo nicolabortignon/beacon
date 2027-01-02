@@ -14,6 +14,18 @@
   --beacon-font-mono: "Geist Mono", ui-monospace, monospace;
 }
 
+/*
+ * A safety net: S2 sets no font on the page (page.css) or on its Provider; each S2 component, and
+ * each style with a `font`, sets its own. Text in a plain element whose style has no `font` would
+ * otherwise inherit the browser's default serif, as a report's reporters once did. This sets only
+ * the family, so such text inherits the text face. It can't override S2: a font-family set on an
+ * element, by a component's class in S2's layers or by the style macro, always wins over one it
+ * inherits from here. Styles still set their own `font` for the size, weight and line height.
+ */
+body {
+  font-family: var(--s2-font-family-sans);
+}
+
 /* Field help text and error messages, which React Aria marks with these slots. */
 [slot="description"],
 [slot="errorMessage"] {
