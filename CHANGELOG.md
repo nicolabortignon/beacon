@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Group chats show who's in them: the chat list shows a group's first two members' avatars, overlapping, with how many more people there are.
+
+### Changed
+- In the chat list, on the web and in the mobile app, a group conversation now shows the avatars of two of its members, overlapping, with "+17" (or however many more there are) under them, in place of one grey circle with the group's initials. The count is of everyone in the group, not only the few people the list knows by name. The avatars take the same space as a one-to-one's, so names still line up down the list, and one-to-one conversations look as before. Screen readers skip the avatars, since the row already names the group; in the mobile app the row now also says how many people are in it ("Design team, 20 people, 3 unread").
+
 ## [0.0.36] - 2027-01-02
 
 The mobile app's building blocks take more after Spectrum 2: a blue progress circle and bar, toasts that confirm or offer Try again, a picker for choosing from a list, switches you can turn on from anywhere on their row, and overlapping avatars.
