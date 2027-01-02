@@ -84,6 +84,29 @@ describe('excerptLine', () => {
       excerptLine(groupChatFixture(2, {lastMessage: lastBy(admin, null)}), owner.id)
     ).toBeUndefined();
   });
+
+  it('counts the attachments of a message that has no text, in @beacon/core’s words', () => {
+    const photos = (author: typeof owner, attachmentCount: number) => ({
+      ...lastBy(author, null),
+      attachmentCount
+    });
+    expect(excerptLine(directFixture(1, {lastMessage: photos(owner, 1)}), owner.id)).toBe(
+      'You: 1 attachment'
+    );
+    expect(excerptLine(groupChatFixture(2, {lastMessage: photos(admin, 3)}), owner.id)).toBe(
+      'Priya Raman: 3 attachments'
+    );
+    expect(excerptLine(directFixture(1, {lastMessage: photos(member, 2)}), owner.id)).toBe(
+      '2 attachments'
+    );
+  });
+
+  it('keeps to the text of a message that has attachments too', () => {
+    const captioned = {...lastBy(member, 'The new office'), attachmentCount: 2};
+    expect(excerptLine(directFixture(1, {lastMessage: captioned}), owner.id)).toBe(
+      'The new office'
+    );
+  });
 });
 
 describe('a deleted last message', () => {

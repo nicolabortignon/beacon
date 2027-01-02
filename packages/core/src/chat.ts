@@ -209,6 +209,17 @@ export function conversationTitle(
 }
 
 /**
+ * What stands in for a message's text when it has only attachments, in the list's preview and in
+ * what screen readers hear of a new message: "1 attachment", "3 attachments". The preview counts
+ * them without their kinds (`attachmentCount`), so the words don't say "photo" or "file". `null`
+ * for a message with none.
+ */
+export function attachmentsSummary(count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1 ? '1 attachment' : `${count} attachments`;
+}
+
+/**
  * Why the caller can't send to a conversation, for the composer's `disabledReason`; `null` when
  * they can. Today the one reason is a one-to-one whose other person is deactivated.
  */
