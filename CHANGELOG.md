@@ -7,6 +7,15 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Filter the People directory by department and by location, on the web and in the mobile app (Canopus, part 2).
+
+### Added
+- Filter the People directory by department and by location, alone or together and with a search, on the web and in the mobile app. Each filter lists its choices with how many people have each, narrowed by the other filter, so no choice leads to an empty list. The filters in use show beside the search and clear in one go, and on the web they stay in the address, so a filtered list can be shared.
+- A profile's department and location open the directory filtered by them.
+- The API: `GET /api/v1/users` takes `department` and `location` (one value each, matched whatever their case), and `GET /api/v1/users/facets` lists the departments and locations of active people, each narrowed by the other filter.
+
+## [0.0.67] - 2027-01-02
+
 On the web, pages use the whole width beside the navigation, with side columns, card grids and full-width tables, while text keeps a comfortable line length (Hadar).
 
 ### Changed
@@ -23,12 +32,57 @@ On the web, pages use the whole width beside the navigation, with side columns, 
 - Admin and moderation tables no longer run into the page's edge at 1024px.
 - The audit log's filters line up.
 
-Filter the People directory by department and by location, on the web and in the mobile app (Canopus, part 2).
+## [0.0.66] - 2027-01-02
+
+Send photos and files in chat on the web (Bellatrix, part 2 of 9).
 
 ### Added
-- Filter the People directory by department and by location, alone or together and with a search, on the web and in the mobile app. Each filter lists its choices with how many people have each, narrowed by the other filter, so no choice leads to an empty list. The filters in use show beside the search and clear in one go, and on the web they stay in the address, so a filtered list can be shared.
-- A profile's department and location open the directory filtered by them.
-- The API: `GET /api/v1/users` takes `department` and `location` (one value each, matched whatever their case), and `GET /api/v1/users/facets` lists the departments and locations of active people, each narrowed by the other filter.
+- Attach up to 10 photos and files to a chat message on the web, with Attach or by dropping or pasting them into the message box, each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
+- Chat messages show their images in a grid that opens the image viewer, and their files as rows to download, above the message's text.
+- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" when the thread announces it, and "Attachment" or "3 attachments" in the conversation list.
+
+## [0.0.65] - 2027-01-02
+
+Send photos and files in chat in the mobile app (Bellatrix, part 3 of 9).
+
+### Added
+- Attach up to 10 photos and files to a chat message in the app, with "Add photos or files" (the photo library, the camera or a document), each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
+- Chat messages show their images in a grid that opens the image viewer, and their files as rows that download and open the share sheet. Chat images are kept in memory only, never saved on the device.
+- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" in the thread, and "Attachment" or "3 attachments" in the conversation list.
+
+## [0.0.64] - 2027-01-02
+
+Sample data's made-up people have faces now: two thirds of them get a placeholder profile photo, so the directory, posts and chats look like a real organisation's (Canopus).
+
+### Added
+- Sample data gives two thirds of its sample people a profile photo, one of 40 placeholder photos that come with Beacon: people, animals, plants, food and places. They're from Lorem Picsum, which serves photos from Unsplash under the Unsplash Licence; each photographer is credited in Beacon's source code. A photo of a woman or of a man only goes to someone whose first name fits. They're real profile photos, shown and served like anyone's, and removing sample data removes them too, files and all. Nothing is fetched from the internet while Beacon runs: the photos are part of it. Adding 3,000 sample people takes a few seconds longer.
+
+### Changed
+- Current deployment says what "Media stored" is: the photos' and files' sizes added up, which isn't the disk they take, since a file stored once for several people (as sample people's photos are) counts for each.
+
+## [0.0.63] - 2027-01-02
+
+Directory filters on the server: the People directory can be filtered by department and by location, and the server lists the departments and locations to choose from. Nothing shows them yet (Canopus, slice 2: directory filters (server)).
+
+### Added
+- The People directory filters by one department and one location, alone or together and with a search, matching whatever their case; deactivated people are never listed. The API: `GET /api/v1/users?department=&location=` (with `q`, `cursor` and `limit` as before; a cursor works only with the filters it came from).
+- The choices for those filters: the departments of people in the location chosen and the locations of people in the department chosen, each with how many people it has, spellings that differ only in case counted as one, in name order (at most 500 each). The API: `GET /api/v1/users/facets?department=&location=`. Filtered lists and the choices count against the same limit as directory searches (300 a minute). Nothing in the web or mobile app uses them yet.
+
+## [0.0.62] - 2027-01-02
+
+Images can go anywhere in a post: on the web, writers put them between paragraphs, where the text talks about them, and everyone sees them there, on the web and in the app (Mirfak).
+
+### Added
+- Put images in a post's text on the web: "Insert image" in the composer's toolbar, or pasting or dropping an image into the text, uploads it as before and puts it on a line of its own where the cursor is. Each image in the text has "Add alt text" ("Describe the image for people who can't see it", up to 300 characters) and Remove; Delete or Backspace removes it too. Images you don't put in the text, and files, stay below the post as before.
+- Readers see those images where the writer put them, at their large size, on the web and in the app. Tapping or clicking one opens the image viewer, which goes through the post's images in the order they appear: those in the text, then those below it. Screen readers read each by its description, or as "Image" when it has none.
+- Search finds posts by what their images' descriptions say, whether the image is in the text or below it.
+- A report shows an image from the reported post's text as a placeholder with its description ("Image: …"); reports never show the image itself.
+- The API: a post's body places one of the post's own image attachments with a line of its own, `![alt text](attachment:<id>)` (an image block in Beacon Markdown). `@beacon/core` reads it as an `image` block, lists them in `images`, and writes one with `serializeImage`.
+
+### Changed
+- The server refuses (`validation_failed`) a post whose text places anything but its own images, a file, or the same image twice, or describes one in more than 300 characters or with line breaks or invisible formatting; and an edit that removes an attachment its text still shows. Comments and chat messages can't place images.
+- Older versions of the mobile app show images placed in a post's text below it, with the rest, and their description as a line of text where the image is, until they're updated.
+- Names, titles and image descriptions count the Arabic letter mark (U+061C) as invisible formatting, as they do the left-to-right and right-to-left marks.
 
 ## [0.0.61] - 2027-01-02
 

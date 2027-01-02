@@ -25,6 +25,6 @@ export * from './announcements';
 export * from './search';
 export * from './chat';
 export * from './moderation';
-export { chatExcerpt } from './excerpt';
+export { attachmentSummary, chatExcerpt } from './excerpt';
 export * from './organisation';
 export * from './deployment';

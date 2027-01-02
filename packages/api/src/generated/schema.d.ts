@@ -3536,7 +3536,8 @@ export interface components {
             /**
              * @description Beacon Markdown: 1 to 8,000 characters after trimming, at least one of them visible,
              *     mentioning at most 50 people and using at most 30 hashtags, under the same rules as post
-             *     bodies.
+             *     bodies, except that only posts place images in their text: an image block
+             *     (`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.
              * @example Thanks, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)!
              */
             body: string;
@@ -3607,6 +3608,12 @@ export interface components {
              *     50 people and using at most 30 hashtags. No control characters but tab and newline.
              *     Lists and quotes nest at most 19 levels deep, and no line may be indented so that the
              *     apps could show it as code where CommonMark continues a paragraph.
+             *
+             *     An image attachment of the post can be placed in the text as a block on a line of its
+             *     own, `![alt text](attachment:<id>)`, its alt text at most 300 characters on one line,
+             *     without invisible formatting characters. Placing anything but the post's own images (one
+             *     of `attachments`), a file, or the same image twice is `validation_failed` on `body`.
+             *     Images not placed show below the text.
              * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
              */
             body: string;
@@ -3673,7 +3680,9 @@ export interface components {
             databaseBytes: number | null;
             /**
              * Format: int64
-             * @description The photos and files stored, each at its stored size (without an image's smaller copies).
+             * @description The photos and files stored: the sum of their stored sizes (without an image's smaller
+             *     copies). Not the disk space they take: a file stored once for several media rows (sample
+             *     people's photos) counts once for each.
              */
             mediaBytes: number | null;
             /**
@@ -5452,7 +5461,8 @@ export interface components {
             /**
              * @description Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,
              *     mentioning at most 50 people and using at most 30 hashtags. With attachments it may be
-             *     empty (`''`).
+             *     empty (`''`). Only posts place images in their text: an image block
+             *     (`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.
              * @example Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?
              */
             body: string;
@@ -5641,11 +5651,16 @@ export interface components {
             /**
              * @description The whole new list, in display order: keep, reorder, add, remove or describe. Each is one
              *     of the post's attachments or an unattached upload of the author's; those left out are
-             *     detached. A post with a poll takes none.
+             *     detached. A post with a poll takes none. Without a new `body`, leaving out an image the
+             *     body places is `validation_failed` on `attachments`: take it out of the text too.
              */
             attachments?: components["schemas"]["AttachmentInput"][];
             /**
-             * @description The new body, with the same rules as a new post's. The earlier version is kept.
+             * @description The new body, with the same rules as a new post's. The earlier version is kept. Images
+             *     it places (`![alt text](attachment:<id>)` on a line of its own) must be the post's own
+             *     images as the edit leaves them: of the new `attachments` when sent, else of its current
+             *     ones. Anything else, a file, or the same image twice is `validation_failed` on `body`.
+             *     Images not placed show below the text.
              * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
              */
             body?: string;
@@ -13794,6 +13809,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `forbidden`: the caller may not see the people directory (no role is refused today). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
             /** @description `validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`. */
             422: {
                 headers: {
@@ -13847,6 +13871,15 @@ export interface operations {
             };
             /** @description `unauthorized`. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller may not see the people directory (no role is refused today). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

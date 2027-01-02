@@ -760,16 +760,16 @@ describe('admin: people, across the page', () => {
   it('gives the extra width to names and email addresses, not to the short columns', async () => {
     const wide = columnWidths(await tableAt(1440, 1120));
 
-    // A name keeps room beside its Sample badge, and an address room to be read.
-    expect(wide.Name).toBeGreaterThanOrEqual(220);
+    // Names and addresses take the extra width.
+    expect(wide.Name).toBeGreaterThanOrEqual(200);
     expect(wide.Email).toBeGreaterThanOrEqual(200);
     // Job title and Department share what's left, alike.
-    expect(wide['Job title']).toBeGreaterThanOrEqual(120);
+    expect(wide['Job title']).toBeGreaterThanOrEqual(100);
     expect(Math.abs(wide['Job title']! - wide.Department!)).toBeLessThanOrEqual(1);
     // Role, Status and Last active hold their words, and no more; Actions its menu.
     expect(wide.Role).toBeLessThanOrEqual(112);
     expect(wide.Status).toBeLessThanOrEqual(136);
-    expect(wide['Last active']).toBe(136);
+    expect(wide['Last active']).toBeLessThanOrEqual(136);
     expect(wide.Actions).toBe(84);
     expect(total(wide)).toBe(1120);
   });
@@ -788,30 +788,43 @@ describe('admin: people, across the page', () => {
     expect(total(widest)).toBe(1600);
   });
 
-  it('fits every column from 1440px', async () => {
-    // 1120px of content at 1440: every column shows, nothing scrolls.
-    const fits = await tableAt(1440, 1120);
-    expect(total(columnWidths(fits))).toBe(1120);
-    expect(parseFloat((fits.firstElementChild as HTMLElement).style.width)).toBe(1120);
+  it.each([
+    [1440, 1120],
+    // At 1280 the page's content is 944px beside the frame's end margin, 927px beside a classic
+    // scrollbar: every column still shows, nothing scrolls sideways.
+    [1280, 944],
+    [1280, 926]
+  ])('fits every column at %ipx (%ipx of content)', async (width, content) => {
+    const fits = await tableAt(width, content);
+    expect(total(columnWidths(fits))).toBe(content);
+    expect(parseFloat((fits.firstElementChild as HTMLElement).style.width)).toBe(content);
   });
 
-  it.each([
-    [1024, 704],
-    [1280, 960]
-  ])('scrolls inside itself at %ipx, rather than cutting names short', async (width, content) => {
-    const table = await tableAt(width, content);
+  it('scrolls inside itself at 1024px, rather than cutting every column short', async () => {
+    const table = await tableAt(1024, 704);
 
     // Each column at its least width, wider than the table's region: the table scrolls sideways
-    // by itself (its region has no minimum width), never the page. A name with its Sample badge
-    // once read "A…" at 1024px.
+    // by itself (its region has no minimum width), never the page.
     const widths = columnWidths(table);
-    expect(widths.Name).toBe(220);
-    expect(widths.Email).toBe(200);
+    expect(widths.Name).toBe(160);
+    expect(widths.Email).toBe(168);
     // S2 draws only the columns inside the window, so the table's own width is the measure: at
-    // least every column's least width, 1,096px.
+    // least every column's least width, 924px.
     const tableWidth = parseFloat((table.firstElementChild as HTMLElement).style.width);
-    expect(tableWidth).toBeGreaterThanOrEqual(1096);
-    expect(tableWidth).toBeGreaterThan(content);
+    expect(tableWidth).toBeGreaterThanOrEqual(924);
+    expect(tableWidth).toBeGreaterThan(704);
+  });
+
+  it('shows a cut-short name and address in full on hover, and keeps them whole for screen readers', async () => {
+    const table = await tableAt(1280, 944);
+
+    const link = within(table).getAllByRole('link')[0]!;
+    const name = link.textContent!;
+    expect(link.closest('[title]')?.getAttribute('title')).toBe(name);
+    const email = within(table).getAllByText(/@/)[0]!;
+    expect(email.closest('[title]')?.getAttribute('title')).toBe(email.textContent);
+    // The row's accessible name starts with the whole name (the ellipsis is drawn, not written).
+    expect(within(table).getAllByRole('row')[1]!.textContent).toContain(name);
   });
 
   it('is exactly as tall as its rows: every row one line high, truncated rather than wrapped', async () => {

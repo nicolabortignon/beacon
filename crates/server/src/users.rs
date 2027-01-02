@@ -646,6 +646,7 @@ fn allowed(auth: &AuthSession) -> Result<(), ApiError> {
     responses(
         (status = 200, description = "A page of people.", body = UserPage),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller may not see the people directory (no role is refused today).", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -738,24 +739,46 @@ macro_rules! directory_filters {
     };
 }
 
-/// The first page of the directory: active people in the department `$2` and the location `$3`
-/// (each null for everyone), in name order, at most `$1`. Unfiltered it walks
-/// `users_directory_idx`; filtered, Postgres scans the active people once with a top-N sort
-/// (about 1 to 2 ms at 3,000 people, as measured in the Canopus plan). Public so the query-plan
-/// test can `EXPLAIN` it.
+/// The columns of a directory page, from `users u`, for `concat!`.
+macro_rules! directory_columns {
+    () => {
+        "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
+                lower(u.display_name) as sort_name, null::real as score \
+         from users u where u.status = 'active'"
+    };
+}
+
+/// The first page of the plain directory: active people in name order, at most `$1`. It walks
+/// `users_directory_idx` (0.14 ms at 3,000 people). A statement of its own, without the filters'
+/// `$2::text is null or …`: sharing one, the generic plan Postgres may switch a pooled connection
+/// to after five runs is the filtered shape's sequential scan and sort of everyone (about 3 ms at
+/// 3,000 people). Public so the query-plan tests can `EXPLAIN` it.
 pub const DIRECTORY_SQL: &str = concat!(
-    "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
-            lower(u.display_name) as sort_name, null::real as score \
-     from users u where u.status = 'active'",
+    directory_columns!(),
+    " order by lower(u.display_name), u.id limit $1"
+);
+
+/// [`DIRECTORY_SQL`] after the cursor `($2, $3)`. Public so the query-plan tests can `EXPLAIN` it.
+pub const DIRECTORY_AFTER_SQL: &str = concat!(
+    directory_columns!(),
+    " and (lower(u.display_name), u.id) > ($2, $3) \
+     order by lower(u.display_name), u.id limit $1"
+);
+
+/// The first page of a filtered directory: active people in the department `$2` and the location
+/// `$3` (either null for everyone, not both: that's [`DIRECTORY_SQL`]), in name order, at most
+/// `$1`. Postgres scans the active people once with a top-N sort (about 1 to 2 ms at 3,000
+/// people, as measured in the Canopus plan). Public so the query-plan test can `EXPLAIN` it.
+pub const FILTERED_DIRECTORY_SQL: &str = concat!(
+    directory_columns!(),
     directory_filters!("$2", "$3"),
     " order by lower(u.display_name), u.id limit $1"
 );
 
-/// [`DIRECTORY_SQL`] after the cursor `($4, $5)`. Public so the query-plan test can `EXPLAIN` it.
-pub const DIRECTORY_AFTER_SQL: &str = concat!(
-    "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
-            lower(u.display_name) as sort_name, null::real as score \
-     from users u where u.status = 'active'",
+/// [`FILTERED_DIRECTORY_SQL`] after the cursor `($4, $5)`. Public so the query-plan test can
+/// `EXPLAIN` it.
+pub const FILTERED_DIRECTORY_AFTER_SQL: &str = concat!(
+    directory_columns!(),
     directory_filters!("$2", "$3"),
     " and (lower(u.display_name), u.id) > ($4, $5) \
      order by lower(u.display_name), u.id limit $1"
@@ -768,9 +791,20 @@ async fn directory_page(
     cursor: Option<&Cursor>,
     limit: i64,
 ) -> Result<Vec<DirectoryRow>, sqlx::Error> {
+    if filters.is_empty() {
+        let query = match cursor {
+            None => sqlx::query_as(DIRECTORY_SQL),
+            Some(_) => sqlx::query_as(DIRECTORY_AFTER_SQL),
+        }
+        .bind(limit);
+        return match cursor {
+            None => query.fetch_all(db).await,
+            Some(cursor) => query.bind(&cursor.name).bind(cursor.id).fetch_all(db).await,
+        };
+    }
     let query = match cursor {
-        None => sqlx::query_as(DIRECTORY_SQL),
-        Some(_) => sqlx::query_as(DIRECTORY_AFTER_SQL),
+        None => sqlx::query_as(FILTERED_DIRECTORY_SQL),
+        Some(_) => sqlx::query_as(FILTERED_DIRECTORY_AFTER_SQL),
     }
     .bind(limit)
     .bind(filters.department.as_deref())
@@ -921,6 +955,7 @@ pub const LOCATION_FACETS_SQL: &str = facets_sql!("location", "department");
     responses(
         (status = 200, description = "The departments and locations to choose from.", body = DirectoryFacets),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller may not see the people directory (no role is refused today).", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: a bad `department` or `location`.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),

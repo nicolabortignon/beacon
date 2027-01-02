@@ -172,6 +172,8 @@ const quiet = style({color: 'gray-700'});
 // back by the margin, keeps room for the link's focus ring, as S2's cells do.
 const nameCell = style({display: 'flex', alignItems: 'center', gap: 8, minWidth: 0});
 const nameText = style({truncate: true, minWidth: 0, padding: 4, margin: -4});
+// A cell's text cut short with an ellipsis, shown whole on hover through its `title`.
+const cutShort = style({display: 'block', truncate: true, minWidth: 0});
 const badge = style({flexShrink: 0});
 
 const pageActions = style({display: 'flex', flexWrap: 'wrap', gap: 12});
@@ -181,8 +183,8 @@ const pageActions = style({display: 'flex', flexWrap: 'wrap', gap: 12});
 const readable = style({...measure()});
 
 // The table scrolls sideways inside its own region when its columns need more than the page has
-// (at 1024 and 1280px, and on phones), never the page. Its columns' least widths (1,096px) are
-// more than the 704px inside the page's padding at 1024px (688px beside a classic scrollbar), and
+// (at 1024px and on phones), never the page. Its columns' least widths (924px) are more than the
+// 704px inside the page's padding at 1024px (688px beside a classic scrollbar), and
 // the table once pushed into that padding rather than scrolling. Inline-size containment keeps the
 // region's width from depending on the table's, whatever sizes the boxes around it.
 const tableRegion = style({minWidth: 0, width: 'full', contain: 'inline-size'});
@@ -316,32 +318,34 @@ export function AdminPeoplePage() {
             overflowMode="truncate"
             loadingState={people.isPending ? 'loading' : 'idle'}>
             {/* The extra width goes to names and addresses (twice the share of job titles and
-                departments). A name keeps 220px, room beside its Sample badge (about 70px), and
-                an address 200px: at 120px a sample person's name read "A…". Role, Status and
-                Last active hold their longest words ("Member", "Link expired", "12 minutes ago")
-                and no more, and Actions its menu and header. The least widths add up to 1,096px,
-                so every column shows from 1440px (1,120px of page); at 1024 and 1280px (704 and
-                960px) the table scrolls sideways inside its region rather than cut names short. */}
+                departments). The least widths add up to 924px, so every column shows from 1280px
+                (944px of page beside the frame's end margin, 927px beside a classic scrollbar;
+                Martin, 2027-01-02: the table fits at 1280 rather than scroll there). A name then
+                has 160px, an address 168px: a long one ends in an ellipsis, shown whole on hover
+                (`title`) and whole in the row's accessible name; from 1440px they have 200px and
+                more. Role, Status and Last active keep room for their usual words ("Member",
+                "Link expired", "3 days ago") and no more, and Actions its menu and header; at
+                1024px (704px) the table scrolls sideways inside its region. */}
             <TableHeader>
-              <Column isRowHeader minWidth={220} defaultWidth="2fr">
+              <Column isRowHeader minWidth={160} defaultWidth="2fr">
                 Name
               </Column>
-              <Column minWidth={200} defaultWidth="2fr">
+              <Column minWidth={168} defaultWidth="2fr">
                 Email
               </Column>
-              <Column minWidth={120} defaultWidth="1fr">
+              <Column minWidth={88} defaultWidth="1fr">
                 Job title
               </Column>
-              <Column minWidth={120} defaultWidth="1fr">
+              <Column minWidth={88} defaultWidth="1fr">
                 Department
               </Column>
               <Column minWidth={88} maxWidth={112}>
                 Role
               </Column>
-              <Column minWidth={128} maxWidth={136}>
+              <Column minWidth={120} maxWidth={136}>
                 Status
               </Column>
-              <Column width={136}>
+              <Column minWidth={128} maxWidth={136}>
                 Last active
               </Column>
               <Column width={84} align="end">
@@ -368,7 +372,11 @@ export function AdminPeoplePage() {
                   <Cell>
                     <Name person={person} isYou={person.id === user.id} />
                   </Cell>
-                  <Cell>{person.email}</Cell>
+                  <Cell>
+                    <span className={cutShort} title={person.email}>
+                      {person.email}
+                    </span>
+                  </Cell>
                   <Cell>{person.jobTitle ?? ''}</Cell>
                   <Cell>{person.department ?? ''}</Cell>
                   <Cell>{ROLE_LABELS[person.orgRole]}</Cell>
@@ -475,7 +483,7 @@ function Name({person, isYou}: {person: AdminPerson; isYou: boolean}): ReactNode
   }
   return (
     <span className={nameCell}>
-      <span className={nameText}>
+      <span className={nameText} title={label}>
         <Link href={personHref(person.id)} isQuiet>
           {label}
         </Link>

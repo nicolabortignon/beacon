@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fixtures from '../../../contracts/beacon-markdown/excerpts.json';
 import { CHAT_LIMITS } from './chat';
-import { chatExcerpt, excerptLines, trimDanglingSeparator } from './excerpt';
+import { attachmentSummary, chatExcerpt, excerptLines, trimDanglingSeparator } from './excerpt';
 
 // The server's tests, ported: notifications::excerpt and content::excerpt_lines in crates/server.
 // Cases that are a body and its excerpt are in the fixtures both sides run.
@@ -73,5 +73,35 @@ describe('trimDanglingSeparator', () => {
     expect(trimDanglingSeparator('one · two')).toBe('one · two');
     expect(trimDanglingSeparator('one ')).toBe('one');
     expect(trimDanglingSeparator('one·')).toBe('one·');
+  });
+});
+
+describe('attachmentSummary', () => {
+  it('names photos and files when every attachment is one kind', () => {
+    expect(attachmentSummary(1, ['image'])).toBe('Photo');
+    expect(attachmentSummary(2, ['image', 'image'])).toBe('2 photos');
+    expect(attachmentSummary(1, ['file'])).toBe('File');
+    expect(attachmentSummary(3, ['file', 'file', 'file'])).toBe('3 files');
+  });
+
+  it('says attachments for a mix', () => {
+    expect(attachmentSummary(2, ['image', 'file'])).toBe('2 attachments');
+    expect(attachmentSummary(10, [...Array<'image'>(9).fill('image'), 'file'])).toBe('10 attachments');
+  });
+
+  it('says attachments when only the count is known, as in a list preview', () => {
+    expect(attachmentSummary(1)).toBe('Attachment');
+    expect(attachmentSummary(3)).toBe('3 attachments');
+    // Kinds that don't match the count aren't trusted.
+    expect(attachmentSummary(2, ['image'])).toBe('2 attachments');
+    expect(attachmentSummary(1, [])).toBe('Attachment');
+  });
+
+  it('is null without attachments, or for a count that isn’t one', () => {
+    expect(attachmentSummary(0)).toBeNull();
+    expect(attachmentSummary(0, [])).toBeNull();
+    expect(attachmentSummary(-1)).toBeNull();
+    expect(attachmentSummary(1.5)).toBeNull();
+    expect(attachmentSummary(Number.NaN)).toBeNull();
   });
 });

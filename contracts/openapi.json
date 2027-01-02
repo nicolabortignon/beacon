@@ -11524,6 +11524,16 @@
               }
             }
           },
+          "403": {
+            "description": "`forbidden`: the caller may not see the people directory (no role is refused today).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`.",
             "content": {
@@ -11600,6 +11610,16 @@
           },
           "401": {
             "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller may not see the people directory (no role is refused today).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13911,7 +13931,7 @@
         "properties": {
           "body": {
             "type": "string",
-            "description": "Beacon Markdown: 1 to 8,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags, under the same rules as post\nbodies.",
+            "description": "Beacon Markdown: 1 to 8,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags, under the same rules as post\nbodies, except that only posts place images in their text: an image block\n(`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.",
             "example": "Thanks, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)!"
           },
           "parentId": {
@@ -14035,7 +14055,7 @@
           },
           "body": {
             "type": "string",
-            "description": "Beacon Markdown: up to 20,000 characters after trimming, at least one of them visible\nunless the body is empty, which only a post with attachments may be. Mentioning at most\n50 people and using at most 30 hashtags. No control characters but tab and newline.\nLists and quotes nest at most 19 levels deep, and no line may be indented so that the\napps could show it as code where CommonMark continues a paragraph.",
+            "description": "Beacon Markdown: up to 20,000 characters after trimming, at least one of them visible\nunless the body is empty, which only a post with attachments may be. Mentioning at most\n50 people and using at most 30 hashtags. No control characters but tab and newline.\nLists and quotes nest at most 19 levels deep, and no line may be indented so that the\napps could show it as code where CommonMark continues a paragraph.\n\nAn image attachment of the post can be placed in the text as a block on a line of its\nown, `![alt text](attachment:<id>)`, its alt text at most 300 characters on one line,\nwithout invisible formatting characters. Placing anything but the post's own images (one\nof `attachments`), a file, or the same image twice is `validation_failed` on `body`.\nImages not placed show below the text.",
             "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
           },
           "linkPreview": {
@@ -14170,7 +14190,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The photos and files stored, each at its stored size (without an image's smaller copies)."
+            "description": "The photos and files stored: the sum of their stored sizes (without an image's smaller\ncopies). Not the disk space they take: a file stored once for several media rows (sample\npeople's photos) counts once for each."
           },
           "mediaFiles": {
             "type": [
@@ -18524,7 +18544,7 @@
           },
           "body": {
             "type": "string",
-            "description": "Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. With attachments it may be\nempty (`''`).",
+            "description": "Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. With attachments it may be\nempty (`''`). Only posts place images in their text: an image block\n(`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.",
             "example": "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
           }
         },
@@ -18932,11 +18952,11 @@
             "items": {
               "$ref": "#/components/schemas/AttachmentInput"
             },
-            "description": "The whole new list, in display order: keep, reorder, add, remove or describe. Each is one\nof the post's attachments or an unattached upload of the author's; those left out are\ndetached. A post with a poll takes none."
+            "description": "The whole new list, in display order: keep, reorder, add, remove or describe. Each is one\nof the post's attachments or an unattached upload of the author's; those left out are\ndetached. A post with a poll takes none. Without a new `body`, leaving out an image the\nbody places is `validation_failed` on `attachments`: take it out of the text too."
           },
           "body": {
             "type": "string",
-            "description": "The new body, with the same rules as a new post's. The earlier version is kept.",
+            "description": "The new body, with the same rules as a new post's. The earlier version is kept. Images\nit places (`![alt text](attachment:<id>)` on a line of its own) must be the post's own\nimages as the edit leaves them: of the new `attachments` when sent, else of its current\nones. Anything else, a file, or the same image twice is `validation_failed` on `body`.\nImages not placed show below the text.",
             "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
           },
           "linkPreview": {

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ComponentRef, type Ref } from 'react';
+import { useCallback, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import { Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   COMPOSER_PLACEHOLDER,
@@ -18,7 +18,10 @@ import { useTheme } from './theme';
 export interface ChatComposerProps {
   /** The field's accessible name, naming the conversation, e.g. "Message Design team". */
   accessibilityLabel: string;
-  /** Receives the text, trimmed. The field then clears and keeps focus. */
+  /**
+   * Receives the text, trimmed (`''` for attachments sent without text). The field then clears, and
+   * keeps focus when there was text.
+   */
   onSend: (text: string) => void;
   /** Called while the text changes, at most once every 3 seconds. */
   onTyping?: () => void;
@@ -27,6 +30,17 @@ export interface ChatComposerProps {
   isDisabled?: boolean;
   /** Why the composer is disabled, shown under it, e.g. "You can’t reply to this conversation." */
   disabledReason?: string;
+  /** Before the field, at its foot: an action such as the app's attach button (the platform's 44pt target). */
+  leadingAction?: ReactNode;
+  /** Above the field: what goes with the message, such as the app's attachment tray. */
+  attachments?: ReactNode;
+  /** Attachments are ready to go: Send is on with an empty field, and `onSend` then receives `''`. */
+  hasAttachments?: boolean;
+  /**
+   * Why Send must wait although there's something to send, e.g. "1 of 2 still uploading…": Send is
+   * off until it's cleared, and says why to screen readers. The field stays editable.
+   */
+  sendBlockedReason?: string;
   /**
    * The bar's style. It doesn't know about the home indicator: pad its bottom by the safe area inset
    * while the keyboard is down.
@@ -38,7 +52,8 @@ export interface ChatComposerProps {
 /**
  * The bar under a conversation: a field that grows to about 6 lines and then scrolls, and Send, the
  * view's one accent element. The return key starts a new line; only the button sends. With a keyboard,
- * the field and Send draw S2's focus ring.
+ * the field and Send draw S2's focus ring. An app can put an action before the field (attaching) and
+ * what goes with the message above it (the attachments), which lets Send go without text.
  */
 export function ChatComposer({
   accessibilityLabel,
@@ -47,6 +62,10 @@ export function ChatComposer({
   maxLength,
   isDisabled = false,
   disabledReason,
+  leadingAction,
+  attachments,
+  hasAttachments = false,
+  sendBlockedReason,
   style,
   ref,
 }: ChatComposerProps) {
@@ -68,18 +87,20 @@ export function ChatComposer({
     [ref],
   );
 
-  const sendable = canSend(text, isDisabled);
+  const blockedReason = sendBlockedReason !== undefined && sendBlockedReason.trim() !== '' ? sendBlockedReason : null;
+  const sendable = canSend(text, isDisabled, { hasAttachments, isBlocked: blockedReason !== null });
   const reason = isDisabled && disabledReason !== undefined && disabledReason.trim() !== '' ? disabledReason : null;
   const helper = reason ?? charactersLeftText(text.length, maxLength);
 
   const send = () => {
-    const body = textToSend(text);
-    if (body === null || isDisabled) return;
+    const body = textToSend(text, hasAttachments);
+    if (body === null || !sendable) return;
     onSend(body);
     setText('');
     // Clearing the native field too stops iOS putting back a word that autocorrect was holding.
     input.current?.clear();
-    input.current?.focus();
+    // Only attachments: the keyboard wasn't needed, so it doesn't come up.
+    if (body !== '') input.current?.focus();
   };
 
   const textStyle = theme.textStyle('bodySm');
@@ -108,7 +129,9 @@ export function ChatComposer({
         style,
       ]}
     >
+      {attachments}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: spacing[100] }}>
+        {leadingAction}
         <TextInput
           ref={setInput}
           value={text}
@@ -153,6 +176,7 @@ export function ChatComposer({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={SEND_LABEL}
+          accessibilityHint={!isDisabled && blockedReason !== null ? blockedReason : undefined}
           accessibilityState={{ disabled: !sendable }}
           disabled={!sendable}
           onPress={send}

@@ -1,4 +1,9 @@
-import {type Conversation, type ConversationMessagePreview, conversationTitle} from '@beacon/core';
+import {
+  attachmentSummary,
+  type Conversation,
+  type ConversationMessagePreview,
+  conversationTitle
+} from '@beacon/core';
 import {chatHref} from '../lib/links';
 import {roleLine} from '../lib/people';
 import {plural} from '../lib/format';
@@ -7,15 +12,20 @@ import type {ChatMessageDeletion, ConversationItem} from '../ui/chat';
 /**
  * A conversation's last message as the list shows it: "You: …" for the reader's own, the author's
  * name first in a group ("Priya Raman: …"), the excerpt alone from the other person in a
- * one-to-one. Nothing when there's no message, it has no text, or it was deleted (the row says so:
- * see `lastMessageDeletion`).
+ * one-to-one. A message with only attachments says so instead ("You: Attachment", "3
+ * attachments": `@beacon/core`'s `attachmentSummary`, as the mobile app says it; the preview
+ * counts them without their kinds, so it never says "Photo", which would change on the next
+ * refresh). Nothing when there's no message, it has neither text nor attachments, or it was
+ * deleted (the row says so: see `lastMessageDeletion`).
  */
 export function excerptLine(conversation: Conversation, readerId: string): string | undefined {
   const last = conversation.lastMessage;
-  if (!last?.excerpt || isDeleted(last)) return undefined;
-  if (last.author.id === readerId) return `You: ${last.excerpt}`;
-  if (conversation.kind === 'group') return `${last.author.displayName}: ${last.excerpt}`;
-  return last.excerpt;
+  if (!last || isDeleted(last)) return undefined;
+  const text = last.excerpt ?? attachmentSummary(last.attachmentCount);
+  if (!text) return undefined;
+  if (last.author.id === readerId) return `You: ${text}`;
+  if (conversation.kind === 'group') return `${last.author.displayName}: ${text}`;
+  return text;
 }
 
 function isDeleted(preview: ConversationMessagePreview): boolean {

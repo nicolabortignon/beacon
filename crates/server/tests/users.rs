@@ -635,6 +635,73 @@ async fn the_directory_filters_by_department_and_location(db: PgPool) {
     );
 }
 
+/// Letters beyond ASCII ("ZÜRICH" and "Zürich"): the filters and facets match them whatever
+/// their case only as far as Postgres's `lower()` does, and that follows the database's
+/// `LC_CTYPE`. The official Postgres image's `en_US.utf8`, which Beacon's deployments and these
+/// tests run under, folds "Ü" to "ü"; a database made with `LC_CTYPE=C` folds only ASCII
+/// letters, and there the two spellings are different values. So the test asks the database
+/// which it does, and checks the directory agrees: one place under `en_US.utf8`, two under `C`.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn non_ascii_filters_match_whatever_their_case_as_the_database_folds_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+    for (email, name, location) in [
+        ("ada@example.com", "Ada Lovelace", "Zürich"),
+        ("alan@example.com", "Alan Turing", "Zürich"),
+        ("grace@example.com", "Grace Hopper", "ZÜRICH"),
+    ] {
+        let id = app.create_user(email, name, "member").await;
+        place(&app, id, Some("Engines"), Some(location)).await;
+    }
+    let (ctype, folds): (String, bool) = sqlx::query_as(
+        "select datctype::text, lower('ZÜRICH') = lower('Zürich') \
+         from pg_database where datname = current_database()",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let listed = async |query: &str| {
+        names(&app, &owner.token, &format!("/api/v1/users?{query}"))
+            .await
+            .0
+    };
+    let locations =
+        async || facets(&app, &owner.token, "/api/v1/users/facets").await["locations"].clone();
+
+    if folds {
+        let everyone = ["Ada Lovelace", "Alan Turing", "Grace Hopper"];
+        assert_eq!(listed("location=Z%C3%9CRICH").await, everyone, "{ctype}");
+        assert_eq!(listed("location=z%C3%BCrich").await, everyone, "{ctype}");
+        assert_eq!(
+            listed("q=grace&location=Z%C3%BCRICH").await,
+            ["Grace Hopper"],
+            "{ctype}: with a search"
+        );
+        assert_eq!(
+            locations().await,
+            json!([{"value": "Zürich", "count": 3}]),
+            "{ctype}: one value, in its most common spelling"
+        );
+    } else {
+        assert_eq!(
+            listed("location=Z%C3%9CRICH").await,
+            ["Grace Hopper"],
+            "{ctype}"
+        );
+        assert_eq!(
+            listed("location=z%C3%BCrich").await,
+            ["Ada Lovelace", "Alan Turing"],
+            "{ctype}"
+        );
+        assert_eq!(
+            locations().await,
+            json!([{"value": "ZÜRICH", "count": 1}, {"value": "Zürich", "count": 2}]),
+            "{ctype}: only ASCII letters fold"
+        );
+    }
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn filters_combine_with_a_search(db: PgPool) {
@@ -1008,6 +1075,59 @@ async fn add_sample_data(app: &TestApp, owner: &Person, people: u32) {
     }
 }
 
+/// The plain directory runs statements of its own, without the filters' `$2::text is null or …`,
+/// so the generic plan Postgres may switch a pooled connection's prepared statement to (after
+/// five runs, when it looks no dearer than the custom ones) still walks `users_directory_idx`.
+/// Sharing the filtered statement, its generic plan was a sequential scan of everyone and a sort:
+/// about 3 ms rather than 0.1 ms at 3,000 people, and growing with them. `force_generic_plan`
+/// shows that plan for the statements as the server prepares them (`int8` limit, `text` name,
+/// `uuid` id).
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_plain_directory_walks_its_index_even_as_a_generic_plan(db: PgPool) {
+    // 3,000 people over 11 departments and 7 locations: enough that a scan and a sort could look
+    // cheaper than the index if the planner thought few people matched.
+    sqlx::query(
+        "insert into users (email, display_name, department, location, org_role) \
+         select 'person' || n || '@example.com', 'Person ' || md5(n::text), \
+                'Department ' || n % 11, 'Location ' || n % 7, 'member' \
+         from generate_series(1, 3000) n",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("analyze users").execute(&db).await.unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "set plan_cache_mode = force_generic_plan; \
+         prepare plain(int8) as {}; \
+         prepare after(int8, text, uuid) as {}",
+        users::DIRECTORY_SQL,
+        users::DIRECTORY_AFTER_SQL
+    )))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+
+    for (label, explain) in [
+        ("the first page", "explain execute plain(26)"),
+        (
+            "after a cursor",
+            "explain execute after(26, 'person 8', '01a2d571-f4a8-758d-a193-90f4d243b766')",
+        ),
+    ] {
+        let plan: Vec<String> = sqlx::query_scalar(explain)
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(
+            plan.contains("Index Scan using users_directory_idx") && !plan.contains("Seq Scan"),
+            "{label}, as a generic plan:\n{plan}"
+        );
+    }
+}
+
 /// Times the filtered directory and the facets and prints their query plans at 3,000 sample
 /// people, for the plan.
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -1079,7 +1199,7 @@ async fn directory_filter_query_plans(db: PgPool) {
     }
 
     let explain = |sql: &str| AssertSqlSafe(format!("explain (analyze, buffers) {sql}"));
-    let rarest: Vec<String> = sqlx::query_scalar(explain(users::DIRECTORY_SQL))
+    let rarest: Vec<String> = sqlx::query_scalar(explain(users::FILTERED_DIRECTORY_SQL))
         .bind(26_i64)
         .bind(None::<String>)
         .bind(Some(&rare))
