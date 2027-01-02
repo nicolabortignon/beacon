@@ -22,7 +22,7 @@ import {
 
 const NOW = Date.parse('2027-01-01T12:00:00Z');
 const plain = (text: string) => ({ text, highlights: [] });
-const ada = { id: 'u1', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: 'Research' };
+const ada = { id: 'u1', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: 'Research', photo: null };
 const engines = { id: 'g1', name: 'Engines', privacy: 'closed' as const };
 
 const person = (id: string): PersonResult => ({ type: 'person', person: { ...ada, id }, name: plain('Ada Lovelace') });

@@ -37,6 +37,7 @@ use crate::engagement;
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy::{self, Actor, GroupFacts, sql_can_read_posts};
 use crate::realtime::{self, AnnouncementEndReason, Change, Scope};
 use crate::users::{User, UserSummary};
@@ -364,6 +365,7 @@ struct AnnouncementRow {
     author_display_name: String,
     author_job_title: Option<String>,
     author_department: Option<String>,
+    author_photo: Option<PersonPhoto>,
     group_id: Uuid,
     group_name: String,
     #[sqlx(try_from = "String")]
@@ -385,7 +387,7 @@ macro_rules! select_announcements {
     () => {
         "select a.id, a.post_id, a.title, a.requires_acknowledgement, a.published_at, \
                 a.ended_at, p.body, p.author_id, au.display_name as author_display_name, \
-                au.job_title as author_job_title, au.department as author_department, \
+                au.job_title as author_job_title, au.department as author_department, au.photo_media_id as author_photo, \
                 g.id as group_id, g.name as group_name, g.privacy as group_privacy, \
                 g.posting as group_posting, g.is_company as group_is_company, \
                 g.archived_at is not null as group_archived, \
@@ -488,6 +490,7 @@ impl AnnouncementRow {
                 display_name: self.author_display_name,
                 job_title: self.author_job_title,
                 department: self.author_department,
+                photo: self.author_photo,
             },
             title: self.title,
             excerpt,
@@ -1063,6 +1066,7 @@ pub(crate) async fn acknowledge(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn end(
@@ -1080,6 +1084,10 @@ pub(crate) async fn end(
     may_manage(&row)?;
     let mut tx = auth.db.begin().await?;
     if row.live() {
+        // Ending one that has ended already changes nothing, and costs nothing.
+        state
+            .rate_limiter()
+            .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
         // Waits for acknowledgements on their way (see `acknowledge`).
         let ended: Option<Uuid> = sqlx::query_scalar(
             "update announcements set ended_at = now(), ended_by = $2 \
@@ -1146,6 +1154,7 @@ pub(crate) async fn end(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn unpublish(
@@ -1155,6 +1164,9 @@ pub(crate) async fn unpublish(
 ) -> Result<StatusCode, ApiError> {
     let row = readable(&auth.db, &id, &auth.user).await?;
     policy::manage_announcement(&row.facts(), &row.actor(&auth.user)?)?;
+    state
+        .rate_limiter()
+        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
     let mut tx = auth.db.begin().await?;
     // Waits for acknowledgements on their way, so the audit entry counts them.
     let unpublished: Option<(Uuid, bool)> = sqlx::query_as(
@@ -1267,7 +1279,7 @@ pub(crate) async fn acknowledgements(
         AcknowledgementStatus::Acknowledged => {
             let cursor = AcknowledgedCursor::decode(query.cursor.as_deref())?;
             let rows: Vec<AcknowledgedRow> = sqlx::query_as(concat!(
-                "select u.id, u.display_name, u.job_title, u.department, k.acknowledged_at \
+                "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, k.acknowledged_at \
                  from announcements a join posts p on p.id = a.post_id \
                  join announcement_acknowledgements k on k.announcement_id = a.id \
                  join group_members gm on gm.user_id = k.user_id \
@@ -1305,7 +1317,7 @@ pub(crate) async fn acknowledgements(
             let cursor =
                 PendingCursor::decode_named(query.cursor.as_deref(), |cursor| &cursor.name)?;
             let rows: Vec<PendingRow> = sqlx::query_as(concat!(
-                "select u.id, u.display_name, u.job_title, u.department, \
+                "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
                         lower(u.display_name) as sort_name \
                  from announcements a join posts p on p.id = a.post_id \
                  join group_members gm on gm.group_id = p.group_id \

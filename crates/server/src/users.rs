@@ -1,7 +1,7 @@
 //! People: accounts, profiles and the directory.
 
 use axum::Json;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
@@ -12,9 +12,11 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::audit::{self, Action};
+use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
-use crate::validate;
+use crate::photos::PersonPhoto;
+use crate::{AppState, validate};
 
 /// An organisation-wide role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -117,6 +119,10 @@ pub struct User {
     pub status: UserStatus,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    /// Their profile photo; `null` without one, when clients show their initials.
+    #[sqlx(rename = "photo_media_id")]
+    #[schema(required = true)]
+    pub photo: Option<PersonPhoto>,
 }
 
 /// The columns of [`User`] for a query on `users u`, as a literal for `concat!`, so queries
@@ -124,7 +130,7 @@ pub struct User {
 macro_rules! user_columns {
     () => {
         "u.id, u.email::text as email, u.display_name, u.job_title, u.department, u.location, \
-         u.pronouns, u.bio, u.time_zone, u.org_role, u.status, u.created_at"
+         u.pronouns, u.bio, u.time_zone, u.org_role, u.status, u.created_at, u.photo_media_id"
     };
 }
 pub(crate) use user_columns;
@@ -140,6 +146,10 @@ pub struct UserSummary {
     pub job_title: Option<String>,
     #[schema(required = true, example = "Engines")]
     pub department: Option<String>,
+    /// Their profile photo; `null` without one, when clients show their initials.
+    #[sqlx(rename = "photo_media_id")]
+    #[schema(required = true)]
+    pub photo: Option<PersonPhoto>,
 }
 
 /// A new account that signs in with a password.
@@ -328,9 +338,11 @@ where
         (status = 200, description = "The updated account.", body = User),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn update_me(
+    State(state): State<AppState>,
     auth: AuthSession,
     ApiJson(update): ApiJson<ProfileUpdate>,
 ) -> Result<Json<User>, ApiError> {
@@ -418,6 +430,10 @@ pub(crate) async fn update_me(
     if changed.is_empty() {
         return Ok(Json(current));
     }
+    // Only a change counts against the limit.
+    state
+        .rate_limiter()
+        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
 
     let updated = sqlx::query_as::<_, User>(concat!(
         "update users as u set display_name = $2, job_title = $3, department = $4, location = $5, \
@@ -549,9 +565,11 @@ struct DirectoryRow {
         (status = 200, description = "A page of people.", body = UserPage),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: a bad `limit`, `cursor` or `q`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn list(
+    State(state): State<AppState>,
     auth: AuthSession,
     ApiQuery(query): ApiQuery<DirectoryQuery>,
 ) -> Result<Json<UserPage>, ApiError> {
@@ -587,6 +605,12 @@ pub(crate) async fn list(
         ),
     };
 
+    // A search reads every name, as typeahead does, and is asked for as people type.
+    if search.is_some() {
+        state
+            .rate_limiter()
+            .check(&[(Limit::Typeahead, rate_limit::user_key(auth.user.id))])?;
+    }
     let rows = match &search {
         None => directory_page(&auth.db, cursor.as_ref(), limit + 1).await?,
         Some(q) => search_page(&auth.db, q, cursor.as_ref(), limit + 1).await?,
@@ -617,7 +641,7 @@ async fn directory_page(
     match cursor {
         None => {
             sqlx::query_as(
-                "select u.id, u.display_name, u.job_title, u.department, \
+                "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
                     lower(u.display_name) as sort_name, null::real as score \
              from users u where u.status = 'active' \
              order by lower(u.display_name), u.id limit $1",
@@ -628,7 +652,7 @@ async fn directory_page(
         }
         Some(cursor) => {
             sqlx::query_as(
-                "select u.id, u.display_name, u.job_title, u.department, \
+                "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
                     lower(u.display_name) as sort_name, null::real as score \
              from users u where u.status = 'active' \
                and (lower(u.display_name), u.id) > ($2, $3) \
@@ -649,7 +673,7 @@ macro_rules! search_sql {
     ($matches:literal) => {
         concat!(
             "select * from ( \
-                 select u.id, u.display_name, u.job_title, u.department, \
+                 select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
                         lower(u.display_name) as sort_name, \
                         word_similarity($1, u.search_text) as score \
                  from users u where u.status = 'active' and (",
@@ -715,7 +739,7 @@ pub(crate) async fn suggest_people(
 ) -> Result<Vec<PersonMatch>, sqlx::Error> {
     let escaped = like_escape(q);
     sqlx::query_as(
-        "select u.id, u.display_name, u.job_title, u.department, \
+        "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
                 lower(u.display_name) as sort_name, \
                 case when lower(u.display_name) like $1 then 1 else 0 end::real as score \
          from users u \
@@ -816,7 +840,7 @@ pub(crate) async fn get(
     .await?
     .ok_or(ApiError::NotFound)?;
     let manager = sqlx::query_as::<_, UserSummary>(
-        "select m.id, m.display_name, m.job_title, m.department \
+        "select m.id, m.display_name, m.job_title, m.department, m.photo_media_id \
          from users u join users m on m.id = u.manager_id \
          where u.id = $1 and m.status = 'active'",
     )
@@ -824,7 +848,7 @@ pub(crate) async fn get(
     .fetch_optional(&auth.db)
     .await?;
     let reports = sqlx::query_as::<_, UserSummary>(
-        "select u.id, u.display_name, u.job_title, u.department from users u \
+        "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id from users u \
          where u.manager_id = $1 and u.status = 'active' order by lower(u.display_name), u.id",
     )
     .bind(id)

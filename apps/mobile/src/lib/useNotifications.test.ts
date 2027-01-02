@@ -14,7 +14,7 @@ const nid = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, '0'
 const notification = (n: number, overrides: Partial<Notification> = {}): Notification => ({
   id: nid(n),
   kind: 'post_mention',
-  actor: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null },
+  actor: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null, photo: null },
   group: { id: 'g-1', name: 'Marketing', privacy: 'open' },
   postId: 'p-1',
   commentId: null,

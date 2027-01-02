@@ -50,26 +50,30 @@ pub struct MediaQuery {
     pub download: Option<String>,
 }
 
-/// An item with the post or chat message it's attached to, if any.
+/// An item with the post or chat message it's attached to, if any, and whether it's someone's
+/// current profile photo.
 #[derive(Debug, sqlx::FromRow)]
 struct ServedRow {
     #[sqlx(flatten)]
     media: MediaRow,
     post_id: Option<Uuid>,
     message_id: Option<Uuid>,
+    is_photo: bool,
 }
 
 /// An image or file
 ///
-/// The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,
-/// `large` and `thumb` (link-preview images only `large`); files have `full` only. A post's
-/// attachments are for anyone who can read the post; a chat message's for the members of its
-/// conversation whose history includes it, while it isn't deleted; unattached uploads for their
-/// uploader; and link-preview images for anyone signed in. Everything else is `not_found`. Chat
-/// attachments are served `Cache-Control: private, no-cache`, so every display revalidates (a
-/// `304` while the reader still may) and they stop loading the moment their message is deleted
-/// or the reader leaves; everything else is `private, immutable`. Files are always downloads,
-/// and `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
+/// The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images
+/// have `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and
+/// `thumb`); files have `full` only. A post's attachments are for anyone who can read the post; a
+/// chat message's for the members of its conversation whose history includes it, while it isn't
+/// deleted; unattached uploads for their uploader; and link-preview images and people's current
+/// profile photos for anyone signed in. Everything else (a replaced or removed photo, say) is
+/// `not_found`. Chat attachments are served `Cache-Control: private, no-cache`, so every display
+/// revalidates (a `304` while the reader still may) and they stop loading the moment their
+/// message is deleted or the reader leaves; everything else is `private, immutable`. Files are
+/// always downloads, and `?download=1` downloads an image too. Supports `Range`, `If-Range` and
+/// `If-None-Match`.
 #[utoipa::path(
     get,
     path = "/v1/media/{id}/{variant}",
@@ -77,7 +81,7 @@ struct ServedRow {
     operation_id = "getMedia",
     security(("session" = []), ("bearer" = [])),
     params(
-        ("id" = Uuid, Path, description = "The upload's or attachment's ID."),
+        ("id" = Uuid, Path, description = "The upload's, attachment's or profile photo's ID."),
         ("variant" = inline(MediaVariant), Path, description = "Which size: files have `full` only, link-preview images `large` only."),
         MediaQuery,
         ("Range" = Option<String>, Header, description = "One range of bytes, such as `bytes=0-1023`."),
@@ -102,7 +106,9 @@ pub(crate) async fn get(
     let row = sqlx::query_as::<_, ServedRow>(concat!(
         "select ",
         media_columns!(),
-        ", pa.post_id, cma.message_id from media m \
+        ", pa.post_id, cma.message_id, \
+         exists (select 1 from users u where u.photo_media_id = m.id) as is_photo \
+         from media m \
          left join post_attachments pa on pa.media_id = m.id \
          left join chat_message_attachments cma on cma.media_id = m.id \
          where m.id = $1"
@@ -203,9 +209,14 @@ pub(crate) async fn get(
 
 /// Whether the caller may read the item: anyone who can read its post; for a chat message's,
 /// the members whose history includes the message while it isn't deleted; its uploader while
-/// it's unattached; anyone signed in for a link-preview image. Everything else is `not_found`,
-/// even a post in a closed group the caller can see.
+/// it's unattached; anyone signed in for a link-preview image or someone's current profile photo.
+/// Everything else is `not_found`, even a post in a closed group the caller can see, and a photo
+/// once it's replaced or removed.
 async fn readable(auth: &AuthSession, row: &ServedRow) -> Result<(), ApiError> {
+    // A photo is never on a post, but if one were, the post would decide.
+    if row.is_photo && row.post_id.is_none() && row.media.detached_at.is_none() {
+        return Ok(());
+    }
     if row.message_id.is_some() {
         // Asked again on every request: chat attachments are revalidated on every display.
         let allowed: bool = sqlx::query_scalar(CHAT_READABLE_SQL)

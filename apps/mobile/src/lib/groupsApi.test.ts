@@ -36,7 +36,7 @@ import {
 import { noReactionsFixture, postPlaceholders, postViewer } from '../test/fixtures';
 
 const BASE = 'https://beacon.example.com';
-const ada: UserSummary = { id: 'u-ada', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: null };
+const ada: UserSummary = { id: 'u-ada', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: null, photo: null };
 
 const group: Group = {
   id: 'g-1',
@@ -222,7 +222,7 @@ describe('parsing', () => {
   });
 
   it('reads whether a member is required only when the server says so', () => {
-    const ada = { id: 'u-ada', displayName: 'Ada', jobTitle: null, department: null };
+    const ada = { id: 'u-ada', displayName: 'Ada', jobTitle: null, department: null, photo: null };
     expect(parseGroupMember({ user: ada, role: 'member', joinedAt: '', isRequired: true })?.isRequired).toBe(true);
     expect(parseGroupMember({ user: ada, role: 'member', joinedAt: '', isRequired: false })?.isRequired).toBe(false);
     expect(parseGroupMember({ user: ada, role: 'member', joinedAt: '' })?.isRequired).toBeNull();

@@ -454,10 +454,9 @@ impl IntoResponse for ApiError {
                 headers.insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs));
             }
             Self::Unauthorized { clear_cookie: true } => {
-                headers.insert(
-                    header::SET_COOKIE,
-                    crate::auth::session::clear_cookie_header(),
-                );
+                for cookie in crate::auth::session::clear_cookie_headers() {
+                    headers.append(header::SET_COOKIE, cookie);
+                }
             }
             _ => {}
         }
@@ -603,9 +602,22 @@ mod tests {
         }
         .into_response();
 
-        let cleared = stale.headers()[header::SET_COOKIE].to_str().unwrap();
-        assert!(cleared.starts_with("beacon_session=;"), "{cleared}");
-        assert!(cleared.contains("Max-Age=0"), "{cleared}");
+        let cleared: Vec<&str> = stale
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|cookie| cookie.to_str().unwrap())
+            .collect();
+        assert_eq!(cleared.len(), 2, "{cleared:?}");
+        assert!(cleared[0].starts_with("beacon_session=;"), "{cleared:?}");
+        assert!(
+            cleared[1].starts_with("__Host-beacon_session=;") && cleared[1].ends_with("; Secure"),
+            "{cleared:?}"
+        );
+        assert!(
+            cleared.iter().all(|cookie| cookie.contains("Max-Age=0")),
+            "{cleared:?}"
+        );
         assert_eq!(missing.headers().get(header::SET_COOKIE), None);
     }
 }

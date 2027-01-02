@@ -28,6 +28,8 @@ export type IconName =
   | 'bold'
   | 'italic'
   | 'list'
+  | 'listNumbered'
+  | 'heading'
   | 'quote'
   | 'code'
   | 'link'
@@ -191,6 +193,15 @@ export function Icon({ name, color, size = 24, filled = false }: IconProps) {
           <Path d="M8 5.5h8.5M8 10h8.5M8 14.5h8.5" />
         </>
       )}
+      {/* 1, 2 and 3 beside three lines, for Numbered list. */}
+      {name === 'listNumbered' && (
+        <>
+          <Path strokeWidth={1.25} d="M3.75 4.1 4.9 3.5v4M3.5 9.1a1.1 1.1 0 0 1 2.15.35c0 .95-2.15 1.6-2.15 2.55h2.25M3.55 13.35a1.05 1.05 0 0 1 2.05.3c0 .55-.45.95-1.05.95.6 0 1.05.4 1.05.95a1.05 1.05 0 0 1-2.05.3" />
+          <Path d="M8.5 5.5h8M8.5 10h8M8.5 14.5h8" />
+        </>
+      )}
+      {/* An H, for Text style. */}
+      {name === 'heading' && <Path d="M5.25 4.25v11.5M14.75 4.25v11.5M5.25 10h9.5" />}
       {name === 'quote' && <Path d="M4.5 4.5v11M8.25 6.25h7.5M8.25 10h7.5M8.25 13.75h5" />}
       {name === 'code' && <Path d="M7 5.75 2.75 10 7 14.25M13 5.75 17.25 10 13 14.25" />}
       {name === 'checkmark' && <Path strokeWidth={2} d="m4.75 10.25 3.5 3.5 7-7.5" />}

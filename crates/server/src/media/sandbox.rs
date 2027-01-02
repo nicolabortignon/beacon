@@ -23,11 +23,11 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use beacon_media::logo_memory_estimate;
 use beacon_media::worker::{
     self, CheckReport, Expected, IMAGE_VARIANTS, Job, LOGO_VARIANTS, Limits, OPEN_FILES, Operation,
-    ProtocolError, Response, answer_limit,
+    PHOTO_VARIANTS, ProtocolError, Response, answer_limit,
 };
+use beacon_media::{logo_memory_estimate, photo_memory_estimate};
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -256,6 +256,41 @@ impl Worker {
         let expected = Expected::Processed(&LOGO_VARIANTS);
         match self.run(&job, input, expected, answer_cap, time).await? {
             Response::Processed(logo) => Ok(Ok(logo)),
+            Response::Refused(error) => Ok(Err(error)),
+            Response::Probed(_) | Response::Checked(_) => {
+                unreachable!("decode takes only the answer asked for")
+            }
+        }
+    }
+
+    /// A person's profile photo made by a worker from a still image: `large` and `thumb`, JPEG
+    /// squares cropped from the centre, from 128 to 512 px (`PHOTO_VARIANTS`), within `deadline`,
+    /// in an address space sized by `photo_memory_estimate` of its probe's `dimensions`.
+    pub(crate) async fn photo(
+        &self,
+        input: Input,
+        format: ImageFormat,
+        dimensions: &Dimensions,
+        deadline: Duration,
+    ) -> Result<Result<ProcessedImage, MediaError>, WorkerError> {
+        let time = deadline.saturating_add(self.grace);
+        let estimate = photo_memory_estimate(dimensions);
+        let limits = self.limits(input.len(), estimate.saturating_add(estimate / 4), time);
+        let job = Job {
+            operation: Operation::Photo { format, deadline },
+            input_bytes: input.len(),
+            limits,
+        };
+        let answer_cap = answer_limit(
+            dimensions.width,
+            dimensions.height,
+            1,
+            input.len(),
+            &PHOTO_VARIANTS,
+        );
+        let expected = Expected::Processed(&PHOTO_VARIANTS);
+        match self.run(&job, input, expected, answer_cap, time).await? {
+            Response::Processed(photo) => Ok(Ok(photo)),
             Response::Refused(error) => Ok(Err(error)),
             Response::Probed(_) | Response::Checked(_) => {
                 unreachable!("decode takes only the answer asked for")
@@ -799,6 +834,34 @@ printf 'BMW1\003\005\004\000%04d' "$n""#,
             answer.unwrap(),
             Err(MediaError::Unreadable {
                 reason: "logo".to_owned()
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_photo_is_asked_for_as_a_photo_job() {
+        // The script answers an unreadable image whose reason is its operation's name.
+        let script = Script::new(r#"printf 'BMW1\003\005\005\000%s' "$1""#);
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 4, 4);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[9; 48]).unwrap();
+        writer.finish().unwrap();
+        let dimensions = beacon_media::probe(&png, ImageFormat::Png).unwrap();
+        let answer = script
+            .worker()
+            .photo(
+                bytes(10),
+                ImageFormat::Png,
+                &dimensions,
+                Duration::from_secs(1),
+            )
+            .await;
+        assert_eq!(
+            answer.unwrap(),
+            Err(MediaError::Unreadable {
+                reason: "photo".to_owned()
             })
         );
     }

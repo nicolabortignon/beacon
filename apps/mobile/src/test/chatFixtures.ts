@@ -3,10 +3,10 @@
 
 import type { Conversation, ConversationMember, ConversationMessage, UserSummary } from '@beacon/core';
 
-export const me: UserSummary = { id: 'u-me', displayName: 'Mo Reader', jobTitle: null, department: null };
-export const ada: UserSummary = { id: 'u-ada', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: 'R&D' };
-export const bo: UserSummary = { id: 'u-bo', displayName: 'Bo Diddley', jobTitle: null, department: null };
-export const cy: UserSummary = { id: 'u-cy', displayName: 'Cy Twombly', jobTitle: null, department: null };
+export const me: UserSummary = { id: 'u-me', displayName: 'Mo Reader', jobTitle: null, department: null, photo: null };
+export const ada: UserSummary = { id: 'u-ada', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: 'R&D', photo: null };
+export const bo: UserSummary = { id: 'u-bo', displayName: 'Bo Diddley', jobTitle: null, department: null, photo: null };
+export const cy: UserSummary = { id: 'u-cy', displayName: 'Cy Twombly', jobTitle: null, department: null, photo: null };
 
 export function member(user: UserSummary, overrides: Partial<ConversationMember> = {}): ConversationMember {
   return { user, role: 'member', joinedAt: '2027-01-01T08:00:00Z', active: true, ...overrides };

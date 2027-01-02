@@ -535,7 +535,7 @@ pub(crate) async fn get(
     }
     let scope = current(&mut conn, id).await?.map(|(scope, _)| scope);
     let people = sqlx::query_as::<_, UserSummary>(
-        "select u.id, u.display_name, u.job_title, u.department \
+        "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id \
          from group_required_people rp join users u on u.id = rp.user_id \
          where rp.group_id = $1 order by lower(u.display_name), u.id",
     )

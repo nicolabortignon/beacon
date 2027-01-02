@@ -57,6 +57,24 @@ pub fn can_manage_organisation(actor: OrgRole) -> bool {
     matches!(actor, OrgRole::Owner | OrgRole::Admin)
 }
 
+// Profile photos (Canopus).
+
+/// Whether `actor` may set, replace and remove their own profile photo: every active person (a
+/// session is only ever an active person's). Nobody sets anyone else's photo.
+pub fn can_change_own_photo(actor: OrgRole) -> bool {
+    match actor {
+        OrgRole::Owner | OrgRole::Admin | OrgRole::Member => true,
+    }
+}
+
+/// Whether `actor` may remove someone else's profile photo, for moderation (an offensive photo
+/// shouldn't wait for its owner): owners and admins, whoever the person is, deactivated people
+/// included. The only way one person changes another's photo, and it's audited
+/// (`user.photo_removed`).
+pub fn can_remove_photo_of(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
 // People (Enif's admin console). Owners and admins run it; only owners touch the owner role, and
 // the organisation always keeps an active owner.
 
@@ -250,10 +268,7 @@ impl Actor {
 
     /// A group admin or moderator.
     fn moderates(&self) -> bool {
-        matches!(
-            self.group_role,
-            Some(GroupRole::Admin | GroupRole::Moderator)
-        )
+        self.group_role.is_some_and(moderating_role)
     }
 
     fn is_group_admin(&self) -> bool {
@@ -1194,8 +1209,7 @@ pub fn moderate_case(
     group_deleted: bool,
 ) -> Decision {
     let org_admin = matches!(org_role, OrgRole::Owner | OrgRole::Admin);
-    let group_moderator =
-        !group_deleted && matches!(group_role, Some(GroupRole::Admin | GroupRole::Moderator));
+    let group_moderator = !group_deleted && group_role.is_some_and(moderating_role);
     let allowed = match kind {
         ContentKind::Post | ContentKind::Comment => org_admin || group_moderator,
         ContentKind::Message => org_admin,
@@ -1364,13 +1378,30 @@ macro_rules! sql_moderates_any_case {
 }
 pub(crate) use sql_moderates_any_case;
 
+/// The group roles that moderate a group: its admins and moderators.
+pub fn moderating_role(role: GroupRole) -> bool {
+    matches!(role, GroupRole::Admin | GroupRole::Moderator)
+}
+
+/// SQL for [`moderating_role`]: whether membership `$member` (a table alias, such as `"gm"`) is
+/// one that moderates its group. A literal for `concat!`.
+macro_rules! sql_moderating_role {
+    ($member:literal) => {
+        concat!("(", $member, ".role in ('admin', 'moderator'))")
+    };
+}
+pub(crate) use sql_moderating_role;
+
 /// SQL for [`moderate_case`] as it answers group admins and moderators whose organisation role is
 /// member: whether the caller moderates case `mc`, where `gm` is the caller's membership of the
 /// case's group and `mg` that group (not while it's deleted). A literal for `concat!`.
 macro_rules! sql_moderates_group_case {
     () => {
-        "(mc.content_kind <> 'message' and gm.role in ('admin', 'moderator') \
-          and mc.author_id <> gm.user_id and mg.deleted_at is null)"
+        concat!(
+            "(mc.content_kind <> 'message' and ",
+            $crate::policy::sql_moderating_role!("gm"),
+            " and mc.author_id <> gm.user_id and mg.deleted_at is null)"
+        )
     };
 }
 pub(crate) use sql_moderates_group_case;
@@ -1422,6 +1453,18 @@ pub(crate) use sql_can_read_chat_attachment;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sql_moderating_roles_are_the_rules() {
+        let sql = sql_moderating_role!("m");
+        for role in [GroupRole::Admin, GroupRole::Moderator, GroupRole::Member] {
+            assert_eq!(
+                sql.contains(&format!("'{}'", role.as_str())),
+                moderating_role(role),
+                "{role:?}"
+            );
+        }
+    }
 
     const ROLES: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
 
@@ -1544,6 +1587,19 @@ mod tests {
                 can_invite_as(actor, InviteRole::Member) || can_invite_as(actor, InviteRole::Admin);
             assert_eq!(invites_someone, can_manage_invites(actor), "{actor:?}");
         }
+    }
+
+    #[test]
+    fn everyone_changes_their_own_photo_and_owners_and_admins_remove_others() {
+        for actor in ROLES {
+            assert!(can_change_own_photo(actor), "{actor:?}");
+        }
+        let removers: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_remove_photo_of(*role))
+            .collect();
+
+        assert_eq!(removers, [OrgRole::Owner, OrgRole::Admin]);
     }
 
     #[test]
