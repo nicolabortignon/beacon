@@ -87,7 +87,8 @@ const CONTENT_NOUNS: Readonly<Record<ReportedContentKind, string>> = {
 /**
  * A moderation notification's words, with the group to show in bold after them (`''` for none):
  * - to a reporter, "Your report was reviewed: the post was removed" (or "the comment", "the
- *   message"), or "Your report was reviewed: no action was needed";
+ *   message"), "Your report was reviewed: the post is no longer there" when it was gone already
+ *   (so the removal removed nothing), or "Your report was reviewed: no action was needed";
  * - to the author, "A moderator removed your post in **Engines**" (or "your comment"), "… in a
  *   group" when they can't see it now, and "A moderator removed your message in a chat".
  * Never the moderator, the reporters or the moderator's note.
@@ -99,11 +100,13 @@ export function moderationAction(
 ): { action: string; target: string } {
   const noun = CONTENT_NOUNS[moderation.contentKind];
   if (kind === 'report_resolved') {
+    if (moderation.outcome === 'dismissed') {
+      return { action: 'Your report was reviewed: no action was needed', target: '' };
+    }
     return {
-      action:
-        moderation.outcome === 'removed'
-          ? `Your report was reviewed: the ${noun} was removed`
-          : 'Your report was reviewed: no action was needed',
+      action: moderation.contentGone
+        ? `Your report was reviewed: the ${noun} is no longer there`
+        : `Your report was reviewed: the ${noun} was removed`,
       target: '',
     };
   }
@@ -234,6 +237,12 @@ export interface NotificationModeration {
   contentKind: ReportedContentKind;
   /** Always `removed` for `content_removed`. */
   outcome: CaseOutcome;
+  /**
+   * The content was gone already when the moderator decided (its author had deleted it, or it went
+   * with its post, thread or conversation), so the removal removed nothing. Only ever `true` on a
+   * `report_resolved` whose outcome is `removed`.
+   */
+  contentGone: boolean;
 }
 
 /**

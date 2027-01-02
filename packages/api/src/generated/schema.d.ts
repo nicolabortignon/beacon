@@ -1874,16 +1874,16 @@ export interface paths {
         /**
          * Remove reported content
          * @description Removes a case's post, comment or chat message for everyone and resolves the case. It's a
-         *     soft delete marked as a moderator's: posts and comments leave every feed, list, count and
-         *     search (the post's address answers `410 content_removed`), a live announcement of the post
-         *     ends, and a chat message stays in its place as a tombstone ("Removed by a moderator").
-         *     Realtime: `post.deleted`, `comment.deleted` or `message.deleted`. Each reporter is told their
-         *     report was reviewed (`report_resolved`) and the author that a moderator removed it
-         *     (`content_removed`), naming nobody and without the note. Content already deleted or gone is
-         *     left as it is, the case still resolves as removed, and only the reporters are told. For the
-         *     case's moderators;
-         *     audited (for a chat message, the answer shows it, so it's audited as a look too). A case
-         *     decided already is `case_resolved`.
+         *     soft delete marked as a moderator's: a post leaves every feed, list, count and search (its
+         *     address answers `410 content_removed`) and a live announcement of it ends; a comment stays in
+         *     its thread as a tombstone ("Removed by a moderator", `removedByModerator`) with its replies,
+         *     and leaves counts and search; a chat message stays in its place as a tombstone. Realtime:
+         *     `post.deleted`, `comment.deleted` or `message.deleted`. Each reporter is told their report was
+         *     reviewed (`report_resolved`) and the author that a moderator removed it (`content_removed`),
+         *     naming nobody and without the note. Content already deleted or gone is left as it is, the case
+         *     still resolves as removed, and only the reporters are told, that it's no longer there
+         *     (`moderation.contentGone`). For the case's moderators; audited (for a chat message, the answer
+         *     shows it, so it's audited as a look too). A case decided already is `case_resolved`.
          */
         post: operations["removeModerationCaseContent"];
         delete?: never;
@@ -4194,6 +4194,12 @@ export interface components {
         NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment" | "group_admin_appointed" | "required_group_added" | "report_resolved" | "content_removed";
         /** @description What a moderation notification (`report_resolved`, `content_removed`) is about. */
         NotificationModeration: {
+            /**
+             * @description The content was gone already when the moderator decided (its author had deleted it, or it
+             *     went with its post, thread or conversation), so the removal removed nothing. Only ever
+             *     `true` on a `report_resolved` whose outcome is `removed`.
+             */
+            contentGone: boolean;
             /** @description What was reported: a post, a comment or a chat message. */
             contentKind: components["schemas"]["ReportedContentKind"];
             /** @description What the moderator decided; always `removed` for `content_removed`. */

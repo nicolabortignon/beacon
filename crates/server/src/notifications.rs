@@ -137,6 +137,10 @@ pub struct NotificationModeration {
     pub content_kind: ContentKind,
     /// What the moderator decided; always `removed` for `content_removed`.
     pub outcome: CaseOutcome,
+    /// The content was gone already when the moderator decided (its author had deleted it, or it
+    /// went with its post, thread or conversation), so the removal removed nothing. Only ever
+    /// `true` on a `report_resolved` whose outcome is `removed`.
+    pub content_gone: bool,
 }
 
 /// Something someone did that the caller is told about, or a moderation decision about their
@@ -406,23 +410,35 @@ pub(crate) async fn required_group_added(
     announce_created(conn, &created).await
 }
 
+/// What a moderator's decision did, for [`case_resolved`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Decided {
+    /// The reports were dismissed: nothing was removed.
+    Dismissed,
+    /// The content was removed for everyone.
+    Removed,
+    /// The case resolved as removed, but the content was gone already (its author had deleted
+    /// it, or it went with its post, thread or conversation): nothing was removed.
+    AlreadyGone,
+}
+
 /// Tells the people a just-decided moderation case is about (Eltanin): each of its reporters that
-/// it was reviewed (`report_resolved`), and its author that a moderator removed their content
-/// (`content_removed`), but only when this decision removed it (`removed_content`: not when it was
-/// deleted or gone already, nor on a dismissal). Neither names anyone. Nobody is told about their
-/// own decision (the `moderator`), and only active real people are told (never sample people).
-/// One per person per case. People are locked (`for key share`) in ID order, as every writer
-/// takes them. Call it in the decision's transaction, once the case is resolved, and wake the
-/// realtime stream once it has committed.
+/// it was reviewed (`report_resolved`, saying whether the content was gone already), and its
+/// author that a moderator removed their content (`content_removed`), but only when this decision
+/// removed it (not when it was deleted or gone already, nor on a dismissal). Neither names
+/// anyone. Nobody is told about their own decision (the `moderator`), and only active real people
+/// are told (never sample people). One per person per case. People are locked (`for key share`)
+/// in ID order, as every writer takes them. Call it in the decision's transaction, once the case
+/// is resolved, and wake the realtime stream once it has committed.
 pub(crate) async fn case_resolved(
     conn: &mut PgConnection,
     case: Uuid,
     moderator: Uuid,
-    removed_content: bool,
+    decided: Decided,
 ) -> Result<(), sqlx::Error> {
     let created: Vec<Created> = sqlx::query_as(
-        "insert into notifications (recipient_id, kind, case_id) \
-         select u.id, told.kind, $1 \
+        "insert into notifications (recipient_id, kind, case_id, content_gone) \
+         select u.id, told.kind, $1, told.kind = 'report_resolved' and $4 \
          from (select r.reporter_id as person, 'report_resolved' as kind \
                from content_reports r where r.case_id = $1 \
                union all \
@@ -436,7 +452,8 @@ pub(crate) async fn case_resolved(
     )
     .bind(case)
     .bind(moderator)
-    .bind(removed_content)
+    .bind(decided == Decided::Removed)
+    .bind(decided == Decided::AlreadyGone)
     .fetch_all(&mut *conn)
     .await?;
     announce_created(conn, &created).await
@@ -795,9 +812,11 @@ struct NotificationRow {
     /// reads, so a cut body can be told from a whole one. `None` for the group kinds, and for the
     /// moderation kinds unless they link to the content.
     body_start: Option<String>,
-    /// The moderation kinds' case: what it was about, and what was decided.
+    /// The moderation kinds' case: what it was about, what was decided, and whether the content
+    /// was gone already.
     content_kind: Option<String>,
     outcome: Option<String>,
+    content_gone: bool,
 }
 
 impl NotificationRow {
@@ -823,6 +842,7 @@ impl NotificationRow {
             (Some(kind), Some(outcome)) => Some(NotificationModeration {
                 content_kind: ContentKind::try_from(kind).map_err(anyhow::Error::msg)?,
                 outcome: CaseOutcome::try_from(outcome).map_err(anyhow::Error::msg)?,
+                content_gone: self.content_gone,
             }),
             _ => None,
         };
@@ -934,7 +954,7 @@ pub(crate) async fn list(
                 case when f.plain or f.group_seen then g.privacy end as group_privacy, \
                 case when f.plain or f.opens then left(coalesce(c.body, p.body), $4) end \
                     as body_start, \
-                mc.content_kind, mc.outcome ",
+                mc.content_kind, mc.outcome, n.content_gone ",
         visible_notifications!(
             "left join users a on a.id = n.actor_id ",
             notification_fields!()

@@ -29,7 +29,7 @@ use crate::auth::session::AuthSession;
 use crate::chat;
 use crate::comments;
 use crate::http::{ApiError, ApiJson, Problem};
-use crate::notifications;
+use crate::notifications::{self, Decided};
 use crate::policy::sql_comment_listed;
 use crate::posts;
 use crate::users::User;
@@ -248,7 +248,7 @@ pub(crate) async fn dismiss(
     let row = open_case(&mut tx, &auth, &id).await?;
     let viewer = decider(&mut tx, &row, &auth).await?;
     resolve(&mut tx, row.id, auth.user.id, CaseOutcome::Dismissed, &note).await?;
-    notifications::case_resolved(&mut tx, row.id, auth.user.id, false).await?;
+    notifications::case_resolved(&mut tx, row.id, auth.user.id, Decided::Dismissed).await?;
     audit::record(
         &mut tx,
         audit::Entry {
@@ -270,16 +270,16 @@ pub(crate) async fn dismiss(
 /// Remove reported content
 ///
 /// Removes a case's post, comment or chat message for everyone and resolves the case. It's a
-/// soft delete marked as a moderator's: posts and comments leave every feed, list, count and
-/// search (the post's address answers `410 content_removed`), a live announcement of the post
-/// ends, and a chat message stays in its place as a tombstone ("Removed by a moderator").
-/// Realtime: `post.deleted`, `comment.deleted` or `message.deleted`. Each reporter is told their
-/// report was reviewed (`report_resolved`) and the author that a moderator removed it
-/// (`content_removed`), naming nobody and without the note. Content already deleted or gone is
-/// left as it is, the case still resolves as removed, and only the reporters are told. For the
-/// case's moderators;
-/// audited (for a chat message, the answer shows it, so it's audited as a look too). A case
-/// decided already is `case_resolved`.
+/// soft delete marked as a moderator's: a post leaves every feed, list, count and search (its
+/// address answers `410 content_removed`) and a live announcement of it ends; a comment stays in
+/// its thread as a tombstone ("Removed by a moderator", `removedByModerator`) with its replies,
+/// and leaves counts and search; a chat message stays in its place as a tombstone. Realtime:
+/// `post.deleted`, `comment.deleted` or `message.deleted`. Each reporter is told their report was
+/// reviewed (`report_resolved`) and the author that a moderator removed it (`content_removed`),
+/// naming nobody and without the note. Content already deleted or gone is left as it is, the case
+/// still resolves as removed, and only the reporters are told, that it's no longer there
+/// (`moderation.contentGone`). For the case's moderators; audited (for a chat message, the answer
+/// shows it, so it's audited as a look too). A case decided already is `case_resolved`.
 #[utoipa::path(
     post,
     path = "/v1/moderation/cases/{id}/remove",
@@ -353,7 +353,12 @@ pub(crate) async fn remove(
     }
     let already_gone = matches!(item, Item::Gone);
     resolve(&mut tx, row.id, by, CaseOutcome::Removed, &note).await?;
-    notifications::case_resolved(&mut tx, row.id, by, !already_gone).await?;
+    let decided = if already_gone {
+        Decided::AlreadyGone
+    } else {
+        Decided::Removed
+    };
+    notifications::case_resolved(&mut tx, row.id, by, decided).await?;
     audit::record(
         &mut tx,
         audit::Entry {

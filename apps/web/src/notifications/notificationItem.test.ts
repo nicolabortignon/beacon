@@ -117,7 +117,7 @@ describe('notificationItem', () => {
         postId: null,
         commentId: null,
         excerpt: null,
-        moderation: {contentKind: 'comment', outcome: 'removed'}
+        moderation: {contentKind: 'comment', outcome: 'removed', contentGone: false}
       })
     );
 
@@ -133,6 +133,21 @@ describe('notificationItem', () => {
     expect(item.href).toBe('/notifications');
   });
 
+  it('tells a reporter when there was nothing left to remove', () => {
+    const item = notificationItem(
+      notificationFixture(1, {
+        kind: 'report_resolved',
+        actor: null,
+        postId: null,
+        excerpt: null,
+        moderation: {contentKind: 'post', outcome: 'removed', contentGone: true}
+      })
+    );
+
+    expect(item.action).toBe('Your report was reviewed: the post is no longer there');
+    expect(item.href).toBe('/notifications');
+  });
+
   it('opens a dismissed report the reporter can still read, with its excerpt', () => {
     const item = notificationItem(
       notificationFixture(1, {
@@ -141,7 +156,7 @@ describe('notificationItem', () => {
         commentId: commentId(9),
         commentParentId: commentId(7),
         excerpt: 'A sharp reply',
-        moderation: {contentKind: 'comment', outcome: 'dismissed'}
+        moderation: {contentKind: 'comment', outcome: 'dismissed', contentGone: false}
       })
     );
 
@@ -159,7 +174,7 @@ describe('notificationItem', () => {
           group,
           postId: null,
           excerpt: null,
-          moderation: {contentKind: 'post', outcome: 'removed'}
+          moderation: {contentKind: 'post', outcome: 'removed', contentGone: false}
         })
       );
 

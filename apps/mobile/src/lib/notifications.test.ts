@@ -324,7 +324,7 @@ describe('notificationRow', () => {
 describe('moderation notifications', () => {
   const now = Date.parse('2027-01-01T09:05:00Z');
   const outcome = (overrides: Partial<Notification>) =>
-    notification(1, { kind: 'report_resolved', actor: null, postId: null, excerpt: null, moderation: { contentKind: 'post', outcome: 'removed' }, ...overrides });
+    notification(1, { kind: 'report_resolved', actor: null, postId: null, excerpt: null, moderation: { contentKind: 'post', outcome: 'removed', contentGone: false }, ...overrides });
 
   it('tell a reporter what came of their report, naming nobody, and open nothing', () => {
     const resolved = outcome({});
@@ -341,15 +341,21 @@ describe('moderation notifications', () => {
     expect(notificationRoute(resolved)).toBeNull();
   });
 
+  it('tell a reporter when there was nothing left to remove', () => {
+    const gone = outcome({ moderation: { contentKind: 'post', outcome: 'removed', contentGone: true } });
+    expect(notificationRow(gone, now)).toMatchObject({ action: 'Your report was reviewed: the post is no longer there', target: '' });
+    expect(notificationRoute(gone)).toBeNull();
+  });
+
   it('open a dismissed report the reporter can still read', () => {
-    const dismissed = outcome({ postId: 'p-1', excerpt: 'Launch on Friday?', moderation: { contentKind: 'post', outcome: 'dismissed' } });
+    const dismissed = outcome({ postId: 'p-1', excerpt: 'Launch on Friday?', moderation: { contentKind: 'post', outcome: 'dismissed', contentGone: false } });
     expect(notificationRow(dismissed, now)).toMatchObject({ action: 'Your report was reviewed: no action was needed', excerpt: 'Launch on Friday?', accessibilityHint: 'Opens the post' });
     expect(notificationRoute(dismissed)).toEqual({ pathname: '/posts/[id]', params: { id: 'p-1' } });
   });
 
   it('tell an author where a moderator removed their post, or that it was in a group or a chat', () => {
     const removed = (contentKind: 'post' | 'message', group: Notification['group']) =>
-      notificationRow(outcome({ kind: 'content_removed', group, moderation: { contentKind, outcome: 'removed' } }), now);
+      notificationRow(outcome({ kind: 'content_removed', group, moderation: { contentKind, outcome: 'removed', contentGone: false } }), now);
     expect(removed('post', { id: 'g-1', name: 'Engines', privacy: 'secret' })).toMatchObject({ actorName: '', action: 'A moderator removed your post in', target: 'Engines' });
     expect(removed('post', null)).toMatchObject({ action: 'A moderator removed your post in a group', target: '' });
     expect(removed('message', null)).toMatchObject({ action: 'A moderator removed your message in a chat', target: '' });

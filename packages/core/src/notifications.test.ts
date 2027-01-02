@@ -37,7 +37,7 @@ const outcome = (overrides: Partial<Notification> = {}): Notification =>
     actor: null,
     postId: null,
     excerpt: null,
-    moderation: { contentKind: 'post', outcome: 'dismissed' },
+    moderation: { contentKind: 'post', outcome: 'dismissed', contentGone: false },
     ...overrides,
   });
 
@@ -191,21 +191,35 @@ describe('moderation notifications (Eltanin)', () => {
 
   it('tell a reporter what came of their report, never who decided', () => {
     const removed = (contentKind: 'post' | 'comment' | 'message') =>
-      said(outcome({ moderation: { contentKind, outcome: 'removed' } }));
+      said(outcome({ moderation: { contentKind, outcome: 'removed', contentGone: false } }));
     expect(removed('post')).toBe('Your report was reviewed: the post was removed');
     expect(removed('comment')).toBe('Your report was reviewed: the comment was removed');
     expect(removed('message')).toBe('Your report was reviewed: the message was removed');
     for (const contentKind of ['post', 'comment', 'message'] as const) {
-      expect(said(outcome({ moderation: { contentKind, outcome: 'dismissed' } }))).toBe(
-        'Your report was reviewed: no action was needed',
-      );
+      expect(
+        said(outcome({ moderation: { contentKind, outcome: 'dismissed', contentGone: false } })),
+      ).toBe('Your report was reviewed: no action was needed');
     }
+  });
+
+  it('tell a reporter when there was nothing left to remove', () => {
+    // Its author deleted it, or it went with its post, thread or conversation, before the
+    // decision: the removal removed nothing, so the words don't say it did.
+    const gone = (contentKind: 'post' | 'comment' | 'message') =>
+      said(outcome({ moderation: { contentKind, outcome: 'removed', contentGone: true } }));
+    expect(gone('post')).toBe('Your report was reviewed: the post is no longer there');
+    expect(gone('comment')).toBe('Your report was reviewed: the comment is no longer there');
+    expect(gone('message')).toBe('Your report was reviewed: the message is no longer there');
   });
 
   it('tell an author where a moderator removed their post, comment or message', () => {
     const removed = (contentKind: 'post' | 'comment' | 'message', group: Notification['group']) =>
       said(
-        outcome({ kind: 'content_removed', group, moderation: { contentKind, outcome: 'removed' } }),
+        outcome({
+          kind: 'content_removed',
+          group,
+          moderation: { contentKind, outcome: 'removed', contentGone: false },
+        }),
       );
     const engines = { id: 'g-1', name: 'Engines', privacy: 'secret' as const };
     expect(removed('post', engines)).toBe('A moderator removed your post in Engines');
@@ -218,7 +232,10 @@ describe('moderation notifications (Eltanin)', () => {
   it('give the row no person, and the group in bold when there is one', () => {
     expect(
       notificationSummary(
-        outcome({ kind: 'content_removed', moderation: { contentKind: 'post', outcome: 'removed' } }),
+        outcome({
+          kind: 'content_removed',
+          moderation: { contentKind: 'post', outcome: 'removed', contentGone: false },
+        }),
       ),
     ).toEqual({ actorName: '', action: 'A moderator removed your post in', target: 'Marketing' });
     expect(notificationSummary(outcome())).toEqual({
@@ -241,7 +258,7 @@ describe('moderation notifications (Eltanin)', () => {
           postId: 'p-1',
           commentId: 'c-9',
           commentParentId: 'c-7',
-          moderation: { contentKind: 'comment', outcome: 'dismissed' },
+          moderation: { contentKind: 'comment', outcome: 'dismissed', contentGone: false },
         }),
       ),
     ).toEqual({ kind: 'post', postId: 'p-1', commentId: 'c-7', replyId: 'c-9' });
@@ -249,7 +266,10 @@ describe('moderation notifications (Eltanin)', () => {
     expect(notificationDestination(outcome())).toEqual({ kind: 'none' });
     expect(
       notificationDestination(
-        outcome({ kind: 'content_removed', moderation: { contentKind: 'post', outcome: 'removed' } }),
+        outcome({
+          kind: 'content_removed',
+          moderation: { contentKind: 'post', outcome: 'removed', contentGone: false },
+        }),
       ),
     ).toEqual({ kind: 'none' });
   });

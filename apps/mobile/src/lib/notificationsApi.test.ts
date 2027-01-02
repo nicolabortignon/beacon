@@ -163,11 +163,14 @@ describe('parseNotification', () => {
       commentId: null,
       commentParentId: null,
       excerpt: null,
-      moderation: { contentKind: 'message', outcome: 'removed' },
+      moderation: { contentKind: 'message', outcome: 'removed', contentGone: true },
     };
     expect(parseNotification(resolved)).toEqual(resolved);
-    const removed = { ...resolved, kind: 'content_removed', group: ana.group, moderation: { contentKind: 'post', outcome: 'removed' } };
+    const removed = { ...resolved, kind: 'content_removed', group: ana.group, moderation: { contentKind: 'post', outcome: 'removed', contentGone: false } };
     expect(parseNotification(removed)).toEqual(removed);
+    // Without `contentGone`, it wasn't gone.
+    const unsaid = { ...resolved, moderation: { contentKind: 'message', outcome: 'removed' } };
+    expect(parseNotification(unsaid)?.moderation).toEqual({ contentKind: 'message', outcome: 'removed', contentGone: false });
     // A kind the app doesn't know, from a newer server, may name nobody too.
     expect(parseNotification({ ...resolved, kind: 'post_pinned' })).toEqual({ ...resolved, kind: 'unknown', rawKind: 'post_pinned' });
   });

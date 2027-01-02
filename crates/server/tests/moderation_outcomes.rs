@@ -128,9 +128,17 @@ fn resolved(kind: &str, outcome: &str, group: Value, opens: Opens) -> Value {
         "commentId": opens.comment,
         "commentParentId": opens.parent,
         "excerpt": opens.excerpt,
-        "moderation": {"contentKind": kind, "outcome": outcome},
+        "moderation": {"contentKind": kind, "outcome": outcome, "contentGone": false},
         "readAt": null,
     })
+}
+
+/// A `report_resolved` notification for a removal that found the content gone already (its
+/// author deleted it, or it went with its post): "the post is no longer there".
+fn resolved_gone(kind: &str, group: Value) -> Value {
+    let mut notification = resolved(kind, "removed", group, nothing());
+    notification["moderation"]["contentGone"] = json!(true);
+    notification
 }
 
 /// A `content_removed` notification as listed, without its ID and time.
@@ -143,7 +151,7 @@ fn removed(kind: &str, group: Value) -> Value {
         "commentId": null,
         "commentParentId": null,
         "excerpt": null,
-        "moderation": {"contentKind": kind, "outcome": "removed"},
+        "moderation": {"contentKind": kind, "outcome": "removed", "contentGone": false},
         "readAt": null,
     })
 }
@@ -537,12 +545,12 @@ async fn the_author_is_not_told_when_the_content_was_gone_already(db: PgPool) {
     remove(&app, &admin, &comment).await;
 
     assert_eq!(outcomes_of(&app, &ben).await, Vec::<Value>::new());
-    // The reporter still hears what came of it.
+    // The reporter still hears what came of it: it's no longer there, rather than removed.
     assert_eq!(
         outcomes_of(&app, &ana).await,
         [
-            resolved("comment", "removed", group_ref(&engines), nothing()),
-            resolved("post", "removed", group_ref(&engines), nothing()),
+            resolved_gone("comment", group_ref(&engines)),
+            resolved_gone("post", group_ref(&engines)),
         ]
     );
 }
@@ -694,6 +702,16 @@ async fn the_schema_ties_the_case_kinds_to_a_case_and_no_actor(db: PgPool) {
             .is_err()
     );
     assert!(insert("post_mention", None, post_id, None).await.is_err());
+    // Only a reporter's notification says the content was gone already.
+    let gone = sqlx::query(
+        "insert into notifications (recipient_id, kind, case_id, content_gone) \
+         values ($1, 'content_removed', $2, true)",
+    )
+    .bind(ana.id)
+    .bind(case)
+    .execute(&app.db)
+    .await;
+    assert!(gone.is_err());
     // One per person per case.
     insert("report_resolved", None, None, Some(case))
         .await

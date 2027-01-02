@@ -9,7 +9,8 @@
 --
 -- Rolling back (by hand, before going back to a release without it):
 --   delete from notifications where case_id is not null;
---   then drop what's added below and put back 0021's checks and `actor_id not null`;
+--   then drop what's added below (`case_id`, `content_gone`, the checks and the index) and put
+--   back 0021's checks and `actor_id not null`;
 --   delete from _sqlx_migrations where version = 23;
 
 alter table notifications alter column actor_id drop not null;
@@ -30,6 +31,13 @@ alter table notifications add constraint notifications_case_kind_check
 -- Someone did it, except for the case kinds, which name nobody.
 alter table notifications add constraint notifications_actor_check
     check ((actor_id is null) = (kind in ('report_resolved', 'content_removed')));
+
+-- A removal that found the content gone already (its author had deleted it, or it went with its
+-- post, thread or conversation) removed nothing: its reporters read "the post is no longer there"
+-- rather than "the post was removed". Only ever on a reporter's notification.
+alter table notifications add column content_gone boolean not null default false;
+alter table notifications add constraint notifications_content_gone_check
+    check (not content_gone or kind = 'report_resolved');
 
 -- One per person per case: a case has one report per person, and its author never reports it.
 -- Also what Postgres checks when a case goes (removing sample data removes the cases about it).

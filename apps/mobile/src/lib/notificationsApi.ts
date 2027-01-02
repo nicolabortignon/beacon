@@ -78,7 +78,11 @@ const OUTCOMES: ReadonlySet<unknown> = new Set(['removed', 'dismissed']);
 function parseModeration(data: unknown): NotificationModeration | null | undefined {
   if (data === null || data === undefined) return null;
   if (!isRecord(data) || !CONTENT_KINDS.has(data.contentKind) || !OUTCOMES.has(data.outcome)) return undefined;
-  return { contentKind: data.contentKind as NotificationModeration['contentKind'], outcome: data.outcome as NotificationModeration['outcome'] };
+  return {
+    contentKind: data.contentKind as NotificationModeration['contentKind'],
+    outcome: data.outcome as NotificationModeration['outcome'],
+    contentGone: data.contentGone === true,
+  };
 }
 
 /**
