@@ -87,6 +87,19 @@ pub const IMAGE_VARIANTS: [ExpectedVariant; 3] = [
     },
 ];
 
+/// The variants of [`process_logo`](crate::process_logo): two squares, exactly these sides (the
+/// server checks they're square).
+pub const LOGO_VARIANTS: [ExpectedVariant; 2] = [
+    ExpectedVariant {
+        name: crate::LOGO_SIDES[0].0,
+        max_side: crate::LOGO_SIDES[0].1,
+    },
+    ExpectedVariant {
+        name: crate::LOGO_SIDES[1].0,
+        max_side: crate::LOGO_SIDES[1].1,
+    },
+];
+
 /// Bytes per pixel an encoded still may take, for [`answer_limit`]. A lossless WebP of RGBA noise,
 /// which nothing compresses, takes 4.0; a JPEG of RGB noise at `full`'s quality 1.9. One more
 /// for safety.
