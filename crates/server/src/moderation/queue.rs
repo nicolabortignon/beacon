@@ -29,8 +29,8 @@ use crate::http::{ApiError, ApiQuery, Problem};
 use crate::notifications;
 use crate::page::{self, Cursor};
 use crate::policy::{
-    self, Actor, GroupFacts, sql_group_live, sql_moderates_any_case, sql_moderates_group_case,
-    sql_moderating_role,
+    self, Actor, GroupFacts, sql_comment_listed, sql_group_live, sql_moderates_any_case,
+    sql_moderates_group_case, sql_moderating_role,
 };
 use crate::users::{self, User, UserSummary};
 
@@ -691,13 +691,14 @@ async fn live(
                 .fetch_optional(&mut *conn)
                 .await?
             } else {
-                sqlx::query_as(
-                    "select (c.deleted_at is not null or pc.deleted_at is not null \
-                                 or p.deleted_at is not null) as deleted, \
-                                c.removed_by_moderator, c.edited_at, c.post_id, c.parent_id \
-                         from comments c left join comments pc on pc.id = c.parent_id \
-                         join posts p on p.id = c.post_id where c.id = $1",
-                )
+                sqlx::query_as(concat!(
+                    "select (c.deleted_at is not null or not ",
+                    sql_comment_listed!("pc"),
+                    " or p.deleted_at is not null) as deleted, \
+                            c.removed_by_moderator, c.edited_at, c.post_id, c.parent_id \
+                     from comments c left join comments pc on pc.id = c.parent_id \
+                     join posts p on p.id = c.post_id where c.id = $1"
+                ))
                 .bind(row.content_id)
                 .fetch_optional(&mut *conn)
                 .await?

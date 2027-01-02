@@ -38,7 +38,7 @@ use crate::content;
 use crate::groups::{self, GroupPrivacy, GroupRef, GroupSummary};
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::page::{self, Cursor};
-use crate::policy::{sql_can_read_posts, sql_can_see_group};
+use crate::policy::{sql_can_read_posts, sql_can_see_group, sql_comment_listed};
 use crate::users::{self, PersonAfter, UserSummary};
 
 /// Longest query, in characters.
@@ -783,7 +783,8 @@ macro_rules! post_hits {
 }
 
 /// The comments the caller may read now matching `$2`, like [`post_hits`]: not deleted, nor their
-/// post, nor (for a reply) their top-level comment.
+/// post, nor (for a reply) their top-level comment, unless a moderator removed it (its replies
+/// stay, under its tombstone).
 macro_rules! comment_hits {
     () => {
         concat!(
@@ -796,8 +797,9 @@ macro_rules! comment_hits {
              join groups g on g.id = p.group_id \
              left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
              left join comments parent on parent.id = c.parent_id \
-             where c.deleted_at is null and p.deleted_at is null and parent.deleted_at is null \
-               and c.search_vector @@ websearch_to_tsquery('english', $2) and ",
+             where c.deleted_at is null and p.deleted_at is null and ",
+            sql_comment_listed!("parent"),
+            " and c.search_vector @@ websearch_to_tsquery('english', $2) and ",
             sql_can_read_posts!()
         )
     };
@@ -943,8 +945,9 @@ const LOAD_COMMENTS: &str = concat!(
      join users u on u.id = c.author_id \
      left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
      left join comments parent on parent.id = c.parent_id \
-     where c.id = any($2) and c.deleted_at is null and p.deleted_at is null \
-       and parent.deleted_at is null and ",
+     where c.id = any($2) and c.deleted_at is null and p.deleted_at is null and ",
+    sql_comment_listed!("parent"),
+    " and ",
     sql_can_read_posts!()
 );
 

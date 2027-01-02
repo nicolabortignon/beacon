@@ -55,6 +55,7 @@ const comment = (id: string, overrides: Partial<Comment> = {}): Comment => ({
   editedAt: null,
   replyCount: 0,
   reactions: noReactionsFixture(),
+  removedByModerator: false,
   viewer: { canEdit: true, canDelete: true, canReply: true, canReact: true },
   ...overrides,
 });
@@ -270,7 +271,7 @@ describe('useCommentThread, live', () => {
     const { first } = render();
     await first.answer(page([comment('c-1')]));
     act(() => liveSignals.emit({ type: 'comments-changed', postId: 'p-2', changes: [{ commentId: 'c-2', parentId: null, mine: false }] }));
-    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-2', commentId: 'c-1' }));
+    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-2', commentId: 'c-1', removedByModerator: false }));
     expect(listComments).toHaveBeenCalledTimes(1);
   });
 
@@ -305,10 +306,20 @@ describe('useCommentThread, live', () => {
   it('takes away a comment someone else deleted', async () => {
     const { first, thread } = render();
     await first.answer(page([comment('c-1'), comment('c-2')]));
-    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-1', commentId: 'c-1' }));
-    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-1', commentId: 'c-1' }));
+    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-1', commentId: 'c-1', removedByModerator: false }));
+    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-1', commentId: 'c-1', removedByModerator: false }));
     expect(ids(thread().state.comments)).toEqual(['c-2']);
     expect(thread().state.total).toBe(1);
+  });
+
+  it('turns a comment a moderator removed into its tombstone, in its place', async () => {
+    const { first, thread } = render();
+    await first.answer(page([comment('c-1', { replyCount: 2 }), comment('c-2')]));
+    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-1', commentId: 'c-1', removedByModerator: true }));
+    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-1', commentId: 'c-1', removedByModerator: true }));
+    expect(ids(thread().state.comments)).toEqual(['c-1', 'c-2']);
+    expect(thread().state.comments[0]).toMatchObject({ body: '', removedByModerator: true, replyCount: 2 });
+    expect(thread().state.total).toBe(2);
   });
 
   it('sets reaction counts, even over a check that was on its way', async () => {

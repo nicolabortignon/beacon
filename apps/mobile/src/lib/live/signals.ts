@@ -40,8 +40,11 @@ export type LiveSignal =
   | { readonly type: 'new-posts'; readonly feed: LiveFeed }
   /** The post's comments were written or edited: an open thread looks again where they are. */
   | { readonly type: 'comments-changed'; readonly postId: string; readonly changes: readonly CommentChange[] }
-  /** Someone deleted a comment (a top-level one takes its replies). */
-  | { readonly type: 'comment-deleted'; readonly postId: string; readonly commentId: string }
+  /**
+   * Someone deleted a comment (a top-level one takes its replies), or a moderator removed it
+   * (`removedByModerator`): then it stays as its tombstone, with its replies.
+   */
+  | { readonly type: 'comment-deleted'; readonly postId: string; readonly commentId: string; readonly removedByModerator: boolean }
   /** A comment's reactions changed. */
   | { readonly type: 'comment-reactions'; readonly postId: string; readonly commentId: string; readonly counts: ReactionCounts; readonly total: number }
   /** The reader's membership of a group changed: `role` is theirs now, null when they aren't a member. */

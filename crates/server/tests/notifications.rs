@@ -118,6 +118,7 @@ async fn a_mention_in_a_post_tells_whoever_is_mentioned(db: PgPool) {
             "commentId": null,
             "commentParentId": null,
             "excerpt": "Thanks @Bo Member for the notes!",
+            "moderation": null,
             "readAt": null,
         })
     );
