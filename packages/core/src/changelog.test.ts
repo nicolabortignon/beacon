@@ -271,7 +271,8 @@ describe("the repository's CHANGELOG.md", () => {
   it('gives each item without its bullet or surrounding spaces', () => {
     for (const { sections } of releases) {
       for (const { items } of sections) {
-        for (const item of items) expect(item).toMatch(/^[^\s*+-].*[^\s]$/);
+        // An item may open with bold text ("**Make required…** makes…"), but not with a bullet.
+        for (const item of items) expect(item).toMatch(/^(?![-*+]\s)\S(.*\S)?$/);
       }
     }
   });

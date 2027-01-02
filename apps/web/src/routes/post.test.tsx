@@ -42,7 +42,7 @@ describe('a single post', () => {
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.queryByRole('article')).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(heading));
-    expect(document.title).toBe('Post · Beacon');
+    expect(document.title).toBe('Post · Northwind');
 
     arrive();
 

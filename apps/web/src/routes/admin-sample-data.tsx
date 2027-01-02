@@ -26,6 +26,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useRef, useState} from 'react';
 import {VisuallyHidden} from 'react-aria-components';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout, PageSection} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
@@ -140,7 +141,7 @@ export function AdminSampleDataPage() {
 function OwnersOnly() {
   return (
     <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-      <title>Sample data · Beacon</title>
+      <DocumentTitle page="Sample data" />
       <IllustratedMessage>
         <PageHeading>Only owners can add or remove sample data</PageHeading>
         <Content>

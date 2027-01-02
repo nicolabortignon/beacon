@@ -60,6 +60,7 @@ import {
 import {useMediaQuery} from '../ui/useMediaQuery';
 import {WIDE_FRAME} from './frame';
 import {Initials} from './Initials';
+import {OrgBrand} from './OrgBrand';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
@@ -247,16 +248,19 @@ const header = style({
   backgroundColor: 'layer-1'
 });
 
+// The organisation's logo and name, or Beacon's wordmark (OrgBrand). Below 1024px a long name gives
+// way to the search field and is cut short, never pushing it or the header's end off screen; it
+// never takes more than the 208 it has from 1024px.
 const brand = style({
   display: 'flex',
   alignItems: 'center',
   gap: 8,
-  flexShrink: 0,
+  flexShrink: {default: 1, lg: 0},
+  minWidth: 0,
+  maxWidth: 208,
   // Line the search field up with the content column next to the navigation.
   width: {lg: 208}
 });
-
-const wordmark = style({font: 'title-lg', color: 'heading'});
 
 const headerEnd = style({
   display: 'flex',
@@ -373,7 +377,7 @@ export function AppShell() {
       </a>
       <header className={header}>
         <div className={brand}>
-          <span className={wordmark}>Beacon</span>
+          <OrgBrand />
         </div>
         <HeaderSearch />
         {isWide && (

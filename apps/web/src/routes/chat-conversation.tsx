@@ -18,6 +18,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useParams} from '@tanstack/react-router';
 import {useMemo, useState} from 'react';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {ConversationHeader} from '../chat/ConversationHeader';
@@ -94,7 +95,7 @@ export function ConversationPage() {
     const notFound = problemOf(conversation.error)?.status === 404;
     return (
       <div className={centred}>
-        <title>{`${notFound ? 'Conversation not found' : 'Conversation unavailable'} · Beacon`}</title>
+        <DocumentTitle page={notFound ? 'Conversation not found' : 'Conversation unavailable'} />
         <IllustratedMessage>
           <PageHeading>
             {notFound
@@ -153,7 +154,7 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
 
   return (
     <div className={page}>
-      <title>{`${title} · Beacon`}</title>
+      <DocumentTitle page={title} />
       <ConversationHeader conversation={conversation} />
       <div className={threadArea}>
         {messages.isFetchNextPageError && (

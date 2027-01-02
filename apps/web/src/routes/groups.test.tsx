@@ -78,7 +78,7 @@ describe('groups', () => {
     ]);
     expect(rows[1]?.getAttribute('data-href')).toBe(`/groups/${design.id}`);
     expect(api.calls('GET /api/v1/groups')[0]?.url.searchParams.get('scope')).toBe('mine');
-    await waitFor(() => expect(document.title).toBe('Groups · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Groups · Northwind'));
   });
 
   it('marks archived groups', async () => {

@@ -203,7 +203,7 @@ describe('admin: sample data', () => {
     renderSampleData({[STATUS]: statusAnswers(readySampleData).handler});
 
     expect(await screen.findByRole('heading', {level: 2, name: 'Sample data added'})).toBeDefined();
-    await waitFor(() => expect(document.title).toBe('Sample data · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Sample data · Northwind'));
     expect(screen.getByText(/^Added 1 Jan 2027, /)).toBeDefined();
     expect(screen.getAllByRole('term').map(term => term.textContent)).toEqual([
       'People',

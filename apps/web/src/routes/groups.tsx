@@ -19,6 +19,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {CreateGroupButton} from '../groups/GroupDialogs';
 import {PRIVACY_LABELS, PrivacyIcon} from '../groups/privacy';
@@ -99,7 +100,7 @@ export function GroupsPage() {
 
   return (
     <div className={page}>
-      <title>Groups · Beacon</title>
+      <DocumentTitle page="Groups" />
       <div className={header}>
         <PageHeading styles={heading}>Groups</PageHeading>
         <CreateGroupButton />

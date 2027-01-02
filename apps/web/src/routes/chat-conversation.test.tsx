@@ -76,7 +76,7 @@ describe('a conversation', () => {
     ]);
     expect(within(items[0]!).getByText('this').tagName).toBe('STRONG');
     expect(region.querySelector('b')).toBeNull();
-    expect(document.title).toBe('Theo Mensah · Beacon');
+    expect(document.title).toBe('Theo Mensah · Northwind');
   });
 
   it('shows people’s initials in their own colour', async () => {

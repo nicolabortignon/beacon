@@ -25,11 +25,11 @@ use std::time::Instant;
 pub use job::{Job, Limits, Operation};
 pub use limits::{OPEN_FILES, shield_server, shielded};
 pub use protocol::{
-    CheckReport, Expected, ExpectedVariant, IMAGE_VARIANTS, MAGIC, MAX_PLACEHOLDER, MAX_TEXT,
-    ProtocolError, Response, STILL_BYTES_PER_PIXEL, answer_limit, decode, write,
+    CheckReport, Expected, ExpectedVariant, IMAGE_VARIANTS, LOGO_VARIANTS, MAGIC, MAX_PLACEHOLDER,
+    MAX_TEXT, ProtocolError, Response, STILL_BYTES_PER_PIXEL, answer_limit, decode, write,
 };
 
-use crate::{ImageLimits, probe, process_image};
+use crate::{ImageLimits, probe, process_image, process_logo};
 
 /// The worker's exit codes, other than 0 for an answer written (a refusal included).
 pub mod exit {
@@ -104,6 +104,13 @@ pub fn run(job: &Job, input: &[u8], started: Instant) -> Response {
                 ..ImageLimits::default()
             };
             process_image(input, format, &limits).map(Response::Processed)
+        }
+        Operation::Logo { format, deadline } => {
+            let limits = ImageLimits {
+                deadline: Some(started + deadline),
+                ..ImageLimits::default()
+            };
+            process_logo(input, format, &limits).map(Response::Processed)
         }
         Operation::Check => Ok(Response::Checked(limits::report(&job.limits))),
     };
@@ -188,6 +195,49 @@ mod tests {
             decode(out.clone(), Expected::Processed(&IMAGE_VARIANTS)),
             Ok(Response::Processed(processed))
         );
+    }
+
+    #[test]
+    fn a_logo_answers_what_process_logo_gives_and_the_server_reads_it_back() {
+        let png = png();
+        let logo = Operation::Logo {
+            format: ImageFormat::Png,
+            deadline: Duration::from_secs(60),
+        };
+        let Response::Processed(processed) = run(&job(logo, &png), &png, Instant::now()) else {
+            panic!("the logo is processed");
+        };
+        let in_process = process_logo(&png, ImageFormat::Png, &ImageLimits::default()).unwrap();
+        assert_eq!(processed, in_process);
+        let mut out = Vec::new();
+        write(&Response::Processed(processed.clone()), &mut out).unwrap();
+        assert!(out.len() as u64 <= answer_limit(192, 192, 1, png.len() as u64, &LOGO_VARIANTS));
+        assert_eq!(
+            decode(out.clone(), Expected::Processed(&LOGO_VARIANTS)),
+            Ok(Response::Processed(processed))
+        );
+        // An image's variants aren't a logo's.
+        assert!(decode(out, Expected::Processed(&IMAGE_VARIANTS)).is_err());
+        let gif_logo = Operation::Logo {
+            format: ImageFormat::Gif,
+            deadline: Duration::from_secs(60),
+        };
+        assert!(matches!(
+            run(&job(gif_logo, b"GIF89a"), b"GIF89a", Instant::now()),
+            Response::Refused(MediaError::Unreadable { .. })
+        ));
+    }
+
+    #[test]
+    fn a_logo_of_noise_stays_within_its_limit() {
+        for channels in [3, 4] {
+            let png = noise_png(400, 100, channels);
+            let logo = process_logo(&png, ImageFormat::Png, &ImageLimits::default()).unwrap();
+            let mut answer = Vec::new();
+            write(&Response::Processed(logo), &mut answer).unwrap();
+            let limit = answer_limit(192, 192, 1, png.len() as u64, &LOGO_VARIANTS);
+            assert!((answer.len() as u64) <= limit, "{} > {limit}", answer.len());
+        }
     }
 
     /// A PNG of `channels` channels of noise, which no encoder compresses: the largest answers.

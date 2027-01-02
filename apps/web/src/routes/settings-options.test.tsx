@@ -32,7 +32,7 @@ describe('options settings', () => {
     expect(within(settingsNav).getByRole('link', {name: 'Options'}).getAttribute('aria-current')).toBe(
       'page'
     );
-    await waitFor(() => expect(document.title).toBe('Options · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Options · Northwind'));
   });
 
   it('applies a choice at once, caches it and saves it on your account', async () => {

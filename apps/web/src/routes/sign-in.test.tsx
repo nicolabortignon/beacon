@@ -20,7 +20,7 @@ describe('sign-in page', () => {
     expect(screen.getByLabelText('Password').getAttribute('type')).toBe('password');
     expect(screen.getByRole('button', {name: 'Sign in'})).toBeDefined();
     expect(await screen.findByText('Welcome back to Northwind.')).toBeDefined();
-    await waitFor(() => expect(document.title).toBe('Sign in · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Sign in · Northwind'));
   });
 
   it('never lets the browser submit the form, which would put the password in the URL', async () => {

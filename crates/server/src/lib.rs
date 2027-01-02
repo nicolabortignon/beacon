@@ -26,6 +26,7 @@ pub mod moderation;
 pub mod notifications;
 pub mod openapi;
 pub mod org_chart;
+pub mod organisation;
 mod page;
 pub mod people_admin;
 pub mod people_import;

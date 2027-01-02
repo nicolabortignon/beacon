@@ -506,3 +506,172 @@ The web labels them "Deleted a group" and "Restored a group".
 - **Deactivating someone who is a group's last admin** could warn in Admin › People ("Design will have no admin") and link here. **It must leave out hidden groups** (secret groups the reader isn't in): naming them would reveal them, and counting them per person would say who's in them.
 - **The member picker** asks for 50 members and leaves out admins in the browser; a `role` filter on `GET /groups/{id}/members` would let the server leave them out.
 - **Insights**: posts and active members per group over time (F29's "analytics"), for owners and admins.
+
+---
+
+# Part 3 of 3: the organisation's name and logo
+
+> **For Claude:** `feature/fomalhaut-org-settings`, from `origin/develop` at 0.0.43. TDD: server integration tests against the shared dev Postgres, `beacon-media` unit tests, Vitest on web. Migration **0022** (0021 is Gacrux). The header and the sign-in wordmark are Aston's shell: a request on the board, no edits there.
+
+**Goal:** owners and admins name the organisation and give it a logo, from a new **Admin › Organisation** tab. The name is the one setup asked for; the logo is a square mark for the header, the sign-in screens and the tab title, served to anyone (the sign-in screen shows it before anyone signs in) but only while it's the logo.
+
+## Decisions (part 3)
+
+1. **Who: owners and admins,** as the research's permission matrix has it (`workplace-features.md`, "Org settings, features, branding": owner ✓, admin ✓; comms admins get branding later, with granular roles). `policy::can_manage_organisation`. Members get `403`. Every change takes the `instance` row's lock, then reads the caller's role again (`users::current_role_held`), as the console's other changes do, so someone demoted while their change waited changes nothing.
+
+2. **The name** is `instance.name`, public in `GET /setup` as `orgName` (the sign-in screen's welcome, the composer's "Everyone at … can see this post", invite previews).
+   - `PATCH /admin/organisation {name}`, validated exactly as setup validates `orgName` (`validate::required_line` with `MAX_LINE`: trimmed, required, one line, no control characters or invisible formatting, at most 100 characters).
+   - The same name again changes nothing, writes no entry and isn't rate-limited.
+   - Audited `instance.updated` with `{fields: ["name"], from, to}`.
+   - People see it on their next load: no realtime event for it (Follow-ups).
+
+3. **The logo, uploaded through the uploads API.**
+   - Two steps: `POST /uploads` (unchanged), then `PUT /admin/organisation/logo {uploadId}`. The upload must be the caller's own, unattached, and an image. So the formats and limits are exactly those of every other image (JPEG, PNG, GIF, WebP; `BEACON_UPLOAD_MAX_MB`, 64 megapixels, 16,384 px a side, 15 seconds, the processing queue), with one tighter rule: **its longest side must be at least 96 px**, since a smaller logo would only be blurred up.
+   - **SVG isn't accepted.** Uploads already treat SVG (like anything that isn't JPEG, PNG, GIF or WebP) as a file, served only as a download; the worker decodes no SVG, and SVG can carry script. So an SVG's upload is refused here with `422`.
+   - **Never decoded in the server.** The logo is remade from the upload's `large` variant (at most 1,600 px, and always a still: an animated GIF's is its first frame) by the media worker, in a new job, `logo` (`beacon_media::process_logo`). It runs in a process of its own, under the limits, memory budget and slots of every image (Gienah). Its answer is read as hostile and checked: exactly two variants, each exactly square at its size.
+   - **Two square variants:** `large`, 192 × 192, and `thumb`, 96 × 96 (the header's 32 px mark at up to 3×, and twice that for larger places such as the sign-in screen). The image is scaled so its longest side fills the square (down, or up at most 2×), centred, and the rest of the square is **transparent**. So a wide logo is padded, never squeezed or cropped. Transparent rather than the theme's background: a stored image can't follow each reader's theme, and transparency sits on whatever background the header has, light or dark (the admin page previews both). Both are **lossless WebP**: logos are flat colours and sharp edges, which lossy JPEG smears, and WebP carries the transparency. The RGB colour profile is kept; all other metadata goes, as for every image.
+   - **Stored as media of its own,** owned by whoever set it and attached from the moment it becomes the logo: the clean-up never takes it, no post can attach it, and `GET /media/{id}/…` doesn't serve it to anyone (it's attached to no post). The upload it came from is deleted once the logo is set, unless a post took it meanwhile.
+   - **Replacing** detaches the old logo, which stops being served at once; the clean-up removes its files 30 days later, as for an edited post's attachments. **Removing** (`DELETE /admin/organisation/logo`) does the same and leaves no logo: clients show the Beacon wordmark. Removing when there's none changes nothing and writes no entry.
+   - Audited `instance.updated` with `{fields: ["logo"], from, to}`, the logo's media IDs (`null` for none).
+   - Name and logo changes share one limit: `Limit::ManageOrganisation`, 20 a minute per person, checked only when something changes (for a logo, before the worker runs).
+
+4. **Served without a session, only while it's the logo.**
+   - `GET /organisation/logo/{id}/{size}`, `size` `96` or `192`, needs no session: the sign-in screen shows the logo. It answers only while `{id}` is the current logo. An old logo, any other media's ID, an unknown size or a malformed ID are `404`, so this never makes media public by ID.
+   - Headers: `Cache-Control: no-cache` with an ETag, so browsers keep it but check each time (a cheap `304`), and a replaced or removed logo disappears at once rather than living on in a cache; `X-Content-Type-Options: nosniff`, the media endpoint's sandboxing CSP, `Cross-Origin-Resource-Policy: same-origin`.
+   - `GET /setup` gains **`orgLogo`**: `{id, small, large}` (the paths of the 96 and 192 squares), or `null` before setup and when there's no logo.
+
+5. **The header belongs to Aston's shell.** A request on the board asks Aston to show the logo and the name from `GET /setup` in the header, on the sign-in, setup and invite screens (`AuthLayout`'s wordmark) and in the page title, falling back to the Beacon wordmark. It gives the exact shape and two `packages/core` helpers, `orgBrand` and `documentTitle` (Contracts). The admin page itself is mine; `routes/sign-in.tsx` is mine but its wordmark is `AuthLayout`'s. Aston built the shell side on `feature/fomalhaut-org-brand-shell`, merged into this branch so both ship in one release (Contracts: the shell).
+
+6. **Mobile** doesn't read `orgName` anywhere yet (no header name, no sign-in welcome), so the logo there is a follow-up rather than a cheap addition.
+
+7. **No new error code.** `403 forbidden`, `422 validation_failed` (on `name` or `uploadId`), `429 rate_limited`, `503 busy` (the processing queue), `404 not_found` for the public logo. Nothing for mobile's `KNOWN_CODES`.
+
+## Contracts (part 3)
+
+### Permissions (`policy.rs`)
+
+| Rule | Owner | Admin | Member |
+|---|---|---|---|
+| `can_manage_organisation`: rename, set and remove the logo | ✓ | ✓ | `403` |
+| The logo's bytes (`GET /organisation/logo/…`) | everyone, signed in or not, while it's the logo | | |
+
+### Data model (migration `0022_organisation_logo.sql`)
+
+```sql
+alter table instance add column logo_media_id uuid references media (id);
+```
+
+The logo's media row: `kind` `image`, `owner_id` whoever set it, `attached_at` set when it became the logo, `variant_types` `{"large": "image/webp", "thumb": "image/webp"}`, `width`/`height` 192, files at `{storage_key}/large` and `/thumb`. Replacing or removing it sets `detached_at`; the clean-up deletes the row and files 30 days later (nothing references it by then).
+
+### Worker (`beacon_media::worker`)
+
+| Contract | Shape |
+|---|---|
+| Command line | `beacon-media-worker logo --format <jpeg\|png\|webp> --deadline-ms <n> --input-bytes <n> --memory-bytes <n> --cpu-seconds <n>`, like `image`. GIFs are refused (the server sends a still) |
+| Answer | Tag 2 (processed), with two variants: `large` then `thumb`, lossless WebP, exactly 192 × 192 and 96 × 96 (`LOGO_VARIANTS`). The server checks both are square at their size, both WebP (`format`), and the answer not animated; a protocol test for each refusal |
+| Memory | `logo_memory_estimate`: the decode's estimate, an RGBA copy of the image and the two squares |
+| Answer cap | `answer_limit(192, 192, 1, input, &LOGO_VARIANTS)` |
+
+### API (`/api/v1`, JSON, camelCase)
+
+| Method and path | Who | Request | Response |
+|---|---|---|---|
+| `GET /setup` (tag `setup`, changed) | everyone | — | `200 SetupStatus`, plus `orgLogo` |
+| `PATCH /admin/organisation` (tag `admin`) | owners, admins | `UpdateOrganisationRequest {name}` | `200 Organisation` |
+| `PUT /admin/organisation/logo` (tag `admin`) | owners, admins | `SetOrganisationLogoRequest {uploadId}` | `200 Organisation` |
+| `DELETE /admin/organisation/logo` (tag `admin`) | owners, admins | — | `200 Organisation` |
+| `GET /organisation/logo/{id}/{size}` (tag `setup`) | everyone, no session | — | `200` the WebP, `304`, or `404` |
+
+**Answers.** `401` signed out; `403 forbidden` for members, first; `422 validation_failed`: `name` (as setup), `uploadId` ("Choose a PNG, JPEG, GIF or WebP image." for files, SVGs among them; "Upload the logo again." for an upload that isn't the caller's unattached one, or is gone; "This image is too small for a logo. Use one at least 96 pixels wide or tall."; the worker's refusals, as for uploads); `429 rate_limited`; `503 busy` when the processing queue has no room for 2 minutes. Unknown fields are `422`.
+
+### Types (`packages/core`, checked by the contract tests)
+
+```ts
+// accounts.ts
+export interface SetupStatus {
+  needsSetup: boolean;
+  orgName: string | null;
+  /** The organisation's logo, or null: show Beacon's wordmark instead. */
+  orgLogo: OrgLogo | null;
+}
+
+// organisation.ts (new)
+/** The organisation's logo: transparent squares, served without a session while it's the logo. */
+export interface OrgLogo {
+  id: string;
+  /** 96 × 96: the header's 32 px mark, up to 3×. */
+  small: string;
+  /** 192 × 192: larger places, such as the sign-in screen. */
+  large: string;
+}
+export interface Organisation { name: string; logo: OrgLogo | null }
+export interface UpdateOrganisationRequest { name: string }
+export interface SetOrganisationLogoRequest { uploadId: string }
+/** What the header and the sign-in screens show: the name (or "Beacon") and the logo, if any. */
+export function orgBrand(status: SetupStatus | undefined): {name: string; logo: OrgLogo | null};
+/** A page's document title: "Home · Example Ltd", or "Home · Beacon" without a name. */
+export function documentTitle(page: string, orgName: string | null | undefined): string;
+/** Whether an image can be a logo by its size: its longest side at least 96 px. */
+export function isLogoLargeEnough(width: number | null, height: number | null): boolean;
+
+// auditLog.ts
+AUDIT_ACTIONS gains 'instance.updated'.
+```
+
+### Audit
+
+| Action | Target | Details |
+|---|---|---|
+| `instance.updated` (new) | the organisation (`instance`, no ID) | `{fields: ["name"], from, to}` or `{fields: ["logo"], from, to}` (media IDs or `null`) |
+
+The web labels it "Updated the organisation", under the audit log's "The organisation" kind (which gains `instance.`).
+
+### Web: Admin › Organisation (`routes/admin-organisation.tsx`, components in `organisation-admin/`, API in `lib/organisationAdmin.ts`)
+
+- **Tab:** "Organisation" in `AdminLayout`'s tabs (`ADMIN_PAGES`), after Announcements, for owners and admins; address `/admin/organisation` (one route in `router.tsx`).
+- **Heading** "Organisation", described as "How your organisation appears in Beacon: its name and logo, in the header and on the sign-in screen."
+- **Name:** an S2 `Form` with a `TextField` "Organisation name" (required, `maxLength` 100 as the server checks, described "Shown on the sign-in screen, in the header and in each page’s title."), and **Save** (`accent`, `isPending`). Server errors land on the field through `validationErrors`, and focus moves to it; success is a toast, "Organisation name saved". The `GET /setup` data is updated in place, so the composer and everything else show the new name at once.
+- **Logo:** a `DropZone` (`isFilled` with a logo, `replaceMessage` "Drop an image to replace the logo") holding an `IllustratedMessage` ("Drag and drop your logo" / "Or choose one: PNG, JPEG, GIF or WebP, at least 96 pixels on its longest side. A square or wide logo on a transparent background works best.") and a `FileTrigger` **Choose image** button (accepting only those types). A file is uploaded (`uploadFile`, with its progress in a `ProgressBar`), checked for size from the upload's answer, then set as the logo. Errors show in a negative `InlineAlert` above the drop zone, with the server's words.
+- **Preview:** the current logo at both sizes (96 and 192 px squares, at their own sizes), once on a light background and once on a dark one (two S2 `Provider`s with `colorScheme`), labelled "Light theme" and "Dark theme", with the sizes in Geist Mono. Without a logo, the preview shows the Beacon wordmark with "No logo yet: Beacon’s wordmark shows instead."
+- **Remove logo…** (`secondary`), only with a logo: an `AlertDialog` (`destructive`), "Remove the logo?" / "Beacon’s wordmark shows in its place, in the header and on the sign-in screen. You can add a logo again at any time." → **Remove logo**; toast "Logo removed". Setting one: toast "Logo updated".
+
+### Web: the shell (Aston's, `feature/fomalhaut-org-brand-shell`)
+
+- **`app/OrgBrand.tsx`** (custom): the logo beside the name, or Beacon's wordmark without a logo; 32 px in the header (`AppShell`), 64 px in `AuthLayout`. S2 has no brand component and its `Image` doesn't fit (no `srcSet` beside `src`, a grey backdrop behind transparent logos, no way to drop a failed image; see the file). A plain `<img alt="">` with `srcSet` small 1× / large 2×, the box reserved, a failed logo dropped and the name kept; a long name cut short in the header (full name in `title`), wrapped on the sign-in screens.
+- **`app/DocumentTitle.tsx`:** every page title through `documentTitle(page, orgName)` ("Home · Example Ltd"), from `PageLayout`, `AuthLayout` and the routes that write their own titles. Both read `setupStatusQuery`, which the admin page updates, so a change shows at once.
+
+### Spectrum
+
+- **S2 components used:** `Form`, `TextField`, `Button`, `ButtonGroup`, `DropZone`, `FileTrigger`, `IllustratedMessage`, `Heading`, `Content`, `ProgressBar`, `InlineAlert`, `AlertDialog`, `DialogTrigger`, `Provider` (the light and dark previews), `Toast` (through `lib/toast`).
+- **Considered, not used:** an avatar-style crop (the server pads rather than crops, so there's nothing to crop); a `Switch` between light and dark previews (both at once answer the question faster); `ActionButton` with a tooltip for "Remove logo" (it's a text action that needs its words).
+- **Custom pieces:** the preview's image tiles, plain `img` elements sized by the style macro with the logo's real pixel sizes; no custom controls.
+- Copy in sentence case; confirmations ask a question and the button repeats the verb.
+
+### Accessibility
+
+- The form is a native form with a labelled, described field; errors focus the field; Save announces through the toast.
+- The drop zone has a label ("Drop an image to use as the logo") and the keyboard path is its **Choose image** button (`FileTrigger`); upload progress is a labelled `ProgressBar`; failures are an `InlineAlert` that takes focus.
+- Preview images have alternative text ("Logo, 96 pixels" and "Logo, 192 pixels", with the theme in the group's label); the wordmark fallback is text.
+- The `AlertDialog` takes focus and returns it to **Remove logo…**, or to **Choose image** once the button is gone.
+
+## Tasks (part 3, TDD)
+
+1. **Plan** (this section), committed first; the board's request to Aston once the contract is settled.
+2. **`beacon-media`** (unit tests first): `process_logo`: square `large` 192 and `thumb` 96, lossless WebP; a wide and a tall image padded with transparent pixels, the image's long side filling the square; a small one scaled up; an image already square fills it; GIFs refused; the deadline honoured; `logo_memory_estimate`. The worker: the `logo` command line round-trips and is read strictly; `run` does the job; `LOGO_VARIANTS` decode, and anything else is refused.
+3. **Server, worker and processing:** `Worker::logo`, `processing::clean_logo` under the budget and slots; a fake worker that crashes or answers a non-square variant is refused.
+4. **Migration 0022**, `policy::can_manage_organisation` (unit test), `Action::InstanceUpdated`, `Limit::ManageOrganisation`.
+5. **The name** (`tests/organisation.rs`): owners and admins rename; members `403`, signed out `401`; validation as setup; the same name writes nothing; the audit entry; `GET /setup`; the rate limit; a caller demoted while waiting for the lock changes nothing.
+6. **The logo** (`tests/organisation.rs`): set from a PNG, JPEG and animated GIF upload; the variants square at 96 and 192; a wide image padded with transparency; through the worker (a recording worker shows the `logo` job; a crashing one refuses it, with nothing changed); SVG, a file, someone else's upload, an attachment and a too-small image refused; oversized uploads refused by uploads; served without a session only while it's the logo (replacing and removing stop the old one; other media IDs and `/media/{id}` never serve it); `304`; the audit entries; the upload deleted; the clean-up keeps the current logo and removes a replaced one after 30 days.
+7. **Contract:** OpenAPI drift, `packages/api`, core types, helpers and contract checks, `AUDIT_ACTIONS`.
+8. **Web:** `lib/organisationAdmin.ts` and the page (name form, drop zone and choose button, progress, previews in both themes, remove with confirmation, toasts, errors, focus); the Admin tab; the audit label and kind.
+9. **Board request to Aston**, **changelog**, the full gate, then the board.
+10. **Security review fixes** (review of `c9eba76d`: merge, with nits): the logo is streamed (`ReaderStream`) with `Content-Length` and `Content-Disposition: inline`, as `/media` is; a failed change takes its logo back row first, only while the instance doesn't point at it (a commit whose answer was lost), and files only once the row has gone (unit tests); the worker's logo answer pinned to still WebPs; tests for an upload on a post refused, a demotion during setting and during removal, and an upload posted while its logo is made (kept); one-line fields refuse U+2028 and U+2029 (`validate`, for every caller); the name field's `maxLength`. Then Aston's shell merged in.
+
+## Follow-ups (part 3)
+
+- **Mobile:** show the logo and name once the app has a place for them (it doesn't read `orgName` yet).
+- **Realtime:** an `organisation.updated` event so open apps pick up a new name or logo without reloading.
+- **Favicon and the web app manifest** from the logo (192 is the manifest's usual size).
+- **Comms admins** managing branding (granular roles), and F74's accent colour, within Spectrum's rules.
+- **A dark logo on the dark header:** a transparent logo drawn in dark colours can be hard to see in the dark theme. The admin page previews both themes; a second, dark-theme logo (or a backdrop chosen per logo) would solve it.
+- **Loading titles:** `ui/PageSkeletons.tsx`'s two loading titles still say "· Beacon" (Aston switches them after Hadar's polish).

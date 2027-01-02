@@ -50,6 +50,13 @@ pub fn can_see_org_chart(actor: OrgRole) -> bool {
     }
 }
 
+/// Whether `actor` may change how the organisation appears (Fomalhaut's Admin › Organisation):
+/// its name and its logo. Owners and admins, as the research's permission matrix has "Org
+/// settings, features, branding".
+pub fn can_manage_organisation(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
 // People (Enif's admin console). Owners and admins run it; only owners touch the owner role, and
 // the organisation always keeps an active owner.
 
@@ -1513,6 +1520,16 @@ mod tests {
                 can_invite_as(actor, InviteRole::Member) || can_invite_as(actor, InviteRole::Admin);
             assert_eq!(invites_someone, can_manage_invites(actor), "{actor:?}");
         }
+    }
+
+    #[test]
+    fn owners_and_admins_name_the_organisation_and_give_it_a_logo() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_manage_organisation(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
     }
 
     #[test]
