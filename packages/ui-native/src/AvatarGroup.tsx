@@ -27,7 +27,8 @@ import { useTheme } from './theme';
  *   `border-width-100` in the container's background colour (`background`, the page's by default),
  *   as S2's `isOverBackground`; "+N" `spacing-100` after the avatars, at S2's size for the group
  *   with Beacon's type rules (Geist Mono 12 up to size 20, Switzer 14 to 22 from 24). Avatars below
- *   28 show one initial (`initialsForSize`).
+ *   28 show one initial (`initialsForSize`); a name without Latin letters shows the generic person
+ *   at every size (`avatarInitials`).
  * - Behaviour: one element, named "Ada, Ben and 3 others" (or `label`), with S2's `group` role; the
  *   avatars and "+N" are hidden from screen readers. `decorative` hides the whole group, for a row
  *   whose own name already says who's in it. Right to left, the stack starts at the right and

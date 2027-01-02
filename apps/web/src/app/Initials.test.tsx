@@ -44,12 +44,59 @@ describe('Initials', () => {
 
     expect(circle(container).dataset.hue).toBeUndefined();
   });
+
+  it('shows a generic person on a neutral circle for a name without Latin letters', () => {
+    for (const name of ['李小龍', 'Ἀλέξανδρος', 'Александр Пушкин', '🦊', '   ']) {
+      const {container, unmount} = render(<Initials name={name} id={MAYA} />);
+
+      expect(circle(container).textContent).toBe('');
+      expect(circle(container).querySelector('svg')).not.toBeNull();
+      expect(circle(container).dataset.hue).toBeUndefined();
+      expect(circle(container).getAttribute('aria-hidden')).toBe('true');
+      unmount();
+    }
+  });
+
+  it('keeps the same circle, at both sizes, for the generic person', () => {
+    const initials = render(<Initials name="Maya Lindqvist" size="L" />);
+    const generic = render(<Initials name="李小龍" size="L" />);
+
+    expect(circle(generic.container).className).toBe(circle(initials.container).className);
+    const small = render(<Initials name="李小龍" />);
+    const icon = (container: HTMLElement) => circle(container).querySelector('svg')?.getAttribute('class');
+    expect(icon(generic.container)).not.toBe(icon(small.container));
+  });
 });
 
 describe('initialsOf', () => {
   it('takes the first letters of the first and last names', () => {
+    expect(initialsOf('Ada Lovelace')).toBe('AL');
+    expect(initialsOf('  ada   byron lovelace ')).toBe('AL');
     expect(initialsOf('Maya Lindqvist')).toBe('ML');
     expect(initialsOf('Ana María de la Cruz')).toBe('AC');
     expect(initialsOf('Cher')).toBe('C');
+  });
+
+  it('counts accented and other Latin-script letters as Latin', () => {
+    expect(initialsOf('élodie durand')).toBe('ÉD');
+    expect(initialsOf('e\u0301lodie')).toBe('É');
+    expect(initialsOf('Łukasz Żuk')).toBe('ŁŻ');
+    expect(initialsOf('Nguyễn Văn An')).toBe('NA');
+  });
+
+  it('gives no initials for a name without Latin letters (Spectrum: Latin script only)', () => {
+    expect(initialsOf('李小龍')).toBeNull();
+    expect(initialsOf('Ἀλέξανδρος')).toBeNull();
+    expect(initialsOf('Александр Пушкин')).toBeNull();
+    expect(initialsOf('محمد علي')).toBeNull();
+    expect(initialsOf('🦊')).toBeNull();
+    expect(initialsOf('🦊 🐻')).toBeNull();
+    expect(initialsOf('   ')).toBeNull();
+  });
+
+  it('skips words that start with another script, or have no letters', () => {
+    expect(initialsOf('😀 Smile')).toBe('S');
+    expect(initialsOf('Maya 李')).toBe('M');
+    expect(initialsOf('(Maya) Lindqvist')).toBe('ML');
   });
 });
