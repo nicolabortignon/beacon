@@ -1,6 +1,8 @@
 //! The hourly clean-up. One replica runs it at a time, holding a Postgres advisory lock. It
 //! deletes:
 //!
+//! - chat attachments whose message went (`purge_at`, set when their rows go), files and rows,
+//!   within the hour: nobody could read them from the moment their message went;
 //! - unattached uploads older than 24 hours, files and rows;
 //! - attachments detached more than 30 days ago, files and rows (nothing refers to them any
 //!   more: an edit removed them from their post);
@@ -37,6 +39,8 @@ const LOCK: i64 = 0x6265_6163_6f6e_2e63;
 /// What one clean-up deleted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Report {
+    /// Chat attachments whose message went.
+    pub purged_chat_attachments: u64,
     pub unattached_uploads: u64,
     pub detached_attachments: u64,
     pub expired_previews: u64,
@@ -89,6 +93,10 @@ pub async fn run_hourly(db: PgPool, media: Media) {
 }
 
 async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
+    let purged: Vec<String> =
+        sqlx::query_scalar("delete from media where purge_at <= now() returning storage_key")
+            .fetch_all(db)
+            .await?;
     let unattached: Vec<String> = sqlx::query_scalar(
         "delete from media \
          where owner_id is not null and attached_at is null and detached_at is null \
@@ -124,7 +132,12 @@ async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
         .rows_affected();
     let old_notifications = notifications::delete_old(db).await?;
 
-    for key in unattached.iter().chain(&detached).chain(&unused_images) {
+    for key in purged
+        .iter()
+        .chain(&unattached)
+        .chain(&detached)
+        .chain(&unused_images)
+    {
         if let Err(error) = media.store().delete_prefix(key).await {
             tracing::warn!(%error, key, "can't delete the files of deleted media");
         }
@@ -133,6 +146,7 @@ async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
     let search_indexed = search::backfill(db.clone()).await?;
 
     Ok(Report {
+        purged_chat_attachments: purged.len() as u64,
         unattached_uploads: unattached.len() as u64,
         detached_attachments: detached.len() as u64,
         expired_previews,

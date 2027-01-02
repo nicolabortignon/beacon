@@ -463,7 +463,7 @@ const NOTHING_TO_CHANGE: &str = "Change the body, the attachments or the link pr
 
 /// Everything the checks of a request refused, in one answer: each `validation_failed`'s field
 /// errors, in order, or else the first refusal that isn't about fields.
-fn one_answer(refusals: impl IntoIterator<Item = ApiError>) -> ApiError {
+pub(crate) fn one_answer(refusals: impl IntoIterator<Item = ApiError>) -> ApiError {
     let mut errors = Vec::new();
     for refusal in refusals {
         match refusal {

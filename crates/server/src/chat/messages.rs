@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgExecutor};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -21,9 +21,9 @@ use super::{ConversationKind, ConversationMessage, Membership, lock, membership}
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
-use crate::content::Extracted;
+use crate::content::{self, Extracted};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
-use crate::media::{Attachment, AttachmentInput};
+use crate::media::{Attachment, AttachmentInput, attach};
 use crate::notifications::{self, UnreadCounts};
 use crate::page::{self, Cursor};
 use crate::policy;
@@ -151,10 +151,32 @@ macro_rules! select_messages {
     };
 }
 
-/// The messages `ids`, with their conversations and numbers, in one query: what the realtime
-/// stream delivers with `message.created`. Messages since removed come as their tombstones.
-pub(crate) async fn for_delivery<'e>(
+/// `rows` as messages, with their attachments, loaded in one query for all of them (none for
+/// tombstones).
+async fn present<'e>(
     db: impl PgExecutor<'e>,
+    rows: Vec<MessageRow>,
+) -> Result<Vec<(i64, ConversationMessage)>, sqlx::Error> {
+    let live: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.deleted_at.is_none())
+        .map(|row| row.id)
+        .collect();
+    let mut attachments = attach::of_messages(db, &live).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let attached = attachments.remove(&row.id).unwrap_or_default();
+            (row.seq, row.into_message(attached))
+        })
+        .collect())
+}
+
+/// The messages `ids`, with their conversations, numbers and attachments, in two queries: what
+/// the realtime stream delivers with `message.created`, the same for every recipient. Messages
+/// since removed come as their tombstones, without attachments.
+pub(crate) async fn for_delivery(
+    db: &PgPool,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, (i64, ConversationMessage)>, sqlx::Error> {
     if ids.is_empty() {
@@ -165,9 +187,10 @@ pub(crate) async fn for_delivery<'e>(
             .bind(ids)
             .fetch_all(db)
             .await?;
-    Ok(rows
+    Ok(present(db, rows)
+        .await?
         .into_iter()
-        .map(|row| (row.id, (row.seq, row.into_message(Vec::new()))))
+        .map(|(seq, message)| (message.id, (seq, message)))
         .collect())
 }
 
@@ -188,14 +211,21 @@ async fn visible_seq<'e>(
 }
 
 /// [`posts::check_markdown`] for a message, on a blocking thread, since parsing Markdown is CPU
-/// work. Handlers call it before taking any locks and report its verdict after the permission
-/// checks, so outsiders still get their 404 first.
+/// work; with `may_be_empty` (a message with attachments), an empty body is fine too. Handlers
+/// call it before taking any locks and report its verdict after the permission checks, so
+/// outsiders still get their 404 first.
 async fn check_body_in_background(
     raw: String,
+    may_be_empty: bool,
 ) -> Result<Result<(String, Extracted), ApiError>, ApiError> {
-    tokio::task::spawn_blocking(move || posts::check_markdown(&raw, MAX_BODY, "message"))
-        .await
-        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))
+    tokio::task::spawn_blocking(move || {
+        if may_be_empty && posts::normalise_body(&raw).is_empty() {
+            return Ok((String::new(), content::extract("")));
+        }
+        posts::check_markdown(&raw, MAX_BODY, "message")
+    })
+    .await
+    .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))
 }
 
 /// What a person already sent to a conversation with an `Idempotency-Key`. Keys are per
@@ -204,19 +234,21 @@ async fn check_body_in_background(
 enum Earlier {
     Nothing,
     /// The same message: the same body (once line endings and the surrounding whitespace are
-    /// normalised).
+    /// normalised) and the same attachments, in the same order.
     Same(Box<ConversationMessage>),
     /// A different message: the key was reused by mistake.
     Different,
 }
 
-/// What `author` sent to `conversation` with `key`, compared with sending `body`.
-async fn sent_with<'e>(
-    db: impl PgExecutor<'e>,
+/// What `author` sent to `conversation` with `key`, compared with sending `body` with the
+/// uploads `attachments`, in order.
+async fn sent_with(
+    conn: &mut PgConnection,
     author: Uuid,
     key: &str,
     conversation: Uuid,
     body: &str,
+    attachments: &[Uuid],
 ) -> Result<Earlier, ApiError> {
     let earlier: Option<MessageRow> = sqlx::query_as(concat!(
         select_messages!(),
@@ -225,20 +257,21 @@ async fn sent_with<'e>(
     .bind(author)
     .bind(key)
     .bind(conversation)
-    .fetch_optional(db)
+    .fetch_optional(&mut *conn)
     .await?;
-    Ok(match earlier {
-        None => Earlier::Nothing,
-        // Deleted since: its body can't be compared, and sending again would bring back what a
-        // moderator removed, so the retry gets the tombstone.
-        Some(row) if row.deleted_at.is_some() => {
-            Earlier::Same(Box::new(row.into_message(Vec::new())))
-        }
-        Some(row) if row.body == posts::normalise_body(body) => {
-            Earlier::Same(Box::new(row.into_message(Vec::new())))
-        }
-        Some(_) => Earlier::Different,
-    })
+    let Some(row) = earlier else {
+        return Ok(Earlier::Nothing);
+    };
+    // Deleted since: it can't be compared, and sending again would bring back what a moderator
+    // removed, so the retry gets the tombstone.
+    if row.deleted_at.is_none()
+        && (row.body != posts::normalise_body(body)
+            || attach::ids_of_message(&mut *conn, row.id).await? != attachments)
+    {
+        return Ok(Earlier::Different);
+    }
+    let mut messages = present(&mut *conn, vec![row]).await?;
+    Ok(Earlier::Same(Box::new(messages.remove(0).1)))
 }
 
 fn reused_key() -> ApiError {
@@ -305,9 +338,10 @@ pub(crate) async fn list(
     });
     rows.reverse();
     Ok(Json(ConversationMessagesPage {
-        items: rows
+        items: present(&auth.db, rows)
+            .await?
             .into_iter()
-            .map(|row| row.into_message(Vec::new()))
+            .map(|(_, message)| message)
             .collect(),
         older_cursor,
     }))
@@ -353,18 +387,22 @@ pub(crate) async fn send(
     headers: HeaderMap,
     ApiJson(request): ApiJson<SendMessageRequest>,
 ) -> Result<Response, ApiError> {
-    let checked = check_body_in_background(request.body.clone()).await?;
+    let inputs = request.attachments.unwrap_or_default();
+    let attachment_ids: Vec<Uuid> = inputs.iter().map(|input| input.id).collect();
+    let wanted = attach::check_list(&inputs, false);
+    let checked = check_body_in_background(request.body.clone(), !inputs.is_empty()).await?;
     let key = posts::idempotency_key(&headers);
     let mut tx = auth.db.begin().await?;
     let member = lock(&mut tx, &id, auth.user.id).await?;
     let earlier = match &key {
         Ok(Some(key)) => {
             sent_with(
-                &mut *tx,
+                &mut tx,
                 auth.user.id,
                 key,
                 member.conversation,
                 &request.body,
+                &attachment_ids,
             )
             .await?
         }
@@ -378,10 +416,21 @@ pub(crate) async fn send(
     if matches!(earlier, Earlier::Different) {
         return Err(reused_key());
     }
-    let (body, _) = checked?;
+    // What's wrong with the body and the attachments, in one answer.
+    let ((body, _), wanted) = match (checked, wanted) {
+        (Ok(checked), Ok(wanted)) => (checked, wanted),
+        (checked, wanted) => {
+            return Err(posts::one_answer(
+                [checked.err(), wanted.err()].into_iter().flatten(),
+            ));
+        }
+    };
     state
         .rate_limiter()
         .check(&[(Limit::ChatMessage, rate_limit::user_key(auth.user.id))])?;
+    // The uploads, locked in ID order after the conversation (so two sends can't both take one),
+    // must be the sender's and free.
+    attach::check_uploads(&mut tx, auth.user.id, None, &wanted).await?;
     let seq: i64 = sqlx::query_scalar(
         "update conversations set last_seq = last_seq + 1 where id = $1 returning last_seq",
     )
@@ -405,12 +454,23 @@ pub(crate) async fn send(
         // A request with the same key got there first: nothing of this one is kept.
         drop(tx);
         let key = key.as_deref().unwrap_or_default();
-        return match sent_with(&auth.db, auth.user.id, key, member.conversation, &body).await? {
+        let mut conn = auth.db.acquire().await?;
+        let earlier = sent_with(
+            &mut conn,
+            auth.user.id,
+            key,
+            member.conversation,
+            &body,
+            &attachment_ids,
+        )
+        .await?;
+        return match earlier {
             Earlier::Same(message) => Ok((StatusCode::OK, Json(message)).into_response()),
             Earlier::Different => Err(reused_key()),
             Earlier::Nothing => Err(anyhow::anyhow!("the message with this key vanished").into()),
         };
     };
+    attach::attach_to_message(&mut tx, message_id, &wanted).await?;
     // A one-to-one starts with its first message: until then its times read as now, so that's
     // when it was started, and when both people joined.
     if seq == 1 && member.kind == ConversationKind::Direct {
@@ -485,14 +545,15 @@ pub(crate) async fn remove_by_moderator(
     .await
 }
 
-/// Message `id`, as it is now.
+/// Message `id`, as it is now, with its attachments.
 async fn load(conn: &mut PgConnection, id: Uuid) -> Result<ConversationMessage, ApiError> {
     let row: MessageRow = sqlx::query_as(concat!(select_messages!(), "where msg.id = $1"))
         .bind(id)
-        .fetch_optional(conn)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(|| anyhow::anyhow!("a message vanished"))?;
-    Ok(row.into_message(Vec::new()))
+    let mut messages = present(conn, vec![row]).await?;
+    Ok(messages.remove(0).1)
 }
 
 /// Mark a conversation read
