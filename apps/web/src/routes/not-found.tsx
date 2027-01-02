@@ -17,7 +17,7 @@ export function NotFoundPage() {
       <DocumentTitle page="Page not found" />
       <IllustratedMessage>
         <PageHeading>Page not found</PageHeading>
-        <Content>This page doesn't exist or has moved. Check the address, or start again from Home.</Content>
+        <Content>This page doesn’t exist or has moved. Check the address, or start again from Home.</Content>
         <ButtonGroup>
           <LinkButton href="/" variant="secondary">
             Go to Home

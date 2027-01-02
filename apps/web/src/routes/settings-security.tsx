@@ -126,7 +126,8 @@ function PasswordForm() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<{id: number; message: string} | null>(null);
 
-  // Server errors on fields: focus the first one, so its message is read out.
+  // Errors on fields, the server's and the confirmation's: focus the first one, so its message
+  // is read out.
   const fields = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (Object.keys(fieldErrors).length > 0) focusFirstInvalid(fields.current);
@@ -140,7 +141,7 @@ function PasswordForm() {
       setConfirmation('');
       toast(
         'positive',
-        sessionsEnded > 0 ? 'Password changed. Other devices were signed out.' : 'Password changed.'
+        sessionsEnded > 0 ? 'Password changed. Other devices were signed out.' : 'Password changed'
       );
       void queryClient.invalidateQueries({queryKey: sessionsQuery.queryKey});
     },
@@ -160,7 +161,10 @@ function PasswordForm() {
     }
   });
 
-  function update(field: 'currentPassword' | 'newPassword', set: (value: string) => void) {
+  function update(
+    field: 'currentPassword' | 'newPassword' | 'confirmPassword',
+    set: (value: string) => void
+  ) {
     return (value: string) => {
       set(value);
       setFieldErrors(({[field]: _cleared, ...rest}) => rest);
@@ -172,6 +176,15 @@ function PasswordForm() {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFailure(null);
+    // Whether the two match is checked here, when the form is sent (playbook §4.1), rather than
+    // by the field's `validate`, which React Aria shows as soon as the field loses focus: the
+    // message then appeared as someone pressed Change password, pushed the button down from
+    // under the pointer, and the click was lost, focus staying on the button.
+    const mismatch = confirmPasswordError(confirmation, newPassword);
+    if (mismatch) {
+      setFieldErrors(errors => ({...errors, confirmPassword: mismatch}));
+      return;
+    }
     change.mutate({currentPassword, newPassword});
   }
 
@@ -225,8 +238,8 @@ function PasswordForm() {
           autoComplete="new-password"
           isRequired
           value={confirmation}
-          onChange={setConfirmation}
-          validate={value => confirmPasswordError(value, newPassword)}
+          onChange={update('confirmPassword', setConfirmation)}
+          validate={required('Enter the new password again.')}
         />
         <Button type="submit" variant="accent" isPending={change.isPending}>
           Change password
@@ -244,7 +257,7 @@ function SessionList({onSignedOut}: {onSignedOut: () => void}) {
     mutationFn: accountsApi.revokeOtherSessions,
     onSuccess: ({revoked}) => {
       onSignedOut();
-      toast('positive', `Signed out of ${plural(revoked, 'other device', 'other devices')}.`);
+      toast('positive', `Signed out of ${plural(revoked, 'other device', 'other devices')}`);
     },
     onError: error =>
       toast(
@@ -306,7 +319,7 @@ function SessionRow({session, onSignedOut}: {session: Session; onSignedOut: () =
     mutationFn: () => accountsApi.revokeSession(session.id),
     onSuccess: () => {
       onSignedOut();
-      toast('positive', `Signed out of ${device}.`);
+      toast('positive', `Signed out of ${device}`);
     },
     onError: error =>
       toast(

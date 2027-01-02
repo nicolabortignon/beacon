@@ -74,7 +74,7 @@ export function RemovedComment({comment, now}: RemovedCommentProps) {
               {author.displayName}
             </Link>
             {/* The time, said here so the name, the time and the words are read together. */}
-            <VisuallyHidden>{`, ${when}:`}</VisuallyHidden>
+            <VisuallyHidden elementType="span">{`, ${when}:`}</VisuallyHidden>
           </p>
           <p className={tombstoneLine}>{REMOVED_COMMENT_TEXT}</p>
         </div>

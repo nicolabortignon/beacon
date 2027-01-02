@@ -7,6 +7,19 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Fixes from a hands-on check of the web app: empty admin tables show their message, profiles no longer scroll sideways, and focus goes where it should after a mistake (Hadar).
+
+### Fixed
+- Admin tables show their empty and no-results messages again: Reports with nothing open, Admin › People and Groups when a search finds no one, the audit log's filters, an import preview and the deployment table had shrunk to a thin line.
+- A profile whose reporting line has four or more people no longer scrolls sideways, at any width (WCAG 1.4.10). A moderation case's and a conversation's breadcrumbs can't widen the page either; on the narrowest screens the end of a long last crumb is cut, as the heading under it says it in full.
+- After reacting to a post or comment, the reaction's emoji sits beside its name in the button, instead of above it and spilling out.
+- One Escape closes the image viewer from its Close button, as from anywhere else in it, in posts and in chats.
+- Changing your password with a confirmation that doesn't match now says so when you press Change password, and moves focus to the confirmation. The message used to appear as you pressed the button and push it away, so the press missed.
+- Posting on Home before choosing a group says so on the "Post in" picker and moves focus there, instead of leaving it on Post with a separate message.
+- Admin › People gives names more room where every column is at its narrowest (1024–1280px), and its column headings show whole. Admin › Groups keeps a Sample badge beside names like "Board games" instead of under them.
+- After sample data is added, the Everyone group shows when its latest post was written, not "No posts yet".
+- Smaller things: the Deployment CPU chart's axis no longer reads "0%" three times; Admin › Organisation has one highlighted button; "Page not found" uses a typographic apostrophe; short confirmations such as "Posted in Design" and "Password changed" end without a full stop; links to other sites no longer put invalid markup in posts.
+
 ## [0.0.78] - 2027-01-02
 
 Beacon has had its 3,000-person load test, and two slow spots it found are fixed (Hadar).

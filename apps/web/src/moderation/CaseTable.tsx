@@ -20,6 +20,7 @@ import {formatRelativeTime} from '../lib/format';
 import {caseHref, OUTCOME_LABELS, placeLabel, type useModerationCases} from '../lib/moderation';
 import {useShowMore} from '../lib/useShowMore';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {tableHeight} from '../ui/table';
 import {useNow} from '../ui/useNow';
 import {CaseWhat, caseName, ReasonBadges} from './caseLabels';
 
@@ -77,9 +78,11 @@ export function CaseTable({
   return (
     <>
       <div ref={area} className={tableRegion}>
-        {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore). */}
+        {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore).
+            Without rows it has one, for its empty state (ui/table.ts). */}
         <TableView
           aria-label={TABLE_LABELS[status]}
+          styles={tableHeight(items.length)}
           overflowMode="wrap"
           loadingState={cases.isPending ? 'loading' : 'idle'}>
           {/* Weighted, so the page's extra width goes to what was reported; the short columns

@@ -101,6 +101,24 @@ describe('PostMedia: the lightbox', () => {
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
+  it('closes with one Escape from its Close button, though Close’s tooltip shows', async () => {
+    const {user} = renderComponent(<PostMedia attachments={imagesFixture(2)} />);
+    const opener = screen.getByRole('button', {name: 'Image 1 of 2'});
+    await user.click(opener);
+    const dialog = await viewer();
+    const close = within(dialog).getByRole('button', {name: 'Close'});
+    while (document.activeElement !== close) await user.tab();
+    // React Aria's tooltips take an Escape for themselves first: this one showed on focus.
+    await waitFor(() =>
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Close')
+    );
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
   it('closes with the close button too', async () => {
     const {user} = renderComponent(<PostMedia attachments={imagesFixture(2)} />);
     const opener = screen.getByRole('button', {name: 'Image 2 of 2'});
@@ -252,6 +270,8 @@ describe('PostMedia: link previews', () => {
 
     const card = screen.getByRole('link', {name: 'Northwind moves to Leeds (opens in a new tab)'});
     expect(card.getAttribute('href')).toBe(preview.url);
+    // Inline, inside the title's span: a div there is invalid HTML.
+    expect(within(card).getByText('(opens in a new tab)').tagName).toBe('SPAN');
     expect(card.getAttribute('target')).toBe('_blank');
     expect(card.getAttribute('rel')).toBe('noopener noreferrer');
     const description = card

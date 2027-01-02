@@ -35,6 +35,7 @@ import {notificationKeys} from '../lib/notifications';
 import {roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
+import {breadcrumbsBox} from '../ui/breadcrumbs';
 import {useMediaQuery} from '../ui/useMediaQuery';
 import {AddPeopleDialog, CHAT_FULL_HELP, isChatFull} from './AddPeopleDialog';
 import {forgetConversation} from './chatCache';
@@ -88,7 +89,7 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
   return (
     <div className={header}>
       {!isBesideList && (
-        <nav aria-label="Breadcrumbs">
+        <nav aria-label="Breadcrumbs" className={breadcrumbsBox}>
           <Breadcrumbs size="M">
             <Breadcrumb id="chat" href="/chat">
               Chat
