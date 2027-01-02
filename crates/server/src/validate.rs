@@ -11,8 +11,8 @@ pub const MAX_PRONOUNS: usize = 40;
 const INVALID_EMAIL: &str = "Enter a valid email address, such as name@example.com.";
 
 /// A required name (a person's or the organisation's): trimmed, 1 to `max` characters, without
-/// control characters, and without invisible or text-direction formatting characters, which
-/// could make one name look like another's.
+/// control characters or line and paragraph separators, and without invisible or text-direction
+/// formatting characters, which could make one name look like another's.
 pub fn required_line(value: &str, max: usize) -> Result<String, String> {
     if value.chars().any(is_invisible_formatting) {
         return Err("Remove invisible formatting characters.".to_owned());
@@ -35,15 +35,22 @@ fn is_invisible_formatting(c: char) -> bool {
     )
 }
 
+/// Control characters, and the line and paragraph separators (U+2028, U+2029), which aren't
+/// control characters but break a line all the same.
+fn breaks_a_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 /// The zero-width non-joiner (U+200C) and joiner (U+200D).
 fn is_joiner(c: char) -> bool {
     matches!(c, '\u{200C}' | '\u{200D}')
 }
 
-/// An optional single line of text: trimmed; empty means none.
+/// An optional single line of text: trimmed, without control characters or line and paragraph
+/// separators; empty means none.
 pub fn optional_line(value: &str, max: usize) -> Result<Option<String>, String> {
     let line = value.trim();
-    if line.chars().any(char::is_control) {
+    if line.chars().any(breaks_a_line) {
         return Err("Remove line breaks and other control characters.".to_owned());
     }
     check_length(line, max)?;
@@ -130,6 +137,25 @@ mod tests {
             Err("Use at most 100 characters.".to_owned())
         );
         assert!(required_line(&"é".repeat(100), MAX_LINE).is_ok());
+    }
+
+    #[test]
+    fn lines_refuse_the_line_and_paragraph_separators() {
+        // U+2028 and U+2029 aren't control characters, but they break a line all the same.
+        for line in ["Example\u{2028}Ltd", "Exam\u{2029}ple"] {
+            let refused = "Remove line breaks and other control characters.".to_owned();
+            assert_eq!(
+                required_line(line, MAX_LINE),
+                Err(refused.clone()),
+                "{line:?}"
+            );
+            assert_eq!(optional_line(line, MAX_LINE), Err(refused), "{line:?}");
+        }
+        // At either end they're white space, trimmed like any other.
+        assert_eq!(
+            required_line("\u{2028}Example Ltd\u{2029}", MAX_LINE),
+            Ok("Example Ltd".to_owned())
+        );
     }
 
     #[test]
