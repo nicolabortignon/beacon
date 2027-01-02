@@ -369,7 +369,8 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         // `via: "requirement"`: added by a requirement when they became active.
         Action::GroupMemberAdded => &["userId", "role", "via"],
         Action::GroupMemberRemoved => &["userId", "role"],
-        Action::GroupJoinedAsOrgAdmin => &["orgRole", "role", "requestId", "privacy"],
+        // `via: "requirement"`: a requirement added them (Peacock).
+        Action::GroupJoinedAsOrgAdmin => &["orgRole", "role", "requestId", "privacy", "via"],
         Action::GroupRoleChanged => &["userId", "from", "to"],
         Action::GroupReadAsOrgAdmin => &["orgRole", "privacy"],
         Action::GroupRequestApproved | Action::GroupRequestDeclined => &["requestId", "userId"],

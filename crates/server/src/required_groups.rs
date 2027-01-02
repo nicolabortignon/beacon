@@ -20,6 +20,9 @@
 //! - **Telling them.** Everyone a requirement adds is told (`required_group_added`, one statement
 //!   for all of them: `notifications::required_group_added`), naming whoever set it; not sample
 //!   people, nor whoever set it, about adding themselves.
+//! - **Owners and admins it adds to a secret group** joined it as they might have with their admin
+//!   rights, so it's audited and told to its members as such a join is (Peacock:
+//!   [`record_org_admin_joins`]): a requirement is never a quiet way into a secret group.
 //! - **Deleted groups** can't be made required, and keep their requirement, inert: nobody joins a
 //!   deleted group. Restoring one adds whoever became active meanwhile ([`restored`]).
 //!
@@ -51,13 +54,13 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
-use crate::groups::{self, GroupRole};
+use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRole};
 use crate::groups_admin::{self, AdminGroup};
 use crate::http::{ApiError, ApiJson, FieldError, Problem};
 use crate::notifications;
-use crate::policy::{self, sql_group_live, sql_required_for};
+use crate::policy::{self, GroupFacts, sql_group_live, sql_required_for};
 use crate::realtime::{self, Change, Scope};
-use crate::users::UserSummary;
+use crate::users::{OrgRole, UserSummary};
 
 /// Most people a group can be required for by name. For more, it's required for everyone
 /// (departments and locations as scopes are a later option).
@@ -323,13 +326,15 @@ async fn close_requests(
 
 /// Adds every active person `group`'s requirement covers who isn't a member yet, as a member, in
 /// one statement (never while it's deleted); closes their pending requests to join as approved by
-/// `by`, and tells each of them (`membership.changed`, and the `required_group_added`
-/// notification). Call it holding the group's lock and the required-groups lock, and wake the
+/// `by`, tells each of them (`membership.changed`, and the `required_group_added` notification),
+/// and records the organisation owners and admins among them ([`record_org_admin_joins`]; `ip`
+/// is `by`'s). Call it holding the group's lock and the required-groups lock, and wake the
 /// realtime stream once committed. Returns who was added.
 async fn add_covered(
     conn: &mut PgConnection,
     group: Uuid,
     by: Uuid,
+    ip: Option<IpAddr>,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     let added: Vec<Uuid> = sqlx::query_scalar(concat!(
         "insert into group_members (group_id, user_id, role) \
@@ -357,7 +362,108 @@ async fn add_covered(
     realtime::emit(conn, changes).await?;
     let told: Vec<(Uuid, Uuid)> = added.iter().map(|user| (group, *user)).collect();
     notifications::required_group_added(conn, &told, by).await?;
+    record_org_admin_joins(conn, &told, by, ip).await?;
     Ok(added)
+}
+
+/// A group someone was just added to, as [`record_org_admin_joins`] needs it.
+#[derive(sqlx::FromRow)]
+struct JoinedGroup {
+    id: Uuid,
+    #[sqlx(try_from = "String")]
+    privacy: GroupPrivacy,
+    #[sqlx(try_from = "String")]
+    posting: GroupPosting,
+    is_company: bool,
+    archived: bool,
+    deleted: bool,
+}
+
+/// Someone just added to a group, with their organisation role now.
+#[derive(sqlx::FromRow)]
+struct Joiner {
+    id: Uuid,
+    #[sqlx(try_from = "String")]
+    org_role: OrgRole,
+}
+
+/// Peacock: the organisation owners and admins among `added` (groups, each with someone a
+/// requirement just added to it) joined a group they could read without being in it, as they
+/// might have with their admin rights. Where such a join is told
+/// ([`policy::org_admin_join_is_told`]: a secret group), each is audited as
+/// `group.joined_as_org_admin` with `via: "requirement"` and told to the group's members
+/// (`org_admin_joined`), as joining by themselves is; so a requirement, set by themselves or by
+/// another admin, is never a quiet way into a secret group. The entry's actor is who joined, as
+/// when they join by themselves (whoever set the requirement, or made them active, has an entry
+/// of their own); it carries `ip` only when that's `by`, whose request it is. Call it in the
+/// transaction that added them, once they're members, and wake the realtime stream once committed.
+async fn record_org_admin_joins(
+    conn: &mut PgConnection,
+    added: &[(Uuid, Uuid)],
+    by: Uuid,
+    ip: Option<IpAddr>,
+) -> Result<(), sqlx::Error> {
+    if added.is_empty() {
+        return Ok(());
+    }
+    let group_ids: Vec<Uuid> = added.iter().map(|&(group, _)| group).collect();
+    let people: Vec<Uuid> = added.iter().map(|&(_, person)| person).collect();
+    let groups: HashMap<Uuid, GroupFacts> = sqlx::query_as::<_, JoinedGroup>(
+        "select id, privacy, posting, is_company, archived_at is not null as archived, \
+         deleted_at is not null as deleted from groups where id = any($1)",
+    )
+    .bind(&group_ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|group| {
+        let facts = GroupFacts {
+            privacy: group.privacy,
+            posting: group.posting,
+            is_company: group.is_company,
+            archived: group.archived,
+            deleted: group.deleted,
+        };
+        (group.id, facts)
+    })
+    .collect();
+    let roles: HashMap<Uuid, OrgRole> =
+        sqlx::query_as::<_, Joiner>("select id, org_role from users where id = any($1)")
+            .bind(&people)
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .map(|joiner| (joiner.id, joiner.org_role))
+            .collect();
+    let mut joins = Vec::new();
+    let mut entries = Vec::new();
+    for &(group, person) in added {
+        let (Some(facts), Some(&org_role)) = (groups.get(&group), roles.get(&person)) else {
+            continue;
+        };
+        if !(policy::reads_every_group(org_role) && policy::org_admin_join_is_told(facts)) {
+            continue;
+        }
+        joins.push((group, person));
+        entries.push(audit::Entry {
+            actor: Some(person),
+            action: Action::GroupJoinedAsOrgAdmin,
+            target_id: Some(group),
+            details: json!({
+                "orgRole": org_role.as_str(),
+                "role": GroupRole::Member.as_str(),
+                "requestId": null,
+                "privacy": facts.privacy.as_str(),
+                "via": "requirement",
+            }),
+            ip: if person == by { ip } else { None },
+        });
+    }
+    audit::record_all(conn, &entries).await?;
+    for (group, person) in joins {
+        notifications::org_admin_joined(conn, group, person).await?;
+    }
+    Ok(())
 }
 
 /// How many active people `group`'s requirement covers.
@@ -376,7 +482,9 @@ async fn covered(conn: &mut PgConnection, group: Uuid) -> Result<i64, sqlx::Erro
 /// deleted group, which [`restored`] catches up with), as a member; closes their pending requests
 /// to those groups; tells them (`membership.changed`, and the `required_group_added`
 /// notification, naming whoever set each requirement); and audits each addition as
-/// `group.member_added` with `via: "requirement"`, all in one statement each. `actor` is whoever
+/// `group.member_added` with `via: "requirement"`, all in one statement each. If they're an
+/// organisation owner or admin, joining a secret group this way is also recorded and told as
+/// joining it by themselves would be ([`record_org_admin_joins`]). `actor` is whoever
 /// made them active: they themselves when they accept an invite, the admin reactivating them.
 ///
 /// Call it in the transaction that made them active, right after, and wake the realtime stream
@@ -421,6 +529,7 @@ pub(crate) async fn join_required(
     notifications::required_group_added(conn, &told, actor).await?;
     let entries: Vec<(Uuid, Uuid)> = joined.iter().map(|group| (*group, person)).collect();
     record_additions(conn, &entries, actor, ip).await?;
+    record_org_admin_joins(conn, &entries, actor, ip).await?;
     Ok(joined)
 }
 
@@ -466,7 +575,7 @@ pub(crate) async fn restored(
         return Ok(());
     }
     lock(conn, true).await?;
-    let added = add_covered(conn, group, actor).await?;
+    let added = add_covered(conn, group, actor, ip).await?;
     let entries: Vec<(Uuid, Uuid)> = added.iter().map(|person| (group, *person)).collect();
     record_additions(conn, &entries, actor, ip).await
 }
@@ -661,7 +770,7 @@ pub(crate) async fn set(
         groups_admin::rate_limit(&state, &auth)?;
         write(&mut tx, group.id, &after, auth.user.id).await?;
     }
-    let added = add_covered(&mut tx, group.id, auth.user.id).await?;
+    let added = add_covered(&mut tx, group.id, auth.user.id, auth.meta.ip).await?;
     let added = i64::try_from(added.len()).unwrap_or(i64::MAX);
     if changes || added > 0 {
         if !changes {

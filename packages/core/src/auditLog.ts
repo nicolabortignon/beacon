@@ -32,6 +32,8 @@ export type AuditAction =
   | 'group.archived'
   | 'group.unarchived'
   | 'group.member_added'
+  // An owner or admin joined a closed or secret group without asking (details: `orgRole`, `role`,
+  // `requestId`, `privacy`), or a requirement added them to a secret group (`via: "requirement"`)
   | 'group.joined_as_org_admin'
   // Peacock: an owner or admin opened a secret group they aren't in (at most once an hour)
   | 'group.read_as_org_admin'

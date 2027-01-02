@@ -55,7 +55,9 @@ pub enum Action {
     GroupMemberAdded,
     /// An organisation owner or admin joined a closed or secret group without asking, the one
     /// way of joining by oneself that is logged (with their organisation role, the group's
-    /// privacy, and the pending request it closed, if any: secret groups take none).
+    /// privacy, and the pending request it closed, if any: secret groups take none); or a
+    /// requirement added them to a secret group (`via: "requirement"`, Peacock), which is logged
+    /// the same way, with them as the actor.
     GroupJoinedAsOrgAdmin,
     /// An organisation owner or admin who isn't a member opened a secret group: its page, its
     /// feed, or a post or comment thread in it (Peacock: the owner's "Seen by and audit log"),
