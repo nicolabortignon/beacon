@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.53] - 2027-01-02
+
 Saved posts open from the account menu only, not from a button on your own profile.
 
 ### Changed
