@@ -9,6 +9,8 @@ type ProfileBody = Schemas['ProfileUpdate'];
 type PreferencesBody = Schemas['PreferencesUpdate'];
 type CreateInviteBody = Schemas['CreateInviteRequest'];
 type AcceptInviteBody = Schemas['AcceptInviteRequest'];
+type ChangePasswordBody = Schemas['ChangePasswordRequest'];
+type CompletePasswordResetBody = Schemas['CompletePasswordResetRequest'];
 
 /** Number of people the directory asks for at a time. */
 export const DIRECTORY_PAGE_SIZE = 25;
@@ -30,6 +32,9 @@ export const accountsApi = {
   revokeSession: (id: string) =>
     contractData(api.DELETE('/api/v1/me/sessions/{id}', {params: {path: {id}}})),
   revokeOtherSessions: () => contractData(api.POST('/api/v1/me/sessions/revoke-others')),
+  /** Hadar: every other session ends; this one goes on with a new cookie (Set-Cookie). */
+  changePassword: (body: ChangePasswordBody) =>
+    contractData(api.POST('/api/v1/me/password', {body})),
 
   updateProfile: (body: ProfileBody) => contractData(api.PATCH('/api/v1/users/me', {body})),
   preferences: (signal?: AbortSignal) =>
@@ -78,5 +83,15 @@ export const accountsApi = {
   invitePreview: (token: string, signal?: AbortSignal) =>
     contractData(api.GET('/api/v1/invites/{token}/preview', {params: {path: {token}}, signal})),
   acceptInvite: (token: string, body: AcceptInviteBody) =>
-    contractData(api.POST('/api/v1/invites/{token}/accept', {params: {path: {token}}, body}))
+    contractData(api.POST('/api/v1/invites/{token}/accept', {params: {path: {token}}, body})),
+
+  // Hadar: password reset links, public like invites.
+  passwordResetPreview: (token: string, signal?: AbortSignal) =>
+    contractData(
+      api.GET('/api/v1/password-resets/{token}/preview', {params: {path: {token}}, signal})
+    ),
+  completePasswordReset: (token: string, body: CompletePasswordResetBody) =>
+    contractData(
+      api.POST('/api/v1/password-resets/{token}/complete', {params: {path: {token}}, body})
+    )
 };

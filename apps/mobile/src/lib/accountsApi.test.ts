@@ -1,6 +1,7 @@
 import type { User } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  changePassword,
   getDirectoryFacets,
   getPreferences,
   getSession,
@@ -59,6 +60,48 @@ describe('login', () => {
     expect(await login(api, { email: 'ada@example.com', password: 'x' })).toEqual({
       ok: false,
       error: { kind: 'invalid-response', status: 200 },
+    });
+  });
+});
+
+describe('changePassword', () => {
+  it('sends both passwords as typed, and returns how many devices were signed out with the new token', async () => {
+    const { fetch, api } = clientAnswering(200, { sessionsEnded: 2, token: 'rotated' });
+    const result = await changePassword(api, { currentPassword: ' old secret ', newPassword: ' a new long secret ' });
+    expect(result).toEqual({ ok: true, data: { sessionsEnded: 2, token: 'rotated' } });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe('https://beacon.example.com/api/v1/me/password');
+    expect(init.method).toBe('POST');
+    expect(init.headers.Authorization).toBe('Bearer tok');
+    expect(JSON.parse(init.body!)).toEqual({ currentPassword: ' old secret ', newPassword: ' a new long secret ' });
+  });
+
+  it('rejects a success answer without a token, as a web-style answer would be', async () => {
+    const { api } = clientAnswering(200, { sessionsEnded: 0 });
+    expect(await changePassword(api, { currentPassword: 'a', newPassword: 'b' })).toEqual({
+      ok: false,
+      error: { kind: 'invalid-response', status: 200 },
+    });
+    const { api: empty } = clientAnswering(200, { sessionsEnded: 0, token: '' });
+    expect(await changePassword(empty, { currentPassword: 'a', newPassword: 'b' })).toMatchObject({ ok: false, error: { kind: 'invalid-response' } });
+  });
+
+  it('keeps the new token when the count is malformed, reading it as none: the old token no longer works', async () => {
+    for (const sessionsEnded of [undefined, '2', -1, 1.5]) {
+      const { api } = clientAnswering(200, { sessionsEnded, token: 'rotated' });
+      expect(await changePassword(api, { currentPassword: 'a', newPassword: 'b' })).toEqual({ ok: true, data: { sessionsEnded: 0, token: 'rotated' } });
+    }
+  });
+
+  it('passes refusals through with their field errors', async () => {
+    const { api } = clientAnswering(422, {
+      code: 'validation_failed',
+      status: 422,
+      errors: [{ field: 'currentPassword', message: 'Your current password is incorrect.' }],
+    });
+    expect(await changePassword(api, { currentPassword: 'wrong', newPassword: 'b' })).toMatchObject({
+      ok: false,
+      error: { kind: 'http', status: 422, code: 'validation_failed', fieldErrors: [{ field: 'currentPassword', message: 'Your current password is incorrect.' }] },
     });
   });
 });

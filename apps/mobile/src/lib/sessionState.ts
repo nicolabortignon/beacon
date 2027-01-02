@@ -4,7 +4,7 @@
 // GET /auth/session after launch and on returning to the foreground; until then `user` is null.
 // Only a 401 ends the session: if the server can't be reached, the person stays signed in.
 
-import type { Session, User } from '@beacon/core';
+import type { ApiErrorCode, Session, User } from '@beacon/core';
 
 export interface ServerConnection {
   /** Normalised origin, e.g. https://beacon.example.com */
@@ -22,11 +22,17 @@ export type SessionCheck =
   /** The last check couldn't reach the server; the session is kept until the server rejects it. */
   | 'unreachable';
 
+/**
+ * Why the server ended the session, for a notice on the sign-in screen: `password_changed` when a
+ * password change or reset (on another device) ended it, `expired` for anything else.
+ */
+export type SignedOutReason = 'expired' | 'password_changed';
+
 export type AuthState =
   | {
       readonly status: 'signed-out';
-      /** Why the previous session ended, for a notice on the sign-in screen. */
-      readonly reason: 'expired' | null;
+      /** Why the previous session ended; null when the person signed out themselves. */
+      readonly reason: SignedOutReason | null;
     }
   | {
       readonly status: 'signed-in';
@@ -57,7 +63,12 @@ export type SessionAction =
   | { readonly type: 'check-succeeded'; readonly token: string; readonly user: User; readonly session: Session }
   | { readonly type: 'check-unreachable'; readonly token: string }
   /** The server rejected `token` (401). Ignored if the session has moved on to another token. */
-  | { readonly type: 'unauthorized'; readonly token: string }
+  | { readonly type: 'unauthorized'; readonly token: string; readonly reason: SignedOutReason }
+  /**
+   * The server gave the session a new token (a password change), and `previous` no longer works.
+   * Ignored if the session has moved on from `previous`.
+   */
+  | { readonly type: 'token-replaced'; readonly previous: string; readonly token: string }
   | { readonly type: 'signed-out' }
   | { readonly type: 'user-updated'; readonly user: User };
 
@@ -109,8 +120,16 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       return withSignedIn(state, action.token, (auth) => ({ ...auth, check: 'unreachable' }));
     case 'unauthorized':
       return state.auth.status === 'signed-in' && state.auth.token === action.token
-        ? { ...state, auth: { status: 'signed-out', reason: 'expired' } }
+        ? { ...state, auth: { status: 'signed-out', reason: action.reason } }
         : state;
+    case 'token-replaced':
+      // The same session goes on: the person, the session and its check stay. A check still running
+      // with the old token would have its answer ignored, so another one is due, with the new token.
+      return withSignedIn(state, action.previous, (auth) => ({
+        ...auth,
+        token: action.token,
+        check: auth.check === 'checking' ? 'due' : auth.check,
+      }));
     case 'signed-out':
       return { ...state, auth: SIGNED_OUT };
     case 'user-updated': {
@@ -133,6 +152,11 @@ function requestCheck(state: SessionState): SessionState {
   // A check already due or running answers the request.
   if (auth.status !== 'signed-in' || auth.check === 'due' || auth.check === 'checking') return state;
   return { ...state, auth: { ...auth, check: 'due' } };
+}
+
+/** Why a rejected token's session ended, from the code of the 401 that rejected it. */
+export function signedOutReasonFor(code: ApiErrorCode | null): SignedOutReason {
+  return code === 'password_changed' ? 'password_changed' : 'expired';
 }
 
 export function isSignedIn(state: SessionState): boolean {

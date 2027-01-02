@@ -46,6 +46,7 @@ export default function SignInScreen() {
   const [alert, setAlert] = useState<ErrorMessage | null>(null);
   const [attempts, setAttempts] = useState(0);
   const [pending, setPending] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
   const passwordInput = useRef<ComponentRef<typeof TextInput>>(null);
   const serverLabel = useServerLabel(server?.url ?? '', server?.version);
 
@@ -125,6 +126,19 @@ export default function SignInScreen() {
       <Button variant="accent" isPending={pending} onPress={submit}>
         Sign in
       </Button>
+      {/* A disclosure that makes no request, so it says nothing about which accounts exist. Reset
+          links open on the web: the app has no reset screen. */}
+      <View style={{ gap: spacing[200] }}>
+        <Button
+          variant="secondary"
+          fillStyle="outline"
+          accessibilityState={{ expanded: forgotOpen }}
+          onPress={() => setForgotOpen((open) => !open)}
+        >
+          Forgot your password?
+        </Button>
+        {forgotOpen ? <Text>Ask an admin in your organisation for a password reset link.</Text> : null}
+      </View>
     </FormScreen>
   );
 }

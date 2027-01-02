@@ -6,6 +6,7 @@ import {
   clearAccountData,
   isAdminRole,
   loadSession,
+  loadSessionOrReason,
   safeReturnPath,
   sessionQueryKey,
   watchForSignIn,
@@ -14,6 +15,8 @@ import {
 import {type UnsentPost, unsentPostsKey} from './unsent';
 
 const unauthorized = () => new ApiProblemError(401, {type: '', title: '', status: 401});
+const passwordChanged = () =>
+  new ApiProblemError(401, {type: '', title: '', status: 401, code: 'password_changed'});
 
 describe('watchForSignOut', () => {
   it('clears the account data and signs out once when a query is refused while signed in', async () => {
@@ -49,6 +52,34 @@ describe('watchForSignOut', () => {
       .catch(() => {});
 
     expect(onSignedOut).toHaveBeenCalledOnce();
+  });
+
+  it('says why the session ended when the password was changed elsewhere', async () => {
+    const queryClient = createQueryClient({maxRetries: 0});
+    queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
+    const onSignedOut = vi.fn();
+    watchForSignOut(queryClient, onSignedOut);
+
+    await queryClient
+      .fetchQuery({queryKey: ['invites'], queryFn: () => Promise.reject(passwordChanged())})
+      .catch(() => {});
+
+    expect(onSignedOut).toHaveBeenCalledExactlyOnceWith('password_changed');
+  });
+
+  it('gives no reason for any other 401', async () => {
+    const queryClient = createQueryClient({maxRetries: 0});
+    queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
+    const onSignedOut = vi.fn();
+    watchForSignOut(queryClient, onSignedOut);
+
+    await queryClient
+      .getMutationCache()
+      .build(queryClient, {mutationFn: () => Promise.reject(unauthorized())})
+      .execute(undefined)
+      .catch(() => {});
+
+    expect(onSignedOut).toHaveBeenCalledExactlyOnceWith(undefined);
   });
 
   it('leaves 401s alone while nobody is signed in, such as a wrong password', async () => {
@@ -195,6 +226,34 @@ describe('loadSession', () => {
   });
 });
 
+describe('loadSessionOrReason', () => {
+  it('has the session, or none and why when the server said', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(sessionFor(owner)));
+    await expect(loadSessionOrReason(createQueryClient({maxRetries: 0}))).resolves.toEqual({
+      session: sessionFor(owner)
+    });
+
+    vi.stubGlobal('fetch', async () =>
+      Response.json({code: 'password_changed'}, {status: 401})
+    );
+    await expect(loadSessionOrReason(createQueryClient({maxRetries: 0}))).resolves.toEqual({
+      session: null,
+      reason: 'password_changed'
+    });
+
+    vi.stubGlobal('fetch', async () => Response.json({code: 'unauthorized'}, {status: 401}));
+    await expect(loadSessionOrReason(createQueryClient({maxRetries: 0}))).resolves.toEqual({
+      session: null,
+      reason: undefined
+    });
+
+    vi.stubGlobal('fetch', async () => new Response('Bad gateway', {status: 502}));
+    await expect(loadSessionOrReason(createQueryClient({maxRetries: 0}))).rejects.toMatchObject({
+      status: 502
+    });
+  });
+});
+
 describe('clearAccountData', () => {
   it('keeps only what belongs to the server, not the person', () => {
     const queryClient = createQueryClient();
@@ -202,12 +261,15 @@ describe('clearAccountData', () => {
     queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
     queryClient.setQueryData(['invites'], {items: []});
     queryClient.setQueryData(['invite', 'token'], {orgName: 'Northwind', email: 'a@example.com'});
+    queryClient.setQueryData(['reset', 'token'], {orgName: 'Northwind', email: 'a@example.com'});
 
     clearAccountData(queryClient);
 
     expect(queryClient.getQueryData(['setup'])).toBeDefined();
     // Invite previews are public, and the invite page still shows one while signing in.
     expect(queryClient.getQueryData(['invite', 'token'])).toBeDefined();
+    // So are password reset links' previews, shown while the new password is set.
+    expect(queryClient.getQueryData(['reset', 'token'])).toBeDefined();
     expect(queryClient.getQueryData(sessionQueryKey)).toBeUndefined();
     expect(queryClient.getQueryData(['invites'])).toBeUndefined();
   });

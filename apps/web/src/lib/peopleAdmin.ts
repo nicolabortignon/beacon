@@ -60,21 +60,33 @@ export function personName(person: Pick<AdminPerson, 'displayName' | 'email'>): 
 
 /** Something the reader may do to a person, from the actions menu. */
 export type PersonAction =
-  'change-role' | 'deactivate' | 'reactivate' | 'renew-invite' | 'revoke-invite';
+  | 'change-role'
+  | 'reset-password'
+  | 'deactivate'
+  | 'reactivate'
+  | 'renew-invite'
+  | 'revoke-invite';
 
 /**
  * What `reader` may do to `person`, mirroring the server's rules (policy.rs): owners and admins
  * act on members and admins, only owners on owners and on admins’ invites; nobody deactivates
- * themselves; sample people are never changed. The server has the last word.
+ * themselves; sample people are never changed. Password reset links (`create_password_reset`):
+ * owners for anyone active, admins for active members, never for yourself. The server has the
+ * last word.
  */
 export function personActions(reader: User, person: AdminPerson): PersonAction[] {
   const manages = reader.orgRole === 'owner' || reader.orgRole === 'admin';
   if (!manages || person.isSample) return [];
   const isOwner = reader.orgRole === 'owner';
   switch (person.status) {
-    case 'active':
+    case 'active': {
       if (person.orgRole === 'owner' && !isOwner) return [];
-      return person.id === reader.id ? ['change-role'] : ['change-role', 'deactivate'];
+      if (person.id === reader.id) return ['change-role'];
+      const resets = isOwner || person.orgRole === 'member';
+      return resets
+        ? ['change-role', 'reset-password', 'deactivate']
+        : ['change-role', 'deactivate'];
+    }
     case 'deactivated':
       return person.orgRole === 'owner' && !isOwner ? [] : ['reactivate'];
     case 'invited':
@@ -139,6 +151,20 @@ export const peopleAdminApi = {
   revokeInvite: (id: string) =>
     contractData(
       api.DELETE('/api/v1/admin/people/{id}/invite', {
+        params: {path: {id}}
+      })
+    ),
+  /** A password reset link for them (Hadar), shown once; any earlier one stops working. */
+  createResetLink: (id: string) =>
+    contractData(
+      api.POST('/api/v1/admin/people/{id}/password-reset', {
+        params: {path: {id}}
+      })
+    ),
+  /** Stops their pending reset link working (Hadar); nothing happens without one. */
+  revokeResetLink: (id: string) =>
+    contractData(
+      api.DELETE('/api/v1/admin/people/{id}/password-reset', {
         params: {path: {id}}
       })
     )
