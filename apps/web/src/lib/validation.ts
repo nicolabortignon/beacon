@@ -42,6 +42,13 @@ export function newPasswordError(password: string, email?: string): string | nul
   return null;
 }
 
+/** For "Confirm new password": the new password typed again, exactly. */
+export function confirmPasswordError(confirmation: string, password: string): string | null {
+  if (confirmation === '') return 'Enter the new password again.';
+  if (confirmation !== password) return 'The passwords don’t match.';
+  return null;
+}
+
 /** A validator for a field that can't be left empty. */
 export function required(message: string): (value: string) => string | null {
   return value => (value.trim() === '' ? message : null);

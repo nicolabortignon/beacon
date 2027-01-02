@@ -1952,6 +1952,161 @@
         ]
       }
     },
+    "/api/v1/admin/people/{id}/password-reset": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create a password reset link",
+        "description": "A link for someone to set a new password with, valid for a day and for one use, for the caller\nto share (Beacon doesn't send email yet). Their current password keeps working until they use\nit; using it signs them out everywhere. Any earlier unused link for them stops working.\nOwners create links for anyone, admins for members; nobody for themselves (they change their\npassword instead), and only for active people. The link stops working if its creator could no\nlonger create it (demoted or deactivated). Limited to 60 changes to people a minute per person.",
+        "operationId": "createPasswordResetLink",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The link, shown once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordResetLink"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not allowed, yourself, someone who isn't active, or a sample person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke a password reset link",
+        "description": "Stops the pending reset link for someone working, before it's used: for a link shared with\nthe wrong person, or no longer needed. Who may revoke one is who may create one. Revoking when\nthere's no pending link changes nothing. Limited, when it revokes one, to 60 changes to people\na minute per person.",
+        "operationId": "revokePasswordResetLink",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No pending link any more."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not allowed, yourself, someone who isn't active, or a sample person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/people/{id}/reactivate": {
       "post": {
         "tags": [
@@ -2040,7 +2195,7 @@
           "admin"
         ],
         "summary": "Change someone's role",
-        "description": "Moves an active person between member, admin and owner. Owners and admins move people\nbetween member and admin; only owners make someone an owner or change an owner's role; the\norganisation always keeps an active owner. Their role in the company group follows. Setting\nthe role they have changes nothing.",
+        "description": "Moves an active person between member, admin and owner. Owners and admins move people\nbetween member and admin; only owners make someone an owner or change an owner's role; the\norganisation always keeps an active owner. Their role in the company group follows, and the\ninvites and password reset links the change puts beyond their sender's authority stop working.\nSetting the role they have changes nothing.",
         "operationId": "changeOrgRole",
         "parameters": [
           {
@@ -7571,6 +7726,86 @@
         ]
       }
     },
+    "/api/v1/me/password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change your password",
+        "description": "Sets a new password, given the current one. Every other session of yours ends (their realtime\nsockets close with `4001`, and they're answered `401 password_changed`), and so does any\npassword reset link issued by or for you. This session goes on with a new token: web clients get a\nnew session cookie, mobile clients the new token in the answer.\n\nThe current password is checked on every attempt: a wrong one is `422 validation_failed` on\n`currentPassword`, listed with anything wrong with the new one. Failed attempts (a wrong\ncurrent password) are limited to 10 in 15 minutes per session, 50 per person for sessions that\nhave failed, and 10 a minute per address.",
+        "operationId": "changeMyPassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangePasswordResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` or `password_changed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a cookie request without `X-Beacon-Client: web`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` (the current password is wrong, or the request is malformed) or `weak_password` (only the new password is refused).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/preferences": {
       "get": {
         "tags": [
@@ -7798,7 +8033,7 @@
           "sessions"
         ],
         "summary": "Sign out other devices",
-        "description": "Ends every session of the caller's except the one making the request. Their realtime sockets\nclose with `4001`.",
+        "description": "Ends every session of the caller's except the one making the request. Their realtime sockets\nclose with `4001`. Password reset links issued by or for the caller stop working too.",
         "operationId": "revokeMyOtherSessions",
         "responses": {
           "200": {
@@ -8734,6 +8969,132 @@
           },
           "404": {
             "description": "`not_found`: not the current logo, or no such size.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/password-resets/{token}/complete": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Set a new password with a reset link",
+        "description": "Sets the person's password, signs them out everywhere (their realtime sockets close with\n`4001`, and their devices are answered `401 password_changed`), and signs them in here: web\nclients get the session cookie, mobile clients a token. The link works once. Limited to 10\nattempts a minute per address and per link.",
+        "operationId": "completePasswordReset",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token from the reset link.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletePasswordResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The password was set, and the person is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`reset_link_invalid`: unknown, expired, used, revoked, or its creator could no longer create it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`weak_password` or `validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/password-resets/{token}/preview": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Preview a password reset link",
+        "description": "Whose account a reset link is for (their name and email address, and the organisation), so\nthey can check before setting a new password. Limited to 30 a minute per address.",
+        "operationId": "previewPasswordReset",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token from the reset link.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link can be used.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordResetPreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`reset_link_invalid`: unknown, expired, used, revoked, or its creator could no longer create it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12418,7 +12779,8 @@
           "deactivatedAt",
           "lastActiveAt",
           "isSample",
-          "invite"
+          "invite",
+          "passwordResetExpiresAt"
         ],
         "properties": {
           "createdAt": {
@@ -12488,6 +12850,14 @@
           },
           "orgRole": {
             "$ref": "#/components/schemas/OrgRole"
+          },
+          "passwordResetExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When their pending password reset link stops working; `null` when there's none (never\ncreated, used, revoked or expired). Owners and admins who may create one may revoke it\n(`DELETE /admin/people/{id}/password-reset`)."
           },
           "photo": {
             "oneOf": [
@@ -12742,12 +13112,14 @@
         "description": "The kinds of problems clients handle, as the `code` member of a problem.",
         "enum": [
           "unauthorized",
+          "password_changed",
           "invalid_credentials",
           "setup_required",
           "setup_completed",
           "invalid_setup_token",
           "invite_invalid",
           "invite_expired",
+          "reset_link_invalid",
           "weak_password",
           "email_taken",
           "forbidden",
@@ -12942,6 +13314,10 @@
           "user.deactivated",
           "user.reactivated",
           "user.photo_removed",
+          "user.password_changed",
+          "user.password_reset_link_created",
+          "user.password_reset_link_revoked",
+          "user.password_reset",
           "group.created",
           "group.updated",
           "group.archived",
@@ -13233,6 +13609,45 @@
         },
         "additionalProperties": false
       },
+      "ChangePasswordRequest": {
+        "type": "object",
+        "description": "Change your password.",
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ],
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "format": "password"
+          },
+          "newPassword": {
+            "type": "string",
+            "format": "password",
+            "description": "At least 12 characters; not your name, your email address or your organisation's name;\nnot a common password; not your current password."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangePasswordResponse": {
+        "type": "object",
+        "description": "The password was changed.",
+        "required": [
+          "sessionsEnded"
+        ],
+        "properties": {
+          "sessionsEnded": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many other sessions (devices) were signed out.",
+            "minimum": 0
+          },
+          "token": {
+            "type": "string",
+            "description": "The session's new bearer token, for mobile clients only: the old one no longer works. Web\nclients get a new session cookie instead."
+          }
+        }
+      },
       "ChangeRoleRequest": {
         "type": "object",
         "description": "Change a member's role.",
@@ -13510,6 +13925,25 @@
             "description": "Top-level comments listed on the post, tombstones included."
           }
         }
+      },
+      "CompletePasswordResetRequest": {
+        "type": "object",
+        "description": "Set a new password with a reset link.",
+        "required": [
+          "newPassword",
+          "client"
+        ],
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/ClientKind"
+          },
+          "newPassword": {
+            "type": "string",
+            "format": "password",
+            "description": "At least 12 characters; not your name, your email address or your organisation's name;\nnot a common password."
+          }
+        },
+        "additionalProperties": false
       },
       "ContentSnapshot": {
         "type": "object",
@@ -16540,6 +16974,49 @@
           }
         }
       },
+      "PasswordResetLink": {
+        "type": "object",
+        "description": "A new password reset link, shown once.",
+        "required": [
+          "resetUrl",
+          "expiresAt"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The link stops working after this (a day from now), or once it's used."
+          },
+          "resetUrl": {
+            "type": "string",
+            "description": "The link to share with the person. It's shown only now; Beacon keeps no copy it can show\nagain.",
+            "example": "https://beacon.example.com/reset/q3kX…"
+          }
+        }
+      },
+      "PasswordResetPreview": {
+        "type": "object",
+        "description": "Whose account a reset link is for, shown before setting the new password.",
+        "required": [
+          "orgName",
+          "email",
+          "displayName"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "example": "Ada Lovelace"
+          },
+          "email": {
+            "type": "string",
+            "example": "ada@example.com"
+          },
+          "orgName": {
+            "type": "string",
+            "example": "Example Ltd"
+          }
+        }
+      },
       "PendingAnnouncements": {
         "type": "object",
         "description": "The caller's pending announcements.",
@@ -19277,7 +19754,7 @@
     },
     {
       "name": "auth",
-      "description": "Signing in and out."
+      "description": "Signing in and out, changing your password, and password reset links."
     },
     {
       "name": "sessions",

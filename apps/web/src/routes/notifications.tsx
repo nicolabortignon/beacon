@@ -15,16 +15,24 @@ import {notificationKeys, notificationsQuery, unreadCountsQuery} from '../lib/no
 import {useShowMore} from '../lib/useShowMore';
 import {notificationItem} from '../notifications/notificationItem';
 import {useMarkAllNotificationsRead, useMarkNotificationRead} from '../notifications/useMarkRead';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {NotificationList} from '../ui/NotificationList';
 import {useUnreadCounts} from '../ui/unread';
 
 // The list, then "Show more" under it; neither widens the page.
 const listArea = style({display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0});
 
+// An alert's sentences keep a readable length on the full-width page.
+const readable = style({...measure()});
+
 /**
  * The reader's notifications, newest first, a page at a time. Opening one (a click, or Enter on
  * the list) goes to its post or comment and marks it read; "Mark all as read" marks everything up
  * to the newest shown.
+ *
+ * The page runs its whole width: each row is one line wide, so a wider row shows more of its
+ * excerpt rather than wrapping it (S2's ListView cuts descriptions to one line), and "Mark all as
+ * read" sits at the end of the heading.
  *
  * The list is as tall as its rows and the window scrolls, so more load from "Show more" under it
  * (see useShowMore), never as the list scrolls. It's loaded afresh when the page opens, when the
@@ -61,7 +69,6 @@ export function NotificationsPage() {
   return (
     <PageLayout
       title="Notifications"
-      isNarrow
       actions={
         hasUnread && (
           <Button variant="secondary" onPress={markAllRead}>
@@ -90,18 +97,20 @@ export function NotificationsPage() {
         {notifications.hasNextPage && (
           <div ref={controls}>
             {notifications.isFetchNextPageError ? (
-              <InlineAlert variant="negative">
-                <Heading>More notifications couldn’t be loaded</Heading>
-                <Content>
-                  {errorMessage(notifications.error)}{' '}
-                  <Button
-                    variant="secondary"
-                    isPending={notifications.isFetchingNextPage}
-                    onPress={showMore}>
-                    Try again
-                  </Button>
-                </Content>
-              </InlineAlert>
+              <div className={readable}>
+                <InlineAlert variant="negative">
+                  <Heading>More notifications couldn’t be loaded</Heading>
+                  <Content>
+                    {errorMessage(notifications.error)}{' '}
+                    <Button
+                      variant="secondary"
+                      isPending={notifications.isFetchingNextPage}
+                      onPress={showMore}>
+                      Try again
+                    </Button>
+                  </Content>
+                </InlineAlert>
+              </div>
             ) : (
               <Button
                 variant="secondary"

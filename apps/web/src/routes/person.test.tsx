@@ -6,6 +6,7 @@ import {directFixture, messagesPageFixture} from '../test/chatFixtures';
 import {admin, member, owner, profileOf} from '../test/fixtures';
 import {json, type MockHandler, personPhoto, problem, withPhoto} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const profiles = {
   [owner.id]: profileOf(owner, {reports: [admin, member]}),
@@ -165,6 +166,74 @@ describe('person page', () => {
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
+  });
+});
+
+describe('the profile’s layout', () => {
+  /** What the page element says about its structure: `columns`, with a side column. */
+  const pageWidth = () =>
+    document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+  /** Whether `later` comes after `earlier` in the page. */
+  const follows = (earlier: Node, later: Node) =>
+    Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('puts the reporting line in a column beside the details from 1280px', async () => {
+    setScreenWidth(1280);
+    renderPerson(owner.id);
+
+    const side = await screen.findByRole('region', {name: 'Reporting line'});
+    expect(pageWidth()).toBe('columns');
+    // Its panel: the manager, the direct reports, and the way into the org chart.
+    expect(within(side).getByRole('heading', {level: 2, name: 'Reporting line'})).toBeDefined();
+    expect(within(side).getByRole('heading', {level: 3, name: 'Manager'})).toBeDefined();
+    expect(within(side).getByRole('heading', {level: 3, name: 'Direct reports (2)'})).toBeDefined();
+    expect(within(side).getByRole('button', {name: 'Show in org chart'})).toBeDefined();
+    // About and the contact details are the main column, before it in reading order.
+    const details = screen.getByRole('heading', {level: 2, name: 'Contact and details'});
+    expect(within(side).queryByRole('heading', {name: 'Contact and details'})).toBeNull();
+    expect(follows(details, side)).toBe(true);
+    expect(follows(screen.getByRole('heading', {level: 2, name: 'About'}), details)).toBe(true);
+    // The header spans the page, above both columns, with the page's one h1.
+    const heading = screen.getByRole('heading', {level: 1, name: 'Maya Lindqvist'});
+    expect(follows(heading, details)).toBe(true);
+    expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
+  });
+
+  it('puts the reporting line after the details below 1280px, as it’s nowhere else', async () => {
+    for (const width of [1024, 390]) {
+      setScreenWidth(width);
+      const {unmount} = renderPerson(member.id);
+
+      const side = await screen.findByRole('region', {name: 'Reporting line'});
+      expect(within(side).getByRole('heading', {level: 3, name: 'Manager'})).toBeDefined();
+      expect(
+        follows(screen.getByRole('heading', {level: 2, name: 'Contact and details'}), side)
+      ).toBe(true);
+      unmount();
+    }
+  });
+
+  it('keeps the same columns while it loads', async () => {
+    setScreenWidth(1280);
+    let arrive = () => {};
+    const arrived = new Promise<void>(resolve => (arrive = resolve));
+    renderApp(`/people/${member.id}`, {
+      routes: {
+        'GET /api/v1/users/:id': async () => {
+          await arrived;
+          return json(profiles[member.id]);
+        }
+      }
+    });
+
+    await screen.findByRole('heading', {level: 1, name: 'Loading profile…'}, {timeout: 3000});
+    expect(pageWidth()).toBe('columns');
+
+    arrive();
+
+    expect(await screen.findByRole('region', {name: 'Reporting line'})).toBeDefined();
+    expect(pageWidth()).toBe('columns');
   });
 });
 

@@ -2401,6 +2401,14 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "sample people have none",
     ),
     (
+        "password_resets (issued_by) -> users, on delete no action",
+        "sample people never create reset links",
+    ),
+    (
+        "password_resets (user_id) -> users, on delete cascade",
+        "sample people never get reset links",
+    ),
+    (
         "poll_votes (user_id) -> users, on delete no action",
         "deleted",
     ),

@@ -3,6 +3,7 @@
 The checklist of Beacon's security baseline: what each item requires, whether Beacon meets it, where it's enforced and which test proves it. It covers the server, the web build and how both are deployed. Written for **Hadar** (design doc §10, row 32) and kept up to date as the code changes.
 
 - **Audited:** `develop` at 0.0.47 (`e810b680`), 2027-01-02, by Martin (agent), on `feature/hadar-security-baseline`; rechecked after merging 0.0.48 (Fomalhaut part 3: the organisation's name and logo, whose changes share `ManageOrganisation`, 20 a minute, and whose public logo is in the rate-limit rows below), 0.0.49 and 0.0.50 (Eltanin parts 2 and 3: reporting posts and comments goes through `Report`, deciding through `Moderate`; part 3 adds notifications and tombstones, no endpoints).
+- **Passwords (Hadar, F1 and F2):** the rows about password change, reset links, the session lifetime cap and signing out on a password change were closed on `feature/hadar-passwords` (plan `docs/plans/2027-01-02-hadar-passwords.md`), and are marked **fixed** like the baseline's own.
 - **Status:** **met**; **fixed**, a gap closed on the Hadar branch (where and its test are named); **follow-up**, a gap left for later, with a recommendation (see [Follow-ups](#follow-ups)); **n/a**, doesn't apply to Beacon yet.
 - **Paths:** server files are under `crates/server/src/` unless they say otherwise; tests under `crates/server/tests/`. Line numbers are those of 0.0.47 and drift as the files change: search for the function named.
 
@@ -10,19 +11,19 @@ The checklist of Beacon's security baseline: what each item requires, whether Be
 
 | Area | Met | Fixed on this branch | Follow-up | n/a |
 |---|---|---|---|---|
-| Authentication | 25 | 2 | 6 | 1 |
+| Authentication | 25 | 7 | 2 | 1 |
 | CSRF | 5 | 0 | 0 | 0 |
 | Headers | 9 | 5 | 0 | 0 |
 | Rate limits | 3 | 2 | 3 | 0 |
 | Input and output | 10 | 0 | 1 | 0 |
 | Uploads | 7 | 0 | 0 | 0 |
 | Authorization and audit | 4 | 1 | 0 | 0 |
-| Secrets and logging | 5 | 0 | 1 | 0 |
+| Secrets and logging | 5 | 0 | 2 | 0 |
 | Dependencies | 3 | 1 | 2 | 0 |
 | Deployment | 6 | 0 | 4 | 0 |
-| **Total** | **77** | **11** | **17** | **1** |
+| **Total** | **77** | **16** | **14** | **1** |
 
-The biggest gaps aren't code this branch should write: **nobody can change or reset a password**, **there's no TLS in front of staging**, and **the HTTP server has no header-read timeout**. All three are in [Follow-ups](#follow-ups), and in the list [before 0.1.0](#before-010).
+The biggest gaps aren't code this branch should write: **there's no TLS in front of staging**, and **the HTTP server has no header-read timeout**. Both are in [Follow-ups](#follow-ups), and in the list [before 0.1.0](#before-010). (The third, **nobody could change or reset a password**, was closed by Hadar's passwords feature: [F1](#f1-password-change-and-reset).)
 
 ## Authentication
 
@@ -37,7 +38,7 @@ The biggest gaps aren't code this branch should write: **nobody can change or re
 | Common passwords refused without any third-party call: a bundled list of 46 that pass the length rule, and one character repeated | met | `COMMON` `auth/password.rs:26-73` | `common_and_repetitive_passwords_are_rejected` |
 | Common words dressed up to pass the length rule (`Password2027!`, `Welcome12345`, `P@ssw0rd2027`, `Summer2027!!`, `Beacon123456`), the person's own name or email name with digits around it, the organisation's name, keyboard walks (`qwertyuiopas`), short repeated blocks (`abcabcabcabc`) and runs (`abcdefghijkl`, `234567890123`). A password's core word is what's left once the digits and symbols around it go and look-alikes read as letters; words inside a longer phrase are fine | **fixed** | `check_rules` (`core_word`, `is_personal`, `is_common_word`, `COMMON_WORDS`, `is_keyboard_walk`, `is_repeated_block`, `is_run`) in `auth/password.rs`; setup passes the owner's name and the organisation's, invites the invitee's name and the organisation's | `password.rs` `common_words_dressed_up_with_digits_and_symbols_are_rejected`, `runs_walks_and_repeated_blocks_are_rejected`, `the_persons_name_email_and_organisation_are_not_a_password`, `good_passwords_pass`; `tests/setup.rs` `setup_rejects_passwords_built_from_the_owner_or_a_common_word`; `tests/invites.rs` `accepting_refuses_passwords_built_from_the_name_or_the_organisation` |
 | Rehash at sign-in when the parameters are raised | n/a | The parameters have never changed. Add it with the first change (the PHC string says which parameters a hash used) | — |
-| Password change by the person, and password reset (F01: "admin-issued reset links when SMTP isn't set up") | **follow-up** | Neither exists: there's no endpoint to change a password, and no reset. A leaked password can't be rotated; an admin can only deactivate the account. See [F1](#f1-password-change-and-reset) | — |
+| Password change by the person, and password reset (F01: "admin-issued reset links when SMTP isn't set up") | **fixed** | `POST /me/password` (`auth/password_change.rs`): the current password verified on every attempt, the named rules and not the current one, every other session and reset link ended, this session's token rotated, audited `user.password_changed`. Admin-issued reset links (`password_resets.rs`): see [Invite links and reset links](#invite-links-and-the-setup-token). Settings › Security on web; a Change password screen on mobile | `tests/passwords.rs`; `tests/password_resets.rs` |
 
 ### Sign-in: rate limits, lockout and enumeration
 
@@ -59,14 +60,15 @@ The biggest gaps aren't code this branch should write: **nobody can change or re
 | Cookie flags: `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`; `Secure` whenever Beacon knows it's reached over HTTPS (`BEACON_PUBLIC_URL` is https, or a trusted proxy says so) | met | `session_cookie` `auth/session.rs:289-296`; `RequestMeta::https` `http/extract.rs:152-181` | `session.rs` `session_cookies_are_http_only_and_lax`; `tests/auth.rs` `cookies_are_secure_behind_https` |
 | `__Host-` prefix over HTTPS, so no subdomain or plain-HTTP page can plant or overwrite the session cookie (cookie tossing, then session fixation into the attacker's account) | **fixed** | Over HTTPS the cookie is `__Host-beacon_session`, and only that name is read; over plain HTTP (staging, development) it stays `beacon_session`. Signing out and stale cookies clear both, and over HTTPS a leftover plain cookie is answered `401` and cleared: `cookie_name`, `presented_token`, `session_cookie`, `clear_cookie_headers` in `auth/session.rs` | `tests/auth.rs` `over_https_the_session_cookie_is_host_prefixed`; `session.rs` `over_https_only_the_host_prefixed_cookie_counts`, `session_cookies_are_http_only_and_lax`; `problem.rs` `an_unusable_session_cookie_is_cleared` |
 | Idle expiry: web 30 days, mobile 90 days, sliding at most once a minute | met | `WEB_LIFETIME`, `MOBILE_LIFETIME` `auth/session.rs:27-30`; refresh `:218-241` | `using_a_session_slides_its_expiry_at_most_once_a_minute` |
-| Absolute lifetime (a session ends after N days however much it's used) | **follow-up** | None: a session used every day never ends. See [F2](#f2-absolute-session-lifetime) | — |
+| Absolute lifetime (a session ends after N days however much it's used) | **fixed** | Web sessions end 90 days after they began, mobile ones after 180: `WEB_MAX_AGE`, `MOBILE_MAX_AGE` in `auth/session.rs`; `expires_at` never passes the cap (creation, sliding, and migration 0032 for the sessions there were), and one predicate, `sql_session_live!`, also checks it in the lookup, the devices list, revoking and the realtime session check. A sliding cookie's `Max-Age` follows the capped expiry | `tests/session_lifetime.rs`; `session.rs` `the_sql_cap_is_the_clients_max_age`; `tests/sessions.rs` `sessions_past_their_cap_and_ended_reset_links_are_pruned_a_week_later` |
 | A new session at every sign-in; the server never accepts a token it didn't issue, so session fixation can't work | met | `session::create` `auth/session.rs:339-360` | `web_sign_in_sets_a_session_cookie` |
 | Rotation on privilege change | n/a → met | Sessions carry no privilege: each request reads the person's current role and status with the session (`auth/session.rs:185-195`), so a role change takes effect on the next request | `tests/people_admin.rs` `admins_move_people_between_member_and_admin` |
 | Revoked on deactivation, at once, with the person's sockets | met | the 0003 trigger revokes sessions; the lookup also requires `u.status = 'active'`; `people_admin.rs:705-731` closes sockets | `expired_sessions_and_deactivated_people_are_signed_out`; `tests/people_admin.rs` `deactivating_signs_someone_out_everywhere_and_stops_them_signing_in`, `deactivating_closes_their_sockets_at_once` |
-| Revoked on password change | follow-up | There's no password change yet ([F1](#f1-password-change-and-reset)): when it comes, it must end every other session | — |
+| Revoked on password change | **fixed** | A change ends every other session (closing their sockets) and rotates the current one's token; a reset ends every session. Ended sessions are marked (`sessions.revoked_reason`), so a device presenting one again is answered `401 password_changed` for the week the row is kept, and the web and mobile apps say "Your password was changed. Sign in again." | `tests/passwords.rs` `changing_signs_out_every_other_device_and_keeps_this_one_with_a_new_cookie`, `changing_closes_the_other_devices_sockets`; `tests/password_resets.rs` `a_link_sets_a_new_password_once_and_signs_in_on_this_device`, `using_a_link_closes_every_socket_of_theirs` |
+| A sign-in that verified the old password while a change or reset committed makes no session | **fixed** | `login` makes its session only while the password hash is still the one it verified, holding the credential row `for share`; a change or reset writes the password before ending sessions, so one waiting ends the new session too | `tests/passwords.rs` `a_sign_in_with_a_password_changed_meanwhile_makes_no_session` |
 | People see and end their own sessions (one, or every other), audited; ending one closes its sockets | met | `auth/handlers.rs:199-318` | `tests/sessions.rs` |
 | Cookies work only as cookies and bearer tokens only as bearer tokens | met | `Credential::client` `auth/session.rs:131-140` | `tokens_only_work_the_way_they_were_issued` |
-| Signing in again from a browser that's already signed in leaves the old session valid until it expires (the browser no longer holds it) | follow-up | Low risk: see [F2](#f2-absolute-session-lifetime) | — |
+| Signing in again from a browser that's already signed in leaves the old session valid until it expires (the browser no longer holds it) | follow-up | Low risk, and now bounded by the 90-day cap: see [F2](#f2-absolute-session-lifetime) | — |
 
 ### Mobile bearer tokens
 
@@ -83,7 +85,7 @@ The biggest gaps aren't code this branch should write: **nobody can change or re
 | Invite tokens: 256 bits, stored as SHA-256, valid 7 days, single use (accepted under a row lock), revocable, and dead once the inviter is deactivated or no longer has the authority | met | `auth/token.rs`; `invites.rs` `usable_invite` `:657-687`, `accept` `:763-779` | `tests/invites.rs` `revoking_an_invite_stops_its_link`, `unknown_and_expired_links_say_so`, `invites_stop_working_once_their_inviter_is_deactivated`, `accepting_creates_the_account_and_signs_in` |
 | Accepting is limited to 10 a minute per address and per invite | met | `Limit::InviteAccept` `invites.rs:750-757` | `accepting_is_rate_limited` |
 | The setup token: 120 bits, stored hashed, single use, replaced by `beacon-server setup-token`, printed in the server log once by design (design doc §6), limited to 5 attempts a minute per address and per email | met | `auth/token.rs:65-114`; `setup.rs:119-139` | `tests/setup.rs` `setup_needs_the_latest_setup_token`, `setup_runs_only_once`, `setup_attempts_are_rate_limited`, `the_setup_token_is_logged_once_at_startup_and_never_again` |
-| Password reset links | follow-up | There's no reset ([F1](#f1-password-change-and-reset)). Reset links should be built like invite links: 256 bits, hashed, single use, an hour or less, and ending every session when used | — |
+| Password reset links | **fixed** | Built like invite links (`password_resets.rs`): 256 bits, stored as SHA-256, single use, valid 24 hours (the owner's call: they're shared by hand, often the next morning), shown once, never logged or audited (`user.password_reset_link_created` names the person only); a new one revokes the earlier. Owners for anyone, admins for members, never yourself, only active people (`policy::create_password_reset`). It carries its issuer's authority: deactivating either revokes it (0032's trigger), a role change revokes the links it puts beyond their issuer, and using one checks again. Using one ends every session, signs in on that device and is audited `user.password_reset`; every bad link gets one answer (`404 reset_link_invalid`); uses take the console lock, so of two at once exactly one wins. Previews limited to 30 a minute per address, uses to 10 a minute per address and per link | `tests/password_resets.rs`; `policy.rs` `owners_reset_anyone_and_admins_members_but_nobody_themselves`, `only_active_people_get_reset_links`, `a_reset_link_carries_its_issuers_authority` |
 
 ## CSRF
 
@@ -127,6 +129,11 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | `Setup` | 5 / min | address, email | `POST /setup` |
 | `InviteAccept` | 10 / min | address, invite | `POST /invites/{token}/accept` |
 | `InvitePreview` (new) | 30 / min | address | `GET /invites/{token}/preview` |
+| `PasswordChange` (Hadar passwords) | 10 failures / 15 min | session | `POST /me/password` (every attempt verifies the current password; a success, or a right current password with a refused new one, is forgiven) |
+| `PasswordChangePerPerson` (Hadar passwords) | 50 failures / 15 min | person, for sessions that failed on it | `POST /me/password` (as `LoginPerAccount`: guessing from a stolen session can't stop the owner changing their password from their own device) |
+| `PasswordChangePerIp` (Hadar passwords) | 10 failures / min | address | `POST /me/password` |
+| `PasswordResetPreview` (Hadar passwords) | 30 / min | address | `GET /password-resets/{token}/preview` |
+| `PasswordReset` (Hadar passwords) | 10 / min | address, link | `POST /password-resets/{token}/complete` |
 | `Create` | 20 / min | person | posts, comments, groups, conversations (new and direct) |
 | `React` | 120 / min | person | reactions (set and remove), poll votes and withdrawals, acknowledgements, save/follow/mute |
 | `ViewReport` | 60 / min | person | `POST /post-views` |
@@ -142,7 +149,7 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | `ChatRead` | 300 / min | person | `POST /conversations/{id}/read` |
 | `Report` | 20 / hour | person | reporting posts, comments, messages |
 | `Moderate` | 60 / min | person | dismissing and removing; **now also** deleting posts and comments that aren't the caller's |
-| `ManagePeople` | 60 / min | person | invites (create, revoke, renew), roles, deactivation, reactivation |
+| `ManagePeople` | 60 / min | person | invites (create, revoke, renew), roles, deactivation, reactivation, password reset links |
 | `ImportPreview` | 30 / min | person | CSV import previews |
 | `ImportPeople` | 10 / hour | person | CSV imports |
 | `ManageGroups` | 60 / min | person | Admin › Groups: appointing admins, privacy, delete, restore, required groups |
@@ -151,7 +158,7 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 
 | Item | Status | Enforced at | Test |
 |---|---|---|---|
-| Every public endpoint that checks a secret is limited (sign-in, setup, accepting an invite) | met | see the table | `tests/auth.rs`, `tests/setup.rs`, `tests/invites.rs` |
+| Every public endpoint that checks a secret is limited (sign-in, setup, accepting an invite, previewing and using a reset link) | met | see the table | `tests/auth.rs`, `tests/setup.rs`, `tests/invites.rs`, `tests/password_resets.rs` |
 | The public invite preview (`GET /invites/{token}/preview`) had no limit: an unauthenticated database lookup per request | **fixed** | a new `Limit::InvitePreview`, 30 a minute per address, in `invites::preview` | `tests/rate_limits.rs` `invite_previews_are_limited_per_address` |
 | The expensive reads are limited: search, typeahead, link previews, realtime connects, uploads | met | see the table | `tests/search.rs`, `tests/link_previews.rs`, `tests/realtime.rs`, `tests/uploads.rs` |
 | Writes without a limit at 0.0.47: group settings (edit, archive, unarchive), membership (join, leave, add, remove, change role, cancel, approve and decline requests), comment edits, deleting posts and comments, pinning, closing polls, ending and unpublishing announcements, profile and preferences, marking the feed seen; and the directory search (`GET /users?q=`, a trigram scan like typeahead). Each writes rows, and most fan out realtime events, notifications or audit entries, so one person could flood others or the audit log | **fixed** | `Limit::Edit` (30 / min) now also covers group settings, comment edits, deleting one's own posts and comments (someone else's count against `Moderate`), pins, closing polls, ending and unpublishing announcements, profile and preferences; a new `Limit::Membership` (60 / min, `groups::limit_membership`) covers joining, asking and cancelling, leaving, deciding requests and member changes; `MarkRead` covers marking the feed seen; `Typeahead` covers directory searches. Each is checked after the permission and validation checks, and only changes that change something count (profile, theme, feed marker, ending, cancelling included) | `tests/rate_limits.rs` (one test per family, each refused with `429` and nothing changed; `group_settings_are_limited_after_who_may_and_whats_wrong` shows a forbidden or invalid request still answered as such; `changes_that_change_nothing_cost_nothing` runs 14 no-ops with the limits used up; `deleting_someone_elses_posts_and_comments_counts_as_moderation`) |
@@ -206,6 +213,7 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | Request logs name the route template, never the URI, so IDs and query strings (and invite tokens) stay out; unrouted paths are logged with token-like segments redacted. No bodies, cookies or `Authorization` headers are logged | met | `request_span` `http/middleware.rs:161-204` | `token_like_path_segments_are_redacted`; `tests/invites.rs` `invite_tokens_are_logged_only_as_route_templates` |
 | Internal errors are logged with their cause and answered with a bare `500` problem; no SQL, paths or stack traces reach clients | met | `http/problem.rs:427-442` | `problem.rs` tests |
 | The database URL (with its password) never appears in logs, and media workers can't read it (Gienah's shielding) | met | `config.rs`; `media/sandbox.rs` | `tests/media_worker.rs` |
+| Invite and reset tokens travel in URL paths (`/invite/<token>`, `/reset/<token>`, `/api/v1/invites/<token>/…`, `/api/v1/password-resets/<token>/…`). Beacon logs route templates only, but a reverse proxy in front of it logs full paths by default, so whoever reads its access log could use a pending link | **follow-up** | Deployment guidance: the proxy must not log those paths ([F3](#f3-tls-for-staging-and-production), with an nginx example; `docs/ops/nas.md` Settings). Moving the tokens into the URL fragment (`/reset#<token>`, never sent to any server) is [F9](#f9-smaller-follow-ups) | — |
 | Personal data in logs is limited to IDs (`user_id` at setup), the client address only in the database (sessions, audit) | met | `setup.rs:218` | — |
 | Secrets through files (`BEACON_DATABASE_URL_FILE`), as the design's Config row promises ("secrets via env or `*_FILE` paths") | **follow-up** | Only environment variables today. See [F8](#f8-deployment) | — |
 
@@ -258,7 +266,7 @@ Not checked here: the NAS itself (agents don't touch it). After this branch ship
 
 The follow-ups to finish before the MVP, as the independent review of this branch put them (2027-01-02):
 
-1. **[F1](#f1-password-change-and-reset), password change and reset**, with [F2](#f2-absolute-session-lifetime)'s absolute session lifetime: Martin builds both next, as one feature.
+1. ~~**[F1](#f1-password-change-and-reset), password change and reset**, with [F2](#f2-absolute-session-lifetime)'s absolute session lifetime~~: **done** on `feature/hadar-passwords`.
 2. **[F3](#f3-tls-for-staging-and-production), TLS** in front of staging, and in the production docs; HSTS (`BEACON_HSTS_MAX_AGE`) only once Beacon has a host name of its own, starting at 300 seconds.
 3. **[F7](#f7-dependency-advisories), an advisory run** with `scripts/security/audit-deps.sh` before the release, and the mobile advisories its first run found dealt with (Aston).
 4. **[F4](#f4-http-server-timeouts-and-connection-limits), header timeouts and connection limits**, unless the production docs make a TLS reverse proxy mandatory (it then enforces them).
@@ -268,6 +276,8 @@ The follow-ups to finish before the MVP, as the independent review of this branc
 
 ### F1. Password change and reset
 
+**Done** on `feature/hadar-passwords` (plan `docs/plans/2027-01-02-hadar-passwords.md`): as recommended below, with reset links valid 24 hours rather than one (the owner's call, since they're shared by hand), creating them limited by `ManagePeople`, and the current session kept with a new token. The rows above say where each part is enforced and tested. What was recommended:
+
 **What:** nobody can change their password, and there's no reset. F01 asks for both ("admin-issued reset links when SMTP isn't set up").
 **Why it matters:** a leaked or shared password can't be rotated; the only remedy is deactivating the account. Before 0.1.0 this is the most important gap on this list.
 **Recommendation:** a small feature of its own, server first:
@@ -276,6 +286,8 @@ The follow-ups to finish before the MVP, as the independent review of this branc
 - Web: Settings › Security; mobile: the same screen.
 
 ### F2. Absolute session lifetime
+
+**Done** on `feature/hadar-passwords` (the cap, 90 and 180 days, from each session's creation; sessions older than that at deploy ended then). Still open: revoking the presented session when someone signs in again from the same browser, which the cap now bounds. What was recommended:
 
 **What:** sessions expire after 30 (web) or 90 (mobile) days without use, but a session used every day never ends. Signing in again from a signed-in browser also leaves the old session valid until it expires.
 **Recommendation:** cap `expires_at` at `created_at` plus 90 days (web) and 180 days (mobile), as the research suggests, in `session::create` and the refresh query (no migration needed); revoke the presented session when someone signs in again from the same browser. It signs everyone out on a schedule, so it's the owner's call; with Entra (Diphda) the identity provider's policy may decide instead.
@@ -290,6 +302,22 @@ The follow-ups to finish before the MVP, as the independent review of this branc
 4. **HSTS, only with a host name of Beacon's own.** HSTS covers every port of a host name, so with `https://<nas-name>` it would make browsers upgrade `http://<nas-name>:<any port>` as well (the NAS's other apps, UGOS's admin page) for as long as it says. Once Beacon has its own name (`beacon.<domain>`), set `BEACON_HSTS_MAX_AGE=300` in `.env`, run `scripts/deploy-nas.sh` once (it installs the stack file that passes the variable on), check that everything on that name still opens, then raise it (a year is `31536000`). `0` tells browsers to forget an earlier value.
 
 For production: the same, with a certificate the organisation manages; and no published Beacon port other than the proxy's.
+
+**Whatever the proxy, keep link tokens out of its access log.** Invite and password reset links carry their token in the path: `/invite/<token>` and `/reset/<token>` (the pages), `/api/v1/invites/<token>/preview|accept` and `/api/v1/password-resets/<token>/preview|complete` (what the pages call). Beacon logs only route templates, but proxies log full request lines by default, so anyone who can read the proxy's log (or the log shipper behind it) could use a link that's still pending: a reset link signs them in as its person. Turn access logging off for those paths, or log them without the path. With nginx:
+
+```nginx
+# Invite and reset links carry a secret in the path: never log them.
+location ~ ^/(invite|reset)/ {
+    access_log off;
+    proxy_pass http://beacon;
+}
+location ~ ^/api/v1/(invites|password-resets)/ {
+    access_log off;
+    proxy_pass http://beacon;
+}
+```
+
+(Or keep a log with a `log_format` that leaves out `$request` and `$request_uri` for those locations.) Caddy logs nothing unless a site says `log`; if it does, use `log_skip` with a `path_regexp` matcher for the same paths. UGOS's reverse proxy and `tailscale serve` don't write per-request logs by default.
 
 ### F4. HTTP server timeouts and connection limits
 
@@ -321,6 +349,7 @@ The script runs `npm audit --omit=dev` for every workspace, and `cargo audit` ag
 
 - Approving join requests in bulk ("approve all"), so a large backlog doesn't wait on `Membership`'s 60 a minute.
 - `posts::update` still counts every valid edit against `Edit`, even one that changes nothing (it predates this branch); the endpoints this branch limited count only real changes.
+- Invite and reset tokens in the URL fragment rather than the path (`/invite#<token>`, `/reset#<token>`): browsers never send the fragment, so the token would stay out of every access log and `Referer` for good, whatever sits in front of Beacon. The pages would read it in the browser and send it in the request body (`POST /invites/preview` and so on), and old path links would keep working for a release. Until then, the proxy guidance under [F3](#f3-tls-for-staging-and-production) applies.
 
 ## How to keep this current
 

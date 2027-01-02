@@ -26,6 +26,7 @@ import {feedKey, forgetGroupPosts} from '../lib/posts';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
 import {metadata} from '../posts/RelativeTime';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {GroupSettingsDialog} from './GroupDialogs';
 import {PRIVACY_LABELS, PrivacyIcon} from './privacy';
 
@@ -247,13 +248,16 @@ export function GroupHeader({group}: {group: Group}) {
         </div>
       </div>
       {group.archivedAt && (
-        <InlineAlert variant="neutral">
-          <Heading>This group is archived</Heading>
-          <Content>
-            Its posts can still be read, but nobody can post, join or ask to join.
-            {viewer.canArchive ? ' You can unarchive it from More group actions.' : ''}
-          </Content>
-        </InlineAlert>
+        // Across a page that takes the whole width, its sentences keep a readable length.
+        <div className={style({...measure()})}>
+          <InlineAlert variant="neutral">
+            <Heading>This group is archived</Heading>
+            <Content>
+              Its posts can still be read, but nobody can post, join or ask to join.
+              {viewer.canArchive ? ' You can unarchive it from More group actions.' : ''}
+            </Content>
+          </InlineAlert>
+        </div>
       )}
       <DialogContainer onDismiss={() => setDialog(null)}>
         {dialog === 'settings' ? (

@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
 
 import {ApiProblemError} from './http';
-import {WEAK_PASSWORD_MESSAGE, weakPasswordMessage} from './validation';
+import {confirmPasswordError, WEAK_PASSWORD_MESSAGE, weakPasswordMessage} from './validation';
 
 const problem = (extra: object) =>
   new ApiProblemError(422, {
@@ -25,5 +25,15 @@ describe('weakPasswordMessage', () => {
   it('says something general when the server gave no reason', () => {
     expect(weakPasswordMessage(problem({}))).toBe(WEAK_PASSWORD_MESSAGE);
     expect(weakPasswordMessage(problem({detail: '  '}))).toBe(WEAK_PASSWORD_MESSAGE);
+  });
+});
+
+describe('confirmPasswordError', () => {
+  it('asks for the new password again, exactly as typed', () => {
+    expect(confirmPasswordError('', 'quiet harbour lantern')).toBe('Enter the new password again.');
+    expect(confirmPasswordError('quiet harbour lanterns', 'quiet harbour lantern')).toBe(
+      'The passwords don’t match.'
+    );
+    expect(confirmPasswordError('quiet harbour lantern', 'quiet harbour lantern')).toBeNull();
   });
 });

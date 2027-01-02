@@ -26,7 +26,8 @@ pub enum Action {
     UserUpdated,
     /// An owner or admin changed someone's organisation role (from, to).
     UserRoleChanged,
-    /// An owner or admin deactivated someone (with how many sessions and invites ended).
+    /// An owner or admin deactivated someone (with how many sessions, invites and reset links
+    /// ended).
     UserDeactivated,
     /// An owner or admin reactivated someone.
     UserReactivated,
@@ -34,6 +35,16 @@ pub enum Action {
     /// from, `upload` or `entra`): until the person uploads one of their own, Entra's photo isn't
     /// brought back.
     UserPhotoRemoved,
+    /// A person changed their own password (with how many of their other sessions ended).
+    UserPasswordChanged,
+    /// An owner or admin created a password reset link for someone. Names the person only: the
+    /// link is never recorded.
+    UserPasswordResetLinkCreated,
+    /// An owner or admin revoked the pending password reset link for someone, before it was used.
+    UserPasswordResetLinkRevoked,
+    /// A person set a new password with a reset link (with who issued it and how many sessions
+    /// ended).
+    UserPasswordReset,
     GroupCreated,
     /// A group's settings changed (the details list the changed fields).
     GroupUpdated,
@@ -104,7 +115,7 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 45] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -115,6 +126,10 @@ impl Action {
         Self::UserDeactivated,
         Self::UserReactivated,
         Self::UserPhotoRemoved,
+        Self::UserPasswordChanged,
+        Self::UserPasswordResetLinkCreated,
+        Self::UserPasswordResetLinkRevoked,
+        Self::UserPasswordReset,
         Self::GroupCreated,
         Self::GroupUpdated,
         Self::GroupArchived,
@@ -169,7 +184,11 @@ impl Action {
             | Self::UserRoleChanged
             | Self::UserDeactivated
             | Self::UserReactivated
-            | Self::UserPhotoRemoved => "user",
+            | Self::UserPhotoRemoved
+            | Self::UserPasswordChanged
+            | Self::UserPasswordResetLinkCreated
+            | Self::UserPasswordResetLinkRevoked
+            | Self::UserPasswordReset => "user",
             Self::GroupCreated
             | Self::GroupUpdated
             | Self::GroupArchived
@@ -209,6 +228,10 @@ impl Action {
             Self::UserDeactivated => "user.deactivated",
             Self::UserReactivated => "user.reactivated",
             Self::UserPhotoRemoved => "user.photo_removed",
+            Self::UserPasswordChanged => "user.password_changed",
+            Self::UserPasswordResetLinkCreated => "user.password_reset_link_created",
+            Self::UserPasswordResetLinkRevoked => "user.password_reset_link_revoked",
+            Self::UserPasswordReset => "user.password_reset",
             Self::GroupCreated => "group.created",
             Self::GroupUpdated => "group.updated",
             Self::GroupArchived => "group.archived",
