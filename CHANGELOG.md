@@ -23,6 +23,22 @@ On the web, pages use the whole width beside the navigation, with side columns, 
 - Admin and moderation tables no longer run into the page's edge at 1024px.
 - The audit log's filters line up.
 
+Filter the People directory by department and by location, on the web and in the mobile app (Canopus, part 2).
+
+### Added
+- Filter the People directory by department and by location, alone or together and with a search, on the web and in the mobile app. Each filter lists its choices with how many people have each, narrowed by the other filter, so no choice leads to an empty list. The filters in use show beside the search and clear in one go, and on the web they stay in the address, so a filtered list can be shared.
+- A profile's department and location open the directory filtered by them.
+- The API: `GET /api/v1/users` takes `department` and `location` (one value each, matched whatever their case), and `GET /api/v1/users/facets` lists the departments and locations of active people, each narrowed by the other filter.
+
+## [0.0.60] - 2027-01-02
+
+Posts show the faces of the last people to react, and of the last people to see them for those who may see who (Canopus, part 5).
+
+### Added
+- A post's reactions show the faces of the last three people to react, between the emoji and the count, on the web and in the app. They update live as people react.
+- "Seen by" shows the faces of the last three people to see the post, for the readers who may open the list (the author, and the group's admins and moderators), and updates as more people see it.
+- The API: a post's `reactions` carry `recent`, its last three reactors, newest first, and a post carries `recentlySeenBy` (empty for readers who may not see who); `PUT` and `DELETE /api/v1/posts/{id}/reaction` answer with them, and `reactions.changed` carries `recent` for posts.
+
 ## [0.0.59] - 2027-01-02
 
 Owners and admins can see the current deployment: what's running, what the server uses and stores, and how that has changed over the last hour to the last 90 days (Nunki).

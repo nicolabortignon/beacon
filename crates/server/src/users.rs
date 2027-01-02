@@ -739,8 +739,10 @@ macro_rules! directory_filters {
 }
 
 /// The first page of the directory: active people in the department `$2` and the location `$3`
-/// (each null for everyone), in name order, at most `$1`. It walks `users_directory_idx` and
-/// checks the filters on each row. Public so the query-plan test can `EXPLAIN` it.
+/// (each null for everyone), in name order, at most `$1`. Unfiltered it walks
+/// `users_directory_idx`; filtered, Postgres scans the active people once with a top-N sort
+/// (about 1 to 2 ms at 3,000 people, as measured in the Canopus plan). Public so the query-plan
+/// test can `EXPLAIN` it.
 pub const DIRECTORY_SQL: &str = concat!(
     "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
             lower(u.display_name) as sort_name, null::real as score \

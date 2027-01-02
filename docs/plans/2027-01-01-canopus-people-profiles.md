@@ -1,11 +1,12 @@
 # Canopus: people and profiles (manager chain, directory filters, profile photos)
 
-> **For Claude:** four branches (and a fifth if the owner wants it), each from `origin/develop` and each its own release, built test-first (superpowers:test-driven-development), in this order: `feature/canopus-manager-chain` (web and mobile), `feature/canopus-directory-filters` (server, web, mobile), `feature/canopus-photos-server` (dark), then `feature/canopus-photos` (web and mobile, stacked on the server branch until that is on `develop`). Aston leads Canopus; the web `Initials` and native `Avatar` it extends are Aston's building blocks.
+> **For Claude:** five slices, each from `origin/develop` and each its own release, built test-first (superpowers:test-driven-development), in this order: `feature/canopus-manager-chain` (web and mobile), `feature/canopus-directory-filters` (server, web, mobile), `feature/canopus-photos-server` (dark), `feature/canopus-photos` (web and mobile, stacked on the server branch until that is on `develop`), then slice 5, faces (the owner said yes, 2027-01-02): `feature/canopus-faces-server` (Martin's agents) merged into `feature/canopus-faces` (web and mobile), one release. Aston leads Canopus; the web `Initials` and native `Avatar` it extends are Aston's building blocks.
 
 **Goal** (queue item 23, F05 and F06 in `docs/research/workplace-features.md`):
 1. A profile shows the person's **whole reporting line**, from the top of the organisation down to their manager, not just their manager.
 2. The People directory **filters by department and by location**, alone or together, with or without a search.
 3. People **upload, change and remove their own profile photo**, and it shows everywhere their initials show today, on web and mobile. Owners and admins can remove someone's photo (never set one), and that's audited.
+4. Under each post, the **faces of the last people to react**, and, for those who may see who has seen it, **of the last people to see it**, beside the counts (slice 5).
 
 **Not in scope:** a crop or position editor on the web (the server crops to a square from the centre; the mobile pickers' own square crop editor comes free), photos for groups, photos from Entra (Dubhe will decide whose photo wins), realtime updates of someone's new photo (clients see it on their next fetch), filters on more fields (job title, manager) or several values of one field, and admin editing of other people's profiles (Enif).
 
@@ -44,6 +45,14 @@ Client only: Markab's `GET /org-chart/{id}/chain` already answers "from the top 
 ---
 
 ## Slice 2: directory filters (`feature/canopus-directory-filters`, server, web, mobile)
+
+**Server as built** (`feature/canopus-filters-server`, Martin's agent, 2027-01-02; where it differs from the sections below, this wins; the web and mobile clients are Aston's):
+- **Cursors:** a filtered list's cursor carries `f`, the FNV-1a of the lower-cased department, a NUL, then the lower-cased location. The plain directory's cursors carry no `f` and are unchanged (still version 1), so cursors clients hold keep working. Another case or spaces around a filter are the same list.
+- **Facets:** a tie between spellings goes to the first in code-point order (`mode() within group (order by … collate "C")`, the same in every database), so "London" beats "london". Ties for the 500th place go in name order. Empty values (`''`) are left out as well as missing ones.
+- **Rate limit:** filtered pages and `GET /users/facets` count against `Limit::Typeahead` (300 a minute, as directory searches since Hadar's baseline): each may read every active person. The plain directory stays unlimited.
+- **Validation:** `validate::optional_line` with `MAX_LINE`, as the profile fields: line and paragraph separators are refused with control characters; both parameters are reported when both are wrong. A repeated parameter is `422` on it, as `q` is.
+- **Policy:** `can_see_directory` guards `GET /users` and `GET /users/facets` (not yet the profile, `GET /users/{id}`, which has no check of its own today).
+- **Measured** (below): no index, no migration.
 
 ### API (`/api/v1`, tag `people`, any signed-in person)
 
@@ -85,6 +94,7 @@ Pickers and trays are labelled ("Department", "Location"); the chosen value is r
 - The filtered directory walks `users_directory_idx` (`lower(display_name), id`, active only) and checks the filters on each row. Worst case, a rare value scans all 3,000 active rows through the index: about a millisecond. No new index: one on `(lower(department), lower(display_name), id)` would save under a millisecond at this size, and cost a write on every profile edit.
 - Facets: one scan of active people with a hash aggregate per list, about 1 ms each.
 - Measured with `EXPLAIN (ANALYZE, BUFFERS)` by an ignored test in `crates/server/tests/users.rs` (`directory_filter_query_plans`, run with `--ignored --nocapture`), like Markab's; the numbers go in this plan when measured. If either exceeds 5 ms, an index migration takes the next free number.
+- **Measured** (2027-01-02, the Mac, Postgres 19, 3,001 active people from sample data: 11 departments, 7 locations; the whole `users` table is 123 pages). With a filter the planner prefers one sequential scan of those pages and a top-N sort to walking the index: **0.8 to 2.1 ms** (Engineering, 896 people: 2.1 ms; Legal in Dublin, 10 people: 1.2 ms, 0.8 ms as a generic plan with `$2 IS NULL OR …`). Unfiltered, the directory still walks `users_directory_idx`: 0.14 ms. **Facets:** a sequential scan, a sort and a group aggregate per list: **1.3 to 1.6 ms** each (the generic plan included), so about 3 ms for the two. All under 5 ms: no index, no migration. Over HTTP in the test harness (debug build) every directory request took 18 to 20 ms, filtered or not, and facets 22 ms.
 
 ### Tests
 **Server** (`crates/server/tests/users.rs`, `#[sqlx::test]` over HTTP): each filter alone, both, with `q`; case-insensitive matching; deactivated people never listed or counted; pages without repeats or gaps under filters; a cursor from another filter refused; 101 characters and control characters refused; facets cross-filtered, case variants merged under the most common spelling, empty values left out, name order, the 500 cap; 401 without a session; `policy::can_see_directory` unit test; OpenAPI drift.
@@ -201,7 +211,7 @@ The owner's rules (via Martin, 2027-01-01): photos use S2's own `Avatar`, stacks
   - **In an `AvatarGroup`:** it reads the group's size from S2's `AvatarContext`, so a fallback `Initials` takes the same size and overlap as the photos beside it.
   - **Decorative:** `alt=""` and `aria-hidden`, because the name is always next to it. Where a stack stands alone, the `AvatarGroup`'s `label` names it.
 - **Used everywhere a person is shown,** replacing every direct `Initials` use: the account button (`app/AppShell.tsx`), posts (`posts/PostCard.tsx`, `UnsentPostCard.tsx`), comments (`posts/engagement/comments/CommentItem.tsx`), people lists (`posts/engagement/PeopleList.tsx`: reactors, voters, seen by), members and requests (`groups/MembersPanel.tsx`), notifications (`ui/NotificationList.tsx`), mention typeahead (`composer/TypeaheadPlugin.tsx`), the org chart (`people/OrgChart.tsx`), the directory and profiles (`routes/people.tsx`, `routes/person.tsx`, `people/ReportingLine.tsx`), the Me page (`routes/me.tsx`), and chat (`ui/chat/ChatThread.tsx` and `ui/chat/ConversationList.tsx`, from Atria's blocks, once they're on `develop`). `Initials` stays, used only by `PersonAvatar`.
-- **Stacks (`AvatarGroup`):** no screen stacks people today. Group conversations in chat (`ConversationList`) get one for their first three members. Faces on "Seen by" and on reactions need the server to send the first few people with each post's counts, which it doesn't yet: that's slice 5, below, if the owner wants it.
+- **Stacks (`AvatarGroup`):** no screen stacks people today. Group conversations in chat (`ConversationList`) get one for their first three members. Faces on "Seen by" and on reactions need the server to send the first few people with each post's counts, which it doesn't yet: that's slice 5, below.
 - **Edit profile** (`routes/settings-profile.tsx`): a **Profile photo** section above the fields, with the photo (or initials) at size L, **Upload photo** or **Change photo** (a React Aria `FileTrigger` on an S2 `Button`, accepting `image/jpeg,image/png,image/gif,image/webp`), and **Remove photo** behind a confirmation ("Remove your photo? Your initials show instead."). Its description says "JPEG, PNG, GIF or WebP, at least 128 pixels square, up to the upload limit. Photos are cropped to a square from the centre." The button shows progress while uploading; success is announced ("Photo updated", "Photo removed") and errors show in an inline alert in the server's words. Big files are refused before upload, with the same message.
 - **Removing someone's photo** (owners and admins): on a profile with a photo that isn't theirs, **Remove photo** behind a confirmation ("Remove Ada Lovelace's photo? They can add a new one. This is recorded in the audit log.").
 - The audit log (`routes/admin-audit.tsx`) labels `user.photo_removed` "Removed someone’s photo" (added in slice 3).
@@ -228,9 +238,151 @@ Photos are decorative everywhere (`alt=""` and `aria-hidden` on the web; hidden 
 
 ---
 
-## Slice 5 (if the owner wants it): faces on "Seen by" and reactions
+## Slice 5: faces on "Seen by" and reactions (`feature/canopus-faces-server`, then `feature/canopus-faces`)
 
-Posts carry only counts for seen-by and reactions. Faces need the server to send, with each post, the first three people of each (a lateral join limited to 3 per post, through the existing `post_views (post_id, seen_at desc)` and `post_reactions (post_id, …)` indexes; a feed page of 20 posts adds two small index lookups per post). The web then shows an `AvatarGroup` of `PersonAvatar`s before "Seen by 12" and the reaction counts, and mobile the same with overlapping `Avatar`s. Its own branch (`feature/canopus-faces`) after slice 4, and only on the owner's word.
+**Decided by the owner** (2027-01-02 08:12 UTC, relayed by Martin): build it. **Two branches, one release** (Canopus part 5): the server half by Martin's agents, from `origin/develop` once slice 3 is on it, reviewed on its own; the web and mobile half by Aston, from `origin/develop` once slice 4 is on it, with the server branch merged in, released together. If the clients aren't ready when the server half has been reviewed, it may ship alone, dark: it only adds fields.
+
+**Does the server need a change? Yes, a small one.** Slice 3 put `photo` on every `UserSummary`, but a post carries no people for its engagement: `Post.reactions` is counts only (`ReactionSummary`: `counts`, `total`, `viewerReaction`), `Post.seenCount` is a number, and `reactions.changed` and `seen.changed` carry counts. People are only in the paged lists the buttons open (`GET /posts/{id}/reactions`, `GET /posts/{id}/seen-by`); asking for those for every post of a feed would be 40 more requests a page. So each post brings its first few. **No migration:** the lists' own indexes (0005) already answer "the newest three of this post": `post_reactions_recent_idx (post_id, created_at desc, user_id desc)` and `post_views_recent_idx (post_id, seen_at desc, user_id desc)`.
+
+### What people see
+- **Reactions.** Under a post, the pill shows its most used reactions, then the faces of the **last three people to react** (whatever their reaction), then the total: 👍🎉❤️, three faces, "14". One person, one face; nobody, no pill, as today.
+- **"Seen by".** For the post's author and the group's admins and moderators, who may open the list, the faces of the **last three people to see it** come before the text: three faces, then "Seen by 57". Everyone else keeps "Seen by 57" as plain text with no faces: they may not know who.
+- **The faces are the top of the list the button opens**, in its order, newest first. Changing one's reaction counts as reacting again, so the reader's own face leads the stack once they react. Each face is the person's photo, or their initial in their colour while it loads and when there's none.
+- **No "+N":** the count beside the faces already says how many.
+- **Pressing** opens "Who reacted" and "Seen by" as today; there's nothing new to focus.
+- **Live:** when someone reacts, the faces change with the counts; the author's "Seen by" faces follow the count within a few seconds.
+- **Not in this slice:** faces on comments' reaction pills (smaller, and rarely more than a few people), in notifications, or in the lists themselves, which already show everyone with their photo (slice 4).
+
+### API (`/api/v1`: no new endpoints, error codes, permissions or migration)
+
+| What | Change |
+|---|---|
+| `Post.reactions` | `PostReactionSummary`: `ReactionSummary`'s fields, and `recent` |
+| `Post.recentlySeenBy` | New |
+| `PUT` and `DELETE /posts/{id}/reaction` | `200 PostReactionSummary` (was `ReactionSummary`; only `recent` is added) |
+| `reactions.changed` (realtime) | Gains `recent` |
+| Comments, comment reactions, `seen.changed` | Unchanged |
+
+```ts
+// packages/core/src/engagement.ts, checked by engagement.contract.ts
+/** The most people a post's faces list, in `reactions.recent` and `recentlySeenBy`. */
+export const RECENT_PEOPLE = 3;
+
+/** A post's reactions: the counts, and the last people to react. */
+export interface PostReactionSummary extends ReactionSummary {
+  /** At most 3, newest first, whatever their reaction, as "Who reacted" lists them. */
+  recent: UserSummary[];
+}
+
+// packages/core/src/groups.ts, Post, checked by groups.contract.ts
+  reactions: PostReactionSummary;
+  /** The last people to see it: at most 3, newest first, as "Seen by" lists them. Empty unless `viewer.canSeeSeenBy`. */
+  recentlySeenBy: UserSummary[];
+
+// packages/realtime/src/events.ts, ReactionsChangedData, checked by events.contract.ts
+  /** A post's last reactors, as `Post.reactions.recent`; `null` for a comment's reactions. */
+  recent: UserSummary[] | null;
+```
+
+On the server, `PostReactionSummary` flattens `ReactionSummary` (`#[serde(flatten)]`, as `Group` flattens `GroupSummary`) and adds `recent: Vec<UserSummary>`, so comments' `ReactionSummary` stays as it is (and `Copy`).
+
+**As built:** core's `PostReactionSummary` is a type alias, `ReactionSummary & {recent: UserSummary[]}`, rather than an interface extending `ReactionSummary`: the contract spells it as an intersection (`allOf`), and the contract checks' `Same` only matches a nested intersection with an intersection, so `Post`, and every page of posts, still compares as the contract's. Same members either way.
+
+**Rules**
+- **Order and limit.** `recent` follows `post_reactions.created_at desc, user_id desc`, and `recentlySeenBy` `post_views.seen_at desc, user_id desc`, at most `RECENT_PEOPLE` each: exactly the first page of `GET /posts/{id}/reactions?limit=3` and of `GET /posts/{id}/seen-by?limit=3`. So `recent` has `min(total, 3)` people, and `recentlySeenBy` `min(seenCount, 3)` for those who may see who.
+- **Who gets them.** `recent`: whoever the post is answered to, because whoever can read a post may open "Who reacted" (`policy::read_engagement`). `recentlySeenBy`: only where `policy::see_seen_by` allows (`viewer.canSeeSeenBy`: the author and the group's admins and moderators), and `[]` for everyone else, whatever `seenCount` says. Never the author, whose views never count.
+- **Privacy, in one line:** a face is always someone the reader could already see one press away, at the top of the list the button opens. Secret and closed groups need nothing new: faces come only inside a post, which is only answered to those who can read it. If guests are ever narrowed (`can_see_directory`), the faces follow whatever the lists then do.
+- **Deactivated people** stay, as they do in the lists and the counts, with their photo (slice 3). Sample people likewise.
+- **Where:** every `Post` answer (the home, group and hashtag feeds and a group's pinned posts, Saved, a single post, a created or edited post, whose faces start empty) and the post reaction answers.
+
+### Server (`feature/canopus-faces-server`, Martin's agents)
+- `reactions::recent_for_posts(db, &[Uuid])` and `views::recent_for_posts`, each returning `HashMap<Uuid, Vec<UserSummary>>` in one query however many posts there are:
+  ```sql
+  select r.post_id, u.id, u.display_name, u.job_title, u.department, u.photo_media_id
+  from unnest($1::uuid[]) as p (id)
+  cross join lateral (
+      select post_id, user_id, created_at from post_reactions where post_id = p.id
+      order by created_at desc, user_id desc limit 3
+  ) r
+  join users u on u.id = r.user_id
+  order by r.post_id, r.created_at desc, r.user_id desc
+  ```
+  and the same on `post_views` by `seen_at`.
+- `engagement::for_posts` asks for the reactors of every post, and for the viewers only of posts whose `see_seen_by` allows (no query when none does). `PostEngagement`, `PostExtras`, `placeholder_extras` (no one) and `PostRow::into_post` carry them.
+- `on_post` (set and take back) reads `recent` in its transaction after the change, so the answer has the caller's face first (or no longer) and agrees with the event it emits.
+- **Realtime:** `Facts::read` reads `recent_for_posts` for the batch's reacted posts, in one query beside their counts, and `message` puts it in `ReactionsChangedData.recent` (`None` for comments). Merged events carry the faces as they are at delivery, as they carry the counts. `seen.changed` stays a count: it reaches everyone who can read the group's posts, most of whom may not see who, and an event is one message for its whole audience (`Prepared`), so it can't carry people for some of them.
+- **Contract:** OpenAPI (`PostReactionSummary` registered, the two post reaction responses, `Post`, `ReactionsChangedData`), `UPDATE_CONTRACTS=1 cargo test -p beacon-server --test openapi_drift`, `packages/api` regenerated.
+- **The TypeScript gate stays green,** as slice 3's contract commit kept it, with nothing visible: core's `RECENT_PEOPLE`, `PostReactionSummary` and `Post.recentlySeenBy`, and realtime's `recent`; mobile's `parsePost` reads `reactions.recent` and `recentlySeenBy` through `parseUserSummary` (malformed people dropped, at most 3, missing as `[]` for servers before slice 5) and the post reaction answers through a post variant of `parseReactionSummary`; the reaction helpers keep `recent` by spreading the summary rather than rebuilding it (web `withViewerReaction`, mobile `withReaction` and `useReaction`, generic where posts and comments share them); fixtures gain `recent: []` and `recentlySeenBy: []`.
+
+### Caching and live updates
+- **HTTP:** unchanged. API answers are `no-store`; photos are immutable and fetched once per device.
+- **The faces live in the post** wherever it's kept (the web's query caches, through `patchCachedPost`; mobile's screens, through the app's events) and change with it:
+  - **The reader's own reaction:** the button and the counts change at once, as today; the faces come with the answer, because the client can't know who else is in the top three. The web's `writeReactions` already stores the whole answer, and mobile's `onConfirmed` already sends `{reactions}` to every screen.
+  - **`reactions.changed`:** a post's faces are replaced from `recent` along with its counts. After the reader's own change, the web's check compares the faces' IDs as well as the counts, and refreshes the post if they differ; mobile's `withLiveCounts` replaces the summary when the faces differ, even if the counts don't. An event without `recent` leaves the faces alone.
+  - **`seen.changed`:** the count, as today; and when the post is shown to someone with `viewer.canSeeSeenBy`, it's fetched again, spread and gathered as for `post.updated` (`refreshPost`, `LIVE_REFETCH_SPREAD_MS.content`, one fetch per post per wait), so the author's faces follow. Only authors and the group's admins and moderators ever fetch for it: for a company-wide post seen 1,000 times in its first hour, a few requests a minute per author's tab.
+- **Posts kept from before this release** (or from an older server) have no faces: missing `recent` and `recentlySeenBy` read as none (`postFaces`, below).
+
+### Web (`feature/canopus-faces`, Aston)
+The owner's rule holds: stacks of people are S2's `AvatarGroup`, here through slice 4's `PersonAvatarGroup` (S2's `AvatarGroup` at size 20, of `PersonAvatar`s).
+- **`postFaces(post)`** (`packages/core/src/engagement.ts`, shared with mobile) returns `{reactors, seenBy}`: `reactions.recent` while `total > 0`; `recentlySeenBy` only with `viewer.canSeeSeenBy` and `seenCount > 0`; each at most `RECENT_PEOPLE`, and missing fields as `[]`.
+- **Reactions** (`posts/engagement/ReactionSummary.tsx`): `ReactionSummaryButton` takes `people?: readonly UserSummary[]` (posts pass `reactors`, comments nothing) and puts `<PersonAvatarGroup people={people} />` between the emoji and the count, without `total`, so without "+N". Its `aria-label` (`describeReactions`: "14 reactions: Like, Celebrate and Love") doesn't change. The pill is then 24px high (its 2px padding round the 20px group), the summary row's existing `minHeight`, so nothing moves. While hovered it sets `--s2-container-bg` to its `gray-100` fill, so the faces' rings follow it.
+- **"Seen by"** (`posts/engagement/SeenBy.tsx`): `SeenBy` takes `people`; when the reader may open the list and there are people, the `MetaButton` holds the stack, then "Seen by 57" (`styles`: inline flex, centred, `gap: 4`). The stack is `aria-hidden`, so the button's name stays its text. The plain-text form never has faces.
+- **The card** (`posts/PostCard.tsx`) sets `--s2-container-bg` to `layer-2` and takes its background from it, as S2's `Card` does. The faces' rings (S2 `Avatar`'s `isOverBackground` outline, and `PersonAvatar`'s) are drawn in that variable, which otherwise holds the `Provider`'s background, not the card's.
+- **`PostEngagement.tsx`** passes `postFaces(post)` down. The summary row already wraps, so at 320px the "Seen by" cluster takes a line of its own rather than widening the page.
+- **Live** (`live/routing.ts`), as above: `withCounts` takes `recent`; the check after a local change compares the faces too; `seen.changed` refreshes the post for those who may see who.
+- `PersonAvatarGroup` is unchanged but for its header comment (the new uses, and why they have no "+N"). `test/mockApi.ts` gains posts with faces, with and without photos, for tests and screenshots.
+
+### Mobile (`feature/canopus-faces`, Aston)
+- **Reactions** (`components/engagement/ReactionSummaryButton.tsx`): `people?: readonly UserSummary[]`, drawn between the emoji and the count as the kit's `AvatarGroup` (`size={20}`, `decorative`, `background="layer1"`, the card's surface), each person as `{id, name: displayName, photo: photoSource(photo, 20)}` through slice 4's `usePhotoSource()`, so a `thumb`. At 20pt the kit shows one initial in Geist Mono. The label ("14 reactions: 8 Like, 3 Celebrate, 2 Love, 1 Insightful.") and hint are unchanged.
+- **"Seen by"** (`components/engagement/PostEngagement.tsx`): the link form holds the same stack before "Seen by 57", in a row (`gap: spacing[75]`); its label "Seen by 57" and hint "Shows who has seen the post" are unchanged. The text form never has faces.
+- **Model:** `lib/engagement/footer.ts`'s `postFooter` returns `reactionFaces` and `seenFaces` (from `postFaces`; `seenFaces` only with the link form), tested in Node.
+- **Live:** `LiveCounts.reactions` gains `recent`, which `withLiveCounts` applies as above; `lib/live/routing.ts` passes it on, and on `seen.changed` refreshes a held post whose `viewer.canSeeSeenBy` (the holders learn the flag with the post).
+- Nothing new in `packages/ui-native`: the kit's `AvatarGroup` already takes photos, `decorative`, `size` and `background`.
+
+### Accessibility
+- **The faces are decorative** on both platforms (web: `PersonAvatarGroup` is `aria-hidden`; mobile: `decorative`), and **the buttons' accessible names don't change**: "14 reactions: Like, Celebrate and Love" and "Seen by 57" on the web, today's labels and hints on mobile. The faces repeat the top of the list the button opens, one press away; naming them would lengthen every post in a feed and change whenever someone reacts. This departs from the playbook's example name for a labelled group (§4.6, "Seen by Maya, Ben and 12 others"), which is for a stack standing alone: see Questions.
+- No new focus stops or keys. Targets don't shrink: the pill stays at least 24px (44px on touch screens, `hitArea`), "Seen by" keeps `MetaButton`'s hit area, and mobile's rows stay 44pt.
+- The faces' 1px rings in the container's colour keep them apart in light, dark and forced colours; nothing animates (photos appear without a fade). Right to left, the stacks start at the right (S2's and the kit's `marginStart`).
+
+### Performance (3,000 sample people, Acamar)
+- **Queries:** two more per page of posts, whatever its size (one when the reader sees no post's viewers). Each reads at most 3 index entries and 3 `users_pkey` rows per post, 60 of each for a page of 20: expected well under a millisecond, the company group's posts with a thousand views included, since the limit stops the index walk. The post reaction answer adds one query (3 rows), and the realtime dispatcher one per batch with post reactions. No N+1: `engagement_loading.rs`'s feed of 50 posts still takes as many queries as a feed of 5. Measured with `EXPLAIN (ANALYZE, BUFFERS)` by an ignored test (`post_faces_query_plans` in `crates/server/tests/post_faces.rs`, run with `--ignored --nocapture`), as slice 2's were; the numbers go here. Over 5 ms, rethink before merging.
+  - **As built and measured** (2027-01-02, the sample organisation of 3,000 people: 62,000 post reactions, 279,000 post views, the most seen post 1,196 views; a page of 20: the 19 newest posts and that one). `reactions.recent` **0.20 ms**, `recentlySeenBy` **0.21 ms**: each an `Index Only Scan` of `post_reactions_recent_idx` / `post_views_recent_idx` under a `Limit` of 3 per post (62 buffers for the 20 walks, the 1,196-view post included), then `users_pkey` for the 58 to 60 people; no sort of anything but the 60 rows. No index needed.
+  - **Statements per feed page** (`engagement_loading.rs`, everything the request runs, session included): **10 before** for anyone; **11 after for a member** (the last reactors) and **12 for the author or a group admin or moderator** (the last viewers too), the same for 5 posts as for 50. Each query is skipped when no post on the page has reactions, or no post whose viewers the reader may see has any, so a page of new posts costs nothing more. The post reaction answer adds one query (none once the last reaction is taken back); the dispatcher one per batch with post reactions.
+- **Bytes:** a `UserSummary` is about 140 bytes of JSON, 270 with a photo (its two paths). Three faces add up to about 0.8 KB to a post of about 1.2 KB (an author with a photo and a 300-character body), so a feed page of 20 grows from about 24 KB to at most about 40 KB, when every post has three reactors with photos; authors, admins and moderators get up to as much again on posts whose viewers they see. API answers aren't compressed today; compressing JSON would take most of this (and of everything else) off, and is a separate decision (Martin's). A slimmer person type was considered and not chosen: it would save about 50 bytes a face and give clients a second shape of person.
+  - **As measured** (the sample organisation, whose people have no photos yet, the owner's home feed of 20, where they see the company group's viewers): a face is about **145 bytes**; six a post (three reactors, three viewers) add **867 bytes a post**, 17.3 KB of the page's 38.9 KB (21.6 KB without faces). A member gets the reactors only, about 430 bytes a post; photos add about 130 bytes a face.
+- **Photos:** each face is a 128px `thumb` of about 5 KB, fetched once per device and kept (immutable); the same people recur across a feed, and many are already cached as authors.
+- **Rendering:** up to six more small avatars per post; nothing measures or animates.
+
+### Tests
+**Server** (`crates/server/tests/post_faces.rs`, `#[sqlx::test]` over HTTP, written first):
+- `reactions.recent`: none without reactions; the last three, newest first, whatever their reaction; a changed reaction moves its person to the front; a taken-back one leaves; a fourth person pushes the oldest out; always the first page of "Who reacted" (`?limit=3`); deactivated reactors stay; photos come with them.
+- `recentlySeenBy`: the last three for the author, a group admin and a group moderator; `[]` for a member, for a reader of an open group who isn't one, and for an organisation admin who isn't the group's, whatever `seenCount` says; never the author; always the first page of "Seen by" (`?limit=3`).
+- Every `Post` answer carries them: the three feeds and pinned posts, Saved, a single post, created (empty) and edited posts. Setting and taking back a reaction answer with `recent`, the caller first or gone. Comments and their reaction answers are unchanged (no `recent`).
+- Realtime (`realtime_events.rs`): a post's `reactions.changed` carries `recent` as it is at delivery (two quick reactions, merged, give the newest); a comment's carries `null`; `seen.changed` is unchanged; a secret group's events still reach only its readers.
+- `engagement_loading.rs`: 50 posts with faces in as many queries as 5. `post_faces_query_plans` (ignored). OpenAPI drift.
+
+**Core** (Vitest): `postFaces` (who sees which faces, the limit, missing fields).
+**Web** (Vitest and Testing Library, mocked API): the pill's stack between the emoji and the count, in order, and none on comments; "Seen by" with faces for those who may open it, never as plain text; both accessible names unchanged (`getByRole('button', {name: 'Seen by 57'})`); `withViewerReaction` keeps `recent`; reacting stores the answer's faces; `reactions.changed` replaces them, and a different set after the reader's own change refreshes the post; `seen.changed` refreshes a post whose reader may see who, and only changes the count otherwise. Screenshots at 390, 768 and 1280, light and dark, of a feed with faces, checked against `docs/ui/layout-rules.md` (rings in the card's colour, no sideways scroll at 320).
+**Mobile** (Vitest): `parsePost` and the post reaction answer (faces read, malformed people dropped, at most 3, missing as none); `withReaction` keeps `recent`; `withLiveCounts` with and without `recent`, and with the same counts but other faces; `postFooter`'s faces (none with the text forms); routing's `seen.changed` refresh, only for held posts whose reader may see who.
+
+### Tasks (TDD, each committed on its own)
+**Server, Martin's agents** (`feature/canopus-faces-server`, from `origin/develop` with slice 3):
+1. `post_faces.rs`, then `recent_for_posts` (reactions and views), `engagement::for_posts`, `PostExtras` and `into_post`: faces in every `Post` answer.
+2. `PostReactionSummary` and the post reaction answers.
+3. `reactions.changed`'s `recent` in the dispatcher, with its realtime tests.
+4. The query count in `engagement_loading.rs`; `post_faces_query_plans` run on the sample organisation, its numbers into this plan.
+5. Contract: OpenAPI, drift, `packages/api`, core's and realtime's types and their contract checks, mobile's parsers, the reaction helpers and fixtures, so `npm run typecheck` and `npm test` stay green with nothing visible.
+6. The gate; review; a changelog line only if it ships alone; the board.
+
+**Clients, Aston** (`feature/canopus-faces`, from `origin/develop` with slice 4, the server branch merged in):
+7. Core: `postFaces`.
+8. Web: the card's `--s2-container-bg`; `ReactionSummaryButton` and `SeenBy` with faces; `PostEngagement`; `PersonAvatarGroup`'s comment; live routing; mock fixtures; screenshots.
+9. Mobile: `postFooter`'s faces; `ReactionSummaryButton` and the "Seen by" link with the kit's `AvatarGroup`; live counts and routing.
+10. The changelog, the full gate, Martin's review, then merge and release as Canopus part 5.
+
+### Changelog
+- Slice 5 (Added): "Faces beside a post's reactions, of the last three people to react, and beside "Seen by", of the last three to see it, for the post's author and the group's admins and moderators, on the web and in the mobile app."
+- Only if the server half ships alone (Added): "Posts carry the last three people to react and, for those who may see who has seen a post, the last three to see it. Nothing shows them yet."
 
 ---
 
@@ -245,16 +397,19 @@ UI copy follows Spectrum's writing guidelines: sentence case, short, and errors 
 | 1 | The reporting line | `Breadcrumbs` and `Breadcrumb`: managers link to their profiles, the person is the current item, and past four items (or when there's no room) the ones in between fold into the breadcrumbs' own menu. `InlineAlert` and `Button` when the rest can't be loaded |
 | 2 | Department and location filters | `Picker` with `PickerItem`s (the count as each item's description); `TagGroup` showing the filters in use, each removable, with `groupActionLabel` "Clear filters"; `IllustratedMessage` when nobody matches; the existing `SearchField` and `ListView` |
 | 4 | Photos | `Avatar` for a photo and `AvatarGroup` for stacks (the owner's choice), behind `PersonAvatar`; `FileTrigger` (React Aria, as S2's docs pair it) on an S2 `Button` to choose a photo, inside a `DropZone` so a photo can be dropped on it; `DialogTrigger` and `AlertDialog` to confirm removing one; `ToastQueue` (the app's `lib/toast.ts`) for "Photo updated" and "Photo removed"; `InlineAlert` for refusals; the `Button`'s `isPending` while uploading |
+| 5 | Faces on reactions and "Seen by" | `AvatarGroup` at size 20 of `PersonAvatar`s, through slice 4's `PersonAvatarGroup`, without its "+N" (the count beside it says how many), inside the existing reaction pill (a React Aria `Button`) and `MetaButton`; the post card sets `--s2-container-bg` as S2's `Card` does, so the rings match it |
 
 **Custom pieces, and why S2 doesn't cover them.** Each starts with a comment naming its S2 gap.
 - `PersonAvatar` (slice 4): S2's `Avatar` draws only an image, with no fallback when there's none or it fails, so it's composed with Beacon's `Initials`. Considered: `Avatar` alone (no fallback), `Image` with `renderError` (no circle, no sizes matching `Avatar`).
 - `Initials` (exists, Menkar): S2 has no initials avatar. It stays as `PersonAvatar`'s fallback only.
 - `PersonLink` (slice 1, moved out of the profile page): S2 has no person row, so it composes S2's `Link` with the person's avatar and their job in Geist Mono. Considered: `ListView` (a whole list for one or two people, and the profile's direct reports aren't a selectable collection), `Card` (too heavy inside a profile section).
+- Slice 5 adds none: it reuses `PersonAvatarGroup` (slice 4) and `MetaButton`, both documented, and their header comments gain the new uses.
 
 **Mobile** (`packages/ui-native`, Spectrum 2 foundations and patterns)
 - Slice 1: the kit's `ListGroup` and `ListItem`, as the org chart's own "Reports to" uses. Breadcrumbs don't suit a narrow screen with long names, and Spectrum's mobile pattern for a hierarchy is a list.
 - Slice 2: a new kit `Picker` (the ui-native audit's item 2, `docs/ui/ui-native-spectrum-audit.md`): S2's Picker anatomy on the kit's `Tray`: label, value, chevron, options with descriptions, an "All" first option, an error. The app's `ChoiceList` is promoted into the kit as its list rather than written again. Model and tests in `pickerModel.ts`.
 - Slice 4, from the audit: **item 3**, the kit's `Avatar` gains a photo through `expo-image`, the coloured initials while it loads and when it fails, an `isOverBackground` outline for stacks and the disabled opacity; **item 4**, a kit `AvatarGroup` (overlap of a quarter of the size, each avatar outlined in the container colour, an optional label, one accessible name, and at 28 pt and below the initials become one letter in Geist Mono 11/12, as the 14 pt floor doesn't fit); **item 5**, S2's `ProgressCircle` (blue-900 arc on a gray-300 track, S/M/L, determinate), which shows the photo upload's progress. Confirmations are native alerts.
+- Slice 5: the kit's `AvatarGroup` (item 4) at 20pt, decorative, on the card's `layer1`, in the reaction pill and the "Seen by" link. No change to the kit.
 
 ---
 
@@ -269,6 +424,8 @@ UI copy follows Spectrum's writing guidelines: sentence case, short, and errors 
 | `DELETE /users/{id}/photo` → `204` | 3 | New, owners and admins, audited `user.photo_removed`; with one's own ID, anyone active, as `DELETE /users/me/photo` |
 | `photo: PersonPhoto \| null` on `UserSummary`, `User`, `OrgChartPerson` | 3 | New field everywhere a person appears |
 | `GET /media/{id}/{variant}` | 3 | Reads current profile photos for anyone signed in |
+| `Post.reactions: PostReactionSummary` (adds `recent`), `Post.recentlySeenBy`; `PUT`/`DELETE /posts/{id}/reaction` → `PostReactionSummary` | 5 | New fields: at most 3 people (`RECENT_PEOPLE`), newest first; `recentlySeenBy` only with `viewer.canSeeSeenBy`. No migration |
+| `reactions.changed`: `recent` | 5 | New field: a post's last reactors; `null` for a comment's |
 | Migration | 3 | `0025_profile_photos.sql` |
 | Error codes | — | None new |
 | Audit actions | 3 | `user.photo_removed` |
@@ -277,5 +434,8 @@ UI copy follows Spectrum's writing guidelines: sentence case, short, and errors 
 ## Questions
 - **Owner:** is admin removal of photos wanted now (this plan says yes, audited), or should it wait for the moderation queue (Eltanin)?
 - **Dubhe (Entra photo sync), decided by the owner (2027-01-01, relayed by Martin):** (1) the person's own upload wins: Dubhe never replaces a photo whose `photo_source` is `'upload'`; (2) the photo's source is stored (`photo_source`, above), so Dubhe fills only empty photos and replaces only its own (`'entra'`); (3) an owner's or admin's removal (audited as `user.photo_removed`) blocks Entra's photo: while `photo_removed_by_admin_at` is set, Dubhe doesn't bring one back, until the person uploads their own (which clears it). Dubhe is after the MVP; Canopus only stores the two columns and keeps them right.
-- **Owner:** faces on "Seen by" and reactions (slice 5) need a small server change; build it after slice 4?
+- **Owner, decided (2027-01-02 08:12 UTC, relayed by Martin):** yes to faces on "Seen by" and reactions (slice 5), after slice 4.
+- **Owner (slice 5): who comes first in the faces?** Default: the last people, the top of the list the button opens. The alternative, people the reader knows first (their manager, reports or department), would differ for each reader, need a ranking query per post, and disagree with the list's order.
+- **Owner (slice 5): should screen readers hear the faces' names?** Default: no; the buttons keep their names ("Seen by 57"), because the list is one press away and names would lengthen every post in a feed. The playbook's example for a labelled group (§4.6) would make it "Seen by Maya, Ben and 55 others".
+- **Owner (slice 5): faces on comments' reactions too?** Default: no. They'd cost a query per page of comments and up to 0.8 KB per comment, for pills that rarely have more than a few people.
 - **Aston:** Atria's and Avior's chat blocks switch to the shared avatar in slice 4: web `ui/chat/ChatThread.tsx` and `ui/chat/ConversationList.tsx`; native `ChatThread.tsx`, `ConversationListItem.tsx` and `NotificationListItem.tsx` in `packages/ui-native`.

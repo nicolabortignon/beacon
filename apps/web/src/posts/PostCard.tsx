@@ -45,7 +45,14 @@ export const card = style({
   borderWidth: 1,
   borderStyle: 'solid',
   borderColor: 'gray-200',
-  backgroundColor: 'layer-2'
+  // Its colour, held where S2 looks for what things sit on, as S2's Card and Popover hold theirs:
+  // the rings of the faces under a post (S2's avatar groups) are drawn in it, which would
+  // otherwise be the Provider's background, not the card's.
+  '--s2-container-bg': {
+    type: 'backgroundColor',
+    value: {default: 'layer-2', forcedColors: 'Background'}
+  },
+  backgroundColor: '--s2-container-bg'
 });
 
 // The post is the article, which a feed moves focus to (Page Down, Page Up), so Spectrum's focus

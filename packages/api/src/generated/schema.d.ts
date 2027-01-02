@@ -4810,7 +4810,12 @@ export interface components {
             linkPreviewOff: boolean;
             pinned: boolean;
             poll: components["schemas"]["Poll"] | null;
-            reactions: components["schemas"]["ReactionSummary"];
+            reactions: components["schemas"]["PostReactionSummary"];
+            /**
+             * @description The last people to see it: at most 3, newest first, as "Seen by" lists them. Empty
+             *     unless `viewer.canSeeSeenBy`; never the author.
+             */
+            recentlySeenBy: components["schemas"]["UserSummary"][];
             /**
              * Format: int64
              * @description People other than the author who have seen the post, each counted once.
@@ -4833,6 +4838,14 @@ export interface components {
             groupId: string;
             /** Format: uuid */
             postId: string;
+        };
+        /** @description A post's reactions: the counts, and the last people to react. */
+        PostReactionSummary: components["schemas"]["ReactionSummary"] & {
+            /**
+             * @description The last people to react: at most 3, newest first, whatever their reaction, as "Who
+             *     reacted" lists them (changing one's reaction counts as reacting again).
+             */
+            recent: components["schemas"]["UserSummary"][];
         };
         /** @description A post search found. */
         PostResult: {
@@ -4962,6 +4975,11 @@ export interface components {
             groupId: string;
             /** Format: uuid */
             postId: string;
+            /**
+             * @description A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);
+             *     `null` for a comment's reactions.
+             */
+            recent: components["schemas"]["UserSummary"][] | null;
             /** Format: int64 */
             total: number;
         };
@@ -12794,13 +12812,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The post's reactions now. */
+            /** @description The post's reactions now, with the last people to react. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReactionSummary"];
+                    "application/json": components["schemas"]["PostReactionSummary"];
                 };
             };
             /** @description `unauthorized`. */
@@ -12871,13 +12889,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The post's reactions now. */
+            /** @description The post's reactions now, with the last people to react. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReactionSummary"];
+                    "application/json": components["schemas"]["PostReactionSummary"];
                 };
             };
             /** @description `unauthorized`. */

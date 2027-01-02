@@ -102,7 +102,7 @@ describe('postScreenActionFor', () => {
 });
 
 describe('a change to part of a post’s engagement', () => {
-  const liked = { ...noReactionsFixture(), counts: { ...noReactionsFixture().counts, like: 1 }, total: 1, viewerReaction: 'like' as const };
+  const liked = { ...noReactionsFixture(), counts: { ...noReactionsFixture().counts, like: 1 }, total: 1, viewerReaction: 'like' as const, recent: [] };
   const patched: AppEvent = { type: 'post-patched', postId: 'p-1', patch: { reactions: liked } };
 
   it('reaches every feed that may list the post', () => {
