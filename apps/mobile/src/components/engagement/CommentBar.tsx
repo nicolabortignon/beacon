@@ -5,9 +5,9 @@
 // sent before it's sent (the post composer's checks, with the comment limit). A comment put back after
 // a try that may have created it goes again under that try's key; a changed version asks first.
 
-import { Avatar, ListItem, MAX_CONTENT_WIDTH, Text, useTheme } from '@beacon/ui-native';
+import { Avatar, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
 import { useEffect, useMemo, useState, type ComponentRef, type Dispatch, type RefObject } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text as NativeText, TextInput, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text as NativeText, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
 import { COMMENT_RULES, checkBody } from '@/lib/composer/limits';
@@ -212,7 +212,13 @@ export function CommentBar({ bar, dispatch, inputRef, onSend, onSaveEdit, autoFo
               backgroundColor: pressed ? colors.gray[200] : 'transparent',
             })}
           >
-            {saving ? <ActivityIndicator color={colors.neutralSubduedContent} /> : <EngagementIcon name="send" color={canSend ? colors.accentContent : colors.disabledContent} size={22} />}
+            {saving ? (
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <ProgressCircle size="S" />
+              </View>
+            ) : (
+              <EngagementIcon name="send" color={canSend ? colors.accentContent : colors.disabledContent} size={22} />
+            )}
           </Pressable>
         </View>
         {problem !== null || check.counter !== null ? (
