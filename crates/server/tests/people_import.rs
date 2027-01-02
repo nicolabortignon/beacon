@@ -656,14 +656,40 @@ async fn names_people_chose_are_guarded_in_the_result_file(db: PgPool) {
     let result = import(&app, &owner, "email\nmal@example.com\ncom@example.com\n").await;
 
     let file = result_rows(&result);
-    assert_eq!(file[1][1], "'Mal;=1+1");
-    assert_eq!(file[2][1], "'Com,=2+2");
+    // The `'` goes before the formula: a spreadsheet splitting the name at `;` gets `'=1+1`.
+    assert_eq!(file[1][1], "Mal;'=1+1");
+    assert_eq!(file[2][1], "Com,'=2+2");
     // Every cell is quoted, so a spreadsheet splitting at semicolons keeps the name whole.
     assert!(
         result["resultCsv"]
             .as_str()
             .unwrap()
-            .contains("\"'Mal;=1+1\"")
+            .contains("\"Mal;'=1+1\"")
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_long_heading_repeated_gives_an_answer_of_bounded_size(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    // “email”, 900,000 spaces and “address” name the email column; 63 short headings repeat it.
+    let csv = format!(
+        "email{}address{}\na@example.com\n",
+        " ".repeat(900_000),
+        ",email".repeat(63)
+    );
+
+    let response = app.send(preview_call(&owner, &csv)).await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = common::body_bytes(response).await;
+    // Each message quoted the long heading in full: 0.9 MB in, 57 MB out.
+    assert!(body.len() < 64 * 1024, "{} bytes", body.len());
+    let problem: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        problem["errors"][0]["message"],
+        "The column “email” repeats “email address”. Keep one."
     );
 }
 

@@ -86,6 +86,27 @@ fn normalise(heading: &str) -> String {
         .join(" ")
 }
 
+/// The most characters of a heading a message quotes; longer ones are cut, with “…”.
+const QUOTED_HEADING: usize = 40;
+
+/// A heading as a message quotes it: in quotes, trimmed, with each run of spaces as one space, and
+/// cut at [`QUOTED_HEADING`] characters. So a message stays short however long the heading, and
+/// a heading padded with spaces, which still names a column, is quoted as it's read.
+fn quote(heading: &str) -> String {
+    let mut quoted = String::from("“");
+    let mut chars = heading
+        .split_whitespace()
+        .enumerate()
+        .flat_map(|(index, word)| (index > 0).then_some(' ').into_iter().chain(word.chars()));
+    quoted.extend(chars.by_ref().take(QUOTED_HEADING));
+    if chars.next().is_some() {
+        quoted.truncate(quoted.trim_end().len());
+        quoted.push('…');
+    }
+    quoted.push('”');
+    quoted
+}
+
 /// One person's row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -146,10 +167,10 @@ pub fn read(text: &str) -> Result<Vec<Row>, Vec<String>> {
     // Which column each of the header's cells is, if any, and the unnamed ones.
     let mut columns: Vec<Option<Column>> = Vec::with_capacity(width);
     let mut unnamed = vec![false; width];
+    // Each known column's first heading, and the unknown headings, as messages quote them.
     let mut first: [Option<String>; 7] = Default::default();
     let mut unknown = Vec::new();
     for (index, written) in record.iter().take(width).enumerate() {
-        let written = written.trim();
         let heading = normalise(written);
         let column = match Column::named(&heading) {
             None if heading.is_empty() => {
@@ -157,18 +178,19 @@ pub fn read(text: &str) -> Result<Vec<Row>, Vec<String>> {
                 None
             }
             None => {
-                unknown.push(written.to_owned());
+                unknown.push(quote(written));
                 None
             }
             Some(column) => match &first[column.index()] {
                 Some(earlier) => {
                     errors.push(format!(
-                        "The column “{written}” repeats “{earlier}”. Keep one."
+                        "The column {} repeats {earlier}. Keep one.",
+                        quote(written)
                     ));
                     None
                 }
                 None => {
-                    first[column.index()] = Some(written.to_owned());
+                    first[column.index()] = Some(quote(written));
                     Some(column)
                 }
             },
@@ -176,8 +198,7 @@ pub fn read(text: &str) -> Result<Vec<Row>, Vec<String>> {
         columns.push(column);
     }
     if !unknown.is_empty() {
-        let quoted: Vec<String> = unknown.iter().map(|name| format!("“{name}”")).collect();
-        let (noun, pronoun) = if quoted.len() == 1 {
+        let (noun, pronoun) = if unknown.len() == 1 {
             ("column", "it")
         } else {
             ("columns", "them")
@@ -185,7 +206,7 @@ pub fn read(text: &str) -> Result<Vec<Row>, Vec<String>> {
         let headings: Vec<&str> = Column::ALL.iter().map(|column| column.heading()).collect();
         errors.push(format!(
             "Beacon can’t import the {noun} {}. Remove {pronoun}, or use these headings: {}.",
-            and_list(&quoted),
+            and_list(&unknown),
             headings.join(", ")
         ));
     }
@@ -358,22 +379,40 @@ fn separator(text: &str) -> u8 {
 /// What starts a formula in a spreadsheet cell.
 const FORMULA: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 
-/// A cell as the result file writes it: text a spreadsheet could run as a formula gets a leading
-/// `'`, so it shows as text. That's text starting `=`, `+`, `-` or `@`, or a tab or carriage
-/// return, and text where one of those follows a separator a spreadsheet might split the cell
-/// at (`;`, `,` or a tab, spaces between allowed): spreadsheets in many languages split a
-/// `.csv` at semicolons, which would make `Mal;=1+1` two cells, the second a formula. [`write`]
-/// also quotes every cell, which keeps such a cell whole where quotes are honoured.
+/// Where a spreadsheet might split a cell: spreadsheets in many languages split a `.csv` at
+/// semicolons, and others at commas or tabs.
+const SEPARATORS: [char; 3] = [';', ',', '\t'];
+
+/// A cell as the result file writes it, with a `'` before anything a spreadsheet could run as a
+/// formula, so it shows as text. That's `=`, `+`, `-` or `@`, or a tab or carriage return, at
+/// the start of the cell or after a separator a spreadsheet might split it at (spaces between
+/// allowed, as a spreadsheet may trim them): `=1+2` becomes `'=1+2`, and `Mal;=1+1` becomes
+/// `Mal;'=1+1`, so split at `;` its second cell starts `'=`, which is text. [`write`] also
+/// quotes every cell, which keeps such a cell whole where quotes are honoured.
 pub fn guard(cell: &str) -> Cow<'_, str> {
-    let after_separator = cell.match_indices([';', ',', '\t']).any(|(at, separator)| {
-        cell[at + separator.len()..]
-            .trim_start_matches(' ')
-            .starts_with(FORMULA)
-    });
-    if cell.starts_with(FORMULA) || after_separator {
-        Cow::Owned(format!("'{cell}"))
-    } else {
+    let mut guarded = String::new();
+    let mut copied = 0;
+    // Whether the next character other than a space starts a piece a spreadsheet might make a
+    // cell of.
+    let mut piece_starts = true;
+    for (at, c) in cell.char_indices() {
+        if piece_starts && c != ' ' {
+            if FORMULA.contains(&c) {
+                guarded.push_str(&cell[copied..at]);
+                guarded.push('\'');
+                copied = at;
+            }
+            piece_starts = false;
+        }
+        if SEPARATORS.contains(&c) {
+            piece_starts = true;
+        }
+    }
+    if guarded.is_empty() {
         Cow::Borrowed(cell)
+    } else {
+        guarded.push_str(&cell[copied..]);
+        Cow::Owned(guarded)
     }
 }
 
@@ -517,6 +556,56 @@ mod tests {
     }
 
     #[test]
+    fn messages_quote_headings_short_so_they_stay_small() {
+        // “email”, 900,000 spaces and “address” name the email column; 63 more say “email”
+        // again. Quoting the long heading in each message made 0.9 MB into 57 MB.
+        let text = format!(
+            "email{}address{}\na@x.org\n",
+            " ".repeat(900_000),
+            ",email".repeat(63)
+        );
+        let errors = read(&text).unwrap_err();
+        assert_eq!(errors.len(), 63);
+        assert_eq!(
+            errors[0],
+            "The column “email” repeats “email address”. Keep one."
+        );
+        let size: usize = errors.iter().map(String::len).sum();
+        assert!(size < 8 * 1024, "{size} bytes");
+
+        // Headings are quoted with runs of spaces as one, and cut at 40 characters.
+        let long = "Phone   number ".repeat(10);
+        assert_eq!(
+            read(&format!("email,{long},Team\na@x.org,1,2\n")).unwrap_err(),
+            [
+                "Beacon can’t import the columns “Phone number Phone number Phone number P…” and \
+                 “Team”. Remove them, or use these headings: email, name, title, department, \
+                 location, manager email, role."
+            ]
+        );
+        assert_eq!(
+            read(&format!("{long}email,Email\na@x.org,1\n")).unwrap_err()[0],
+            "Beacon can’t import the column “Phone number Phone number Phone number P…”. Remove \
+             it, or use these headings: email, name, title, department, location, manager \
+             email, role."
+        );
+        let email = format!("email{}", " ".repeat(50));
+        assert_eq!(
+            read(&format!("Email_Address,{email}x\na@x.org\n")).unwrap_err(),
+            [
+                "Beacon can’t import the column “email x”. Remove it, or use these headings: email, \
+              name, title, department, location, manager email, role."
+            ]
+        );
+        assert_eq!(quote(&"é".repeat(41)), format!("“{}…”", "é".repeat(40)));
+        assert_eq!(quote(&"é".repeat(40)), format!("“{}”", "é".repeat(40)));
+        assert_eq!(
+            quote(&format!("{} b", "a".repeat(39))),
+            format!("“{}…”", "a".repeat(39))
+        );
+    }
+
+    #[test]
     fn empty_files_and_files_of_only_a_header_are_refused() {
         assert_eq!(read("").unwrap_err(), ["The file is empty."]);
         assert_eq!(
@@ -636,16 +725,24 @@ mod tests {
 
     #[test]
     fn the_guard_catches_formulas_after_a_separator_a_spreadsheet_might_split_at() {
-        // A name someone chose for themselves, opened in a spreadsheet that splits at `;`.
-        for cell in [
-            "Mal;=1+1",
-            "Mal,=1+1",
-            "Mal; =HYPERLINK(1)",
-            "x\t+1",
-            "a;-1",
-            "a,@b",
+        // A name someone chose for themselves, opened in a spreadsheet that splits at `;`: the
+        // `'` goes right before the formula, so the cell it's split into starts `'=`, as text.
+        for (cell, guarded) in [
+            ("Mal;=1+1", "Mal;'=1+1"),
+            ("Mal,=1+1", "Mal,'=1+1"),
+            ("Mal; =HYPERLINK(1)", "Mal; '=HYPERLINK(1)"),
+            ("x\t+1", "x\t'+1"),
+            ("a;-1", "a;'-1"),
+            ("a,@b", "a,'@b"),
+            ("a;=1;+2", "a;'=1;'+2"),
+            ("=1;=2", "'=1;'=2"),
+            ("a;\t=1", "a;'\t'=1"),
+            (";=1", ";'=1"),
+            (" =1", " '=1"),
+            ("a;", "a;"),
+            ("a; ", "a; "),
         ] {
-            assert_eq!(guard(cell), format!("'{cell}"), "{cell:?}");
+            assert_eq!(guard(cell), guarded, "{cell:?}");
         }
     }
 
@@ -661,6 +758,6 @@ mod tests {
             "\"email\",\"name\"\r\n\"ada@x.org\",\"Lovelace, Ada\"\r\n\"'=evil@x.org\",\"Say \"\"hi\"\"\nthere\"\r\n"
         );
         // Quoted, a semicolon stays inside its cell where a spreadsheet splits at semicolons.
-        assert_eq!(write(&[vec!["Mal;=1+1".into()]]), "\"'Mal;=1+1\"\r\n");
+        assert_eq!(write(&[vec!["Mal;=1+1".into()]]), "\"Mal;'=1+1\"\r\n");
     }
 }
