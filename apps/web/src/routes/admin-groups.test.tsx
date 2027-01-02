@@ -241,7 +241,9 @@ describe('admin: groups', () => {
       ).toBeDefined();
       await user.click(within(dialog).getByRole('combobox', {name: 'Member'}));
       await user.keyboard('{ArrowDown}');
-      const options = (await screen.findAllByRole('option')).map(option => option.textContent);
+      // Until the members arrive, the list's one option is its "No results".
+      await screen.findByRole('option', {name: /Theo Mensah/});
+      const options = screen.getAllByRole('option').map(option => option.textContent);
       // Admins already are, so they aren't offered.
       expect(options.some(text => text?.includes('Maya Lindqvist'))).toBe(false);
       await user.click(screen.getByRole('option', {name: /Theo Mensah/}));
