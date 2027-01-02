@@ -48,6 +48,13 @@ export type GroupsTab = 'mine' | 'discover';
 // bottom, after them. Discover shows more groups from a button under its list (see useShowMore).
 const panel = style({display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 16});
 
+// A card's footer is at least as tall as S2's small badge (`Badge size="S"`, 24px on S2's scale),
+// with or without one. A row's cards share its height, and S2 spreads each card's title and
+// description down to its footer, so a card whose footer held the role badge had its description
+// 8px above its neighbours', whose footers hold only the 16px "Last post" line. Merged with S2's
+// own footer styles; its items stay aligned to the footer's end, so "Last post" lines up too.
+const cardFooter = style({minHeight: 24});
+
 /** "Open · 12 members", or with "Archived" for an archived group. */
 function groupLine(group: GroupSummary): string {
   return [
@@ -288,7 +295,7 @@ function GroupCards({label, items, loadingState, emptyState}: GroupListProps) {
               <Text slot="title">{group.name}</Text>
               <Text slot="description">{groupLine(group)}</Text>
             </Content>
-            <Footer>
+            <Footer styles={cardFooter}>
               <span className={metadata}>{lastPost(group, now)}</span>
               {(group.viewerRole === 'admin' || group.viewerRole === 'moderator') && (
                 <Badge variant="neutral" size="S">
@@ -307,7 +314,7 @@ function GroupCards({label, items, loadingState, emptyState}: GroupListProps) {
                 <Text slot="title">The group’s name</Text>
                 <Text slot="description">Open · 24 members</Text>
               </Content>
-              <Footer>
+              <Footer styles={cardFooter}>
                 <Text>Last post 3 hours ago</Text>
               </Footer>
             </Card>

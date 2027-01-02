@@ -1,4 +1,6 @@
 import type {Group, GroupSummary} from '@beacon/core';
+// The style macro's `style()`, called as a plain function, names the classes a macro call makes.
+import {style} from '@react-spectrum/s2/style';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {
@@ -21,6 +23,15 @@ function page(items: GroupSummary[], nextCursor: string | null = null) {
 /** `count` groups to discover, named "Group <from>" onwards. */
 function someGroups(count: number, from: number): GroupSummary[] {
   return Array.from({length: count}, (_, index) => groupSummaryOf(groupFixture(from + index)));
+}
+
+/** Whether `element` has every class `styles` sets (less the marker each style() call adds). */
+function hasStyle(element: Element | null, styles: string): boolean {
+  const own = new Set(element?.getAttribute('class')?.split(' '));
+  return styles
+    .split(' ')
+    .filter(name => name !== '' && !name.startsWith('-macro-static-'))
+    .every(name => own.has(name));
 }
 
 /** Gives anything that would start loading on its own the time to do so. */
@@ -379,6 +390,23 @@ describe('groups on wide screens', () => {
     expect(within(rows[1]!).getByText('No posts yet')).toBeDefined();
     // The reader's role, where it's more than a member's.
     expect(within(rows[1]!).getByText('Admin')).toBeDefined();
+  });
+
+  it('lines up descriptions across a row, whether or not a card has a role badge', async () => {
+    const led = groupFixture(8, {name: 'Book club', viewerRole: 'admin'});
+    renderApp('/groups', {routes: groupsRoutes({mine: [design, led]})});
+
+    const {rows} = await cards('Your groups', /Book club/);
+    // A row's cards share its height, and S2 spreads a card's title and description down to its
+    // footer. A footer with S2's small badge (24px) is taller than one with only "Last post"
+    // (16px), so that card's description sat 8px higher than its neighbours'. Every footer is
+    // at least a small badge high, badge or not.
+    const footers = rows.map(row => row.querySelector('footer'));
+    expect(within(footers[1]!).getByText('Admin')).toBeDefined();
+    expect(within(footers[0]!).queryByText('Admin')).toBeNull();
+    for (const footer of footers) {
+      expect(hasStyle(footer, style({minHeight: 24}))).toBe(true);
+    }
   });
 
   it('moves between cards with the arrow keys, and opens one with Enter', async () => {
