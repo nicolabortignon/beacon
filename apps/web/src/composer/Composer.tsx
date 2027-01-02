@@ -1,6 +1,7 @@
 import {
   extractBeaconMarkdown,
   type GroupRef,
+  MAX_IMAGE_ALT_LENGTH,
   parseBeaconMarkdown,
   POST_LIMITS,
   type Post,
@@ -84,7 +85,7 @@ export function bodyProblem(
       `this one has ${length.toLocaleString('en-GB')}.`
     );
   }
-  const {tooDeep, ambiguousIndentLine} = extractBeaconMarkdown(body);
+  const {tooDeep, ambiguousIndentLine, images} = extractBeaconMarkdown(body);
   // Readers' apps would hide what's past the limit, so the server refuses such a post.
   if (tooDeep) {
     return 'Lists and quotes can nest at most 19 levels deep.';
@@ -96,6 +97,10 @@ export function bodyProblem(
       `Line ${ambiguousIndentLine} has extra spaces before a list or quote marker, ` +
       `so it can't be shown reliably. Remove them.`
     );
+  }
+  // The alt text dialog keeps to the limit; this catches any way round it.
+  if (images.some(image => [...image.alt].length > MAX_IMAGE_ALT_LENGTH)) {
+    return `Describe each image in the text in at most ${MAX_IMAGE_ALT_LENGTH} characters.`;
   }
   if (mentions > POST_LIMITS.maxMentions) {
     return `You can mention up to ${POST_LIMITS.maxMentions} people in a post.`;

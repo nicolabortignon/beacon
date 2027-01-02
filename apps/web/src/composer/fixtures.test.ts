@@ -4,14 +4,14 @@ import {describe, expect, it} from 'vitest';
 import {beaconMarkdownFixtures} from '../test/beaconMarkdownFixtures';
 import {$importBeaconAst} from './importAst';
 import {$exportBody} from './markdown';
-import {COMPOSER_NODES} from './nodes';
+import {POST_COMPOSER_NODES} from './nodes';
 
 // Every case of the shared fixtures, opened for editing and saved untouched, reads back as the
 // same tree: editing a post changes only what the writer changes.
 
 /**
  * Posts the editor can't hold exactly, and why. For these, what readers see stays the same: the
- * same text, mentions, hashtags and links.
+ * same text, mentions, hashtags, links and images.
  */
 const HELD_LOOSELY: Readonly<Record<string, string>> = {
   'formatting nested more than 64 deep adds no structure, so text joins the level above':
@@ -54,7 +54,10 @@ const HELD_LOOSELY: Readonly<Record<string, string>> = {
   'a heading as the destination of a later definition whose label takes two lines':
     'A quote holds lines, not quotes.',
   'indented code in a new list item right after a paragraph is not an ambiguous indent':
-    'A list item holds lines: its code block becomes inline code.'
+    'A list item holds lines: its code block becomes inline code.',
+  // Images add nothing to what readers see as text, so only their place changes.
+  'image blocks in a quote and in a list item':
+    'Images are blocks at the top level: one in a quote or a list item follows the quote or list.'
 };
 
 /**
@@ -71,32 +74,14 @@ const KNOWN_DIFFERENCES: Readonly<Record<string, string>> = {
   'a link with a user name renders as text':
     'URLs shown as text, such as https://good.com@evil.com/, are written as bare URLs, whose start becomes a link.',
   'a direction mark ends a URL before linkify-it reads what follows':
-    'A bare URL that a direction mark ends inside emphasis is written with an escaped colon, so it is text.',
-  "an attachment image alone is an image block, which adds nothing to plain text":
-    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
-  "an image block's scheme and ID are matched case-insensitively, the ID reported in lowercase":
-    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
-  "a paragraph splits around an image block on a line of its own":
-    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
-  "image blocks on consecutive lines, with whitespace around them":
-    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
-  "a part that a split leaves with only whitespace goes":
-    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
-  "image blocks in a quote and in a list item":
-    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
-  "a reference image can be an image block":
-    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
-  "an image block's alt text: empty, or plain text from formatting, code and a line break":
-    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
-  "an image block's alt text is trimmed and holds no hashtags, mentions or links":
-    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.'
+    'A bare URL that a direction mark ends inside emphasis is written with an escaped colon, so it is text.'
 };
 
 /** Opens a post's tree in the editor, as editing does, and writes it out again untouched. */
 function throughTheEditor(blocks: Block[]): string {
   const editor = createEditor({
     namespace: 'test',
-    nodes: COMPOSER_NODES,
+    nodes: POST_COMPOSER_NODES,
     onError: error => {
       throw error;
     }
@@ -107,8 +92,8 @@ function throughTheEditor(blocks: Block[]): string {
 
 /** What a reader sees, without regard to how it's spaced or broken into lines. */
 function seen(source: string) {
-  const {mentions, hashtags, links, plainText} = extractBeaconMarkdown(source);
-  return {mentions, hashtags, links, plainText: plainText.replace(/\s+/g, ' ')};
+  const {mentions, hashtags, links, images, plainText} = extractBeaconMarkdown(source);
+  return {mentions, hashtags, links, images, plainText: plainText.replace(/\s+/g, ' ')};
 }
 
 describe.each(beaconMarkdownFixtures)('the composer: $name', fixture => {

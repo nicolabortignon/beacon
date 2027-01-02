@@ -9,14 +9,63 @@ import {
   $createParagraphNode,
   $createTextNode,
   $generateNodesFromRawText,
+  $getEditor,
   $getRoot,
   type LexicalNode,
   type TextFormatType,
   type TextNode
 } from 'lexical';
+import {$createImageNode, $isImageNode, ImageNode} from './images/ImageNode';
 import {$createLiteralHashNode} from './LiteralHashNode';
 import {hashtagsIn} from './markdown';
 import {$createMentionNode} from './MentionNode';
+
+type ImageBlock = Extract<Block, {type: 'image'}>;
+
+export interface ImportOptions {
+  /**
+   * Whether an image block's attachment is one of the post's images (when editing a post). Those
+   * that aren't, and a second placement of one, read as their alt text, as readers see them.
+   * Without it, every image block is placed.
+   */
+  isPlaceable?: (attachmentId: string) => boolean;
+}
+
+/**
+ * Which image blocks become image nodes, in the import under way: none in an editor without them
+ * (the comment editor), where they read as their alt text; otherwise, with `isPlaceable`, each of
+ * the post's images once. Image nodes are blocks of their own at the top level, so those found in
+ * a quote or a list wait in `hoisted` to follow it.
+ */
+class Images {
+  private readonly placed = new Set<string>();
+  readonly hoisted: LexicalNode[] = [];
+
+  constructor(
+    readonly enabled: boolean,
+    private readonly isPlaceable: ImportOptions['isPlaceable']
+  ) {}
+
+  /** The image node for `block`, or null when it reads as its alt text. */
+  $take(block: ImageBlock): ImageNode | null {
+    if (!this.enabled) return null;
+    if (this.isPlaceable) {
+      if (!this.isPlaceable(block.attachmentId) || this.placed.has(block.attachmentId)) {
+        return null;
+      }
+      this.placed.add(block.attachmentId);
+    }
+    return $createImageNode({attachmentId: block.attachmentId, alt: block.alt});
+  }
+
+  /** Whether `block` is an image moved out of the quote or list it's in (into `hoisted`). */
+  $hoists(block: Block): boolean {
+    if (block.type !== 'image') return false;
+    const node = this.$take(block);
+    if (node) this.hoisted.push(node);
+    return node !== null;
+  }
+}
 
 /**
  * Builds the editor's content from a post's Beacon Markdown AST (what `parseBeaconMarkdown`
@@ -24,65 +73,82 @@ import {$createMentionNode} from './MentionNode';
  * editor starts from exactly what readers see.
  *
  * Lexical's quotes and list items hold inline content, so blocks inside them become lines (a
- * blank line between paragraphs), and a list inside a list item becomes a nested list.
+ * blank line between paragraphs), and a list inside a list item becomes a nested list. An image
+ * block becomes an image node, at the top level: one in a quote or a list item follows the quote
+ * or list it was in. A paragraph follows an image that ends the post, to type in.
  */
-export function $importBeaconAst(blocks: readonly Block[]): void {
+export function $importBeaconAst(blocks: readonly Block[], options: ImportOptions = {}): void {
   const root = $getRoot();
   root.clear();
-  for (const block of blocks) root.append(...$blockNodes(block));
-  if (root.getChildrenSize() === 0) root.append($createParagraphNode());
+  const images = new Images($getEditor().hasNode(ImageNode), options.isPlaceable);
+  for (const block of blocks) {
+    root.append(...$blockNodes(block, images), ...images.hoisted.splice(0));
+  }
+  if (root.getChildrenSize() === 0 || $isImageNode(root.getLastChild())) {
+    root.append($createParagraphNode());
+  }
 }
 
-function $blockNodes(block: Block): LexicalNode[] {
+function $blockNodes(block: Block, images: Images): LexicalNode[] {
   switch (block.type) {
     case 'paragraph':
       return [$createParagraphNode().append(...$inlineNodes(block.children, []))];
     case 'heading':
       return [$createHeadingNode(`h${block.level}`).append(...$inlineNodes(block.children, []))];
     case 'quote': {
-      const quote = $createQuoteNode();
-      block.children.forEach((child, index) => {
-        if (index > 0) quote.append($createLineBreakNode(), $createLineBreakNode());
-        quote.append(...$inlineContentOf(child));
-      });
-      return [quote];
+      const content = $inlineContentOf(block, images);
+      // A quote that held only images has nothing left once they follow it.
+      return content === null ? [] : [$createQuoteNode().append(...content)];
     }
-    case 'list':
-      return [$listNode(block)];
+    case 'list': {
+      const list = $listNode(block, images);
+      return list === null ? [] : [list];
+    }
     case 'code':
       return [
         $createCodeNode(block.lang ?? undefined).append(...$generateNodesFromRawText(block.text))
       ];
     case 'divider':
       return [$createHorizontalRuleNode()];
-    case 'image':
-      // Until the editor has an image node: the alt text, as readers without the image see it.
+    case 'image': {
+      const node = images.$take(block);
+      if (node) return [node];
+      // The alt text, as readers without the image see it.
       return block.alt === '' ? [] : [$createParagraphNode().append($createTextNode(block.alt))];
+    }
   }
 }
 
-function $listNode(block: Extract<Block, {type: 'list'}>): ListNode {
+/** A list, or null when its items held only images, which follow it. */
+function $listNode(block: Extract<Block, {type: 'list'}>, images: Images): ListNode | null {
   const list = $createListNode(block.ordered ? 'number' : 'bullet', block.start ?? 1);
   for (const item of block.items) {
     const listItem = $createListItemNode();
     const nested: ListNode[] = [];
-    for (const child of item) {
+    const kept = item.filter(child => !images.$hoists(child));
+    // An item that held only images has nothing left once they follow the list.
+    if (item.length > 0 && kept.length === 0) continue;
+    for (const child of kept) {
       if (child.type === 'list') {
-        nested.push($listNode(child));
+        const sublist = $listNode(child, images);
+        if (sublist) nested.push(sublist);
         continue;
       }
       if (listItem.getChildrenSize() > 0) listItem.append($createLineBreakNode());
-      listItem.append(...$inlineContentOf(child));
+      listItem.append(...($inlineContentOf(child, images) ?? []));
     }
     list.append(listItem);
     // Lexical keeps a nested list in a list item of its own, after its parent item.
     for (const sublist of nested) list.append($createListItemNode().append(sublist));
   }
-  return list;
+  return list.getChildrenSize() === 0 && block.items.length > 0 ? null : list;
 }
 
-/** A block as inline content, for places that hold only inline content. */
-function $inlineContentOf(block: Block): LexicalNode[] {
+/**
+ * A block as inline content, for places that hold only inline content. Null for a quote or list
+ * that held only images, which follow it at the top level.
+ */
+function $inlineContentOf(block: Block, images: Images): LexicalNode[] | null {
   switch (block.type) {
     case 'paragraph':
     case 'heading':
@@ -96,16 +162,24 @@ function $inlineContentOf(block: Block): LexicalNode[] {
           ...(index > 0 ? [$createLineBreakNode()] : []),
           ...(line === '' ? [] : [$text(line, ['code'])])
         ]);
-    case 'quote':
-      return block.children.flatMap((child, index) => [
+    case 'quote': {
+      const kept = block.children.filter(child => !images.$hoists(child));
+      if (block.children.length > 0 && kept.length === 0) return null;
+      return kept.flatMap((child, index) => [
         ...(index > 0 ? [$createLineBreakNode(), $createLineBreakNode()] : []),
-        ...$inlineContentOf(child)
+        ...($inlineContentOf(child, images) ?? [])
       ]);
-    case 'list':
-      return block.items.flatMap((item, index) => [
+    }
+    case 'list': {
+      const items = block.items
+        .map(item => ({item, kept: item.filter(child => !images.$hoists(child))}))
+        .filter(({item, kept}) => item.length === 0 || kept.length > 0);
+      if (block.items.length > 0 && items.length === 0) return null;
+      return items.flatMap(({kept}, index) => [
         ...(index > 0 ? [$createLineBreakNode()] : []),
-        ...item.flatMap($inlineContentOf)
+        ...kept.flatMap(child => $inlineContentOf(child, images) ?? [])
       ]);
+    }
     case 'divider':
       return [];
     case 'image':
