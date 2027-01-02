@@ -14,11 +14,13 @@ import {keepPreviousData, useQuery} from '@tanstack/react-query';
 import {$createTextNode, type TextNode} from 'lexical';
 import {type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
+import {VisuallyHidden} from 'react-aria-components';
 import {Initials} from '../app/Initials';
 import {accountsApi} from '../lib/accounts';
 import {plural} from '../lib/format';
 import {roleLine} from '../lib/people';
 import {postsApi} from '../lib/posts';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {$createMentionNode} from './MentionNode';
 import {horizontalShift} from './typeaheadPlacement';
 
@@ -89,19 +91,8 @@ const option = style<{isSelected: boolean}>({
 const optionText = style({display: 'flex', flexDirection: 'column', minWidth: 0});
 
 const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
-});
-
-const visuallyHidden = style({
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap'
 });
 
 /** The value `value` had `delay` ms ago, once it stops changing. */
@@ -218,9 +209,7 @@ export function TypeaheadPlugin() {
 
   return (
     <>
-      <div role="status" className={visuallyHidden}>
-        {announcement}
-      </div>
+      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
       <LexicalTypeaheadMenuPlugin<SuggestionOption>
         options={options}
         triggerFn={triggerFn}

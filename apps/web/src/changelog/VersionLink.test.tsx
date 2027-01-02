@@ -1,8 +1,17 @@
-import {screen, within} from '@testing-library/react';
+// The style macro's functions, called as plain functions, name the classes a macro call would make.
+import {css, style} from '@react-spectrum/s2/style';
+import {screen} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {renderComponent} from '../test/renderComponent';
+import {hitArea} from '../ui/hitArea';
+import {metaFont} from '../ui/meta';
 import {appVersion} from './version';
 import {VersionLink} from './VersionLink';
+
+// The classes a style sets, without the marker each style() call adds for itself.
+function classesOf(styles: string): string[] {
+  return styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+}
 
 describe('VersionLink', () => {
   it("shows the running version and leads to What's new, which screen readers hear", async () => {
@@ -21,9 +30,19 @@ describe('VersionLink', () => {
     const link = screen.getByRole('link', {name: `Beacon ${appVersion}, build 0123456, what's new`});
     expect(link.textContent).toBe(`Beacon ${appVersion} · 0123456`);
     expect(link.getAttribute('href')).toBe('/changelog');
-    // The commit is set apart (Geist Mono at the metadata size), inside the one link.
-    expect(within(link).getByText('0123456').tagName).toBe('SPAN');
     expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('is set in the metadata type throughout, and can be pressed over at least 24px square', () => {
+    renderComponent(<VersionLink commit="0123456" />);
+
+    const classes = screen.getByRole('link').className.split(' ');
+    // Geist Mono at 12px on a 16px line, not S2's bold 14px link text.
+    const meta = classesOf(style({...metaFont()}));
+    expect(meta).toHaveLength(3);
+    expect(classes).toEqual(expect.arrayContaining(meta));
+    // 44px square on touch screens (ui/hitArea.test.ts).
+    expect(classes).toContain(css(hitArea(24, 44)));
   });
 
   it("shows the version it's given instead, such as the server's", () => {
