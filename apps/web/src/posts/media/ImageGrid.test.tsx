@@ -141,6 +141,31 @@ describe('ImageGrid', () => {
     );
   });
 
+  it('fits a smaller frame when given one, as a chat message’s', () => {
+    const tall = imageFixture(1, {width: 1200, height: 1600});
+    const photo = imageFixture(2, {width: 4000, height: 3000});
+    const images = () => within(grid()).getAllByRole('presentation');
+
+    const {unmount} = renderComponent(
+      <ImageGrid images={[tall]} onOpen={() => {}} maxWidth={320} maxHeight={320} />
+    );
+    expect(cells()[0]!.style.width).toBe('min(100%, 240px)');
+    unmount();
+
+    const again = renderComponent(
+      <ImageGrid images={[photo]} onOpen={() => {}} maxWidth={320} maxHeight={320} />
+    );
+    // As wide as the frame at most, however wide the window: never the window's width, so a
+    // tablet doesn't fetch the large image for a 320-pixel one.
+    expect(images()[0]!.getAttribute('sizes')).toBe('320px');
+    again.unmount();
+
+    renderComponent(
+      <ImageGrid images={[photo, imageFixture(3)]} onOpen={() => {}} maxWidth={320} />
+    );
+    expect(images()[0]!.getAttribute('sizes')).toBe('214px');
+  });
+
   it('has nothing to choose between for an image no bigger than its thumbnail', () => {
     renderComponent(
       <ImageGrid images={[imageFixture(1, {width: 300, height: 200})]} onOpen={() => {}} />

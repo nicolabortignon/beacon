@@ -12,8 +12,17 @@ export interface ChatMessage {
   authorName: string;
   /** The author's photo, over their initials at the head of their messages. Initials without. */
   authorPhoto?: PersonPhoto | null;
-  /** Plain text of the message: for accessible names, announcements and previews. */
+  /**
+   * Plain text of the message: for accessible names, announcements and previews. `''` for a
+   * message that has only attachments.
+   */
   text: string;
+  /**
+   * What its images and files come to in words, `@beacon/core`'s `attachmentSummary` ("Photo",
+   * "2 files", "3 attachments"): announced after its text, or instead of it. Left out when it has
+   * none. The thread shows them through `renderAttachments`.
+   */
+  attachmentSummary?: string;
   /** When it was sent (ISO 8601). */
   sentAt: string;
   /** Sent by the signed-in person. */
@@ -203,10 +212,12 @@ export interface ChatReceipt {
   canRetry: boolean;
 }
 
-const RECEIPT_LABELS: Record<Exclude<ChatMessageStatus, 'failed'>, string> = {
-  sending: 'Sending…',
-  sent: 'Sent',
-  seen: 'Seen'
+// One object per receipt, so a message drawn again with the same receipt is seen to be unchanged.
+const RECEIPTS: Readonly<Record<ChatMessageStatus, ChatReceipt>> = {
+  sending: {label: 'Sending…', canRetry: false},
+  sent: {label: 'Sent', canRetry: false},
+  seen: {label: 'Seen', canRetry: false},
+  failed: {label: 'Not sent', canRetry: true}
 };
 
 /** The id of the reader's newest message in the thread, which carries the receipt. */
@@ -221,26 +232,22 @@ export function lastOwnMessageId(messages: readonly ChatMessage[]): string | nul
  */
 export function receiptFor(message: ChatMessage, lastOwnId: string | null): ChatReceipt | null {
   if (!message.isOwn || !message.status || isTombstone(message)) return null;
-  if (message.status === 'failed') return {label: 'Not sent', canRetry: true};
-  if (message.id !== lastOwnId) return null;
-  return {label: RECEIPT_LABELS[message.status], canRetry: false};
-}
-
-/** Whether the reader's own `message` failed to send. */
-export function hasFailed(message: ChatMessage): boolean {
-  return message.isOwn && message.status === 'failed';
+  if (message.status !== 'failed' && message.id !== lastOwnId) return null;
+  return RECEIPTS[message.status];
 }
 
 /**
- * What a screen reader says for a message: "Ada Lovelace, 14:05: Lunch?", or for the reader's
- * own "You, 14:05: Yes", with ", Not sent" when it failed. A deleted one says what its tombstone
- * does: "Ada Lovelace, 14:05: Removed by a moderator".
+ * What a message says, for announcing it: its text, then what its attachments come to ("Sounds
+ * good. 2 photos"), or those alone ("Photo"), as the native thread says it. (The web thread's
+ * messages read from what they show: "Ada Lovelace, 14:05:", then the images by their
+ * descriptions and the files by name.)
  */
-export function messageLabel(message: ChatMessage): string {
-  const who = message.isOwn ? 'You' : message.authorName;
-  const text = tombstoneText(message) ?? message.text;
-  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${text}`;
-  return hasFailed(message) ? `${label}, Not sent` : label;
+export function spokenContent(message: Pick<ChatMessage, 'text' | 'attachmentSummary'>): string {
+  const summary = message.attachmentSummary?.trim() ?? '';
+  const text = message.text.trimEnd();
+  if (summary === '') return message.text;
+  if (text.trim() === '') return summary;
+  return /[.!?…]$/u.test(text) ? `${text} ${summary}` : `${text}. ${summary}`;
 }
 
 /** How the thread's messages changed between two renders. */
@@ -283,12 +290,14 @@ export function shortenForAnnouncement(text: string): string {
 
 /**
  * What to tell screen readers about `change`: the newest appended message from someone else,
- * "Ada Lovelace: Lunch?". Nothing for the reader's own messages, deleted ones, or older ones
- * loaded at the top.
+ * "Ada Lovelace: Lunch?", its attachments after its text ("Ada Lovelace: Photo"). Nothing for the
+ * reader's own messages, deleted ones, or older ones loaded at the top.
  */
 export function announcementFor(change: MessagesChange): string | null {
   const message = change.appended.findLast(appended => !appended.isOwn && !isTombstone(appended));
-  return message ? `${message.authorName}: ${shortenForAnnouncement(message.text)}` : null;
+  return message
+    ? `${message.authorName}: ${shortenForAnnouncement(spokenContent(message))}`
+    : null;
 }
 
 /** Where the thread's scroll area is, as the DOM reports it. */
@@ -378,6 +387,25 @@ export interface ComposerKey {
 export function composerKeyAction(press: ComposerKey, isCoarsePointer: boolean): 'send' | null {
   if (press.key !== 'Enter' || press.shiftKey || press.isComposing || isCoarsePointer) return null;
   return 'send';
+}
+
+/** What a paste into the composer carries, as the browser's clipboard data has it. */
+export interface PastedData {
+  files?: ArrayLike<File> | null;
+  types?: ArrayLike<string> | null;
+  getData: (format: string) => string;
+}
+
+/**
+ * The files a paste carries (a screenshot, an image copied from a page), to attach; none when the
+ * clipboard has text too, as posts' composer decides: office apps copy a picture of the text
+ * along with it, and the text is what was meant.
+ */
+export function pastedFiles(data: PastedData | null): File[] {
+  const files = Array.from(data?.files ?? []);
+  if (!data || files.length === 0) return [];
+  const hasText = Array.from(data.types ?? []).includes('text/plain');
+  return hasText && data.getData('text/plain').trim() !== '' ? [] : files;
 }
 
 /** Typing is signalled at most this often. */
