@@ -1,6 +1,6 @@
 //! Serving media: `GET /media/{id}/{variant}`, to whoever may read the item, with headers that
 //! keep a file from ever running as a page, private caching (immutable, but revalidated every
-//! time for chat attachments) and Range requests.
+//! time for chat attachments and uploads) and Range requests.
 
 use std::ops::Range;
 
@@ -26,8 +26,8 @@ pub(crate) const SANDBOX: &str = "default-src 'none'; sandbox";
 const CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
 /// Chat attachments are revalidated on every display (a `304` costs one indexed query), so they
 /// stop loading the moment their message is deleted or their reader leaves, even from the
-/// browser's cache.
-const CHAT_CACHE_CONTROL: &str = "private, no-cache";
+/// browser's cache. So are unattached uploads, whose URL an attachment keeps once it's sent.
+const REVALIDATED_CACHE_CONTROL: &str = "private, no-cache";
 
 /// Whether the caller `$2` may fetch media item `$1` as an attachment of a chat message
 /// ([`policy::read_chat_attachment`]): one probe by the attachment's unique `media_id`, the
@@ -71,9 +71,9 @@ struct ServedRow {
 /// profile photos for anyone signed in. Everything else (a replaced or removed photo, say) is
 /// `not_found`. Chat attachments are served `Cache-Control: private, no-cache`, so every display
 /// revalidates (a `304` while the reader still may) and they stop loading the moment their
-/// message is deleted or the reader leaves; everything else is `private, immutable`. Files are
-/// always downloads, and `?download=1` downloads an image too. Supports `Range`, `If-Range` and
-/// `If-None-Match`.
+/// message is deleted or the reader leaves; so are unattached uploads, whose URL stays the same
+/// once sent. Everything else is `private, immutable`. Files are always downloads, and
+/// `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
 #[utoipa::path(
     get,
     path = "/v1/media/{id}/{variant}",
@@ -118,8 +118,12 @@ pub(crate) async fn get(
     .await?
     .ok_or(ApiError::NotFound)?;
     readable(&auth, &row).await?;
-    let cache_control = if row.message_id.is_some() {
-        CHAT_CACHE_CONTROL
+    // An unattached upload (only its uploader reads it) keeps its URL once sent in a chat, so it's
+    // revalidated as chat attachments are: nothing sent stays in the sender's cache after they
+    // leave or a moderator removes the message.
+    let unattached = row.media.owner_id.is_some() && row.media.attached_at.is_none();
+    let cache_control = if row.message_id.is_some() || unattached {
+        REVALIDATED_CACHE_CONTROL
     } else {
         CACHE_CONTROL
     };

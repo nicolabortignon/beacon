@@ -1788,9 +1788,9 @@ export interface paths {
          *     profile photos for anyone signed in. Everything else (a replaced or removed photo, say) is
          *     `not_found`. Chat attachments are served `Cache-Control: private, no-cache`, so every display
          *     revalidates (a `304` while the reader still may) and they stop loading the moment their
-         *     message is deleted or the reader leaves; everything else is `private, immutable`. Files are
-         *     always downloads, and `?download=1` downloads an image too. Supports `Range`, `If-Range` and
-         *     `If-None-Match`.
+         *     message is deleted or the reader leaves; so are unattached uploads, whose URL stays the same
+         *     once sent. Everything else is `private, immutable`. Files are always downloads, and
+         *     `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
          */
         get: operations["getMedia"];
         put?: never;

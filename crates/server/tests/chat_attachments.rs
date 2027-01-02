@@ -740,6 +740,49 @@ async fn members_fetch_them_revalidating_each_time_and_nobody_else_does(db: PgPo
     );
 }
 
+/// An upload keeps its URL once sent, so it's revalidated from the start: nothing of a chat
+/// message's stays in the sender's browser cache once they may no longer read it.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn uploads_are_revalidated_too_so_the_senders_cache_keeps_nothing(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let chat = app.group_chat(&ada, &[&bo, &cy], None).await;
+    let photo = app.upload(&ada, "photo.jpg", &phone_photo(32, 32, 1)).await;
+    let thumb = media_uri(&photo, "thumb");
+
+    let response = app.send(ada.get(&thumb)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        header_of(&response, header::CACHE_CONTROL),
+        "private, no-cache",
+        "unattached"
+    );
+    let etag = header_of(&response, header::ETAG);
+    let revalidate = || ada.get(&thumb).header(header::IF_NONE_MATCH, &etag);
+    let response = app.send(revalidate()).await;
+    assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        header_of(&response, header::CACHE_CONTROL),
+        "private, no-cache"
+    );
+    sent(&app, &ada, &chat, "", listing(&[&photo])).await;
+    assert_eq!(
+        app.send(revalidate()).await.status(),
+        StatusCode::NOT_MODIFIED,
+        "sent, at the same URL"
+    );
+    app.send(leave(&ada, &chat)).await;
+    assert_eq!(
+        app.send(revalidate()).await.status(),
+        StatusCode::NOT_FOUND,
+        "the browser asks again, and hears it's gone"
+    );
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn people_added_later_fetch_only_what_was_sent_since(db: PgPool) {
