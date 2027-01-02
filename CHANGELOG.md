@@ -7,6 +7,15 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+A Spectrum 2 picker for the mobile app, ready for the directory's department and location filters.
+
+### Added
+- A picker among the mobile app's building blocks, as in Spectrum 2: a field showing its label, the chosen option (or a placeholder) and a chevron, with help or an error message underneath, and an asterisk when it's required. Tapping it opens a tray listing the options, each with an optional icon and a line of explanation, and a checkmark on the chosen one. Screen readers hear the field's name and value together, then "Opens a list of options"; in the tray, each option is a radio button, selected or not; and focus goes back to the field when the tray closes. The directory's department and location filters in the mobile app will use it.
+- Action sheets in the mobile app can show an icon and a line of explanation on each row, and, when they offer a choice, a checkmark on the chosen option.
+
+### Changed
+- Privacy and "Who can post" on the mobile app's group form use Spectrum 2's radio group: the same options and explanations, now as plain rows rather than on a card. An option that can't be chosen, such as Closed or Secret for the company-wide group, still says why.
+
 ## [0.0.31] - 2027-01-01
 
 Chat on the web: your conversations, live, with unread counts on the Chat tab.
