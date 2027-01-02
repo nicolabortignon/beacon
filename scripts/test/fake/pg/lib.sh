@@ -12,6 +12,7 @@
 #   fail-<tool>       makes that tool fail (fail-pg_dump, fail-pg_restore, fail-create, fail-rename)
 #   fail-second-rename
 #                     the next transaction of renames goes through, the one after fails
+#   lose-rename-reply renames go through, but psql fails as if the reply was lost
 #   pin-drop          the next pg_dump ends the backup's session, as a lost connection would
 #   pin-lost          the server ended the backup's session meanwhile: psql still runs, but the
 #                     unlock finds no lock (false)

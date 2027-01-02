@@ -654,6 +654,31 @@ renames() {
   } | pg_admin
 }
 
+# renames_checked <old> <new> [<old> <new>...]: renames, and when psql fails, what PostgreSQL has
+# now decides, since a COMMIT can go through with its reply lost (as restore_db in beaconctl
+# knows of DROP). Returns 0 when the renames are done, 1 when nothing changed, 2 when it can't
+# tell. A name that's both renamed and a new name (beacon, in a swap) says nothing: the rest do.
+renames_checked() {
+  renames "$@" && return 0
+  local olds=" " news=" " name state done_=1 same=1
+  while [ $# -ge 2 ]; do olds="$olds$1 "; news="$news$2 "; shift 2; done
+  for name in $olds $news; do
+    case "$olds" in *" $name "*) case "$news" in *" $name "*) continue ;; esac ;; esac
+    state="$(db_state "$name")" || return 2
+    case "$olds" in
+      *" $name "*) if [ -n "$state" ]; then done_=0; else same=0; fi ;;
+      *) if [ -n "$state" ]; then same=0; else done_=0; fi ;;
+    esac
+  done
+  if [ "$done_" = 1 ]; then
+    log "The renames went through, though psql reported a failure (its reply was lost)"
+    return 0
+  fi
+  [ "$same" = 1 ] && return 1
+  log "ERROR: after psql failed, PostgreSQL's databases are neither as before the renames nor as after"
+  return 2
+}
+
 cmd_restore_prepare() {
   [ $# -eq 1 ] || usage_error "restore-prepare needs a backup's name"
   local name="$1" dir="$ROOT/$1" need free files expected db_kb total
@@ -704,15 +729,15 @@ cmd_restore_prepare() {
 # undo_db_swap <stamp> <had a database before>: put the database from before back after a swap.
 undo_db_swap() {
   if [ "$2" = 1 ]; then
-    renames "$DB" "$STAGE_DB" "${DB}_before_restore_$1" "$DB"
+    renames_checked "$DB" "$STAGE_DB" "${DB}_before_restore_$1" "$DB"
   else
-    renames "$DB" "$STAGE_DB"
+    renames_checked "$DB" "$STAGE_DB"
   fi
 }
 
 cmd_restore_switch() {
   [ $# -eq 1 ] && [[ "$1" =~ $STAMP_RE ]] || usage_error "restore-switch needs a stamp (14 digits)"
-  local stamp="$1" before="${DB}_before_restore_$1" had=0 state
+  local stamp="$1" before="${DB}_before_restore_$1" had=0 state rc=0
   [ "$(db_state "$STAGE_DB")" = t ] || { log "ERROR: there's no restored database ($STAGE_DB) to switch to"; exit 3; }
   [ -d "$MEDIA_DIR/objects.restoring" ] || { log "ERROR: there's no staged media (objects.restoring) to switch to"; exit 3; }
   [ -z "$(db_state "$before")" ] && [ ! -e "$MEDIA_DIR/objects.before-restore-$stamp" ] ||
@@ -721,16 +746,22 @@ cmd_restore_switch() {
   state="$(db_state "$DB")" || { log "ERROR: couldn't ask PostgreSQL about the database $DB"; exit 3; }
   case "$state" in
     t)
-      renames "$DB" "$before" "$STAGE_DB" "$DB" || { log "ERROR: swapping the databases failed: nothing was changed"; exit 3; }
+      renames_checked "$DB" "$before" "$STAGE_DB" "$DB" || rc=$?
+      [ "$rc" != 1 ] || { log "ERROR: swapping the databases failed: nothing was changed"; exit 3; }
+      [ "$rc" = 0 ] || { log "ERROR: swapping the databases failed, and PostgreSQL can't say how far it got"; exit 2; }
       had=1
       ;;
     f)
       # An interrupted DROP left it invalid: nothing can use it, and only DROP works on it.
       log "The database $DB is invalid (an interrupted DROP): removing it"
       pg_admin --command "DROP DATABASE $DB" > /dev/null || { log "ERROR: couldn't remove the invalid database $DB"; exit 3; }
-      renames "$STAGE_DB" "$DB" || { log "ERROR: renaming $STAGE_DB to $DB failed"; exit 2; }
+      renames_checked "$STAGE_DB" "$DB" || { log "ERROR: renaming $STAGE_DB to $DB failed"; exit 2; }
       ;;
-    "") renames "$STAGE_DB" "$DB" || { log "ERROR: renaming $STAGE_DB to $DB failed: nothing was changed"; exit 3; } ;;
+    "")
+      renames_checked "$STAGE_DB" "$DB" || rc=$?
+      [ "$rc" != 1 ] || { log "ERROR: renaming $STAGE_DB to $DB failed: nothing was changed"; exit 3; }
+      [ "$rc" = 0 ] || { log "ERROR: renaming $STAGE_DB to $DB failed, and PostgreSQL can't say whether it went through"; exit 2; }
+      ;;
   esac
   if [ "$had" = 1 ]; then log "Database switched (the one from before is now $before)"; else log "Database switched"; fi
   if [ -e "$MEDIA_DIR/objects" ] && ! mv "$MEDIA_DIR/objects" "$MEDIA_DIR/objects.before-restore-$stamp"; then
@@ -758,7 +789,7 @@ cmd_restore_switch() {
 # the state was already half-way, exit 2.
 cmd_restore_unswitch() {
   [ $# -eq 1 ] && [[ "$1" =~ $STAMP_RE ]] || usage_error "restore-unswitch needs a stamp (14 digits)"
-  local stamp="$1" before="${DB}_before_restore_$1" restored="${DB}_restored_$1" swapped=0 bstate rstate
+  local stamp="$1" before="${DB}_before_restore_$1" restored="${DB}_restored_$1" swapped=0 bstate rstate rc=0
   local media_before="$MEDIA_DIR/objects.before-restore-$1" media_restored="$MEDIA_DIR/objects.restored-$1"
   bstate="$(db_state "$before")" && rstate="$(db_state "$restored")" ||
     { log "ERROR: couldn't ask PostgreSQL about the databases"; exit 3; }
@@ -766,10 +797,12 @@ cmd_restore_unswitch() {
     [ -z "$rstate" ] || { log "ERROR: both $before and $restored exist: see which one to keep"; exit 2; }
     end_sessions || true
     if [ -n "$(db_state "$DB")" ]; then
-      renames "$DB" "$restored" "$before" "$DB" || { log "ERROR: swapping the databases back failed: nothing was changed"; exit 3; }
+      renames_checked "$DB" "$restored" "$before" "$DB" || rc=$?
     else
-      renames "$before" "$DB" || { log "ERROR: renaming $before back failed: nothing was changed"; exit 3; }
+      renames_checked "$before" "$DB" || rc=$?
     fi
+    [ "$rc" != 1 ] || { log "ERROR: putting the database from before back failed: nothing was changed"; exit 3; }
+    [ "$rc" = 0 ] || { log "ERROR: putting the database from before back failed, and PostgreSQL can't say how far it got"; exit 2; }
     swapped=1
     log "Database from before restore $stamp is back (the restored one is now $restored)"
   elif [ -n "$rstate" ]; then
@@ -785,14 +818,14 @@ cmd_restore_unswitch() {
   if [ -e "$MEDIA_DIR/objects" ]; then
     if [ -e "$media_restored" ] || ! mv "$MEDIA_DIR/objects" "$media_restored"; then
       log "ERROR: couldn't move the restored media aside"
-      if [ "$swapped" = 1 ] && renames "$DB" "$before" "$restored" "$DB"; then exit 3; fi
+      if [ "$swapped" = 1 ] && renames_checked "$DB" "$before" "$restored" "$DB"; then exit 3; fi
       exit 2
     fi
   fi
   if ! mv "$media_before" "$MEDIA_DIR/objects"; then
     log "ERROR: couldn't put the media from before back"
     if [ "$swapped" = 1 ] && { [ ! -e "$media_restored" ] || mv "$media_restored" "$MEDIA_DIR/objects"; } &&
-      renames "$DB" "$before" "$restored" "$DB"; then
+      renames_checked "$DB" "$before" "$restored" "$DB"; then
       exit 3
     fi
     exit 2

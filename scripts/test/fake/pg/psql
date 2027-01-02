@@ -94,6 +94,11 @@ apply_renames() {  # all or none
     done_+=("$old" "$new")
   done
   for ((i = 0; i < ${#renames[@]}; i += 2)); do step "rename ${renames[i]} -> ${renames[i + 1]}"; done
+  # lose-rename-reply: it went through, but the reply never reached psql.
+  if [ -e "$F/lose-rename-reply" ]; then
+    echo "psql:<stdin>: server closed the connection unexpectedly" >&2
+    exit 2
+  fi
 }
 while IFS= read -r line; do
   case "$line" in

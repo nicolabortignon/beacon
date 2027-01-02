@@ -1676,6 +1676,24 @@ assert_eq "data+$R1+later" "$(db)" "...with its database"
 assert_ok "...RESTORING is gone" test ! -e "$STACK/RESTORING"
 ctl discard-restore-leftovers --yes > /dev/null 2>&1
 
+section "beaconctl restore-backup: a rename that went through, though psql failed"
+echo "data+$R1+later" > "$FAKE/db"
+touch "$FAKE/lose-rename-reply"
+if ctl restore-backup "$b" --confirm "$b"; then pass; else fail "the swap's COMMIT went through but its reply was lost: the restore carries on"; show_output; fi
+rm -f "$FAKE/lose-rename-reply"
+assert_ok "...saying the renames went through" grep -q "went through, though psql" "$OUT"
+assert_eq "data+$R1" "$(db)" "...with the backup's database in use"
+assert_eq "photo one" "$(cat "$FAKE/media/objects/5b/item-1/full" 2> /dev/null)" "...and its media"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon running on them"
+assert_ok "...RESTORING is gone" test ! -e "$STACK/RESTORING"
+stamp="$(sed -n 's/.*undo-restore \([0-9]\{14\}\) --yes.*/\1/p' "$OUT" | head -n 1)"
+touch "$FAKE/lose-rename-reply"
+if ctl undo-restore "$stamp" --yes; then pass; else fail "...and so does an undo whose reply was lost"; show_output; fi
+rm -f "$FAKE/lose-rename-reply"
+assert_eq "data+$R1+later" "$(db)" "...which brings back the database from before"
+assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects/0a/item-9/full" 2> /dev/null)" "...and its media"
+ctl discard-restore-leftovers --yes > /dev/null 2>&1
+
 section "beaconctl restore-backup: restored, but not healthy"
 echo never-ready > "$FAKE/behaviour-$R1"
 assert_eq 2 "$(rc restore-backup "$b" --confirm "$b")" "a version that isn't healthy on the restored data needs a person (2)"
