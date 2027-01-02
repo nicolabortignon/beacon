@@ -33,6 +33,7 @@ import {PostEngagement} from './engagement/PostEngagement';
 import {usePollMenu} from './engagement/poll/usePollMenu';
 import {useViewReport} from './engagement/useViewReport';
 import {PostMedia} from './media/PostMedia';
+import {usePostImages} from './media/usePostImages';
 import {metadata, RelativeTime} from './RelativeTime';
 import {usePostSettingsMenu} from './usePostSettingsMenu';
 
@@ -133,6 +134,8 @@ export const PostCard = memo(function PostCard({
   const bodyId = useId();
   const dividerId = useId();
   const blocks = useMemo(() => parseBeaconMarkdown(post.body), [post.body]);
+  // Images the body places show where they are; the rest in the grid; one viewer for all.
+  const images = usePostImages(blocks, post.attachments);
   const [isEditing, setEditing] = useState(false);
   const menuButton = useRef<{focus(): void} | null>(null);
   const viewRef = useViewReport(post, articleRef);
@@ -239,10 +242,13 @@ export const PostCard = memo(function PostCard({
               }}
             />
           ) : (
-            <BeaconMarkdown blocks={blocks} />
+            <BeaconMarkdown blocks={blocks} renderImage={images.renderImage} />
           )}
         </div>
-        {!isEditing && <PostMedia attachments={post.attachments} linkPreview={post.linkPreview} />}
+        {!isEditing && (
+          <PostMedia attachments={post.attachments} linkPreview={post.linkPreview} images={images} />
+        )}
+        {images.viewer}
         <PostEngagement
           post={post}
           showComments={showComments}
