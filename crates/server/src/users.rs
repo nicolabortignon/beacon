@@ -646,6 +646,7 @@ fn allowed(auth: &AuthSession) -> Result<(), ApiError> {
     responses(
         (status = 200, description = "A page of people.", body = UserPage),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller may not see the people directory (no role is refused today).", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -954,6 +955,7 @@ pub const LOCATION_FACETS_SQL: &str = facets_sql!("location", "department");
     responses(
         (status = 200, description = "The departments and locations to choose from.", body = DirectoryFacets),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller may not see the people directory (no role is refused today).", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: a bad `department` or `location`.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),

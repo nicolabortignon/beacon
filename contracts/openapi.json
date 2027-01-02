@@ -11524,6 +11524,16 @@
               }
             }
           },
+          "403": {
+            "description": "`forbidden`: the caller may not see the people directory (no role is refused today).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`.",
             "content": {
@@ -11600,6 +11610,16 @@
           },
           "401": {
             "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller may not see the people directory (no role is refused today).",
             "content": {
               "application/problem+json": {
                 "schema": {

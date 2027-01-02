@@ -13794,6 +13794,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `forbidden`: the caller may not see the people directory (no role is refused today). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
             /** @description `validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`. */
             422: {
                 headers: {
@@ -13847,6 +13856,15 @@ export interface operations {
             };
             /** @description `unauthorized`. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller may not see the people directory (no role is refused today). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
