@@ -437,8 +437,8 @@ async fn admins_move_people_between_member_and_admin(db: PgPool) {
     assert_eq!(
         app.audited("user.role_changed", mo.id).await,
         [
-            json!({"from": "member", "to": "admin", "invitesRevoked": 0}),
-            json!({"from": "admin", "to": "member", "invitesRevoked": 0})
+            json!({"from": "member", "to": "admin", "invitesRevoked": 0, "resetLinksRevoked": 0}),
+            json!({"from": "admin", "to": "member", "invitesRevoked": 0, "resetLinksRevoked": 0})
         ]
     );
     let entries = app.audit("user.role_changed").await;
@@ -1501,7 +1501,7 @@ async fn demoting_someone_ends_the_invites_they_could_no_longer_send(db: PgPool)
     assert_eq!(entry(&app, &owner, ada).await["invite"]["usable"], false);
     assert_eq!(
         app.audited("user.role_changed", otto.id).await,
-        [json!({"from": "owner", "to": "admin", "invitesRevoked": 1})]
+        [json!({"from": "owner", "to": "admin", "invitesRevoked": 1, "resetLinksRevoked": 0})]
     );
 }
 

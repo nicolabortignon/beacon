@@ -27,12 +27,12 @@ use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::invites::{self, CreateInviteResponse, InviteRole};
 use crate::page::{self, Cursor};
 use crate::users::{self, OrgRole, UserStatus, UserSummary};
-use crate::{AppState, policy, required_groups};
+use crate::{AppState, password_resets, policy, required_groups};
 
 /// The advisory lock every change to a person's role or status holds, as the two-key form
 /// (`classid`, `objid`), which can't collide with one-key locks: `pg_advisory_xact_lock`.
-const LOCK_CLASS: i32 = 0x5045_4f50; // "PEOP"
-const LOCK_KEY: i32 = 1;
+pub const LOCK_CLASS: i32 = 0x5045_4f50; // "PEOP"
+pub const LOCK_KEY: i32 = 1;
 
 /// Default page size of the list.
 const DEFAULT_LIMIT: i64 = 50;
@@ -339,7 +339,7 @@ impl AdminPeopleQuery {
 }
 
 /// Refuses anyone who may not use the console.
-fn may_manage_people(auth: &AuthSession) -> Result<(), ApiError> {
+pub(crate) fn may_manage_people(auth: &AuthSession) -> Result<(), ApiError> {
     if policy::can_manage_people(auth.user.org_role) {
         Ok(())
     } else {
@@ -437,15 +437,15 @@ async fn load(conn: &mut PgConnection, id: Uuid) -> Result<AdminPerson, sqlx::Er
 }
 
 /// What a change needs to know about the person it's for, locked.
-struct Target {
-    id: Uuid,
-    org_role: OrgRole,
-    status: UserStatus,
-    is_sample: bool,
+pub(crate) struct Target {
+    pub id: Uuid,
+    pub org_role: OrgRole,
+    pub status: UserStatus,
+    pub is_sample: bool,
 }
 
 /// `id` as a person's ID: `404` when it can't be one.
-fn parse_id(id: &str) -> Result<Uuid, ApiError> {
+pub(crate) fn parse_id(id: &str) -> Result<Uuid, ApiError> {
     id.parse().map_err(|_| ApiError::NotFound)
 }
 
@@ -480,7 +480,7 @@ pub(crate) async fn lock_console(
 /// Locks the person `id` (`for no key update`, which leaves chat's `for key share` reads of
 /// people alone), after [`lock_console`]. `404` when there's nobody with that ID; `403` for
 /// sample people, who are removed with the sample data and never changed.
-async fn lock_target(conn: &mut PgConnection, id: Uuid) -> Result<Target, ApiError> {
+pub(crate) async fn lock_target(conn: &mut PgConnection, id: Uuid) -> Result<Target, ApiError> {
     let row: Option<(String, String, bool)> = sqlx::query_as(
         "select org_role, status, is_sample from users where id = $1 for no key update",
     )
@@ -530,8 +530,9 @@ fn rate_limit(state: &AppState, auth: &AuthSession) -> Result<(), ApiError> {
 ///
 /// Moves an active person between member, admin and owner. Owners and admins move people
 /// between member and admin; only owners make someone an owner or change an owner's role; the
-/// organisation always keeps an active owner. Their role in the company group follows. Setting
-/// the role they have changes nothing.
+/// organisation always keeps an active owner. Their role in the company group follows, and the
+/// invites and password reset links the change puts beyond their sender's authority stop working.
+/// Setting the role they have changes nothing.
 #[utoipa::path(
     put,
     path = "/v1/admin/people/{id}/role",
@@ -576,6 +577,8 @@ pub(crate) async fn change_role(
         follow_in_company_group(&mut tx, target.id, to).await?;
         let invites_revoked =
             revoke_invites_beyond(&mut tx, target.id, target.org_role, to).await?;
+        // Reset links carry their issuer's authority too: those this change puts beyond it.
+        let links_revoked = password_resets::revoke_links_beyond(&mut tx, target.id).await?;
         audit::record(
             &mut tx,
             audit::Entry {
@@ -586,6 +589,7 @@ pub(crate) async fn change_role(
                     "from": target.org_role.as_str(),
                     "to": to.as_str(),
                     "invitesRevoked": invites_revoked,
+                    "resetLinksRevoked": links_revoked,
                 }),
                 ip: auth.meta.ip,
             },

@@ -138,6 +138,28 @@ export interface ChangePasswordResponse {
   token?: string;
 }
 
+/**
+ * `POST /admin/people/{id}/password-reset` (Hadar): a reset link, shown once. It works once, until
+ * `expiresAt` (a day), while its creator could still create it.
+ */
+export interface PasswordResetLink {
+  resetUrl: string;
+  expiresAt: string;
+}
+
+/** `GET /password-resets/{token}/preview`: whose account a reset link is for. */
+export interface PasswordResetPreview {
+  orgName: string;
+  email: string;
+  displayName: string;
+}
+
+/** `POST /password-resets/{token}/complete`: answered like sign-in (`AuthResponse`). */
+export interface CompletePasswordResetRequest {
+  newPassword: string;
+  client: ClientKind;
+}
+
 /** `PATCH /users/me` */
 export type ProfileUpdate = Partial<
   Pick<User, 'displayName' | 'jobTitle' | 'department' | 'location' | 'pronouns' | 'bio' | 'timeZone'>

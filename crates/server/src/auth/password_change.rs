@@ -135,6 +135,9 @@ pub(crate) async fn change(
         .await?;
 
     let mut tx = auth.db.begin().await?;
+    // Their reset links first, as using one locks the link before the password: a reset and a
+    // change at once queue, rather than deadlock.
+    revoke_reset_links_for(&mut tx, auth.user.id).await?;
     // Only over the password that was verified: a change or reset that committed meanwhile means
     // the current password given is no longer the current one.
     let replaced = sqlx::query(
@@ -157,7 +160,6 @@ pub(crate) async fn change(
         "password_changed",
     )
     .await?;
-    revoke_reset_links_for(&mut tx, auth.user.id).await?;
     let token = Token::generate();
     sqlx::query("update sessions set token_hash = $2 where id = $1")
         .bind(auth.session.id)

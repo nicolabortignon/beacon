@@ -28,6 +28,7 @@ pub mod openapi;
 pub mod org_chart;
 pub mod organisation;
 mod page;
+pub mod password_resets;
 pub mod people_admin;
 pub mod people_import;
 pub mod policy;

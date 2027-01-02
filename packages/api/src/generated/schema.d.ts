@@ -430,6 +430,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/people/{id}/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a password reset link
+         * @description A link for someone to set a new password with, valid for a day and for one use, for the caller
+         *     to share (Beacon doesn't send email yet). Their current password keeps working until they use
+         *     it; using it signs them out everywhere. Any earlier unused link for them stops working.
+         *     Owners create links for anyone, admins for members; nobody for themselves (they change their
+         *     password instead), and only for active people. The link stops working if its creator could no
+         *     longer create it (demoted or deactivated). Limited to 60 changes to people a minute per person.
+         */
+        post: operations["createPasswordResetLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/people/{id}/reactivate": {
         parameters: {
             query?: never;
@@ -464,8 +489,9 @@ export interface paths {
          * Change someone's role
          * @description Moves an active person between member, admin and owner. Owners and admins move people
          *     between member and admin; only owners make someone an owner or change an owner's role; the
-         *     organisation always keeps an active owner. Their role in the company group follows. Setting
-         *     the role they have changes nothing.
+         *     organisation always keeps an active owner. Their role in the company group follows, and the
+         *     invites and password reset links the change puts beyond their sender's authority stop working.
+         *     Setting the role they have changes nothing.
          */
         put: operations["changeOrgRole"];
         post?: never;
@@ -2028,6 +2054,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/password-resets/{token}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set a new password with a reset link
+         * @description Sets the person's password, signs them out everywhere (their realtime sockets close with
+         *     `4001`, and their devices are answered `401 password_changed`), and signs them in here: web
+         *     clients get the session cookie, mobile clients a token. The link works once. Limited to 10
+         *     attempts a minute per address and per link.
+         */
+        post: operations["completePasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/password-resets/{token}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a password reset link
+         * @description Whose account a reset link is for (their name and email address, and the organisation), so
+         *     they can check before setting a new password. Limited to 30 a minute per address.
+         */
+        get: operations["previewPasswordReset"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/post-views": {
         parameters: {
             query?: never;
@@ -3273,6 +3343,16 @@ export interface components {
              */
             total: number;
         };
+        /** @description Set a new password with a reset link. */
+        CompletePasswordResetRequest: {
+            client: components["schemas"]["ClientKind"];
+            /**
+             * Format: password
+             * @description At least 12 characters; not your name, your email address or your organisation's name;
+             *     not a common password.
+             */
+            newPassword: string;
+        };
         /** @description What was reported, as it was when it was reported. */
         ContentSnapshot: {
             /** @description Its attachments then, in display order: what they were, never the files. */
@@ -4323,6 +4403,29 @@ export interface components {
             logo: components["schemas"]["OrgLogo"] | null;
             /** @example Example Ltd */
             name: string;
+        };
+        /** @description A new password reset link, shown once. */
+        PasswordResetLink: {
+            /**
+             * Format: date-time
+             * @description The link stops working after this (a day from now), or once it's used.
+             */
+            expiresAt: string;
+            /**
+             * @description The link to share with the person. It's shown only now; Beacon keeps no copy it can show
+             *     again.
+             * @example https://beacon.example.com/reset/q3kX…
+             */
+            resetUrl: string;
+        };
+        /** @description Whose account a reset link is for, shown before setting the new password. */
+        PasswordResetPreview: {
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** @example ada@example.com */
+            email: string;
+            /** @example Example Ltd */
+            orgName: string;
         };
         /** @description The caller's pending announcements. */
         PendingAnnouncements: {
@@ -6649,6 +6752,65 @@ export interface operations {
                 };
             };
             /** @description `forbidden`: not allowed, or someone who isn't invited. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    createPasswordResetLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link, shown once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetLink"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not allowed, yourself, someone who isn't active, or a sample person. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11436,6 +11598,101 @@ export interface operations {
             };
             /** @description `not_found`: not the current logo, or no such size. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    completePasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token from the reset link. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompletePasswordResetRequest"];
+            };
+        };
+        responses: {
+            /** @description The password was set, and the person is signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthResponse"];
+                };
+            };
+            /** @description `reset_link_invalid`: unknown, expired, used, revoked, or its creator could no longer create it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `weak_password` or `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    previewPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token from the reset link. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link can be used. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetPreview"];
+                };
+            };
+            /** @description `reset_link_invalid`: unknown, expired, used, revoked, or its creator could no longer create it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
