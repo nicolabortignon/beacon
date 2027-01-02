@@ -14,7 +14,9 @@ use beacon_server::auth::rate_limit::{self, Limit};
 use beacon_server::cleanup;
 use common::accounts::{Call, TestApp};
 use common::chat::conversation_uri;
-use common::groups::{Person, answer, code, id_of};
+use common::groups::{
+    Person, answer, code, hold_row, id_of, send_in_background, until_waiting_for_locks,
+};
 use common::media::{PDF, media_uri, phone_photo};
 use common::record_log_levels_with;
 use serde_json::{Value, json};
@@ -992,6 +994,114 @@ async fn edits_and_deletions_are_limited(db: PgPool) {
         (seen["body"].clone(), seen["deletedAt"].clone()),
         (json!("Hi"), Value::Null)
     );
+}
+
+// Racing.
+
+/// Holds message `message`'s row as `how` (`for update` or `for share`) in a transaction of the
+/// test's own, until it commits or is dropped.
+async fn hold_message(
+    app: &TestApp,
+    message: &Value,
+    how: &str,
+) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let sql = match how {
+        "for update" => "select 1 from chat_messages where id = $1 for update",
+        "for share" => "select 1 from chat_messages where id = $1 for share",
+        _ => panic!("no lock {how}"),
+    };
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query(sql)
+        .bind(id_of(message))
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held
+}
+
+/// The author's deletion, as `erase` writes it, inside `held`.
+async fn erase_in(held: &mut sqlx::Transaction<'static, sqlx::Postgres>, message: &Value) {
+    sqlx::query(
+        "update chat_messages set body = '', deleted_at = now(), deleted_by = author_id \
+         where id = $1",
+    )
+    .bind(id_of(message))
+    .execute(&mut **held)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_action_waiting_on_a_deletion_finds_the_message_deleted(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let chat = app.group_chat(&ada, &[&bo], None).await;
+    let first = app.say(&ada, &chat, "First").await;
+    let second = app.say(&ada, &chat, "Second").await;
+
+    // A reaction waits for the message a deletion holds, then reads it deleted.
+    let mut held = hold_message(&app, &first, "for update").await;
+    let reacting = send_in_background(&app, react(&bo, &chat, &first, "like"));
+    until_waiting_for_locks(&app, 1).await;
+    erase_in(&mut held, &first).await;
+    held.commit().await.unwrap();
+    let (status, body) = reacting.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["detail"], "This message was deleted.");
+
+    // An edit queues behind the conversation's lock, as a deletion takes it, then reads it
+    // deleted.
+    let mut held = hold_row(&app, "conversations", id_of(&chat)).await;
+    let editing = send_in_background(&app, edit(&ada, &chat, &second, "Second, edited"));
+    until_waiting_for_locks(&app, 1).await;
+    erase_in(&mut held, &second).await;
+    held.commit().await.unwrap();
+    let (status, body) = editing.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["detail"], "This message was deleted.");
+    let reactions: i64 = sqlx::query_scalar("select count(*) from chat_reactions")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(reactions, 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_deletion_waits_for_a_reaction_in_flight_then_clears_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let chat = app.group_chat(&ada, &[&bo], None).await;
+    let message = app.say(&ada, &chat, "Hello").await;
+
+    // A reaction holds the message shared while it writes.
+    let mut held = hold_message(&app, &message, "for share").await;
+    let deleting = send_in_background(&app, delete(&ada, &chat, &message));
+    until_waiting_for_locks(&app, 1).await;
+    sqlx::query(
+        "insert into chat_reactions (message_id, user_id, reaction) values ($1, $2, 'like')",
+    )
+    .bind(id_of(&message))
+    .bind(bo.id)
+    .execute(&mut *held)
+    .await
+    .unwrap();
+    held.commit().await.unwrap();
+    let (status, body) = deleting.await.unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let reactions: i64 =
+        sqlx::query_scalar("select count(*) from chat_reactions where message_id = $1")
+            .bind(id_of(&message))
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(reactions, 0, "the deletion cleared it");
 }
 
 // Idempotent sends.
