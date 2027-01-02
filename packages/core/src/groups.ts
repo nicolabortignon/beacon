@@ -224,6 +224,68 @@ export interface HashtagPostsPage extends Page<Post> {
   tag: string;
 }
 
+/** Whether a group is archived, as the admin console filters it. */
+export type GroupState = 'active' | 'archived';
+
+/** A group as the admin console lists it (`GET /admin/groups`, Fomalhaut). */
+export interface AdminGroup {
+  id: string;
+  /** `null` for a secret group the reader isn't in: they see that it exists, not what it's called. */
+  name: string | null;
+  privacy: GroupPrivacy;
+  isCompany: boolean;
+  /** Made-up groups from sample data. */
+  isSample: boolean;
+  /** A secret group the reader isn't in: no name and no last post, and only an admin to appoint. */
+  isHidden: boolean;
+  archivedAt: string | null;
+  createdAt: string;
+  /** Active members. */
+  memberCount: number;
+  /** Active admins (in a real group, sample people don't count). 0: nobody runs the group. */
+  adminCount: number;
+  /** When the latest post was written; `null` without posts, and for hidden groups. */
+  lastPostAt: string | null;
+  /** The reader's role in the group, or `null` when they aren't a member. */
+  viewerRole: GroupRole | null;
+  viewer: AdminGroupViewer;
+}
+
+/** What the reader may do to a group from the console. The server decides. */
+export interface AdminGroupViewer {
+  canAppointAdmin: boolean;
+  /** Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`). */
+  canArchive: boolean;
+  /** The privacies it may move to, most open first; empty when none. */
+  privacyOptions: GroupPrivacy[];
+}
+
+/** `GET /admin/groups`: by name; secret groups the reader isn't in come last, by creation. */
+export interface AdminGroupsPage extends Page<AdminGroup> {
+  /** Groups without an active admin, across the organisation, whatever the filters. */
+  withoutAdmin: number;
+}
+
+/** The admin console's filters for `GET /admin/groups`. */
+export interface AdminGroupsFilters {
+  q?: string;
+  privacy?: GroupPrivacy;
+  state?: GroupState;
+  /** `true`: only groups without an active admin. */
+  needsAdmin?: boolean;
+}
+
+/** `POST /admin/groups/{id}/admins` */
+export interface AppointGroupAdminRequest {
+  /** An active member; leave out, in a group without an active admin, to appoint the member there longest. */
+  userId?: string;
+}
+
+/** `PUT /admin/groups/{id}/privacy` */
+export interface ChangeGroupPrivacyRequest {
+  privacy: GroupPrivacy;
+}
+
 /** Post body limits, enforced by the server and mirrored by composers. */
 export const POST_LIMITS = {
   maxLength: 20_000,
