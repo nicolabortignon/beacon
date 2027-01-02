@@ -16,7 +16,12 @@ import {
   messagesChange,
   openingScrollTop,
   pastedFiles,
+  quoteContent,
+  quoteLabel,
+  reactionChipLabel,
+  reactionChips,
   receiptFor,
+  replyingToText,
   scrollDecision,
   shortenForAnnouncement,
   shouldLoadOlder,
@@ -322,7 +327,7 @@ describe('tombstones', () => {
       'Ada Lovelace, 14:05: Removed by a moderator'
     );
     expect(messageLabel(mine(at(8, 14, 5), {...deleted, status: 'sent'}))).toBe(
-      'You, 14:05: This message was deleted'
+      'You, 14:05: You deleted this message'
     );
   });
 
@@ -611,5 +616,122 @@ describe('spokenContent', () => {
     expect(spokenContent({text: 'Look!', attachmentSummary: 'Photo'})).toBe('Look! Photo');
     expect(spokenContent({text: ' ', attachmentSummary: '3 attachments'})).toBe('3 attachments');
     expect(spokenContent({text: 'Lunch?'})).toBe('Lunch?');
+  });
+});
+
+describe('the reader’s own deleted message', () => {
+  it('says "You deleted this message"; a moderator’s removal says so whoever wrote it', () => {
+    const deletedAt = at(8, 15, 0);
+    expect(tombstoneText({deletedAt, removedByModerator: false, isOwn: true})).toBe(
+      'You deleted this message'
+    );
+    expect(tombstoneText({deletedAt, removedByModerator: true, isOwn: true})).toBe(
+      'Removed by a moderator'
+    );
+    expect(tombstoneText({deletedAt, removedByModerator: false, isOwn: false})).toBe(
+      'This message was deleted'
+    );
+  });
+});
+
+describe('quotes', () => {
+  it('say the quoted message’s text, then what its attachments come to', () => {
+    expect(quoteContent({state: 'visible', authorName: 'Ben Carter', text: 'See you at 3'})).toBe(
+      'See you at 3'
+    );
+    expect(
+      quoteContent({state: 'visible', authorName: 'Ben', text: 'Plans', attachmentSummary: 'File'})
+    ).toBe('Plans. File');
+    expect(quoteContent({state: 'visible', authorName: 'Ben', attachmentSummary: '2 photos'})).toBe(
+      '2 photos'
+    );
+  });
+
+  it('say "Message deleted" for a deleted message and "Earlier message" from before the reader joined', () => {
+    expect(quoteContent({state: 'deleted', targetId: 'm1', authorName: 'Ben Carter'})).toBe(
+      'Message deleted'
+    );
+    expect(quoteContent({state: 'unavailable'})).toBe('Earlier message');
+  });
+
+  it('are named by who they quote and what it says', () => {
+    expect(quoteLabel({state: 'visible', authorName: 'Ben Carter', text: 'See you at 3'})).toBe(
+      'Replying to Ben Carter: See you at 3'
+    );
+    expect(quoteLabel({state: 'deleted', authorName: 'Ben Carter'})).toBe(
+      'Replying to Ben Carter: Message deleted'
+    );
+    expect(quoteLabel({state: 'unavailable'})).toBe('Replying to an earlier message');
+  });
+
+  it('go into a message’s label after "edited"', () => {
+    const reply = ada(at(8, 14, 5), {
+      text: 'Sounds good',
+      editedAt: at(8, 14, 7),
+      quote: {state: 'visible', targetId: 'm0', authorName: 'Ben Carter', text: 'See you at 3'}
+    });
+
+    expect(messageLabel(reply)).toBe(
+      'Ada Lovelace, 14:05, edited, replying to Ben Carter, “See you at 3”: Sounds good'
+    );
+    expect(messageLabel({...reply, quote: {state: 'unavailable'}})).toBe(
+      'Ada Lovelace, 14:05, edited, replying to an earlier message: Sounds good'
+    );
+  });
+});
+
+describe('replyingToText', () => {
+  it('names whose message is answered, or the reader’s own', () => {
+    expect(replyingToText({authorName: 'Ada Lovelace', isOwn: false})).toBe(
+      'Replying to Ada Lovelace'
+    );
+    expect(replyingToText({authorName: 'Maya Lindqvist', isOwn: true})).toBe(
+      'Replying to yourself'
+    );
+  });
+});
+
+describe('reaction chips', () => {
+  const summary = {
+    counts: {like: 3, love: 0, celebrate: 1, thanks: 0, insightful: 0, funny: 2, sad: 0},
+    total: 6,
+    viewerReaction: 'like' as const
+  };
+
+  it('are the reactions used, in the reactions’ order, the reader’s own marked', () => {
+    expect(reactionChips(summary)).toEqual([
+      {type: 'like', emoji: '👍', label: 'Like', count: 3, isMine: true},
+      {type: 'celebrate', emoji: '🎉', label: 'Celebrate', count: 1, isMine: false},
+      {type: 'funny', emoji: '😄', label: 'Funny', count: 2, isMine: false}
+    ]);
+    expect(reactionChips(undefined)).toEqual([]);
+    expect(reactionChips({...summary, counts: {...summary.counts, like: 0, celebrate: 0, funny: 0}, total: 0})).toEqual([]);
+  });
+
+  it('say the reaction, how many people, and whether the reader is one of them', () => {
+    const [like, celebrate] = reactionChips(summary);
+    expect(reactionChipLabel(like!)).toBe('Like, 3 people, including you');
+    expect(reactionChipLabel(celebrate!)).toBe('Celebrate, 1 person');
+    expect(reactionChipLabel({...like!, count: 1})).toBe('Like, you');
+  });
+});
+
+describe('composer keys for replying and editing', () => {
+  const press = (key: string, fields: Partial<Parameters<typeof composerKeyAction>[0]> = {}) => ({
+    key,
+    shiftKey: false,
+    isComposing: false,
+    ...fields
+  });
+
+  it('cancels with Escape', () => {
+    expect(composerKeyAction(press('Escape'), false)).toBe('cancel');
+    expect(composerKeyAction(press('Escape', {isComposing: true}), false)).toBeNull();
+  });
+
+  it('edits the reader’s last message with the Up arrow in an empty field', () => {
+    expect(composerKeyAction(press('ArrowUp', {isEmpty: true}), false)).toBe('edit-last');
+    expect(composerKeyAction(press('ArrowUp', {isEmpty: false}), false)).toBeNull();
+    expect(composerKeyAction(press('ArrowUp', {isEmpty: true, shiftKey: true}), false)).toBeNull();
   });
 });

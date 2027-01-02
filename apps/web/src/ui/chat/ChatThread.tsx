@@ -1,9 +1,18 @@
-import {ActionButton, Button, ProgressCircle, Text} from '@react-spectrum/s2';
+import type {ReactionType} from '@beacon/core';
+import {
+  ActionButton,
+  AlertDialog,
+  Button,
+  DialogContainer,
+  ProgressCircle,
+  Text
+} from '@react-spectrum/s2';
 import ChevronDownIcon from '@react-spectrum/s2/icons/ChevronDown';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../meta' with {type: 'macro'};
 import {
   Fragment,
+  type KeyboardEvent,
   type ReactNode,
   type UIEvent,
   useEffect,
@@ -18,9 +27,11 @@ import {announce} from '../announce';
 import {
   announcementFor,
   type ChatMessage,
+  type ChatMessageActions,
   type ChatMessageGroup,
   type ChatReceipt,
   dayLabel,
+  EDITED_TEXT,
   firstUnreadMessageId,
   formatMessageTime,
   isNearBottom,
@@ -36,6 +47,13 @@ import {
   tombstoneText,
   typingText
 } from './chatModel';
+import {
+  MessageActionsMenu,
+  type MessageMenuHandlers,
+  MessageQuote,
+  menuKeys,
+  ReactionChips
+} from './MessageParts';
 import {PersonAvatar} from '../PersonAvatar';
 import {useNow} from '../useNow';
 
@@ -74,6 +92,31 @@ export interface ChatThreadProps {
   headingLevel?: 2 | 3 | 4 | 5 | 6;
   /** The time day labels count from; by default the clock, updated every minute. */
   now?: number;
+  /**
+   * What the reader may do with a message (Atria: `@beacon/core`'s `messageActions`, asked again
+   * as the clock moves, and Eltanin's `canReport`). Its menu offers those it has callbacks for;
+   * without this, only "Copy text" and "Who reacted". Never asked for a deleted message.
+   */
+  actionsFor?: (message: ChatMessage) => ChatMessageActions;
+  /** "Reply": the composer answers the message. */
+  onReply?: (messageId: string) => void;
+  /** The reader's reaction from a chip, the picker or the menu: null takes it back. */
+  onReact?: (messageId: string, type: ReactionType | null) => void;
+  /** "Edit": the composer edits the message. */
+  onEdit?: (messageId: string) => void;
+  /** Deletes the message, once the reader has confirmed in the thread's "Delete message?". */
+  onDelete?: (messageId: string) => void;
+  /** "Copy text", with the message's plain text. */
+  onCopyText?: (text: string) => void;
+  /** "Who reacted". */
+  onShowReactions?: (messageId: string) => void;
+  /** "Report…" (Eltanin), for the messages `actionsFor` says `canReport`. Left out: no item. */
+  onReport?: (messageId: string) => void;
+  /**
+   * Loads older messages until the one a quote names is in the thread, saying whether it found
+   * it; the thread then goes to it. Left out: a quote of a message that isn't loaded goes nowhere.
+   */
+  onFindMessage?: (messageId: string) => Promise<boolean>;
 }
 
 // Fills the height its parent gives it. Progress loading older messages floats over its top, and
@@ -164,6 +207,9 @@ const list = style({
   listStyleType: 'none'
 });
 
+// A message can take focus (going to a quoted message, or after one is deleted), so it has the
+// thread's focus ring. Its actions button shows while the pointer is on the message or focus is in
+// it, and always on touch screens (`--beacon-chat-actions`, read by `actionsSlot`).
 const item = style<{isOwn: boolean; isGroupStart: boolean; isFirstInDay: boolean}>({
   display: 'flex',
   flexDirection: 'column',
@@ -171,7 +217,32 @@ const item = style<{isOwn: boolean; isGroupStart: boolean; isFirstInDay: boolean
   minWidth: 0,
   // Others' follow-on bubbles line up with the first, past the initials.
   paddingStart: {default: 40, isOwn: 0, isGroupStart: 0},
-  marginTop: {default: 0, isGroupStart: {default: 12, isFirstInDay: 0}}
+  marginTop: {default: 0, isGroupStart: {default: 12, isFirstInDay: 0}},
+  borderRadius: 'lg',
+  outlineStyle: {default: 'none', ':focus-visible': 'solid'},
+  outlineWidth: 2,
+  outlineOffset: 2,
+  outlineColor: 'focus-ring',
+  '--beacon-chat-actions': {
+    type: 'opacity',
+    value: {default: 0, ':hover': 1, ':focus-within': 1, touch: 1}
+  }
+});
+
+// The bubble and its actions button beside it (before it, for the reader's own), as wide as the
+// message, so the bubble's share of it is counted from the thread's width.
+const bubbleRow = style<{isOwn: boolean}>({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 4,
+  width: 'full',
+  minWidth: 0,
+  flexDirection: {default: 'row', isOwn: 'row-reverse'}
+});
+
+const actionsSlot = style<{isOpen: boolean}>({
+  flexShrink: 0,
+  opacity: {default: '--beacon-chat-actions', isOpen: 1}
 });
 
 // Someone else's first message: initials beside the name, time and bubble.
@@ -245,6 +316,15 @@ const tombstoneLine = style({
   color: 'neutral-subdued'
 });
 
+// "Edited", at the end of the bubble: metadata, so Geist Mono at a fixed 12px.
+const editedMark = style({
+  display: 'block',
+  marginTop: 2,
+  ...metaFont(),
+  color: 'neutral-subdued',
+  textAlign: 'end'
+});
+
 const receiptLine = style({display: 'flex', alignItems: 'center', gap: 4, marginTop: 2});
 
 const receiptText = style<{isFailed: boolean}>({
@@ -284,17 +364,25 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   `Text`; React Aria `Heading` (day separators and the unread line, so screen readers can jump
  *   to them) and `VisuallyHidden`; Beacon's `PersonAvatar` (photo or initials); an ordered list per
  *   day; a message's images and files from `renderAttachments` (posts' image grid, viewer and
- *   file rows, in Atria), up to 320px wide in the bubble, above its text.
+ *   file rows, in Atria), up to 320px wide in the bubble, above its text; Bellatrix's parts
+ *   (MessageParts.tsx): the reply quote, the reaction chips (S2 `ToggleButtonGroup`) and the
+ *   actions menu (S2 `ActionMenu`); S2 `AlertDialog` in a `DialogContainer` for "Delete message?".
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
  *   `lg` radius, a `ButtonBorder` outline in forced colours; a deleted message's bubble a dashed
  *   1px `gray-400` outline with no fill; names in `ui` bold; times, day separators, receipts, the
  *   unread line and a deleted message's words in Geist Mono 12/16, `neutral-subdued` (negative for
  *   "Not sent"); the unread line's rules in S2's medium Divider tokens.
  * - Behaviour: a labelled region that keyboard users can focus and scroll; each message is a list
- *   item that reads "Ada Lovelace, 14:05: Lunch?"; a deleted one keeps its place, group and time
- *   and reads "Ada Lovelace, 14:05: Removed by a moderator" (or "This message was deleted" when
- *   its author deleted it), with no receipt; others' new messages are announced through the
- *   shared announcer, once; "New messages" takes focus back to the region.
+ *   item that reads "Ada Lovelace, 14:05: Lunch?" (", edited" after the time once edited, then its
+ *   quote, its text and its reaction chips); a deleted one keeps its place, group and time and
+ *   reads "Ada Lovelace, 14:05: Removed by a moderator" (or "This message was deleted", "You
+ *   deleted this message", when its author deleted it), with no receipt, quote, chips or actions;
+ *   others' new messages are announced through the shared announcer, once; "New messages" takes
+ *   focus back to the region. Each message's actions button is in the tab order (shown while the
+ *   pointer is on the message or focus is in it, and always on touch screens), and Shift+F10 or
+ *   the context menu key opens it from anywhere in the message. A quote goes to the message it
+ *   quotes (loading older ones through `onFindMessage`), which takes focus; confirming a deletion
+ *   moves focus to the next message. Not yet the plan's one-tab-stop grid (React Aria `GridList`).
  * - Exit: an S2 chat or message-list component.
  */
 
@@ -321,7 +409,16 @@ export function ChatThread({
   renderAttachments,
   lastReadMessageId,
   headingLevel = 2,
-  now
+  now,
+  actionsFor,
+  onReply,
+  onReact,
+  onEdit,
+  onDelete,
+  onCopyText,
+  onShowReactions,
+  onReport,
+  onFindMessage
 }: ChatThreadProps) {
   const clock = useNow();
   const today = now ?? clock;
@@ -348,6 +445,53 @@ export function ChatThread({
   // Asked for older messages, and not yet left the top or had them.
   const olderRequested = useRef(false);
   const [newMessagesBelow, setNewMessagesBelow] = useState(false);
+  // Each message's element id: the thread's own prefix, then the message's id.
+  const threadId = useId();
+  const elementIdOf = (messageId: string) => `${threadId}-message-${messageId}`;
+  // A quoted message being loaded, to go to once it's drawn.
+  const pendingJump = useRef<string | null>(null);
+  // The message whose deletion is being confirmed.
+  const [deleting, setDeleting] = useState<string | null>(null);
+
+  /** Brings a message into view and puts focus on it; false when it isn't drawn. */
+  function goTo(messageId: string): boolean {
+    const element = document.getElementById(elementIdOf(messageId));
+    if (!element) return false;
+    element.scrollIntoView?.({block: 'center'});
+    element.focus({preventScroll: true});
+    return true;
+  }
+
+  function openQuote(messageId: string) {
+    if (goTo(messageId) || !onFindMessage) return;
+    pendingJump.current = messageId;
+    void onFindMessage(messageId).then(found => {
+      if (pendingJump.current !== messageId) return;
+      if (!found || goTo(messageId)) pendingJump.current = null;
+    });
+  }
+
+  function confirmDelete(messageId: string) {
+    const at = messages.findIndex(message => message.id === messageId);
+    const next = messages.slice(at + 1).find(message => !tombstoneText(message));
+    onDelete?.(messageId);
+    // Focus goes to the next message (or the thread) once the dialog has gone: the menu button it
+    // would go back to goes with the message's actions.
+    setTimeout(() => {
+      const target = next ? document.getElementById(elementIdOf(next.id)) : scroller.current;
+      target?.focus({preventScroll: true});
+    }, 0);
+  }
+
+  const handlers: MessageMenuHandlers = {
+    onReply,
+    onReact,
+    onEdit,
+    onAskDelete: onDelete && setDeleting,
+    onCopyText,
+    onShowReactions,
+    onReport
+  };
 
   function requestOlder(metrics: ScrollMetrics) {
     if (!shouldLoadOlder(metrics)) {
@@ -394,6 +538,8 @@ export function ChatThread({
 
     const announcement = change && announcementFor(change);
     if (announcement) announce(announcement);
+    // A quoted message that was being loaded is here now.
+    if (pendingJump.current && goTo(pendingJump.current)) pendingJump.current = null;
     // Only a change of messages moves the thread; the rest reads this render's props.
   }, [messages]);
 
@@ -462,6 +608,7 @@ export function ChatThread({
                       group.messages.map((message, index) => (
                         <MessageItem
                           key={message.id}
+                          elementId={elementIdOf(message.id)}
                           message={message}
                           isGroupStart={index === 0}
                           isFirstInDay={groupIndex === 0 && index === 0}
@@ -469,6 +616,11 @@ export function ChatThread({
                           onRetry={onRetry}
                           renderBody={renderBody}
                           renderAttachments={renderAttachments}
+                          actions={
+                            actionsFor && !tombstoneText(message) ? actionsFor(message) : null
+                          }
+                          handlers={handlers}
+                          onOpenQuote={openQuote}
                         />
                       ))
                     )}
@@ -480,6 +632,18 @@ export function ChatThread({
           {typingLine && <p className={typing}>{typingLine}</p>}
         </div>
       </section>
+      <DialogContainer onDismiss={() => setDeleting(null)}>
+        {deleting !== null && (
+          <AlertDialog
+            title="Delete message?"
+            variant="destructive"
+            primaryActionLabel="Delete"
+            cancelLabel="Cancel"
+            onPrimaryAction={() => confirmDelete(deleting)}>
+            Everyone in this conversation will see that a message was deleted.
+          </AlertDialog>
+        )}
+      </DialogContainer>
       {newMessagesBelow && (
         <div className={jumpPlacement}>
           <div className={jumpButton}>
@@ -495,6 +659,7 @@ export function ChatThread({
 }
 
 interface MessageItemProps {
+  elementId: string;
   message: ChatMessage;
   isGroupStart: boolean;
   isFirstInDay: boolean;
@@ -502,6 +667,10 @@ interface MessageItemProps {
   onRetry?: (messageId: string) => void;
   renderBody?: (message: ChatMessage) => ReactNode;
   renderAttachments?: (message: ChatMessage) => ReactNode;
+  /** What the reader may do with it; null for a deleted message or without `actionsFor`. */
+  actions: ChatMessageActions | null;
+  handlers: MessageMenuHandlers;
+  onOpenQuote: (messageId: string) => void;
 }
 
 /**
@@ -511,18 +680,32 @@ interface MessageItemProps {
  * deleted message shows what its tombstone says in place of both.
  */
 function MessageItem({
+  elementId,
   message,
   isGroupStart,
   isFirstInDay,
   receipt,
   onRetry,
   renderBody,
-  renderAttachments
+  renderAttachments,
+  actions,
+  handlers,
+  onOpenQuote
 }: MessageItemProps) {
   const bubbleId = useId();
+  const [isMenuOpen, setMenuOpen] = useState(false);
   const {isOwn} = message;
   const time = formatMessageTime(message.sentAt);
   const tombstone = tombstoneText(message);
+  const keys = tombstone === null ? menuKeys(message, actions, handlers) : [];
+
+  // Shift+F10 and the context menu key open the message's menu from anywhere in it.
+  function onKeyDown(event: KeyboardEvent<HTMLLIElement>) {
+    const isMenuKey = event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
+    if (!isMenuKey || keys.length === 0) return;
+    event.preventDefault();
+    setMenuOpen(true);
+  }
   const showsMedia =
     tombstone === null &&
     (message.attachmentSummary ?? '') !== '' &&
@@ -539,17 +722,19 @@ function MessageItem({
     </div>
   );
 
-  const body = (
+  const isEdited = tombstone === null && Boolean(message.editedAt);
+  const bubbleBox = (
     <div id={bubbleId} className={bubble({isOwn, isRemoved: tombstone !== null})}>
       <VisuallyHidden elementType="span">
         {`${isOwn ? 'You' : message.authorName}, `}
         <time dateTime={message.sentAt}>{time}</time>
-        {': '}
+        {isEdited ? ', edited: ' : ': '}
       </VisuallyHidden>
       {tombstone !== null ? (
         <span className={tombstoneLine}>{tombstone}</span>
       ) : (
         <>
+          {message.quote && <MessageQuote quote={message.quote} onPress={onOpenQuote} />}
           {showsMedia && (
             <div className={media({isAboveText: showsText})}>{renderAttachments(message)}</div>
           )}
@@ -559,9 +744,44 @@ function MessageItem({
             ) : (
               <span className={plainText}>{message.text}</span>
             ))}
+          {isEdited && (
+            <span
+              aria-hidden="true"
+              title={`Edited at ${formatMessageTime(message.editedAt ?? message.sentAt)}`}
+              className={editedMark}>
+              {EDITED_TEXT}
+            </span>
+          )}
         </>
       )}
     </div>
+  );
+
+  const body = (
+    <>
+      <div className={bubbleRow({isOwn})}>
+        {bubbleBox}
+        {keys.length > 0 && (
+          <div className={actionsSlot({isOpen: isMenuOpen})}>
+            <MessageActionsMenu
+              message={message}
+              keys={keys}
+              describedBy={bubbleId}
+              isOpen={isMenuOpen}
+              onOpenChange={setMenuOpen}
+              handlers={handlers}
+            />
+          </div>
+        )}
+      </div>
+      {tombstone === null && (
+        <ReactionChips
+          message={message}
+          canReact={actions?.canReact ?? false}
+          onReact={handlers.onReact}
+        />
+      )}
+    </>
   );
 
   const receiptRow = receipt && (
@@ -584,7 +804,7 @@ function MessageItem({
   const className = item({isOwn, isGroupStart, isFirstInDay});
   if (isGroupStart && !isOwn) {
     return (
-      <li className={className}>
+      <li id={elementId} tabIndex={-1} onKeyDown={onKeyDown} className={className}>
         <div className={groupStart}>
           <PersonAvatar
             name={message.authorName}
@@ -600,7 +820,7 @@ function MessageItem({
     );
   }
   return (
-    <li className={className}>
+    <li id={elementId} tabIndex={-1} onKeyDown={onKeyDown} className={className}>
       {visibleHeader}
       {body}
       {receiptRow}

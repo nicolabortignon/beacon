@@ -2,8 +2,17 @@
 // day separators, receipts and typing indicator say, what screen readers hear, and where the
 // thread scrolls. The native chat blocks (packages/ui-native) follow the same behaviour spec.
 
-import type {PersonPhoto} from '@beacon/core';
+import {
+  type MessageActions,
+  type PersonPhoto,
+  type QuoteState,
+  REACTION_EMOJI,
+  REACTION_TYPES,
+  type ReactionSummary,
+  type ReactionType
+} from '@beacon/core';
 import {formatDate, plural} from '../../lib/format';
+import {REACTION_LABELS} from '../../posts/engagement/reactions';
 
 /** A chat message, as the thread shows it. Plain props: the thread knows nothing of the API. */
 export interface ChatMessage {
@@ -36,9 +45,38 @@ export interface ChatMessage {
   deletedAt?: string | null;
   /** A moderator removed it: its tombstone says "Removed by a moderator". */
   removedByModerator?: boolean;
+  /** When its author last edited it (ISO 8601): it says "Edited". Null or left out otherwise. */
+  editedAt?: string | null;
+  /** The message it answers, quoted at the top of its bubble. Left out when it isn't a reply. */
+  quote?: ChatQuote | null;
+  /** Its reactions, as chips under its bubble. Left out or zero when it has none. */
+  reactions?: ReactionSummary;
+}
+
+/**
+ * The message a reply answers, as the reader may see it: `visible` (its author, text and what its
+ * attachments come to), `deleted` (its author only: "Message deleted") or `unavailable`, from
+ * before the reader joined, of which nothing is known ("Earlier message").
+ */
+export interface ChatQuote {
+  state: QuoteState;
+  /** The quoted message's id, to go to it. Left out when `unavailable`. */
+  targetId?: string;
+  /** Who wrote it ("You" for the reader): `visible` and `deleted` only. */
+  authorName?: string;
+  /** Its plain text, at most 140 characters (`visible` only); `''` or left out when it has none. */
+  text?: string;
+  /** What its attachments come to ("Photo", "2 attachments"); left out when it has none. */
+  attachmentSummary?: string;
 }
 
 export type ChatMessageStatus = 'sending' | 'sent' | 'seen' | 'failed';
+
+/**
+ * What the reader may do with a message: `@beacon/core`'s `messageActions`, and whether they may
+ * report it (Eltanin's `canReport`; "Report…" shows only with the thread's `onReport`).
+ */
+export type ChatMessageActions = MessageActions & {canReport?: boolean};
 
 /** Consecutive messages by one person, shown under one header (initials, name and time). */
 export interface ChatMessageGroup {
@@ -125,22 +163,82 @@ export function groupMessages(
   return groups;
 }
 
-/** Whether, and how, a message was deleted. */
-export type ChatMessageDeletion = Pick<ChatMessage, 'deletedAt' | 'removedByModerator'>;
+/** Whether, and how, a message was deleted, and (for the words) whether it was the reader's. */
+export type ChatMessageDeletion = Pick<ChatMessage, 'deletedAt' | 'removedByModerator'> &
+  Partial<Pick<ChatMessage, 'isOwn'>>;
 
 /** What a moderator's removal leaves in the message's place. */
 export const REMOVED_BY_MODERATOR_TEXT = 'Removed by a moderator';
 /** What an author's own deletion leaves in the message's place (Bellatrix). */
 export const DELETED_TEXT = 'This message was deleted';
+/** What the reader's own deletion leaves in their message's place. */
+export const OWN_DELETED_TEXT = 'You deleted this message';
+/** The mark on a message its author edited. */
+export const EDITED_TEXT = 'Edited';
+/** A quote of a message that was deleted since. */
+export const QUOTE_DELETED_TEXT = 'Message deleted';
+/** A quote of a message from before the reader joined. */
+export const QUOTE_UNAVAILABLE_TEXT = 'Earlier message';
 
 /**
  * What a deleted message says in its place: "Removed by a moderator" when a moderator removed it,
- * otherwise "This message was deleted" (its author deleted it). Null for a message that's there.
+ * otherwise "This message was deleted" (its author deleted it), or "You deleted this message" for
+ * the reader's own. Null for a message that's there.
  */
 export function tombstoneText(message: ChatMessageDeletion): string | null {
   if (message.removedByModerator) return REMOVED_BY_MODERATOR_TEXT;
-  if (message.deletedAt) return DELETED_TEXT;
+  if (message.deletedAt) return message.isOwn ? OWN_DELETED_TEXT : DELETED_TEXT;
   return null;
+}
+
+/**
+ * What a quote says under its author: the quoted text, then what its attachments come to ("Plans.
+ * File"); "Message deleted"; or "Earlier message" for one from before the reader joined.
+ */
+export function quoteContent(quote: ChatQuote): string {
+  if (quote.state === 'deleted') return QUOTE_DELETED_TEXT;
+  if (quote.state === 'unavailable') return QUOTE_UNAVAILABLE_TEXT;
+  return spokenContent({text: quote.text ?? '', attachmentSummary: quote.attachmentSummary});
+}
+
+/** A quote's accessible name: "Replying to Ben Carter: See you at 3". */
+export function quoteLabel(quote: ChatQuote): string {
+  if (quote.state === 'unavailable') return 'Replying to an earlier message';
+  return `Replying to ${quote.authorName ?? ''}: ${quoteContent(quote)}`;
+}
+
+/** The composer's reply bar: "Replying to Ada Lovelace", or "Replying to yourself". */
+export function replyingToText({authorName, isOwn}: {authorName: string; isOwn: boolean}): string {
+  return isOwn ? 'Replying to yourself' : `Replying to ${authorName}`;
+}
+
+/** One reaction under a message, as its chip shows it. */
+export interface ReactionChip {
+  type: ReactionType;
+  emoji: string;
+  label: string;
+  count: number;
+  /** The reader's own reaction. */
+  isMine: boolean;
+}
+
+/** The reactions a message has, in the reactions' order, leaving out those nobody used. */
+export function reactionChips(summary: ReactionSummary | undefined): ReactionChip[] {
+  if (!summary || summary.total === 0) return [];
+  return REACTION_TYPES.filter(type => summary.counts[type] > 0).map(type => ({
+    type,
+    emoji: REACTION_EMOJI[type],
+    label: REACTION_LABELS[type],
+    count: summary.counts[type],
+    isMine: summary.viewerReaction === type
+  }));
+}
+
+/** A chip's accessible name: "Like, 3 people, including you", "Celebrate, 1 person", "Like, you". */
+export function reactionChipLabel(chip: ReactionChip): string {
+  if (chip.isMine && chip.count === 1) return `${chip.label}, you`;
+  const people = plural(chip.count, 'person', 'people');
+  return chip.isMine ? `${chip.label}, ${people}, including you` : `${chip.label}, ${people}`;
 }
 
 /** Whether `message` was deleted, and shows as a tombstone. */
@@ -253,15 +351,30 @@ export function spokenContent(message: Pick<ChatMessage, 'text' | 'attachmentSum
 }
 
 /**
+ * What's said of a message before its text: "Ada Lovelace, 14:05", then ", edited" and what it
+ * replies to (", replying to Ben Carter, “See you at 3”") when it does. A tombstone says neither.
+ */
+export function messagePreamble(message: ChatMessage): string {
+  const who = message.isOwn ? 'You' : message.authorName;
+  let preamble = `${who}, ${formatMessageTime(message.sentAt)}`;
+  if (isTombstone(message)) return preamble;
+  if (message.editedAt) preamble += ', edited';
+  const {quote} = message;
+  if (quote?.state === 'unavailable') preamble += ', replying to an earlier message';
+  else if (quote) preamble += `, replying to ${quote.authorName ?? ''}, “${quoteContent(quote)}”`;
+  return preamble;
+}
+
+/**
  * What a screen reader says for a message: "Ada Lovelace, 14:05: Lunch?", or for the reader's
  * own "You, 14:05: Yes", with ", Not sent" when it failed. Its attachments come after its text:
- * "Ada Lovelace, 14:05: Sounds good. 2 photos". A deleted one says what its tombstone does: "Ada
- * Lovelace, 14:05: Removed by a moderator".
+ * "Ada Lovelace, 14:05: Sounds good. 2 photos"; an edit and a quote before it (see
+ * `messagePreamble`). A deleted one says what its tombstone does: "Ada Lovelace, 14:05: Removed by
+ * a moderator".
  */
 export function messageLabel(message: ChatMessage): string {
-  const who = message.isOwn ? 'You' : message.authorName;
   const text = tombstoneText(message) ?? spokenContent(message);
-  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${text}`;
+  const label = `${messagePreamble(message)}: ${text}`;
   return hasFailed(message) ? `${label}, Not sent` : label;
 }
 
@@ -393,14 +506,24 @@ export interface ComposerKey {
   shiftKey: boolean;
   /** An input method (e.g. for Japanese) is composing: Enter confirms its word. */
   isComposing: boolean;
+  /** The field is empty (and nothing is attached). */
+  isEmpty?: boolean;
 }
 
 /**
- * What a key press in the composer does beyond typing: Enter sends, Shift+Enter adds a line. On
- * a touch screen (`isCoarsePointer`) Enter adds a line too, and only the button sends.
+ * What a key press in the composer does beyond typing: Enter sends (or saves an edit), Shift+Enter
+ * adds a line; on a touch screen (`isCoarsePointer`) Enter adds a line too, and only the button
+ * sends. Escape cancels a reply or an edit, and the Up arrow in an empty field edits the reader's
+ * last message.
  */
-export function composerKeyAction(press: ComposerKey, isCoarsePointer: boolean): 'send' | null {
-  if (press.key !== 'Enter' || press.shiftKey || press.isComposing || isCoarsePointer) return null;
+export function composerKeyAction(
+  press: ComposerKey,
+  isCoarsePointer: boolean
+): 'send' | 'cancel' | 'edit-last' | null {
+  if (press.isComposing) return null;
+  if (press.key === 'Escape') return 'cancel';
+  if (press.key === 'ArrowUp') return press.isEmpty && !press.shiftKey ? 'edit-last' : null;
+  if (press.key !== 'Enter' || press.shiftKey || isCoarsePointer) return null;
   return 'send';
 }
 
