@@ -1,4 +1,5 @@
 import {
+  type Attachment,
   extractBeaconMarkdown,
   type GroupRef,
   MAX_IMAGE_ALT_LENGTH,
@@ -46,6 +47,7 @@ import {AttachButton} from './attachments/AttachButton';
 import {LeaveGuard} from './attachments/LeaveGuard';
 import {ComposerMediaPanel} from './attachments/ComposerMediaPanel';
 import {type ComposerMedia, useComposerMedia} from './attachments/useComposerMedia';
+import type {DraftAttachments} from './attachments/useDraftAttachments';
 import {dropTarget} from './attachments/useFileDrop';
 import {
   editable,
@@ -57,9 +59,11 @@ import {
   placeholder,
   shortcut
 } from './frame';
+import {ComposerImages} from './images/ComposerImages';
+import {placeableId} from './images/placement';
 import {$importBeaconAst} from './importAst';
 import {$countMentionsAndHashtags, $exportBody, BEACON_TRANSFORMERS} from './markdown';
-import {COMPOSER_NODES} from './nodes';
+import {POST_COMPOSER_NODES} from './nodes';
 import {FormatGuardPlugin, SafeLinksPlugin, URL_MATCHERS} from './plugins';
 import {usePollComposer} from './poll/PollBuilder';
 import type {UnsentPoll} from './poll/pollDraft';
@@ -131,10 +135,15 @@ function editError(error: unknown): string {
   });
 }
 
-/** Reads the editor's content as Beacon Markdown, with the counts the server limits. */
-function readBody(editor: LexicalEditor) {
+/**
+ * Reads the editor's content as Beacon Markdown, with the counts the server limits. With the
+ * post's `attachments`, only images that can be placed are written: those the server has.
+ */
+function readBody(editor: LexicalEditor, attachments?: DraftAttachments) {
   return editor.getEditorState().read(() => ({
-    body: $exportBody(),
+    body: $exportBody(
+      attachments ? {imageId: ref => placeableId(attachments.latest(), ref)} : {}
+    ),
     counts: $countMentionsAndHashtags()
   }));
 }
@@ -185,7 +194,7 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
       return;
     }
     const {attachments} = media;
-    const {body, counts} = readBody(editor);
+    const {body, counts} = readBody(editor, attachments);
     const problem = attachments.hasFailed
       ? FAILED_UPLOADS
       : bodyProblem(body, counts, {allowsEmpty: attachments.items.length > 0});
@@ -319,7 +328,7 @@ export function PostEditor({post, onDone}: PostEditorProps) {
     const editor = editorRef.current;
     if (!editor || save.isPending) return;
     const {attachments} = media;
-    const {body, counts} = readBody(editor);
+    const {body, counts} = readBody(editor, attachments);
     const problem = attachments.hasFailed
       ? FAILED_UPLOADS
       : bodyProblem(body, counts, {allowsEmpty: attachments.items.length > 0});
@@ -367,7 +376,7 @@ export function PostEditor({post, onDone}: PostEditorProps) {
         autoFocus
         media={media}
         onReady={editor => {
-          unchanged.current = readBody(editor).body;
+          unchanged.current = readBody(editor, media.attachments).body;
         }}
         onSubmit={submit}
         onEmptyChange={setEmpty}>
@@ -423,6 +432,11 @@ export interface DraftEditorProps {
   allowsEmpty?: boolean;
   /** Its poll, if it has one, to change too. */
   poll?: UnsentPoll | null;
+  /**
+   * Its attachments, to show the images its text places. They can't change here: an image taken
+   * out of the text goes back to the grid.
+   */
+  attachments?: readonly Attachment[];
   /** Called with the edited text and poll, to send them. */
   onSubmit: (body: string, poll: UnsentPoll | null) => void;
   onCancel: () => void;
@@ -433,6 +447,7 @@ export function DraftEditor({
   body: initialBody,
   allowsEmpty = false,
   poll: initialPoll = null,
+  attachments,
   onSubmit,
   onCancel
 }: DraftEditorProps) {
@@ -468,6 +483,7 @@ export function DraftEditor({
         describedBy={hintId}
         editorRef={editorRef}
         initialBody={initialBody}
+        attachments={attachments}
         autoFocus
         onSubmit={submit}
         onEmptyChange={setEmpty}>
@@ -511,6 +527,7 @@ function EditorFrame({
   initialText,
   autoFocus,
   media,
+  attachments,
   onReady,
   onSubmit,
   onEmptyChange,
@@ -521,6 +538,8 @@ function EditorFrame({
   editorRef: React.RefObject<LexicalEditor | null>;
   /** Attachments and the link preview, for posts that can have them. */
   media?: ComposerMedia;
+  /** The attachments of an unsent post, which can't change here (see DraftEditor). */
+  attachments?: readonly Attachment[];
   /** A post's Beacon Markdown, to edit. */
   initialBody?: string;
   /** Plain text to start from (typed before the editor loaded). */
@@ -532,70 +551,80 @@ function EditorFrame({
   onEmptyChange: (isEmpty: boolean) => void;
   children: ReactNode;
 }) {
-  const initialConfig = useMemo<InitialConfigType>(
-    () => ({
+  const initialConfig = useMemo<InitialConfigType>(() => {
+    // The images the post's text can place: its own (readers see any other as its alt text).
+    const images = media
+      ? media.attachments.items.flatMap(item =>
+          item.kind === 'image' && item.attachment ? [item.attachment.id] : []
+        )
+      : attachments?.flatMap(item => (item.kind === 'image' ? [item.id] : []));
+    const isPlaceable = images && ((id: string) => images.includes(id));
+    return {
       namespace: 'beacon-composer',
       theme: composerTheme,
-      nodes: COMPOSER_NODES,
+      nodes: POST_COMPOSER_NODES,
       onError: error => {
         throw error;
       },
       editorState:
         initialBody !== undefined
-          ? () => $importBeaconAst(parseBeaconMarkdown(initialBody))
+          ? () => $importBeaconAst(parseBeaconMarkdown(initialBody), {isPlaceable})
           : initialText
             ? () => $importPlainText(initialText)
             : undefined
-    }),
+    };
+  },
     // The editor is set up once; later changes to the body don't reset it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
   return (
     <LexicalComposer initialConfig={initialConfig}>
-      <div
-        className={media?.drop.isDropTarget ? `${frame} ${dropTarget}` : frame}
-        {...media?.drop.dropProps}>
-        <Toolbar />
-        <div className={editorArea}>
-          <RichTextPlugin
-            contentEditable={
-              <ContentEditable
-                aria-label={label}
-                aria-describedby={describedBy}
-                aria-multiline
-                // @ and # offer suggestions, in a listbox (see TypeaheadPlugin).
-                aria-autocomplete="list"
-                aria-haspopup="listbox"
-                role="textbox"
-                className={editable}
-                aria-placeholder="Write a post…"
-                placeholder={<div className={placeholder}>Write a post…</div>}
-              />
-            }
-            ErrorBoundary={LexicalErrorBoundary}
-          />
+      <ComposerImages media={media} attachments={attachments}>
+        <div
+          className={media?.drop.isDropTarget ? `${frame} ${dropTarget}` : frame}
+          {...media?.drop.dropProps}>
+          <Toolbar />
+          <div className={editorArea}>
+            <RichTextPlugin
+              contentEditable={
+                <ContentEditable
+                  aria-label={label}
+                  aria-describedby={describedBy}
+                  aria-multiline
+                  // @ and # offer suggestions, in a listbox (see TypeaheadPlugin).
+                  aria-autocomplete="list"
+                  aria-haspopup="listbox"
+                  role="textbox"
+                  className={editable}
+                  aria-placeholder="Write a post…"
+                  placeholder={<div className={placeholder}>Write a post…</div>}
+                />
+              }
+              ErrorBoundary={LexicalErrorBoundary}
+            />
+          </div>
+          {media && <ComposerMediaPanel media={media} />}
+          {children}
         </div>
-        {media && <ComposerMediaPanel media={media} />}
-        {children}
-      </div>
-      <HistoryPlugin />
-      <ListPlugin />
-      <LinkPlugin validateUrl={isAllowedUrl} />
-      <AutoLinkPlugin matchers={URL_MATCHERS} />
-      <HorizontalRulePlugin />
-      <MarkdownShortcutPlugin transformers={BEACON_TRANSFORMERS} />
-      <TypeaheadPlugin />
-      <SafeLinksPlugin />
-      <FormatGuardPlugin />
-      <SubmitShortcutPlugin onSubmit={onSubmit} />
-      <EditorRefPlugin editorRef={editorRef} />
-      <OnChangePlugin
-        ignoreSelectionChange
-        onChange={state => onEmptyChange(isEmpty(state))}
-      />
-      {autoFocus && <AutoFocus />}
-      {onReady && <ReadyPlugin onReady={onReady} />}
+        <HistoryPlugin />
+        <ListPlugin />
+        <LinkPlugin validateUrl={isAllowedUrl} />
+        <AutoLinkPlugin matchers={URL_MATCHERS} />
+        <HorizontalRulePlugin />
+        <MarkdownShortcutPlugin transformers={BEACON_TRANSFORMERS} />
+        <TypeaheadPlugin />
+        <SafeLinksPlugin />
+        <FormatGuardPlugin />
+        <SubmitShortcutPlugin onSubmit={onSubmit} />
+        <EditorRefPlugin editorRef={editorRef} />
+        <OnChangePlugin
+          ignoreSelectionChange
+          onChange={state => onEmptyChange(isEmpty(state))}
+        />
+        {autoFocus && <AutoFocus />}
+        {onReady && <ReadyPlugin onReady={onReady} />}
+      </ComposerImages>
     </LexicalComposer>
   );
 }
