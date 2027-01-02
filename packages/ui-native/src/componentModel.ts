@@ -47,7 +47,11 @@ export function statusGlyph(variant: StatusVariant): GlyphName | null {
   return STATUS_GLYPHS[variant];
 }
 
-/** Up to two initials: the first letters of the first and last words ("Ada Lovelace" → "AL"). */
+/**
+ * Up to two initials for a group's tile: the first characters of the first and last words, in any
+ * script ("Design Team" → "DT"). People's avatars use `personInitials`, which follows Spectrum's
+ * rule for people.
+ */
 export function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter((word) => word !== '');
   const first = words[0];
@@ -57,10 +61,91 @@ export function initials(name: string): string {
   return `${Array.from(first)[0] ?? ''}${last !== undefined ? (Array.from(last)[0] ?? '') : ''}`.toLocaleUpperCase();
 }
 
+type CodePointRanges = readonly (readonly [number, number])[];
+
+// Letters in Latin script, as code-point ranges rather than a Unicode property escape for the Latin
+// script: the kit doesn't rely on property escapes, whose support depends on the JavaScript engine
+// (Hermes, in the app). A test keeps them out of this file.
+const LATIN_LETTERS: CodePointRanges = [
+  [0x0041, 0x005a], // Basic Latin
+  [0x0061, 0x007a],
+  [0x00c0, 0x00d6], // Latin-1 Supplement, without × and ÷
+  [0x00d8, 0x00f6],
+  [0x00f8, 0x00ff],
+  [0x0100, 0x024f], // Latin Extended-A and -B
+  [0x0250, 0x02af], // IPA Extensions: ɓ, ɗ, ɛ and ɔ, in Hausa, Ewe and Akan names
+  [0x1e00, 0x1eff], // Latin Extended Additional: Vietnamese
+  [0x2c60, 0x2c7f], // Latin Extended-C
+  [0xa720, 0xa7ff], // Latin Extended-D
+  [0xab30, 0xab6f], // Latin Extended-E
+  [0xff21, 0xff3a], // Fullwidth Latin
+  [0xff41, 0xff5a],
+];
+
+// What isn't a letter, so the search for a word's first letter goes past it: ASCII and Latin-1
+// punctuation, digits and symbols, combining marks, general punctuation, symbols and arrows, CJK
+// brackets, variation selectors, emoji and flag tags. Anything else is taken for a letter of another
+// script, and skips the word.
+const NON_LETTERS: CodePointRanges = [
+  [0x0000, 0x0040],
+  [0x005b, 0x0060],
+  [0x007b, 0x00bf],
+  [0x00d7, 0x00d7],
+  [0x00f7, 0x00f7],
+  [0x0300, 0x036f],
+  [0x2000, 0x2bff],
+  [0x3000, 0x3004],
+  [0x3008, 0x3020],
+  [0xfe00, 0xfe0f],
+  [0xfeff, 0xfeff],
+  [0x1f000, 0x1fbff],
+  [0xe0000, 0xe007f],
+];
+
+function inRanges(codePoint: number, ranges: CodePointRanges): boolean {
+  return ranges.some(([from, to]) => codePoint >= from && codePoint <= to);
+}
+
+/** A word's first letter if it's Latin; undefined if it's from another script, or there's none. */
+function latinInitial(word: string): string | undefined {
+  // for…of walks code points, so letters outside the BMP (and emoji) stay whole.
+  for (const char of word) {
+    const codePoint = char.codePointAt(0) ?? 0;
+    if (inRanges(codePoint, LATIN_LETTERS)) return char;
+    if (!inRanges(codePoint, NON_LETTERS)) return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * A person's initials, by the web's `initialsOf` rule: up to two, from the first letters of the
+ * first and last words ("Ada Lovelace" → "AL"). Spectrum shows initials only for names in Latin
+ * script, accented letters included: a word whose first letter is from another script (Chinese,
+ * Greek, Cyrillic…), or that has no letters (emoji), is skipped. Null when no word is left, and the
+ * avatar shows a generic person instead.
+ */
+export function personInitials(name: string): string | null {
+  const letters = name
+    .normalize('NFC')
+    .split(/\s+/)
+    .map(latinInitial)
+    .filter((letter): letter is string => letter !== undefined);
+  const first = letters[0];
+  if (first === undefined) return null;
+  const last = letters.length > 1 ? letters[letters.length - 1] : '';
+  return (first + last).toUpperCase();
+}
+
+/** The generic person fills about 60% of the avatar, as the web's does. */
+export function avatarGlyphSize(size: number): number {
+  return Math.round(size * 0.6);
+}
+
 /**
  * The colours of a person's avatar: their Spectrum hue, picked from their account ID exactly as the
  * web's `Initials` does, so they look the same everywhere (initials at step 1100 on step 300, at
- * least 4.5:1 in both themes; tested in @beacon/tokens). Grey without an ID.
+ * least 4.5:1 in both themes; tested in @beacon/tokens). Grey without an ID, and for the generic
+ * person (pass no ID).
  */
 export function avatarColors(colors: ColorPalette, colorScheme: ColorScheme, id: string | undefined): InitialsColor {
   if (id === undefined) return { background: colors.gray[200], content: colors.gray[800] };

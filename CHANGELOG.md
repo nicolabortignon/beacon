@@ -7,6 +7,12 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+People whose names aren't in Latin script get a generic avatar instead of a letter, and pinned announcements say what they are with a badge, as Spectrum 2 asks.
+
+### Changed
+- Avatars without a photo show initials only for names in Latin script, accented letters included ("Élodie Durand" is "ÉD"). A name with no Latin letters, such as one in Chinese, Greek or Cyrillic, or only emoji, gets a generic person on a grey circle instead of its first character, on the web and in the mobile app. In a name that mixes them, words that start with another script or with an emoji are skipped. Group tiles in the mobile app are unchanged.
+- A pinned announcement's "Announcement" label is now a neutral grey badge instead of plain grey text, on the web and in the mobile app. Screen readers still hear it first, before the title.
+
 ## [0.0.34] - 2027-01-02
 
 Times, counts and other small print on the web now share one style, and the counts and times you can press are easier to hit.
