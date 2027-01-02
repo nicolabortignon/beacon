@@ -9892,11 +9892,11 @@
         },
         "responses": {
           "200": {
-            "description": "The post's reactions now.",
+            "description": "The post's reactions now, with the last people to react.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReactionSummary"
+                  "$ref": "#/components/schemas/PostReactionSummary"
                 }
               }
             }
@@ -9992,11 +9992,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The post's reactions now.",
+            "description": "The post's reactions now, with the last people to react.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReactionSummary"
+                  "$ref": "#/components/schemas/PostReactionSummary"
                 }
               }
             }
@@ -15802,6 +15802,7 @@
           "reactions",
           "commentCount",
           "seenCount",
+          "recentlySeenBy",
           "viewer"
         ],
         "properties": {
@@ -15874,7 +15875,14 @@
             ]
           },
           "reactions": {
-            "$ref": "#/components/schemas/ReactionSummary"
+            "$ref": "#/components/schemas/PostReactionSummary"
+          },
+          "recentlySeenBy": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            },
+            "description": "The last people to see it: at most 3, newest first, as \"Seen by\" lists them. Empty\nunless `viewer.canSeeSeenBy`; never the author."
           },
           "seenCount": {
             "type": "integer",
@@ -15926,6 +15934,29 @@
             "format": "uuid"
           }
         }
+      },
+      "PostReactionSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ReactionSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "recent"
+            ],
+            "properties": {
+              "recent": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UserSummary"
+                },
+                "description": "The last people to react: at most 3, newest first, whatever their reaction, as \"Who\nreacted\" lists them (changing one's reaction counts as reacting again)."
+              }
+            }
+          }
+        ],
+        "description": "A post's reactions: the counts, and the last people to react."
       },
       "PostResult": {
         "type": "object",
@@ -16218,7 +16249,8 @@
           "commentId",
           "groupId",
           "counts",
-          "total"
+          "total",
+          "recent"
         ],
         "properties": {
           "commentId": {
@@ -16239,6 +16271,16 @@
           "postId": {
             "type": "string",
             "format": "uuid"
+          },
+          "recent": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            },
+            "description": "A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);\n`null` for a comment's reactions."
           },
           "total": {
             "type": "integer",

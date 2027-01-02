@@ -41,7 +41,23 @@ export interface ReactionSummary {
   viewerReaction: ReactionType | null;
 }
 
-/** `PUT /posts/{id}/reaction` and `PUT /comments/{id}/reaction` */
+/** The most people a post's faces list, in `reactions.recent` and `recentlySeenBy`. */
+export const RECENT_PEOPLE = 3;
+
+/**
+ * A post's reactions: the counts, and the last people to react. An intersection, as the contract
+ * spells it (`ReactionSummary` flattened, plus `recent`), so a `Post` holding one compares as the
+ * contract's.
+ */
+export type PostReactionSummary = ReactionSummary & {
+  /** At most 3, newest first, whatever their reaction, as "Who reacted" lists them. */
+  recent: UserSummary[];
+};
+
+/**
+ * `PUT /posts/{id}/reaction` and `PUT /comments/{id}/reaction`. A post's answer is a
+ * `PostReactionSummary`, a comment's a `ReactionSummary`.
+ */
 export interface SetReactionRequest {
   type: ReactionType;
 }

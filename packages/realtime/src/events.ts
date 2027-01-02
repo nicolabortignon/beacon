@@ -67,6 +67,8 @@ export interface ReactionsChangedData {
   groupId: string;
   counts: ReactionCounts;
   total: number;
+  /** A post's last reactors, as `Post.reactions.recent` (at most 3, newest first); `null` for a comment's reactions. */
+  recent: UserSummary[] | null;
 }
 
 export interface PollOptionCount {

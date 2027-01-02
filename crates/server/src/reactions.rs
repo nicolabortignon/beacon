@@ -411,7 +411,7 @@ async fn reactors<'e>(
     params(("id" = Uuid, Path, description = "The post's ID.")),
     request_body = SetReactionRequest,
     responses(
-        (status = 200, description = "The post's reactions now, the caller's face first among the last to react.", body = PostReactionSummary),
+        (status = 200, description = "The post's reactions now, with the last people to react.", body = PostReactionSummary),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not a member of the post's group.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such post the caller can read.", body = Problem, content_type = "application/problem+json"),
@@ -440,7 +440,7 @@ pub(crate) async fn set_on_post(
     security(("session" = []), ("bearer" = [])),
     params(("id" = Uuid, Path, description = "The post's ID.")),
     responses(
-        (status = 200, description = "The post's reactions now, without the caller's face.", body = PostReactionSummary),
+        (status = 200, description = "The post's reactions now, with the last people to react.", body = PostReactionSummary),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not a member of the post's group.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such post the caller can read.", body = Problem, content_type = "application/problem+json"),
