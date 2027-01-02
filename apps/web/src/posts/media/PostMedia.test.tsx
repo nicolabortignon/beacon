@@ -8,7 +8,13 @@ import {
   linkPreviewFixture
 } from '../../test/mediaFixtures';
 import {renderComponent} from '../../test/renderComponent';
+import {loadLightbox} from './loadLightbox';
 import {PostMedia} from './PostMedia';
+
+// The viewer loads in a chunk of its own the first time an image is opened, inside the first
+// test's one-second wait for it; on a busy machine the first two tests ran out of time. It loads
+// here, before any test. Lightbox.load.test.tsx tests the loading itself.
+await loadLightbox();
 
 const viewer = () => screen.findByRole('dialog', {name: 'Image viewer'});
 const shownImage = (dialog: HTMLElement) => within(dialog).getByRole('img');

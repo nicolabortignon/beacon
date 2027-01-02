@@ -10,6 +10,12 @@ import {
 } from '../../test/mediaFixtures';
 import {renderComponent} from '../../test/renderComponent';
 import {PostCard} from '../PostCard';
+import {loadLightbox} from './loadLightbox';
+
+// The viewer loads in a chunk of its own the first time an image is opened, inside the test's
+// one-second wait for it. It loads here, before any test. Lightbox.load.test.tsx tests the loading
+// itself.
+await loadLightbox();
 
 describe('PostCard: media', () => {
   it('shows the post’s images and files below its text', () => {
