@@ -628,6 +628,7 @@ async fn messages_are_beacon_markdown_under_the_body_rules(db: PgPool) {
     assert_eq!(
         keys,
         [
+            "attachments",
             "author",
             "body",
             "conversationId",

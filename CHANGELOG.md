@@ -30,6 +30,15 @@ Filter the People directory by department and by location, on the web and in the
 - A profile's department and location open the directory filtered by them.
 - The API: `GET /api/v1/users` takes `department` and `location` (one value each, matched whatever their case), and `GET /api/v1/users/facets` lists the departments and locations of active people, each narrowed by the other filter.
 
+## [0.0.61] - 2027-01-02
+
+Chat messages on the server can carry images and files, which only the people in the conversation who can see the message can open (Bellatrix, part 1 of 9: chat attachments (server)).
+
+### Added
+- Chat attachments on the server (not yet in the apps): a message can carry up to 10 images and files, uploaded as for posts (images are cleaned in the sandboxed image worker, with their location removed), with a description on each image, and no text at all if you like. They can't be changed once sent. Only the people in the conversation whose history includes the message can open them: not someone added afterwards, not the organisation's owners and admins, not moderators, and not even the person who sent them once they've left. They stop loading the moment their message is removed or you leave the conversation, even from the browser's cache, and the files of messages that go (a conversation everyone has left, say) are deleted within the hour.
+- A reported chat message's snapshot lists what its attachments were (names, types, sizes and descriptions), never the files, as for posts.
+- The API: `SendMessageRequest.attachments`, `ConversationMessage.attachments` (in `message.created` too) and `ConversationMessagePreview.attachmentCount`; `GET /media/{id}/{variant}` serves chat attachments `Cache-Control: private, no-cache`, so every display checks they may still be read, and uploads not attached yet too, since an attachment keeps its upload's address. Retrying a send with the same `Idempotency-Key` compares the attachments' descriptions as well.
+
 ## [0.0.60] - 2027-01-02
 
 Posts show the faces of the last people to react, and of the last people to see them for those who may see who (Canopus, part 5).
