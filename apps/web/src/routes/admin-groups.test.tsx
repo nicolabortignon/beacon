@@ -1,8 +1,8 @@
-import type {AdminGroup, GroupMember, User} from '@beacon/core';
+import type {AdminGroup, GroupMember, User, UserSummary} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {formatDateTime} from '../lib/format';
-import {admin, member, owner} from '../test/fixtures';
+import {admin, member, owner, summaryOf} from '../test/fixtures';
 import {
   adminGroup,
   deletedGroup,
@@ -10,7 +10,7 @@ import {
   hiddenGroup,
   memberOf
 } from '../test/groupsAdminFixtures';
-import {type MockRoutes, problem} from '../test/mockApi';
+import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 const company = adminGroup(1, {
@@ -19,7 +19,13 @@ const company = adminGroup(1, {
   memberCount: 3,
   adminCount: 2,
   viewerRole: 'admin',
-  viewer: {canAppointAdmin: false, canArchive: false, privacyOptions: [], canDelete: false}
+  viewer: {
+    canAppointAdmin: false,
+    canArchive: false,
+    privacyOptions: [],
+    canRequire: false,
+    canDelete: false
+  }
 });
 const design = adminGroup(2, {
   name: 'Design',
@@ -34,7 +40,9 @@ const orphaned = adminGroup(3, {
   memberCount: 5,
   adminCount: 0,
   isSample: true,
-  archivedAt: '2027-01-01T09:00:00Z'
+  archivedAt: '2027-01-01T09:00:00Z',
+  // Archived groups can't be made required.
+  viewer: {canRequire: false}
 });
 const secret = hiddenGroup(4);
 /** How a hidden group's row and menu tell it apart: by when it was created, to the minute. */
@@ -45,6 +53,7 @@ function renderGroups({
   user = owner,
   groups = [company, design, orphaned, secret],
   members = {},
+  lists = {},
   path = '/admin/groups',
   routes = {},
   unreachable
@@ -52,12 +61,14 @@ function renderGroups({
   user?: User;
   groups?: AdminGroup[];
   members?: Record<string, GroupMember[]>;
+  /** The people on each required group's list, by ID. */
+  lists?: Record<string, UserSummary[]>;
   path?: string;
   routes?: MockRoutes;
   /** A route Beacon can't be reached at until `reach()` is called. */
   unreachable?: string;
 } = {}) {
-  const server = groupsAdminRoutes(groups, members);
+  const server = groupsAdminRoutes(groups, members, lists);
   let reachable = false;
   const fallback = unreachable ? server.routes[unreachable] : undefined;
   const rendered = renderApp(path, {
@@ -402,6 +413,211 @@ describe('admin: groups', () => {
       reach();
       await user.click(screen.getByRole('button', {name: 'Try again'}));
       expect(await screen.findByText('Design archived')).toBeDefined();
+    });
+  });
+
+  describe('required groups', () => {
+    const safety = adminGroup(5, {
+      name: 'Safety',
+      memberCount: 40,
+      isRequired: true,
+      requirement: {scope: 'everyone', peopleCount: null},
+      viewer: {canArchive: false, canStopRequiring: true}
+    });
+    const crew = adminGroup(6, {
+      name: 'Crew',
+      isRequired: true,
+      requirement: {scope: 'people', peopleCount: 12},
+      viewer: {canArchive: false, canStopRequiring: true}
+    });
+    const requiredSecret = hiddenGroup(7, {
+      isRequired: true,
+      viewer: {
+        canAppointAdmin: false,
+        canArchive: false,
+        privacyOptions: [],
+        canRequire: false,
+        canStopRequiring: true,
+        canDelete: false,
+        canRestore: false
+      }
+    });
+    const directory = {
+      'GET /api/v1/users': () => json({items: [summaryOf(member)], nextCursor: null})
+    };
+
+    it('shows which groups are required, and for whom, and filters by it', async () => {
+      const {user, api, router} = renderGroups({
+        groups: [company, design, safety, crew, requiredSecret]
+      });
+
+      expect((await rowOf('Safety')).textContent).toContain('Required');
+      expect((await rowOf('Crew')).textContent).toContain('Required for 12 people');
+      expect((await rowOf('Design')).textContent).not.toContain('Required');
+      await user.click(screen.getByRole('checkbox', {name: 'Required'}));
+
+      await waitFor(() => expect(router.state.location.search).toMatchObject({required: true}));
+      await waitFor(() =>
+        expect(api.calls('GET /api/v1/admin/groups').at(-1)?.url.searchParams.get('required')).toBe(
+          'true'
+        )
+      );
+      await waitFor(async () =>
+        expect(within(await grid()).queryByRole('row', {name: /Design/})).toBeNull()
+      );
+    });
+
+    it('offers changing or stopping a requirement, and no archiving while it lasts', async () => {
+      const {user} = renderGroups({groups: [safety, requiredSecret]});
+
+      await user.click(within(await rowOf('Safety')).getByRole('button', {name: 'Actions for Safety'}));
+      const menu = await screen.findByRole('menu');
+      const items = within(menu).getAllByRole('menuitem').map(item => item.textContent);
+      expect(items).toContain('Edit requirement…');
+      expect(items).toContain('Stop requiring…');
+      expect(items).not.toContain('Make required…');
+      expect(items).not.toContain('Archive…');
+    });
+
+    it('makes a group required for everyone, saying first how many people that adds', async () => {
+      const {user, api} = renderGroups();
+      await openAction(user, 'Design', 'Actions for Design', 'Make required…');
+
+      const dialog = await screen.findByRole('dialog', {name: 'Make Design required'});
+      const everyone = within(dialog).getByRole('radio', {name: /^Everyone/}) as HTMLInputElement;
+      expect(everyone.checked).toBe(true);
+      expect(await within(dialog).findByText('3 people will be added to Design.')).toBeDefined();
+      expect(within(dialog).getByRole('status').textContent).toBe(
+        '3 people will be added to Design.'
+      );
+      expect(
+        within(dialog).getByText(
+          'People it’s required for can’t leave Design. If you stop requiring it, they stay in it and can leave.'
+        )
+      ).toBeDefined();
+      await user.click(within(dialog).getByRole('button', {name: 'Make required'}));
+
+      expect(
+        await screen.findByText('Design is now required for everyone. 3 people were added.')
+      ).toBeDefined();
+      const [call] = api.calls('PUT /api/v1/admin/groups/:id/requirement');
+      expect(call?.path).toBe(`/api/v1/admin/groups/${design.id}/requirement`);
+      expect(call?.body).toEqual({scope: 'everyone'});
+      await waitFor(async () => expect((await rowOf('Design')).textContent).toContain('Required'));
+    });
+
+    it('makes a group required for the people chosen, asking for someone first', async () => {
+      const {user, api} = renderGroups({routes: directory});
+      await openAction(user, 'Design', 'Actions for Design', 'Make required…');
+      const dialog = await screen.findByRole('dialog', {name: 'Make Design required'});
+      await user.click(within(dialog).getByRole('radio', {name: /^Chosen people/}));
+
+      expect(within(dialog).getByText('Choose the people it’s required for.')).toBeDefined();
+      await user.click(within(dialog).getByRole('button', {name: 'Make required'}));
+      expect(await within(dialog).findByText('Choose at least one person.')).toBeDefined();
+      expect(api.calls('PUT /api/v1/admin/groups/:id/requirement')).toHaveLength(0);
+
+      await user.type(within(dialog).getByRole('searchbox', {name: 'Find people'}), 'theo');
+      const matches = within(dialog).getByRole('grid', {name: 'Matching people'});
+      await user.click(await within(matches).findByText('Theo Mensah'));
+      expect(await within(dialog).findByRole('grid', {name: 'Required people (1)'})).toBeDefined();
+      expect(await within(dialog).findByText('1 person will be added to Design.')).toBeDefined();
+      await user.click(within(dialog).getByRole('button', {name: 'Make required'}));
+
+      expect(
+        await screen.findByText('Design is now required for 1 person. 1 person was added.')
+      ).toBeDefined();
+      expect(api.calls('PUT /api/v1/admin/groups/:id/requirement')[0]?.body).toEqual({
+        scope: 'people',
+        userIds: [member.id]
+      });
+    });
+
+    it('changes who a group is required for, starting from its list', async () => {
+      const listed = adminGroup(6, {
+        name: 'Crew',
+        isRequired: true,
+        requirement: {scope: 'people', peopleCount: 1},
+        viewer: {canArchive: false, canStopRequiring: true}
+      });
+      const {user, api} = renderGroups({
+        groups: [listed],
+        lists: {[listed.id]: [summaryOf(member)]},
+        routes: directory
+      });
+      await openAction(user, 'Crew', 'Actions for Crew', 'Edit requirement…');
+
+      const dialog = await screen.findByRole('dialog', {name: 'Change who Crew is required for'});
+      const chosen = await within(dialog).findByRole('grid', {name: 'Required people (1)'});
+      expect(within(chosen).getByText('Theo Mensah')).toBeDefined();
+      expect(
+        (within(dialog).getByRole('radio', {name: /^Chosen people/}) as HTMLInputElement).checked
+      ).toBe(true);
+      expect(
+        within(dialog).getByText(/People you take off the list stay in Crew and can leave/)
+      ).toBeDefined();
+      await user.click(within(dialog).getByRole('radio', {name: /^Everyone/}));
+      await user.click(within(dialog).getByRole('button', {name: 'Save'}));
+
+      expect(await screen.findByText(/^Crew is now required for everyone/)).toBeDefined();
+      expect(api.calls('PUT /api/v1/admin/groups/:id/requirement')[0]?.body).toEqual({
+        scope: 'everyone'
+      });
+    });
+
+    it('shows a refusal in the dialog', async () => {
+      const {user} = renderGroups({
+        routes: {
+          'PUT /api/v1/admin/groups/:id/requirement': () =>
+            problem(409, 'group_archived', {detail: 'This group is archived.'})
+        }
+      });
+      await openAction(user, 'Design', 'Actions for Design', 'Make required…');
+      const dialog = await screen.findByRole('dialog', {name: 'Make Design required'});
+      await within(dialog).findByText('3 people will be added to Design.');
+      await user.click(within(dialog).getByRole('button', {name: 'Make required'}));
+
+      expect(
+        await within(dialog).findByText('This group is archived. Unarchive it first.')
+      ).toBeDefined();
+    });
+
+    it('stops requiring a group after saying what stays as it is', async () => {
+      const {user, api} = renderGroups({groups: [safety]});
+      await openAction(user, 'Safety', 'Actions for Safety', 'Stop requiring…');
+
+      const dialog = await screen.findByRole('alertdialog', {name: 'Stop requiring Safety?'});
+      expect(
+        within(dialog).getByText('Its members stay in it, and anyone can leave if they want.')
+      ).toBeDefined();
+      await user.click(within(dialog).getByRole('button', {name: 'Stop requiring'}));
+
+      expect(await screen.findByText('Safety is no longer required')).toBeDefined();
+      expect(api.calls('DELETE /api/v1/admin/groups/:id/requirement')[0]?.path).toBe(
+        `/api/v1/admin/groups/${safety.id}/requirement`
+      );
+      await waitFor(async () =>
+        expect((await rowOf('Safety')).textContent).not.toContain('Required')
+      );
+    });
+
+    it('stops requiring a secret group the reader isn’t in, saying so', async () => {
+      const {user} = renderGroups({groups: [requiredSecret]});
+      const created = formatDateTime(requiredSecret.createdAt);
+      const rowMenu = `Actions for the secret group created ${created}`;
+      await user.click(await within(await grid()).findByRole('button', {name: rowMenu}));
+      const menu = await screen.findByRole('menu');
+      expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+        'Stop requiring…'
+      ]);
+      await user.click(within(menu).getByRole('menuitem', {name: 'Stop requiring…'}));
+
+      const dialog = await screen.findByRole('alertdialog', {
+        name: 'Stop requiring this secret group?'
+      });
+      expect(within(dialog).getByText(/^You’re not in it\./)).toBeDefined();
+      await user.click(within(dialog).getByRole('button', {name: 'Stop requiring'}));
+      expect(await screen.findByText('The secret group is no longer required')).toBeDefined();
     });
   });
 

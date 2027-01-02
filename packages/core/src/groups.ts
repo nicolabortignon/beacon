@@ -48,7 +48,10 @@ export interface GroupViewer {
   canJoin: boolean;
   /** Closed groups, for everyone but org owners and admins. */
   canRequest: boolean;
+  /** `false` while the group is required for the caller (`isRequired`). */
   canLeave: boolean;
+  /** The organisation requires the caller to be in this group: they can't leave it until an owner or admin stops requiring it. */
+  isRequired: boolean;
 }
 
 export interface Group extends GroupSummary {
@@ -68,6 +71,8 @@ export interface GroupMember {
   user: UserSummary;
   role: GroupRole;
   joinedAt: string;
+  /** The organisation requires them to be in the group, so they can't be removed; `null` unless the caller manages its members. */
+  isRequired: boolean | null;
 }
 
 export interface JoinRequest {
@@ -255,16 +260,34 @@ export interface AdminGroup {
   lastPostAt: string | null;
   /** The reader's role in the group, or `null` when they aren't a member. */
   viewerRole: GroupRole | null;
+  /** The group is required (Gacrux), hidden groups included. */
+  isRequired: boolean;
+  /** Who it's required for; `null` when it isn't required, and for hidden groups. */
+  requirement: AdminGroupRequirement | null;
   viewer: AdminGroupViewer;
+}
+
+/** Who a group is required for: everyone (now and later), or the people on its list. */
+export type RequiredScope = 'everyone' | 'people';
+
+/** Who a group is required for, as the console lists it. */
+export interface AdminGroupRequirement {
+  scope: RequiredScope;
+  /** How many people are on the list (deactivated people on it included); `null` for everyone. */
+  peopleCount: number | null;
 }
 
 /** What the reader may do to a group from the console. The server decides. */
 export interface AdminGroupViewer {
   canAppointAdmin: boolean;
-  /** Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`). */
+  /** Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`). `false` while it's required. */
   canArchive: boolean;
   /** The privacies it may move to, most open first; empty when none. */
   privacyOptions: GroupPrivacy[];
+  /** Make it required, or change who it's required for. */
+  canRequire: boolean;
+  /** Stop requiring it (while it's required, hidden groups included). */
+  canStopRequiring: boolean;
   /** Delete it (`POST /admin/groups/{id}/delete`): a group the reader can see, never the company group. */
   canDelete: boolean;
   /** Restore it (`POST /admin/groups/{id}/restore`): a deleted group the reader can see. */
@@ -284,6 +307,8 @@ export interface AdminGroupsFilters {
   state?: GroupState;
   /** `true`: only groups without an active admin. */
   needsAdmin?: boolean;
+  /** `true`: only required groups. */
+  required?: boolean;
 }
 
 /** `POST /admin/groups/{id}/admins` */
@@ -330,6 +355,39 @@ function foldName(text: string): string {
  */
 export function confirmsGroupName(typed: string, name: string): boolean {
   return [...typed].length <= MAX_CONFIRM_NAME && foldName(typed) === foldName(name);
+}
+
+/** The most people a group can be required for by name; for more, require it for everyone. */
+export const MAX_REQUIRED_PEOPLE = 500;
+
+/** `PUT /admin/groups/{id}/requirement` and its preview. */
+export interface SetGroupRequirementRequest {
+  scope: RequiredScope;
+  /** With `people`: 1 to 500 people (repeats count once), each active or on the list already, of the group's kind; left out with `everyone`. */
+  userIds?: string[];
+}
+
+/** `PUT /admin/groups/{id}/requirement`: the group as the console shows it now. */
+export interface SetGroupRequirementResponse {
+  group: AdminGroup;
+  /** People it added as members. */
+  added: number;
+}
+
+/** `POST /admin/groups/{id}/requirement/preview`: what a requirement would do. */
+export interface GroupRequirementPreview {
+  /** People it would cover now: active, and of the group's kind (sample people for a sample group, real people otherwise). */
+  inScope: number;
+  /** Of them, people who aren't members yet: the ones it would add. */
+  toAdd: number;
+}
+
+/** `GET /admin/groups/{id}/requirement` */
+export interface GroupRequirement {
+  /** `null` when the group isn't required. */
+  scope: RequiredScope | null;
+  /** The list, by name, deactivated people on it included; empty for everyone. */
+  people: UserSummary[];
 }
 
 /** Post body limits, enforced by the server and mirrored by composers. */

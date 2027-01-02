@@ -25,6 +25,7 @@ const group: Group = {
     canJoin: false,
     canRequest: false,
     canLeave: true,
+    isRequired: false,
   },
 };
 

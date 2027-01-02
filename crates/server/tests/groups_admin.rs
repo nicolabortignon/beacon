@@ -208,11 +208,15 @@ async fn groups_come_with_their_counts_and_what_the_reader_may_do(db: PgPool) {
             "adminCount": 1,
             "lastPostAt": post["createdAt"],
             "viewerRole": null,
+            "isRequired": false,
+            "requirement": null,
             "viewer": {
                 "canAppointAdmin": true,
                 "canArchive": true,
                 // With posts, only more private.
                 "privacyOptions": ["closed", "secret"],
+                "canRequire": true,
+                "canStopRequiring": false,
                 "canDelete": true,
                 "canRestore": false,
             },
@@ -226,8 +230,11 @@ async fn groups_come_with_their_counts_and_what_the_reader_may_do(db: PgPool) {
     assert_eq!(everyone["viewerRole"], "admin");
     assert_eq!(
         everyone["viewer"],
-        json!({"canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
-               "canDelete": false, "canRestore": false})
+        json!({
+            "canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
+            "canRequire": false, "canStopRequiring": false,
+            "canDelete": false, "canRestore": false,
+        })
     );
 
     // Without posts, a group may become more open too.
@@ -310,8 +317,13 @@ async fn secret_groups_outside_the_reader_are_listed_without_their_name(db: PgPo
             "adminCount": 1,
             "lastPostAt": null,
             "viewerRole": null,
-            "viewer": {"canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
-                       "canDelete": false, "canRestore": false},
+            "isRequired": false,
+            "requirement": null,
+            "viewer": {
+                "canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
+                "canRequire": false, "canStopRequiring": false,
+                "canDelete": false, "canRestore": false,
+            },
         })
     );
     let text = page.to_string();
@@ -1202,6 +1214,7 @@ async fn org_admins_delete_a_group_once_they_type_its_name(db: PgPool) {
     assert_eq!(
         deleted["viewer"],
         json!({"canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
+               "canRequire": false, "canStopRequiring": false,
                "canDelete": false, "canRestore": true})
     );
     assert_eq!(
@@ -1382,6 +1395,7 @@ async fn a_deleted_secret_group_is_restored_from_its_hidden_row_after_its_delete
     assert_eq!(
         row["viewer"],
         json!({"canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
+               "canRequire": false, "canStopRequiring": false,
                "canDelete": false, "canRestore": true})
     );
     let (status, restored) = answer(app.send(restore_group(&owner, &board)).await).await;
@@ -1755,7 +1769,8 @@ async fn groups_admin_query_plans(db: PgPool) {
                 .bind(None::<bool>)
                 .bind(None::<String>)
                 .bind(None::<Uuid>)
-                .bind(101_i64),
+                .bind(101_i64)
+                .bind(None::<bool>),
             "counts" => {
                 let ids: Vec<Uuid> =
                     sqlx::query_scalar("select id from groups order by lower(name) limit 100")

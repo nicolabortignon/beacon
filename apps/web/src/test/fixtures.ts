@@ -167,7 +167,8 @@ const viewerNone: GroupViewer = {
   canChangeRoles: false,
   canJoin: false,
   canRequest: false,
-  canLeave: false
+  canLeave: false,
+  isRequired: false
 };
 
 /** What a member, moderator or admin of an open, unarchived group may do. */

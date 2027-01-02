@@ -26,7 +26,7 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
-use crate::policy::{self, Actor, GroupFacts, sql_can_see_group, sql_group_live};
+use crate::policy::{self, Actor, GroupFacts, sql_can_see_group, sql_group_live, sql_required_for};
 use crate::realtime::{self, Change, Scope};
 use crate::users::{self, OrgRole, User};
 use crate::{AppState, validate};
@@ -208,8 +208,12 @@ pub struct GroupViewer {
     pub can_join: bool,
     /// Ask to join: closed groups, for everyone but organisation owners and admins.
     pub can_request: bool,
-    /// Leaving can still fail with `last_admin` when they're the group's only admin.
+    /// Leaving can still fail with `last_admin` when they're the group's only admin. `false`
+    /// while the group is required for them (`isRequired`).
     pub can_leave: bool,
+    /// The organisation requires the caller to be in this group (Gacrux), so they can't leave it
+    /// until an owner or admin stops requiring it.
+    pub is_required: bool,
 }
 
 /// A group, with what the caller may do in it.
@@ -257,6 +261,13 @@ pub(crate) struct GroupRow {
     /// Single groups only: whether the caller has a pending join request.
     #[sqlx(default)]
     pub pending_request: bool,
+    /// Single groups only: whether the group is required, for anyone.
+    #[sqlx(default)]
+    pub required: bool,
+    /// Single groups only: whether its requirement covers the caller
+    /// ([`policy::required_for`]).
+    #[sqlx(default)]
+    pub viewer_required: bool,
     /// The discover list only: the name as sorted (by Postgres's `lower`).
     #[sqlx(default)]
     pub sort_name: String,
@@ -304,7 +315,13 @@ macro_rules! select_group {
             "select ",
             group_columns!(),
             ", exists (select 1 from group_join_requests r where r.group_id = g.id \
-               and r.user_id = $1 and r.status = 'pending') as pending_request \
+               and r.user_id = $1 and r.status = 'pending') as pending_request, \
+             exists (select 1 from group_requirements rq where rq.group_id = g.id) as required, ",
+            sql_required_for!(
+                "$1",
+                "coalesce((select vu.is_sample from users vu where vu.id = $1), false)"
+            ),
+            " as viewer_required \
              from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
              where g.id = $2"
         )
@@ -357,13 +374,17 @@ impl GroupRow {
                 policy::unarchive(&facts, &actor)
             } else {
                 policy::archive(&facts, &actor)
+                    .and_then(|()| policy::archive_required_group(self.required))
             }
             .is_ok(),
             can_manage_members: policy::manage_members(&facts, &actor).is_ok(),
             can_change_roles: policy::change_roles(&facts, &actor).is_ok(),
             can_join: policy::join(&facts, &actor).is_ok(),
             can_request: policy::request_to_join(&facts, &actor).is_ok(),
-            can_leave: policy::leave(&facts, &actor).is_ok(),
+            can_leave: policy::leave(&facts, &actor)
+                .and_then(|()| policy::stay_in_required_group(self.viewer_required, true))
+                .is_ok(),
+            is_required: self.viewer_required,
         };
         let description = self.description.clone();
         let created_at = self.created_at;
@@ -1013,8 +1034,9 @@ pub(crate) async fn update(
 ///
 /// Archives a group: everyone who could read it still can, but nobody can post in it, edit its
 /// posts, join it or ask to join until it's unarchived. For the group's admins, and the
-/// organisation's owners and admins as oversight. The company group can't be archived.
-/// Archiving an archived group changes nothing.
+/// organisation's owners and admins as oversight. The company group can't be archived, nor a
+/// required group until an owner or admin stops requiring it (`required_group`). Archiving an
+/// archived group changes nothing.
 #[utoipa::path(
     post,
     path = "/v1/groups/{id}/archive",
@@ -1027,7 +1049,7 @@ pub(crate) async fn update(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`company_group`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`company_group`, or `required_group`: the group is required.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn archive(
@@ -1076,6 +1098,8 @@ async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json
     let actor = current.actor(org_role)?;
     if archive {
         policy::archive(&facts, &actor)?;
+        // Read under the lock, which every change to a requirement holds.
+        policy::archive_required_group(current.required)?;
     } else {
         policy::unarchive(&facts, &actor)?;
     }

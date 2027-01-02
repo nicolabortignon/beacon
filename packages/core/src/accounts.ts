@@ -321,7 +321,9 @@ export type ApiErrorCode =
   | 'saved_limit'
   // Eltanin: reporting content and moderation
   | 'content_removed'
-  | 'case_resolved';
+  | 'case_resolved'
+  // Gacrux: required groups
+  | 'required_group';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

@@ -30,6 +30,9 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'group.admin_appointed': 'Appointed a group admin',
   'group.deleted': 'Deleted a group',
   'group.restored': 'Restored a group',
+  'group.required_set': 'Made a group required',
+  'group.required_changed': 'Changed who a group is required for',
+  'group.required_cleared': 'Stopped requiring a group',
   'post.removed': 'Removed a post',
   'post.pinned': 'Pinned a post',
   'post.unpinned': 'Unpinned a post',
@@ -52,6 +55,17 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
  */
 export function actionLabel(action: string): string {
   return Object.hasOwn(ACTION_LABELS, action) ? ACTION_LABELS[action as AuditAction] : action;
+}
+
+/**
+ * What an entry says someone did: its action's label, except for someone Beacon added to a
+ * required group when they became active (`group.member_added` with `via: "requirement"`).
+ */
+export function entryLabel(entry: Pick<AuditEntry, 'action' | 'details'>): string {
+  if (entry.action === 'group.member_added' && entry.details.via === 'requirement') {
+    return 'Added to a required group';
+  }
+  return actionLabel(entry.action);
 }
 
 /**

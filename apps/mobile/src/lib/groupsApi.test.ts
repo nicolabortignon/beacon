@@ -24,6 +24,7 @@ import {
   listMyGroups,
   markFeedSeen,
   parseGroup,
+  parseGroupMember,
   parsePost,
   pinPost,
   removeMember,
@@ -60,6 +61,7 @@ const group: Group = {
     canJoin: false,
     canRequest: false,
     canLeave: true,
+    isRequired: false,
   },
 };
 
@@ -125,7 +127,7 @@ describe('requests', () => {
     [
       'change a role',
       (api) => changeMemberRole(api, 'g-1', 'u-ada', 'moderator'),
-      { user: ada, role: 'moderator', joinedAt: '' },
+      { user: ada, role: 'moderator', joinedAt: '', isRequired: true },
       { method: 'PATCH', url: '/groups/g-1/members/u-ada', body: { role: 'moderator' } },
     ],
     ['remove or leave', (api) => removeMember(api, 'g-1', 'u-ada'), undefined, { method: 'DELETE', url: '/groups/g-1/members/u-ada' }],
@@ -206,14 +208,25 @@ describe('parsing', () => {
       canJoin: false,
       canRequest: false,
       canLeave: true,
+      isRequired: false,
     });
     expect(parseGroup({ ...group, viewer: undefined })?.viewer.canPost).toBe(false);
+    expect(parseGroup({ ...group, viewer: { isRequired: true } })?.viewer.isRequired).toBe(true);
+    expect(parseGroup({ ...group, viewer: { isRequired: 'yes' } })?.viewer.isRequired).toBe(false);
     expect(parsePost({ ...post('p-1'), viewer: null })?.viewer).toEqual(postViewer());
     expect(parsePost({ ...post('p-1'), viewer: { canComment: true, canReact: 'yes', canSeeSeenBy: 1 } })?.viewer).toEqual(
       postViewer({ canComment: true }),
     );
     expect(parsePost({ ...post('p-1'), viewer: { saved: true, following: 'yes', muted: 1 } })?.viewer).toEqual(postViewer({ saved: true }));
     expect(parsePost({ ...post('p-1'), viewer: { following: true, muted: true } })?.viewer).toEqual(postViewer({ following: true, muted: true }));
+  });
+
+  it('reads whether a member is required only when the server says so', () => {
+    const ada = { id: 'u-ada', displayName: 'Ada', jobTitle: null, department: null };
+    expect(parseGroupMember({ user: ada, role: 'member', joinedAt: '', isRequired: true })?.isRequired).toBe(true);
+    expect(parseGroupMember({ user: ada, role: 'member', joinedAt: '', isRequired: false })?.isRequired).toBe(false);
+    expect(parseGroupMember({ user: ada, role: 'member', joinedAt: '' })?.isRequired).toBeNull();
+    expect(parseGroupMember({ user: ada, role: 'member', joinedAt: '', isRequired: 'yes' })?.isRequired).toBeNull();
   });
 
   it('reads viewerCanPost on groups and lists, where only true counts', async () => {
