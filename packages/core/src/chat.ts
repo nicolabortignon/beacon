@@ -274,6 +274,14 @@ export const CHAT_LIMITS = {
   editsPerMinute: 30,
   /** Reactions: shared with posts' reactions and votes, a minute per person. */
   reactionsPerMinute: 120,
+  /** Send `typing.start` at most this often while the composer's text changes (the blocks' `TYPING_SIGNAL_MS`). */
+  typingSignalMs: 3000,
+  /** Show someone as typing this long after their last `typing.started`. */
+  typingTimeoutMs: 6000,
+  /** Without input for this long, an app in front says it's no longer in use (`presence.set`). */
+  presenceIdleMs: 300_000,
+  /** The most people one socket watches with `presence.watch`: those on screen. */
+  presenceWatchMax: 50,
 } as const;
 
 /** What the caller may do with a message, as the server decides it. */

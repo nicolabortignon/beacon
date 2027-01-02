@@ -6,13 +6,19 @@
 //!   registered with the stream's `head` as its `start`, and only events after `start` are
 //!   queued for it.
 //! - A full queue closes its socket as too slow (it resumes from its cursor).
+//! - Ephemeral messages (typing and presence, Betelgeuse) go through the same queues without an
+//!   `id` (the socket adds its cursor), one text for everyone who gets them, and never close a
+//!   socket: they're dropped once half its queue is taken, leaving the rest to stored events.
+//! - Presence ([`super::presence`]) lives in the registry, under its lock; typing signals go to
+//!   the ephemeral worker ([`super::ephemeral`]) over a bounded channel, since checking them
+//!   reads the database and sockets never wait on it.
 //! - Limits are counted here: sockets per person, per IP address and in all.
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::Utf8Bytes;
 use time::OffsetDateTime;
@@ -20,7 +26,10 @@ use tokio::sync::{Notify, mpsc, watch};
 use uuid::Uuid;
 
 use super::cursor::{CursorKey, Position};
-use super::events::MergeKey;
+use super::ephemeral::TypingSignal;
+use super::events::{MergeKey, PersonPresence, PresenceData, RealtimeEvent, ephemeral};
+use super::presence::{Presence, Told};
+use crate::users::OrgRole;
 
 /// The numbers the realtime stream runs by. [`Limits::default`] is what servers use; tests
 /// shrink them.
@@ -42,6 +51,27 @@ pub struct Limits {
     pub idle_timeout: Duration,
     /// Largest message (and frame) a client may send.
     pub max_message: usize,
+    /// Client messages a socket may send at once; more are dropped.
+    pub client_burst: u32,
+    /// How often a socket earns one more client message, up to [`Limits::client_burst`].
+    pub client_message_interval: Duration,
+    /// More client messages than this within [`Limits::client_flood_window`] close the socket
+    /// with `1008`.
+    pub client_flood: u32,
+    pub client_flood_window: Duration,
+    /// Typing signals waiting for the ephemeral worker; more are dropped.
+    pub typing_queue: usize,
+    /// At most one `typing.started` per typist per conversation this often.
+    pub typing_interval: Duration,
+    /// How long receivers show someone as typing after their last `typing.started`; a
+    /// `typing.stop` later than this is for nobody.
+    pub typing_timeout: Duration,
+    /// How long after someone's last socket stops being in use they show as inactive.
+    pub presence_grace: Duration,
+    /// How often the grace is checked.
+    pub presence_check: Duration,
+    /// People one socket may watch.
+    pub watch_max: usize,
     /// How old a cursor may be and still resume.
     pub resume_window: Duration,
     /// Most events replayed to one socket; past this it gets `resync`.
@@ -62,7 +92,17 @@ impl Default for Limits {
             send_timeout: Duration::from_secs(10),
             heartbeat: Duration::from_secs(25),
             idle_timeout: Duration::from_secs(60),
-            max_message: 1024,
+            max_message: 4 * 1024,
+            client_burst: 20,
+            client_message_interval: Duration::from_secs(1),
+            client_flood: 120,
+            client_flood_window: Duration::from_secs(60),
+            typing_queue: 1024,
+            typing_interval: Duration::from_secs(2),
+            typing_timeout: Duration::from_secs(6),
+            presence_grace: Duration::from_secs(30),
+            presence_check: Duration::from_secs(5),
+            watch_max: 50,
             resume_window: Duration::from_secs(10 * 60),
             max_replay: 1_000,
             session_check: Duration::from_secs(5),
@@ -76,6 +116,8 @@ impl Default for Limits {
 pub(crate) enum Close {
     /// `1001`: the server is shutting down.
     GoingAway,
+    /// `1008`: the client sent more messages than allowed (a client bug).
+    TooMany,
     /// `1009`: the client sent a message over the limit.
     TooBig,
     /// `1011`: the server failed (replay couldn't be read).
@@ -92,6 +134,7 @@ impl Close {
     pub(crate) fn code(self) -> u16 {
         match self {
             Self::GoingAway => 1001,
+            Self::TooMany => 1008,
             Self::TooBig => 1009,
             Self::Failed => 1011,
             Self::SessionEnded => 4001,
@@ -103,7 +146,8 @@ impl Close {
     pub(crate) fn reason(self) -> &'static str {
         match self {
             Self::GoingAway => "The server is restarting.",
-            Self::TooBig => "Messages to the server are limited to 1 KiB.",
+            Self::TooMany => "Too many messages.",
+            Self::TooBig => "Messages to the server are limited to 4 KiB.",
             Self::Failed => "Something went wrong on the server.",
             Self::SessionEnded => "The session has ended. Sign in again.",
             Self::TooSlow => "Too slow: reconnect and resume.",
@@ -130,6 +174,16 @@ pub(crate) enum Refused {
 pub(crate) struct Outgoing {
     pub position: Position,
     pub text: Utf8Bytes,
+}
+
+/// What waits in a socket's queue.
+#[derive(Debug, Clone)]
+pub(crate) enum Queued {
+    /// A stored event, which moves the socket's cursor.
+    Event(Outgoing),
+    /// An ephemeral message without its `id` ([`ephemeral`]): the socket sends it with its
+    /// current cursor, which doesn't move.
+    Ephemeral(Utf8Bytes),
 }
 
 /// Who a prepared message goes to.
@@ -159,11 +213,19 @@ pub(crate) struct Conn {
     ip: Option<IpAddr>,
     /// Events up to this one are replayed by the socket itself; later ones are queued for it.
     pub start: i64,
-    queue: mpsc::Sender<Outgoing>,
+    queue: mpsc::Sender<Queued>,
     close: watch::Sender<Option<Close>>,
 }
 
 impl Conn {
+    /// Queues an ephemeral message unless no more than `reserve` places are free, so stored
+    /// events always find room first; otherwise it's dropped. It never closes the socket.
+    fn offer(&self, text: &Utf8Bytes, reserve: usize) {
+        if self.queue.capacity() > reserve {
+            let _ = self.queue.try_send(Queued::Ephemeral(text.clone()));
+        }
+    }
+
     /// Asks the socket to close for `why`, unless it's already closing.
     pub(crate) fn close(&self, why: Close) {
         self.close.send_if_modified(|current| {
@@ -195,6 +257,9 @@ struct Hub {
     stop: watch::Sender<bool>,
     /// Pinged whenever a socket unregisters, for shutting down.
     unregistered: Notify,
+    /// Typing signals on their way to the ephemeral worker, which takes the receiver once.
+    typing: mpsc::Sender<TypingSignal>,
+    typing_signals: Mutex<Option<mpsc::Receiver<TypingSignal>>>,
 }
 
 #[derive(Default)]
@@ -209,6 +274,7 @@ struct Registry {
     head: i64,
     /// The last event whose batch has been routed to every queue.
     routed: i64,
+    presence: Presence,
 }
 
 impl Default for Realtime {
@@ -228,6 +294,7 @@ impl std::fmt::Debug for Realtime {
 
 impl Realtime {
     pub fn new(limits: Limits) -> Self {
+        let (typing, typing_signals) = mpsc::channel(limits.typing_queue.max(1));
         Self {
             hub: Arc::new(Hub {
                 limits,
@@ -237,6 +304,8 @@ impl Realtime {
                 wake: Notify::new(),
                 stop: watch::Sender::new(false),
                 unregistered: Notify::new(),
+                typing,
+                typing_signals: Mutex::new(Some(typing_signals)),
             }),
         }
     }
@@ -265,9 +334,13 @@ impl Realtime {
         self.close_where(Close::SessionEnded, |conn| sessions.contains(&conn.session));
     }
 
-    /// Closes every socket of `user` with `4001`, for when someone is deactivated.
+    /// Closes every socket of `user` with `4001`, for when someone is deactivated; they read as
+    /// inactive at once.
     pub fn close_user(&self, user: Uuid) {
         self.close_where(Close::SessionEnded, |conn| conn.user == user);
+        let mut registry = self.registry();
+        let told = registry.presence.end(user);
+        self.tell(&registry, told);
     }
 
     /// Stops taking sockets, asks every open one to close with `1001`, and stops the dispatcher.
@@ -322,12 +395,14 @@ impl Realtime {
         registry.running = true;
     }
 
-    /// Registers a socket for `user`'s `session` from `ip`, within the limits.
+    /// Registers a socket for `user` (whose organisation role is `viewer`), on `session` from
+    /// `ip`, within the limits.
     pub(crate) fn register(
         &self,
         user: Uuid,
         session: Uuid,
         ip: Option<IpAddr>,
+        viewer: OrgRole,
     ) -> Result<Registration, Refused> {
         let limits = &self.hub.limits;
         let mut registry = self.registry();
@@ -356,6 +431,7 @@ impl Realtime {
         });
         registry.conns.insert(conn.id, conn.clone());
         registry.by_user.entry(user).or_default().push(conn.id);
+        registry.presence.add(conn.id, user, viewer);
         if let Some(ip) = ip {
             *registry.by_ip.entry(ip).or_default() += 1;
         }
@@ -371,6 +447,7 @@ impl Realtime {
     fn unregister(&self, id: u64) {
         let mut registry = self.registry();
         if let Some(conn) = registry.conns.remove(&id) {
+            registry.presence.remove(id, Instant::now());
             if let Some(ids) = registry.by_user.get_mut(&conn.user) {
                 ids.retain(|other| *other != id);
                 if ids.is_empty() {
@@ -411,8 +488,9 @@ impl Realtime {
                     if conn.start >= id {
                         continue;
                     }
-                    if let Err(mpsc::error::TrySendError::Full(_)) =
-                        conn.queue.try_send(prepared.outgoing.clone())
+                    if let Err(mpsc::error::TrySendError::Full(_)) = conn
+                        .queue
+                        .try_send(Queued::Event(prepared.outgoing.clone()))
                     {
                         conn.close(Close::TooSlow);
                     }
@@ -424,6 +502,103 @@ impl Realtime {
             }
         }
         registry.routed = registry.routed.max(last);
+    }
+
+    /// Sends the ephemeral `event` to every socket of `people`: one text for all of them, dropped
+    /// for sockets that are behind.
+    pub(crate) fn send_ephemeral(&self, people: &[Uuid], event: RealtimeEvent) {
+        let text = ephemeral(event, OffsetDateTime::now_utc());
+        let reserve = self.reserve();
+        let registry = self.registry();
+        for user in people {
+            for conn_id in registry.by_user.get(user).into_iter().flatten() {
+                registry.conns[conn_id].offer(&text, reserve);
+            }
+        }
+    }
+
+    /// Hands a typing signal to the ephemeral worker, or drops it when the worker is behind (or
+    /// isn't running).
+    pub(crate) fn typing(&self, signal: TypingSignal) {
+        let _ = self.hub.typing.try_send(signal);
+    }
+
+    /// The typing signals, for the ephemeral worker; `None` once taken.
+    pub(crate) fn take_typing_signals(&self) -> Option<mpsc::Receiver<TypingSignal>> {
+        self.hub
+            .typing_signals
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+
+    /// Socket `conn` says it's in use (`presence.set`), or not.
+    pub(crate) fn set_in_use(&self, conn: &Conn, in_use: bool) {
+        let mut registry = self.registry();
+        let told = registry
+            .presence
+            .set_in_use(conn.id, in_use, Instant::now());
+        self.tell(&registry, told);
+    }
+
+    /// Socket `conn` now watches `users` (`presence.watch`): it gets `presence`, with whether
+    /// each reads as active now, ahead of any `presence.changed` about them.
+    pub(crate) fn watch(&self, conn: &Conn, users: &[Uuid]) {
+        let mut registry = self.registry();
+        let people = registry
+            .presence
+            .watch(conn.id, users, self.hub.limits.watch_max)
+            .into_iter()
+            .map(|(user_id, active)| PersonPresence { user_id, active })
+            .collect();
+        let text = ephemeral(
+            RealtimeEvent::Presence(PresenceData { people }),
+            OffsetDateTime::now_utc(),
+        );
+        conn.offer(&text, self.reserve());
+    }
+
+    /// Shows as inactive everyone whose sockets have been out of use for the grace.
+    pub(crate) fn sweep_presence(&self) {
+        let mut registry = self.registry();
+        let told = registry
+            .presence
+            .sweep(Instant::now(), self.hub.limits.presence_grace);
+        self.tell(&registry, told);
+    }
+
+    /// Whether `user` shares their presence (part 1's `sharePresence`, on until said otherwise).
+    /// Turning it off reads them as inactive to everyone at once, and tells their watchers;
+    /// turning it on shows them again if they're active. Call it once the change has committed,
+    /// and at start-up for everyone who has it off.
+    pub fn set_presence_shared(&self, user: Uuid, shares: bool) {
+        let mut registry = self.registry();
+        let told = registry.presence.set_shared(user, shares);
+        self.tell(&registry, told);
+    }
+
+    /// Sends each `presence.changed` to its watchers: one text per change.
+    fn tell(&self, registry: &Registry, told: Vec<Told>) {
+        let reserve = self.reserve();
+        for Told { user, active, to } in told {
+            let text = ephemeral(
+                RealtimeEvent::PresenceChanged(PersonPresence {
+                    user_id: user,
+                    active,
+                }),
+                OffsetDateTime::now_utc(),
+            );
+            for id in to {
+                if let Some(conn) = registry.conns.get(&id) {
+                    conn.offer(&text, reserve);
+                }
+            }
+        }
+    }
+
+    /// Places in each socket's queue kept for stored events.
+    fn reserve(&self) -> usize {
+        self.hub.limits.queue / 2
     }
 
     /// The last event of the stream delivered to every socket's queue (or found to be for
@@ -471,7 +646,7 @@ impl Realtime {
 pub(crate) struct Registration {
     pub realtime: Realtime,
     pub conn: Arc<Conn>,
-    pub queue: mpsc::Receiver<Outgoing>,
+    pub queue: mpsc::Receiver<Queued>,
     pub close: watch::Receiver<Option<Close>>,
     /// When it was registered (Unix seconds): `conn.start` was the head then.
     pub registered_at: i64,
@@ -511,6 +686,22 @@ mod tests {
         Some(text.parse().unwrap())
     }
 
+    /// The position of the stored event next in `registration`'s queue, if there is one.
+    fn next_event(registration: &mut Registration) -> Option<i64> {
+        match registration.queue.try_recv().ok()? {
+            Queued::Event(outgoing) => Some(outgoing.position.id),
+            Queued::Ephemeral(text) => panic!("expected an event, got {text}"),
+        }
+    }
+
+    /// The ephemeral message next in `registration`'s queue, as JSON, if there is one.
+    fn next_ephemeral(registration: &mut Registration) -> Option<serde_json::Value> {
+        match registration.queue.try_recv().ok()? {
+            Queued::Ephemeral(text) => Some(serde_json::from_str(&text).unwrap()),
+            Queued::Event(outgoing) => panic!("expected an ephemeral message, got {outgoing:?}"),
+        }
+    }
+
     fn event(id: i64, audience: Audience) -> Prepared {
         Prepared {
             outgoing: Outgoing {
@@ -527,14 +718,22 @@ mod tests {
         let realtime = Realtime::new(Limits::default());
 
         assert_eq!(
-            realtime.register(person(1), person(2), None).err(),
+            realtime
+                .register(person(1), person(2), None, OrgRole::Member)
+                .err(),
             Some(Refused::NotRunning)
         );
         realtime.start(CursorKey::new(&[1; 32]).unwrap(), 0);
-        assert!(realtime.register(person(1), person(2), None).is_ok());
+        assert!(
+            realtime
+                .register(person(1), person(2), None, OrgRole::Member)
+                .is_ok()
+        );
         realtime.shut_down();
         assert_eq!(
-            realtime.register(person(1), person(2), None).err(),
+            realtime
+                .register(person(1), person(2), None, OrgRole::Member)
+                .err(),
             Some(Refused::NotRunning)
         );
     }
@@ -549,32 +748,32 @@ mod tests {
         });
 
         let a1 = realtime
-            .register(person(1), person(11), ip("192.0.2.1"))
+            .register(person(1), person(11), ip("192.0.2.1"), OrgRole::Member)
             .unwrap();
         let _a2 = realtime
-            .register(person(1), person(12), ip("192.0.2.1"))
+            .register(person(1), person(12), ip("192.0.2.1"), OrgRole::Member)
             .unwrap();
         assert_eq!(
             realtime
-                .register(person(1), person(13), ip("192.0.2.9"))
+                .register(person(1), person(13), ip("192.0.2.9"), OrgRole::Member)
                 .err(),
             Some(Refused::PerPerson)
         );
         let _b1 = realtime
-            .register(person(2), person(21), ip("192.0.2.1"))
+            .register(person(2), person(21), ip("192.0.2.1"), OrgRole::Member)
             .unwrap();
         assert_eq!(
             realtime
-                .register(person(3), person(31), ip("192.0.2.1"))
+                .register(person(3), person(31), ip("192.0.2.1"), OrgRole::Member)
                 .err(),
             Some(Refused::PerIp)
         );
         let _c1 = realtime
-            .register(person(3), person(31), ip("192.0.2.2"))
+            .register(person(3), person(31), ip("192.0.2.2"), OrgRole::Member)
             .unwrap();
         assert_eq!(
             realtime
-                .register(person(4), person(41), ip("192.0.2.3"))
+                .register(person(4), person(41), ip("192.0.2.3"), OrgRole::Member)
                 .err(),
             Some(Refused::Full)
         );
@@ -584,7 +783,7 @@ mod tests {
         assert_eq!(realtime.connections(), 3);
         assert!(
             realtime
-                .register(person(1), person(13), ip("192.0.2.1"))
+                .register(person(1), person(13), ip("192.0.2.1"), OrgRole::Member)
                 .is_ok()
         );
     }
@@ -592,13 +791,19 @@ mod tests {
     #[test]
     fn events_go_to_their_audience_after_each_socket_started() {
         let realtime = running(Limits::default());
-        let mut early = realtime.register(person(1), person(11), None).unwrap();
-        let mut other = realtime.register(person(2), person(21), None).unwrap();
+        let mut early = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
+        let mut other = realtime
+            .register(person(2), person(21), None, OrgRole::Member)
+            .unwrap();
         let mut people = realtime.begin_batch(12);
         people.sort();
         assert_eq!(people, [person(1), person(2)]);
         // Registered while the batch up to 12 is being prepared: it replays it itself.
-        let mut late = realtime.register(person(1), person(12), None).unwrap();
+        let mut late = realtime
+            .register(person(1), person(12), None, OrgRole::Member)
+            .unwrap();
         assert_eq!(late.start().id, 12);
 
         realtime.route(
@@ -609,10 +814,10 @@ mod tests {
             12,
         );
 
-        assert_eq!(early.queue.try_recv().unwrap().position.id, 11);
-        assert!(early.queue.try_recv().is_err());
-        assert_eq!(other.queue.try_recv().unwrap().position.id, 12);
-        assert!(late.queue.try_recv().is_err());
+        assert_eq!(next_event(&mut early), Some(11));
+        assert_eq!(next_event(&mut early), None);
+        assert_eq!(next_event(&mut other), Some(12));
+        assert_eq!(next_event(&mut late), None);
         assert_eq!(realtime.routed(), 12);
     }
 
@@ -622,7 +827,9 @@ mod tests {
             queue: 2,
             ..Limits::default()
         });
-        let reg = realtime.register(person(1), person(11), None).unwrap();
+        let reg = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
         let everyone = || Audience::People(HashSet::from([person(1)]));
 
         realtime.route(&[event(11, everyone()), event(12, everyone())], 12);
@@ -632,13 +839,177 @@ mod tests {
         assert_eq!(*reg.close.borrow(), Some(Close::TooSlow));
     }
 
+    fn typing(conversation: u128, user: u128) -> RealtimeEvent {
+        RealtimeEvent::TypingStarted(super::super::events::TypingData {
+            conversation_id: person(conversation),
+            user_id: person(user),
+        })
+    }
+
+    #[test]
+    fn ephemeral_messages_reach_every_socket_of_their_people_as_one_text() {
+        let realtime = running(Limits::default());
+        let mut laptop = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
+        let mut phone = realtime
+            .register(person(1), person(12), None, OrgRole::Member)
+            .unwrap();
+        let mut other = realtime
+            .register(person(2), person(21), None, OrgRole::Member)
+            .unwrap();
+
+        realtime.send_ephemeral(&[person(1), person(3)], typing(9, 4));
+
+        let (Ok(Queued::Ephemeral(a)), Ok(Queued::Ephemeral(b))) =
+            (laptop.queue.try_recv(), phone.queue.try_recv())
+        else {
+            panic!("both sockets get it");
+        };
+        assert_eq!(a, b);
+        // The same bytes, not two renderings of it.
+        assert_eq!(a.as_str().as_ptr(), b.as_str().as_ptr());
+        let message: serde_json::Value = serde_json::from_str(&a).unwrap();
+        assert_eq!(message["type"], "typing.started");
+        assert!(message.get("id").is_none(), "the socket adds its cursor");
+        assert_eq!(next_ephemeral(&mut other), None);
+    }
+
+    #[test]
+    fn ephemeral_messages_never_close_a_socket_and_leave_stored_events_room() {
+        let realtime = running(Limits {
+            queue: 4,
+            ..Limits::default()
+        });
+        let mut reg = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
+        let everyone = || Audience::People(HashSet::from([person(1)]));
+
+        for _ in 0..10 {
+            realtime.send_ephemeral(&[person(1)], typing(9, 2));
+        }
+        // Half the queue at most; the rest is kept for stored events.
+        realtime.route(&[event(11, everyone()), event(12, everyone())], 12);
+        assert_eq!(*reg.close.borrow(), None);
+
+        assert!(next_ephemeral(&mut reg).is_some());
+        assert!(next_ephemeral(&mut reg).is_some());
+        assert_eq!(next_event(&mut reg), Some(11));
+        assert_eq!(next_event(&mut reg), Some(12));
+        assert!(reg.queue.try_recv().is_err());
+    }
+
+    #[test]
+    fn watching_answers_at_once_and_changes_reach_only_watchers() {
+        let realtime = running(Limits::default());
+        let ada = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
+        let mut bo = realtime
+            .register(person(2), person(21), None, OrgRole::Member)
+            .unwrap();
+        let mut cy = realtime
+            .register(person(3), person(31), None, OrgRole::Admin)
+            .unwrap();
+
+        realtime.watch(&bo.conn, &[person(1), person(42)]);
+        assert_eq!(
+            next_ephemeral(&mut bo).unwrap()["data"],
+            serde_json::json!({"people": [
+                {"userId": person(1), "active": false},
+                {"userId": person(42), "active": false},
+            ]})
+        );
+        realtime.set_in_use(&ada.conn, true);
+
+        let changed = next_ephemeral(&mut bo).unwrap();
+        assert_eq!(changed["type"], "presence.changed");
+        assert_eq!(
+            changed["data"],
+            serde_json::json!({"userId": person(1), "active": true})
+        );
+        assert_eq!(next_ephemeral(&mut cy), None);
+
+        // Turning sharing off tells watchers at once; deactivation too.
+        realtime.watch(&cy.conn, &[person(1)]);
+        assert_eq!(
+            next_ephemeral(&mut cy).unwrap()["data"]["people"][0]["active"],
+            true
+        );
+        realtime.set_presence_shared(person(1), false);
+        assert_eq!(next_ephemeral(&mut bo).unwrap()["data"]["active"], false);
+        assert_eq!(next_ephemeral(&mut cy).unwrap()["data"]["active"], false);
+        realtime.set_presence_shared(person(1), true);
+        assert_eq!(next_ephemeral(&mut bo).unwrap()["data"]["active"], true);
+        assert_eq!(next_ephemeral(&mut cy).unwrap()["data"]["active"], true);
+        realtime.close_user(person(1));
+        assert_eq!(*ada.close.borrow(), Some(Close::SessionEnded));
+        assert_eq!(next_ephemeral(&mut bo).unwrap()["data"]["active"], false);
+        assert_eq!(next_ephemeral(&mut cy).unwrap()["data"]["active"], false);
+    }
+
+    #[test]
+    fn going_inactive_waits_for_the_sweep_after_the_grace() {
+        let realtime = running(Limits {
+            presence_grace: Duration::ZERO,
+            ..Limits::default()
+        });
+        let ada = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
+        let mut bo = realtime
+            .register(person(2), person(21), None, OrgRole::Member)
+            .unwrap();
+        realtime.watch(&bo.conn, &[person(1)]);
+        next_ephemeral(&mut bo);
+        realtime.set_in_use(&ada.conn, true);
+        next_ephemeral(&mut bo);
+
+        drop(ada);
+        assert_eq!(next_ephemeral(&mut bo), None);
+        realtime.sweep_presence();
+
+        assert_eq!(next_ephemeral(&mut bo).unwrap()["data"]["active"], false);
+    }
+
+    #[test]
+    fn typing_signals_wait_for_the_worker_and_are_dropped_when_it_is_behind() {
+        let realtime = running(Limits {
+            typing_queue: 2,
+            ..Limits::default()
+        });
+        let signal = |n| TypingSignal {
+            user: person(n),
+            conversation: person(9),
+            started: true,
+        };
+        for n in 1..=3 {
+            realtime.typing(signal(n));
+        }
+
+        let mut signals = realtime.take_typing_signals().unwrap();
+        assert!(realtime.take_typing_signals().is_none());
+        assert_eq!(signals.try_recv().ok(), Some(signal(1)));
+        assert_eq!(signals.try_recv().ok(), Some(signal(2)));
+        assert!(signals.try_recv().is_err());
+    }
+
     #[test]
     fn sessions_close_by_session_by_person_and_when_ended() {
         let realtime = running(Limits::default());
-        let a = realtime.register(person(1), person(11), None).unwrap();
-        let b = realtime.register(person(1), person(12), None).unwrap();
-        let c = realtime.register(person(2), person(21), None).unwrap();
-        let d = realtime.register(person(3), person(31), None).unwrap();
+        let a = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
+        let b = realtime
+            .register(person(1), person(12), None, OrgRole::Member)
+            .unwrap();
+        let c = realtime
+            .register(person(2), person(21), None, OrgRole::Member)
+            .unwrap();
+        let d = realtime
+            .register(person(3), person(31), None, OrgRole::Member)
+            .unwrap();
 
         realtime.close_sessions(&[person(11)]);
         assert_eq!(*a.close.borrow(), Some(Close::SessionEnded));
@@ -655,7 +1026,9 @@ mod tests {
     #[test]
     fn the_first_reason_to_close_wins() {
         let realtime = running(Limits::default());
-        let reg = realtime.register(person(1), person(11), None).unwrap();
+        let reg = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
 
         realtime.close_sessions(&[person(11)]);
         realtime.shut_down();
@@ -666,7 +1039,9 @@ mod tests {
     #[tokio::test]
     async fn shutting_down_closes_every_socket_and_waits_for_them() {
         let realtime = running(Limits::default());
-        let reg = realtime.register(person(1), person(11), None).unwrap();
+        let reg = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
 
         realtime.shut_down();
         assert_eq!(*reg.close.borrow(), Some(Close::GoingAway));

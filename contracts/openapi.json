@@ -11718,7 +11718,7 @@
           "realtime"
         ],
         "summary": "Open the realtime stream",
-        "description": "Upgrades to a WebSocket that carries `RealtimeMessage`s, JSON text frames of\n`{id, type, data, at}`: first `resync` if `cursor` can't be used, or the events missed since\nit; then `ready`; then live events, with a `heartbeat` (and a ping) every 25 seconds. Events\nabout a group's content reach whoever can read its posts when each is delivered;\n`membership.changed` only the person it's about. Resume by reconnecting with the `id` of the\nlast message, within 10 minutes. With the session cookie, the handshake must come from\nBeacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;\neach IP address may have 1,000 open. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,\n`4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and\nresume).",
+        "description": "Upgrades to a WebSocket that carries `RealtimeMessage`s, JSON text frames of\n`{id, type, data, at}`: first `resync` if `cursor` can't be used, or the events missed since\nit; then `ready`; then live events, with a `heartbeat` (and a ping) every 25 seconds. Events\nabout a group's content reach whoever can read its posts when each is delivered;\n`membership.changed` only the person it's about. Resume by reconnecting with the `id` of the\nlast message, within 10 minutes. With the session cookie, the handshake must come from\nBeacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;\neach IP address may have 1,000 open. Clients may send `RealtimeClientMessage`s (typing and\npresence), JSON text frames of `{type, data}` up to 4 KiB each, 60 a minute in bursts of 20\n(more are dropped); unknown types and malformed frames are ignored. Typing and presence\nmessages are never stored or replayed, and their `id` repeats the current cursor. Close codes:\n`1001` shutting down, `1008` more than 120 client messages in a minute, `1009` a message over\n4 KiB, `1011` server error, `4001` the session ended (sign in again), `4008` too slow and\n`4010` idle (reconnect and resume).",
         "operationId": "connectRealtime",
         "parameters": [
           {
@@ -17828,6 +17828,23 @@
           }
         }
       },
+      "PersonPresence": {
+        "type": "object",
+        "description": "Whether a person is active in Beacon right now. Unknown IDs, deactivated and sample people,\nand people who don't share their presence, all read `active: false`.",
+        "required": [
+          "userId",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "PersonResult": {
         "type": "object",
         "description": "A person search found.",
@@ -18342,6 +18359,51 @@
         },
         "additionalProperties": false
       },
+      "PresenceData": {
+        "type": "object",
+        "description": "`presence`: each person watched, in the order asked (duplicates left out, at most 50).",
+        "required": [
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonPresence"
+            }
+          }
+        }
+      },
+      "PresenceSetData": {
+        "type": "object",
+        "description": "`presence.set`.",
+        "required": [
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PresenceWatchData": {
+        "type": "object",
+        "description": "`presence.watch`.",
+        "required": [
+          "userIds"
+        ],
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The people to watch, at most 50 (more are cut to the first 50); `[]` watches nobody.",
+            "maxItems": 50
+          }
+        }
+      },
       "ProfileUpdate": {
         "type": "object",
         "description": "Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty\nstring) clears an optional field.",
@@ -18638,6 +18700,91 @@
             "minimum": 0
           }
         }
+      },
+      "RealtimeClientMessage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The person is typing in the conversation: send it at most every 3 seconds while the\ncomposer's text changes. Its other members get `typing.started`, if the person may send\nthere and it has a message.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/TypingSignalData",
+                "description": "The person is typing in the conversation: send it at most every 3 seconds while the\ncomposer's text changes. Its other members get `typing.started`, if the person may send\nthere and it has a message."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "typing.start"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The person emptied the composer, sent the message, or closed the conversation. Its other\nmembers get `typing.stopped` if they were told the person was typing.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/TypingSignalData",
+                "description": "The person emptied the composer, sent the message, or closed the conversation. Its other\nmembers get `typing.stopped` if they were told the person was typing."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "typing.stop"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This socket is in use (`true`: the page or app is in front and being used) or not\n(`false`: hidden, in the background, or 5 minutes without input). A person is active\nwhile any of their sockets is; each starts as not in use.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PresenceSetData",
+                "description": "This socket is in use (`true`: the page or app is in front and being used) or not\n(`false`: hidden, in the background, or 5 minutes without input). A person is active\nwhile any of their sockets is; each starts as not in use."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "presence.set"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Replaces the people this socket watches (those on screen): the server answers\n`presence`, then sends `presence.changed` as they change. Send it again after every\nreconnect.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PresenceWatchData",
+                "description": "Replaces the people this socket watches (those on screen): the server answers\n`presence`, then sends `presence.changed` as they change. Send it again after every\nreconnect."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "presence.watch"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a client may send on the stream: JSON text frames of `{type, data}`, each at most\n4 KiB. The server ignores types it doesn't know and frames it can't read, takes 60 a minute\nper socket in bursts of up to 20 (dropping the rest), and closes a socket that sends more\nthan 120 in a minute with `1008`."
       },
       "RealtimeEvent": {
         "oneOf": [
@@ -19063,6 +19210,86 @@
           },
           {
             "type": "object",
+            "description": "Someone started or kept typing in a conversation (at most once every 2 seconds each): show\nthem as typing for 6 seconds, until `typing.stopped`, or until a `message.created` from\nthem. Reaches the conversation's other members, never the typist's own devices. Ephemeral.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/TypingData",
+                "description": "Someone started or kept typing in a conversation (at most once every 2 seconds each): show\nthem as typing for 6 seconds, until `typing.stopped`, or until a `message.created` from\nthem. Reaches the conversation's other members, never the typist's own devices. Ephemeral."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "typing.started"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "They emptied the composer, sent, or closed the conversation. Ephemeral.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/TypingData",
+                "description": "They emptied the composer, sent, or closed the conversation. Ephemeral."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "typing.stopped"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The answer to `presence.watch`: whether each person watched is active now. Ephemeral.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PresenceData",
+                "description": "The answer to `presence.watch`: whether each person watched is active now. Ephemeral."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "presence"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A person this socket watches became active, or stopped being active (30 seconds after\ntheir last app went idle or closed). Ephemeral.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PersonPresence",
+                "description": "A person this socket watches became active, or stopped being active (30 seconds after\ntheir last app went idle or closed). Ephemeral."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "presence.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "What was missed can't be replayed: refetch whatever is on screen.",
             "required": [
               "data",
@@ -19122,7 +19349,7 @@
             }
           }
         ],
-        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created`,\n`message.updated`, `message.deleted`, `message.reactions.changed` and `conversation.updated`\nreach whoever is in the conversation then (the message events only those whose history\nincludes the message); `membership.changed`, `announcement.acknowledged`,\n`notification.created`, `conversation.membership.changed` and `message.own_reaction.changed`\nreach only the person they're about; `resync`, `ready` and `heartbeat` belong to the socket."
+        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created`,\n`message.updated`, `message.deleted`, `message.reactions.changed` and `conversation.updated`\nreach whoever is in the conversation then (the message events only those whose history\nincludes the message); `membership.changed`, `announcement.acknowledged`,\n`notification.created`, `conversation.membership.changed` and `message.own_reaction.changed`\nreach only the person they're about; `resync`, `ready` and `heartbeat` belong to the socket.\n\n`typing.started`, `typing.stopped`, `presence` and `presence.changed` are ephemeral: never\nstored or replayed, dropped rather than queued when a socket is behind, and their `id` repeats\nthe socket's current cursor, so they never move it."
       },
       "RealtimeMessage": {
         "allOf": [
@@ -20163,6 +20390,37 @@
               "$ref": "#/components/schemas/PersonResult"
             },
             "description": "The best matching people, by name."
+          }
+        }
+      },
+      "TypingData": {
+        "type": "object",
+        "description": "`typing.started` and `typing.stopped`: who, in which conversation. Nothing of what they type.",
+        "required": [
+          "conversationId",
+          "userId"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "TypingSignalData": {
+        "type": "object",
+        "description": "`typing.start` and `typing.stop`.",
+        "required": [
+          "conversationId"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

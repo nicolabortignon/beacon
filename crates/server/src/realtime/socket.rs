@@ -1,5 +1,7 @@
 //! The WebSocket endpoint: the handshake's checks, then one task per socket that replays what
-//! was missed, says `ready`, and forwards live events, pings and heartbeats until it closes.
+//! was missed, says `ready`, and forwards live events, pings and heartbeats until it closes. It
+//! also reads what the client sends (typing and presence, Betelgeuse), within its limits, and
+//! hands it to the hub without ever waiting on the database.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -19,8 +21,12 @@ use utoipa::IntoParams;
 
 use super::cursor::{CursorKey, Position};
 use super::dispatch;
-use super::events::{EmptyData, MergeKey, ReadyData, RealtimeEvent, RealtimeMessage};
-use super::hub::{Close, Limits, Realtime, Refused, Registration};
+use super::ephemeral::TypingSignal;
+use super::events::{
+    EmptyData, MergeKey, ReadyData, RealtimeClientMessage, RealtimeEvent, RealtimeMessage,
+    with_cursor,
+};
+use super::hub::{Close, Conn, Limits, Queued, Realtime, Refused, Registration};
 use crate::AppState;
 use crate::auth::csrf;
 use crate::auth::rate_limit::{self, Limit};
@@ -57,9 +63,13 @@ pub struct RealtimeQuery {
 /// `membership.changed` only the person it's about. Resume by reconnecting with the `id` of the
 /// last message, within 10 minutes. With the session cookie, the handshake must come from
 /// Beacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;
-/// each IP address may have 1,000 open. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,
-/// `4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and
-/// resume).
+/// each IP address may have 1,000 open. Clients may send `RealtimeClientMessage`s (typing and
+/// presence), JSON text frames of `{type, data}` up to 4 KiB each, 60 a minute in bursts of 20
+/// (more are dropped); unknown types and malformed frames are ignored. Typing and presence
+/// messages are never stored or replayed, and their `id` repeats the current cursor. Close codes:
+/// `1001` shutting down, `1008` more than 120 client messages in a minute, `1009` a message over
+/// 4 KiB, `1011` server error, `4001` the session ended (sign in again), `4008` too slow and
+/// `4010` idle (reconnect and resume).
 #[utoipa::path(
     get,
     path = "/v1/realtime",
@@ -105,7 +115,12 @@ pub(crate) async fn connect(
     state.rate_limiter().check(&attempt)?;
     let realtime = state.realtime().clone();
     let registration = realtime
-        .register(auth.user.id, auth.session.id, auth.meta.ip)
+        .register(
+            auth.user.id,
+            auth.session.id,
+            auth.meta.ip,
+            auth.user.org_role,
+        )
         .map_err(|refused| {
             // Only sockets that open count.
             state.rate_limiter().forgive(&attempt);
@@ -265,6 +280,8 @@ async fn run(
     let mut ticks = tokio::time::interval_at(Instant::now() + limits.heartbeat, limits.heartbeat);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut heard = Instant::now();
+    let mut rate = ClientRate::new(&limits, heard);
+    let mut cursor = Cursor::default();
     // A receiver of its own for the loop, as the futures `select!` races live through its arms.
     let mut closing = registration.close.clone();
     loop {
@@ -273,17 +290,36 @@ async fn run(
             why = closed(&mut closing) => return Err(Ended::Close(why)),
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Close(_))) => return Err(Ended::PeerClosed),
-                // Pings are answered by tungstenite; whatever else a client sends is ignored.
-                Some(Ok(_)) => heard = Instant::now(),
+                Some(Ok(message)) => {
+                    heard = Instant::now();
+                    // Pings are answered by tungstenite; pongs only say the client is there.
+                    let text = match &message {
+                        Message::Text(text) => Some(text.as_str()),
+                        Message::Binary(_) => None,
+                        _ => continue,
+                    };
+                    match rate.take(heard) {
+                        Take::Handle => listen(&realtime, &registration.conn, text),
+                        Take::Drop => {}
+                        Take::Close => return Err(Ended::Close(Close::TooMany)),
+                    }
+                }
                 Some(Err(error)) if is_too_big(&error) => return Err(Ended::Close(Close::TooBig)),
                 Some(Err(_)) | None => return Err(Ended::Gone),
             },
-            outgoing = registration.queue.recv() => {
+            queued = registration.queue.recv() => {
                 // The hub keeps the sender while the socket is registered.
-                let outgoing = outgoing.ok_or(Ended::Close(Close::Failed))?;
-                let text = Message::Text(outgoing.text);
-                send(socket, &mut registration.close, text, &limits).await?;
-                position = outgoing.position;
+                match queued.ok_or(Ended::Close(Close::Failed))? {
+                    Queued::Event(outgoing) => {
+                        let text = Message::Text(outgoing.text);
+                        send(socket, &mut registration.close, text, &limits).await?;
+                        position = outgoing.position;
+                    }
+                    Queued::Ephemeral(text) => {
+                        let text = Message::Text(with_cursor(cursor.id(key, position), &text));
+                        send(socket, &mut registration.close, text, &limits).await?;
+                    }
+                }
             }
             // Nothing from the client (not even a pong) for the idle timeout: it's gone quiet.
             () = tokio::time::sleep_until(heard + limits.idle_timeout) => {
@@ -305,6 +341,106 @@ async fn run(
                     .await?;
             }
         }
+    }
+}
+
+/// Acts on a client message that's within the rate (`None` for a binary one, which is ignored,
+/// as are types this server doesn't know and frames it can't read).
+fn listen(realtime: &Realtime, conn: &Conn, text: Option<&str>) {
+    let Some(message) = text.and_then(|text| serde_json::from_str(text).ok()) else {
+        return;
+    };
+    match message {
+        RealtimeClientMessage::TypingStart(data) => realtime.typing(TypingSignal {
+            user: conn.user,
+            conversation: data.conversation_id,
+            started: true,
+        }),
+        RealtimeClientMessage::TypingStop(data) => realtime.typing(TypingSignal {
+            user: conn.user,
+            conversation: data.conversation_id,
+            started: false,
+        }),
+        RealtimeClientMessage::PresenceSet(data) => realtime.set_in_use(conn, data.active),
+        RealtimeClientMessage::PresenceWatch(data) => realtime.watch(conn, &data.user_ids),
+    }
+}
+
+/// What to do with a client message, by the socket's rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Take {
+    Handle,
+    /// Over the rate: dropped.
+    Drop,
+    /// A flood: more than [`Limits::client_flood`] within the window.
+    Close,
+}
+
+/// A socket's client messages: a bucket of [`Limits::client_burst`] that earns one back every
+/// [`Limits::client_message_interval`], and a count of every message (dropped ones too) in
+/// windows of [`Limits::client_flood_window`], each opened by the first message after the last
+/// one ended.
+#[derive(Debug)]
+struct ClientRate {
+    burst: f64,
+    interval: Duration,
+    flood: u32,
+    window: Duration,
+    tokens: f64,
+    refilled: Instant,
+    window_start: Instant,
+    in_window: u32,
+}
+
+impl ClientRate {
+    fn new(limits: &Limits, now: Instant) -> Self {
+        let burst = f64::from(limits.client_burst);
+        Self {
+            burst,
+            interval: limits.client_message_interval,
+            flood: limits.client_flood,
+            window: limits.client_flood_window,
+            tokens: burst,
+            refilled: now,
+            window_start: now,
+            in_window: 0,
+        }
+    }
+
+    fn take(&mut self, now: Instant) -> Take {
+        if now.saturating_duration_since(self.window_start) >= self.window {
+            self.window_start = now;
+            self.in_window = 0;
+        }
+        self.in_window = self.in_window.saturating_add(1);
+        if self.in_window > self.flood {
+            return Take::Close;
+        }
+        let earned = now.saturating_duration_since(self.refilled).as_secs_f64()
+            / self.interval.as_secs_f64().max(f64::EPSILON);
+        self.tokens = (self.tokens + earned).min(self.burst);
+        self.refilled = now;
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            Take::Handle
+        } else {
+            Take::Drop
+        }
+    }
+}
+
+/// The socket's current cursor, sealed once per position, which ephemeral messages repeat.
+#[derive(Debug, Default)]
+struct Cursor {
+    sealed: Option<(Position, String)>,
+}
+
+impl Cursor {
+    fn id(&mut self, key: &CursorKey, position: Position) -> &str {
+        if self.sealed.as_ref().is_none_or(|(at, _)| *at != position) {
+            self.sealed = Some((position, key.seal(position)));
+        }
+        self.sealed.as_ref().map_or("", |(_, id)| id.as_str())
     }
 }
 
@@ -458,6 +594,55 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+
+    #[test]
+    fn clients_send_bursts_of_twenty_then_one_a_second() {
+        let limits = Limits::default();
+        let start = Instant::now();
+        let mut rate = ClientRate::new(&limits, start);
+
+        let burst: Vec<Take> = (0..21).map(|_| rate.take(start)).collect();
+        assert!(burst[..20].iter().all(|take| *take == Take::Handle));
+        assert_eq!(burst[20], Take::Drop);
+        assert_eq!(rate.take(start + Duration::from_millis(900)), Take::Drop);
+        assert_eq!(rate.take(start + Duration::from_secs(2)), Take::Handle);
+        // Sixty a minute, steadily, always goes through.
+        let later = start + Duration::from_secs(120);
+        let mut steady = ClientRate::new(&limits, later);
+        for n in 0..180 {
+            assert_eq!(
+                steady.take(later + Duration::from_secs(n)),
+                Take::Handle,
+                "{n}"
+            );
+        }
+    }
+
+    #[test]
+    fn more_than_a_hundred_and_twenty_in_a_minute_close_the_socket() {
+        let limits = Limits::default();
+        let start = Instant::now();
+        let mut rate = ClientRate::new(&limits, start);
+
+        for n in 0..120 {
+            assert_ne!(
+                rate.take(start + Duration::from_millis(n * 400)),
+                Take::Close,
+                "{n}"
+            );
+        }
+        assert_eq!(
+            rate.take(start + Duration::from_millis(59_000)),
+            Take::Close
+        );
+
+        // The count starts again with the first message after a minute.
+        let mut rate = ClientRate::new(&limits, start);
+        for _ in 0..120 {
+            rate.take(start);
+        }
+        assert_ne!(rate.take(start + Duration::from_secs(60)), Take::Close);
+    }
 
     #[test]
     fn replays_keep_the_last_of_merged_messages_in_order() {
