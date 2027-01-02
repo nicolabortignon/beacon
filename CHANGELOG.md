@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.39] - 2027-01-02
+
 In the app, the results of what you do show as a short message at the bottom, with Try again where it helps; and group chats show who's in them, on the web and in the app.
 
 ### Changed
