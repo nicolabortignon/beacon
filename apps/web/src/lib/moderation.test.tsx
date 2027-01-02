@@ -270,6 +270,35 @@ describe('useResolveCase', () => {
     expect(await screen.findByText('Report dismissed')).toBeDefined();
   });
 
+  it('keeps the decided case over a fetch of it that started before the decision', async () => {
+    let answer: () => void = () => {};
+    const late = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    const {result} = renderCaseAnd('dismiss');
+    await waitFor(() => expect(result.current.case.data?.status).toBe('open'));
+    // Fetching the case again (its page asked for it) before the decision, answered after it.
+    api.on(CASE, async () => {
+      await late;
+      return json(open);
+    });
+    act(() => {
+      void queryClient.refetchQueries({queryKey: moderationKeys.detail(open.id)});
+    });
+    await waitFor(() => expect(api.calls(CASE)).toHaveLength(2));
+
+    await act(() => result.current.resolve.mutateAsync(null));
+    await act(async () => {
+      answer();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
+    expect(queryClient.getQueryData<ModerationCase>(moderationKeys.detail(open.id))?.status).toBe(
+      'resolved'
+    );
+    expect(result.current.case.data?.status).toBe('resolved');
+  });
+
   it('names what was removed', async () => {
     const {result} = renderCaseAnd('remove');
     await waitFor(() => expect(result.current.case.data).toBeDefined());
