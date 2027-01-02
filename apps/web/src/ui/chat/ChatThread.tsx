@@ -124,6 +124,12 @@ export interface ChatThreadProps {
    * it; the thread then goes to it. Left out: a quote of a message that isn't loaded goes nowhere.
    */
   onFindMessage?: (messageId: string) => Promise<boolean>;
+  /**
+   * The id of the message field after the thread: a "Skip to message box" link, shown while it has
+   * focus, starts the thread and takes focus there past every message's buttons. Left out (say,
+   * while the field is disabled): no link.
+   */
+  composerId?: string;
 }
 
 // Fills the height its parent gives it. Progress loading older messages floats over its top, and
@@ -356,6 +362,27 @@ const jumpPlacement = style({
 
 const jumpButton = style({pointerEvents: 'auto', borderRadius: 'full', boxShadow: 'elevated'});
 
+// "Skip to message box": the pill of the app's "Skip to content" (AppShell), over the top of the
+// thread. The thread sits mid-page, so the link is hidden by opacity until it has focus, not moved
+// off the top, where it would cover the header.
+const skipLink = style({
+  position: 'absolute',
+  top: 8,
+  insetStart: 8,
+  zIndex: 2,
+  paddingX: 16,
+  paddingY: 8,
+  borderRadius: 'full',
+  backgroundColor: 'neutral',
+  font: 'ui',
+  // After `font`, which sets a colour of its own.
+  color: 'gray-25',
+  fontWeight: 'bold',
+  textDecoration: 'none',
+  opacity: {default: 0, ':focus': 1},
+  pointerEvents: {default: 'none', ':focus': 'auto'}
+});
+
 function metricsOf(element: HTMLElement): ScrollMetrics {
   const {scrollTop, scrollHeight, clientHeight} = element;
   return {scrollTop, scrollHeight, clientHeight};
@@ -374,7 +401,8 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   (posts' image grid, viewer and file rows, in Atria), up to 320px wide in the bubble, above its
  *   text; Bellatrix's parts (MessageParts.tsx): the reply quote, the reaction chips (S2
  *   `ToggleButtonGroup`) and the actions menu (S2 `ActionMenu`); S2 `AlertDialog` in a
- *   `DialogContainer` for "Delete message?".
+ *   `DialogContainer` for "Delete message?"; a "Skip to message box" link in the app's skip-link
+ *   pill.
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
  *   `lg` radius, a `ButtonBorder` outline in forced colours; a deleted message's bubble a dashed
  *   1px `gray-400` outline with no fill; names in `ui` bold; times, day separators, receipts, the
@@ -390,8 +418,12 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   (shown while the pointer is on the message or focus is in it, and always on touch screens),
  *   and Shift+F10 or the context menu key opens it from anywhere in the message. A quote goes to
  *   the message it quotes (loading older ones through `onFindMessage`), which takes focus;
- *   confirming a deletion moves focus to the next message. Not yet the plan's one-tab-stop grid
- *   (React Aria `GridList`).
+ *   confirming a deletion moves focus to the next message.
+ * - Gap: each message is its own set of tab stops (its menu button, its chips), where the plan
+ *   wants the thread to be one tab stop with arrow keys between messages. Until then, a "Skip to
+ *   message box" link starts the thread (shown while it has focus, as the app's "Skip to content"
+ *   is) and takes focus to the composer's field (`composerId`). Follow-up: Bellatrix's one-tab-stop
+ *   thread, the React Aria `GridList` pattern (recorded in the plan's Accessibility).
  * - Exit: an S2 chat or message-list component.
  */
 
@@ -428,7 +460,8 @@ export function ChatThread({
   onCopyText,
   onShowReactions,
   onReport,
-  onFindMessage
+  onFindMessage,
+  composerId
 }: ChatThreadProps) {
   const clock = useNow();
   const today = now ?? clock;
@@ -638,6 +671,19 @@ export function ChatThread({
 
   return (
     <div className={frame}>
+      {composerId && (
+        // Past every message's buttons to the field. Focused by hand: a fragment link only moves
+        // where the next Tab starts in some browsers.
+        <a
+          href={`#${composerId}`}
+          className={skipLink}
+          onClick={event => {
+            event.preventDefault();
+            document.getElementById(composerId)?.focus();
+          }}>
+          Skip to message box
+        </a>
+      )}
       {isLoadingOlder && (
         <div className={olderProgress}>
           <ProgressCircle size="S" isIndeterminate aria-label="Loading older messages" />

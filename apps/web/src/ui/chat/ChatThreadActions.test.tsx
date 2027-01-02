@@ -413,3 +413,30 @@ describe('the actions menu', () => {
     expect(await screen.findByRole('menu')).toBeDefined();
   });
 });
+
+describe('the way past the messages', () => {
+  // Each message is its own set of tab stops (its menu, its chips): a link first skips them all.
+
+  it('starts with "Skip to message box", which takes focus to the message field', async () => {
+    const {user} = renderThread({actionsFor: () => everything, onReply: vi.fn(), composerId: 'message-field'});
+    // The composer's field, after the thread.
+    const field = document.createElement('textarea');
+    field.id = 'message-field';
+    document.body.append(field);
+
+    await user.tab();
+    const skip = screen.getByRole('link', {name: 'Skip to message box'});
+    expect(document.activeElement).toBe(skip);
+    expect(skip.getAttribute('href')).toBe('#message-field');
+    await user.keyboard('{Enter}');
+
+    expect(document.activeElement).toBe(field);
+    field.remove();
+  });
+
+  it('has no link without a message field to go to', () => {
+    renderThread();
+
+    expect(screen.queryByRole('link', {name: 'Skip to message box'})).toBeNull();
+  });
+});

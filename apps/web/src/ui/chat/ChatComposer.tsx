@@ -40,6 +40,8 @@ export interface ChatComposerProps {
   disabledReason?: string;
   /** The field itself: where focus comes back to, say once the last attachment is removed. */
   ref?: Ref<HTMLTextAreaElement>;
+  /** The field's id, for a link to it (the thread's "Skip to message box"). */
+  id?: string;
   /** The attach button, before the field (Atria gives posts' file picker). */
   attach?: ReactNode;
   /** What's attached, above the field (Atria gives posts' attachment tray). */
@@ -220,6 +222,7 @@ export function ChatComposer({
   isDisabled = false,
   disabledReason,
   ref,
+  id,
   attach,
   tray,
   hasAttachments = false,
@@ -393,6 +396,7 @@ export function ChatComposer({
       <div className={row}>
         {attach && !isEditing && <div className={attachSlot}>{attach}</div>}
         <TextField
+          id={id}
           aria-label={label}
           aria-describedby={describedBy || undefined}
           value={text}

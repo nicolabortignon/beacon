@@ -304,3 +304,14 @@ describe('the rest of the menu', () => {
     expect(within(theirs!).getByRole('radio', {name: 'Like, 2 people'})).toHaveProperty('disabled', true);
   });
 });
+
+describe('the keyboard', () => {
+  it('skips past the messages to the message box', async () => {
+    const {user} = renderConversation();
+    await region();
+
+    await user.click(screen.getByRole('link', {name: 'Skip to message box'}));
+
+    expect(document.activeElement).toBe(composer());
+  });
+});

@@ -17,7 +17,7 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useParams} from '@tanstack/react-router';
-import {useCallback, useMemo, useRef, useState} from 'react';
+import {useCallback, useId, useMemo, useRef, useState} from 'react';
 import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
@@ -65,7 +65,8 @@ const MESSAGE_IMAGE_SIZE = {maxWidth: CHAT_MEDIA_WIDTH, maxHeight: CHAT_MEDIA_WI
  *   `useFileDrop`, not S2's `DropZone`: S2 1.9.0 draws its dashed border and 24px padding always,
  *   and its `styles` can't take them off, so it would frame the conversation for good; React
  *   Aria's `DropZone` adds a tab stop for what the attach button and pasting already do).
- *   Keyboard order: breadcrumbs, menu, thread, the composer's tray, attach button, field, Send.
+ *   Keyboard order: breadcrumbs, menu, "Skip to message box" (shown while focused), thread, the
+ *   composer's tray, attach button, field, Send.
  * - Exit: an S2 full-height page layout.
  */
 const page = style({
@@ -176,6 +177,7 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
   const canSend = conversation.viewer.canSend;
   const media = useMessageAttachments({isDisabled: !canSend});
   const field = useRef<HTMLTextAreaElement>(null);
+  const fieldId = useId();
   const backToField = useCallback(() => field.current?.focus(), []);
   const discard = useCallback(
     (messageId: string) => {
@@ -247,6 +249,7 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
               renderBody={renderBody}
               renderAttachments={renderAttachments}
               {...actions.thread}
+              composerId={canSend ? fieldId : undefined}
             />
           ) : messages.isError ? (
             <InlineAlert variant="negative">
@@ -266,6 +269,7 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
         </div>
         <ChatComposer
           ref={field}
+          id={fieldId}
           aria-label={`Message ${title}`}
           onSend={text => {
             void sendMessage(queryClient, id, text, media.attachments.attachments(), {
