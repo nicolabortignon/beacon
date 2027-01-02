@@ -88,6 +88,26 @@ describe('ReactionControls', () => {
     await waitFor(() => expect(lastAnnouncement()).toBe('Reaction removed.'));
   });
 
+  it('shows the reaction as the button’s icon, in its place beside the label', async () => {
+    // S2 lays a toggle button out by its slots: an emoji outside the icon slot got a row of its
+    // own, above the label, and spilled out of the 32px button.
+    const iconOf = (name: string) =>
+      screen.getByRole('button', {name}).querySelector<HTMLElement>(':scope > [slot="icon"]');
+    const {user} = renderComponent(<Harness initial={twoLoves} />, {
+      routes: {
+        'PUT /api/v1/posts/:id/reaction': () => json(withViewerReaction(twoLoves, 'like'))
+      }
+    });
+    expect(iconOf('Like')?.querySelector('svg')).not.toBeNull();
+
+    await user.click(screen.getByRole('button', {name: 'Like'}));
+
+    const icon = iconOf('Like');
+    expect(icon?.textContent).toBe('👍');
+    // Decorative: the label names the button.
+    expect(icon?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
   it('chooses another reaction from the picker', async () => {
     const {api, user} = renderComponent(<Harness initial={twoLoves} />, {
       routes: {

@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import {formatPercent} from '../lib/deployment';
 import {nearest, niceStep, runs, ticksFor} from './chartScale';
 
 const MIB = 1024 * 1024;
@@ -24,6 +25,17 @@ describe('ticks', () => {
     expect(ticksFor(12, 'count')).toEqual([0, 5, 10, 15]);
     expect(ticksFor(97, 'percent')).toEqual([0, 50, 100]);
     expect(ticksFor(3.2, 'percent')).toEqual([0, 2, 4]);
+  });
+
+  it('never steps percentages by less than 0.1, so each tick reads differently', () => {
+    // Shown to one decimal place below 10%: 0.02 steps read "0.1%, 0%, 0%, 0%".
+    expect(ticksFor(0.06, 'percent')).toEqual([0, 0.1]);
+    expect(ticksFor(0.25, 'percent')).toEqual([0, 0.1, 0.2, 0.3]);
+    expect(ticksFor(0, 'percent')).toEqual([0, 1]);
+    for (const high of [0.004, 0.06, 0.25, 0.9, 3.2, 14, 97]) {
+      const labels = ticksFor(high, 'percent').map(formatPercent);
+      expect(new Set(labels).size).toBe(labels.length);
+    }
   });
 });
 

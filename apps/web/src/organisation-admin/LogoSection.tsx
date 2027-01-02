@@ -159,7 +159,8 @@ export function LogoSection({logo}: {logo: OrgLogo | null}) {
                 const file = files?.[0];
                 if (file) onFile(file);
               }}>
-              <Button ref={choose} variant="accent" isPending={set.isPending}>
+              {/* Secondary, as a profile photo's is: Save, above, is the page's one accent. */}
+              <Button ref={choose} variant="secondary" isPending={set.isPending}>
                 Choose image
               </Button>
             </FileTrigger>

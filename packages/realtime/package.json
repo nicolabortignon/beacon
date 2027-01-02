@@ -1,6 +1,6 @@
 {
   "name": "@beacon/realtime",
-  "version": "0.0.78",
+  "version": "0.0.79",
   "private": true,
   "description": "Beacon's realtime event stream client for the web and mobile apps: connecting, resuming, backoff and typed events.",
   "type": "module",
