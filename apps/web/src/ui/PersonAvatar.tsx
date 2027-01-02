@@ -19,7 +19,8 @@ import {useMediaQuery} from './useMediaQuery';
  *   L) over Beacon's `Initials`, which show while the photo loads and take its place for good, for
  *   that photo's path, if it fails (React hands the image's `load` and `error` to its parents).
  *   Without a photo, `Initials` alone, exactly as before.
- * - Tokens: the `Initials` sizes, 32px (M) and 80px (L), or 20px inside a group; at the touch scale
+ * - Tokens: the `Initials` sizes, 32px (M) and 80px (L), and in a group 20px (for groups up to
+ *   24px; Beacon's are 20) or 32px; at the touch scale
  *   S2 scales them by 1.25 but draws `Avatar` at the size it's given, so the photo is given the
  *   scaled size too (S2's own `useScale` query). Inside S2's `AvatarGroup` it reads the group's size
  *   from `AvatarContext`, and overlaps by a quarter of it and draws the ring (`1`, border-width-100,
@@ -84,8 +85,10 @@ type PhotoState = 'loading' | 'shown' | 'failed';
  * and instead of it when it fails. Decorative: the name is always next to it.
  */
 export function PersonAvatar({name, id, photo, size = 'M'}: PersonAvatarProps) {
+  // S2's AvatarGroup tells its avatars their size, and that they sit over a background; other S2
+  // containers with avatar slots (tags, cards) size theirs without overlapping them.
   const group = useSlottedContext(AvatarContext, 'avatar');
-  const isInGroup = typeof group?.size === 'number';
+  const isInGroup = group?.isOverBackground === true && typeof group.size === 'number';
   const initialsSize = isInGroup ? initialsSizeFor(group.size as number) : size;
   const scale = useMediaQuery(LARGE_SCALE, false) ? 1.25 : 1;
   // Kept unparsed (`photo` may be missing in data saved by an older version): no photo, initials.

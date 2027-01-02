@@ -1,5 +1,5 @@
 import type {PersonPhoto} from '@beacon/core';
-import {AvatarGroup} from '@react-spectrum/s2';
+import {AvatarContext, AvatarGroup} from '@react-spectrum/s2';
 import {fireEvent, render} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {Initials} from '../app/Initials';
@@ -133,6 +133,16 @@ describe('PersonAvatar', () => {
       expect(theo?.querySelector('[data-hue]')?.className).toBe(
         initials(render(<Initials name="Theo Mensah" id={THEO} size="S" />).container)?.className
       );
+    });
+
+    it('is left alone by S2 containers that size avatars without stacking them', () => {
+      const {container} = render(
+        <AvatarContext.Provider value={{size: 24}}>
+          <PersonAvatar name="Theo Mensah" id={THEO} photo={null} />
+        </AvatarContext.Provider>
+      );
+
+      expect(container.innerHTML).toBe(initialsMarkup({name: 'Theo Mensah', id: THEO}));
     });
 
     it('overlaps and outlines photos and initials alike', () => {
