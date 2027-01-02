@@ -414,7 +414,10 @@ async fn a_person_never_has_two_open_links(db: PgPool) {
 
     let error = second.expect_err("a second open link for one person");
     assert_eq!(
-        error.as_database_error().and_then(|error| error.code()).as_deref(),
+        error
+            .as_database_error()
+            .and_then(|error| error.code())
+            .as_deref(),
         Some("23505"),
         "{error}"
     );
