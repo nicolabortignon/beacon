@@ -11,8 +11,8 @@
  * - Composes: S2 `Skeleton` and `Text`; React Aria `VisuallyHidden`; Beacon's `PageHeading`,
  *   `PageLayout` and `Initials` (grey, without a name, where the person's circle will be).
  * - Tokens: the real pages' own: page padding 16/32 and gaps, `heading-xl`, `title`, `title-lg`,
- *   `ui`, `body`, Beacon's metadata size (Geist Mono 12/16), tabs 48px high, and the post card's
- *   16px padding, `lg` radius and `gray-200` border.
+ *   `ui`, `body`, Beacon's metadata size (`metaFont()`, Geist Mono 12/16), tabs 48px high, and
+ *   the post card's 16px padding, `lg` radius and `gray-200` border.
  * - Behaviour: each page has one `role="status"` line, which is its level-1 heading's text
  *   ("Loading group…"): the heading keeps a name when it has focus, and screen readers hear the
  *   wait once. Every placeholder is hidden from them and inert. Sizes follow the real layout, so
@@ -26,6 +26,7 @@ import {VisuallyHidden} from 'react-aria-components';
 import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
+import {metaFont} from './meta' with {type: 'macro'};
 
 const page = style<{isProfile?: boolean}>({
   display: 'flex',
@@ -40,12 +41,7 @@ const page = style<{isProfile?: boolean}>({
 const heading = style({font: 'heading-xl', color: 'heading', margin: 0});
 
 // Beacon's metadata: Geist Mono at a fixed 12px.
-const meta = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
-  margin: 0
-});
+const meta = style({...metaFont(), margin: 0});
 
 /** A shimmering line as long as `children`, hidden from screen readers. */
 function Placeholder({children}: {children: string}) {
