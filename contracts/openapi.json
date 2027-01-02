@@ -12332,7 +12332,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Search: matches names, emails, job titles and departments, forgiving typos.",
+            "description": "Search: from four characters, matches names, emails, job titles and departments,\nforgiving typos; shorter, matches the start of a word in names, names starting with it\nfirst.",
             "required": false,
             "schema": {
               "type": "string"

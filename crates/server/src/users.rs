@@ -494,7 +494,9 @@ async fn time_zone_exists(db: &PgPool, name: &str) -> Result<bool, sqlx::Error> 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct DirectoryQuery {
-    /// Search: matches names, emails, job titles and departments, forgiving typos.
+    /// Search: from four characters, matches names, emails, job titles and departments,
+    /// forgiving typos; shorter, matches the start of a word in names, names starting with it
+    /// first.
     #[param(example = "ada")]
     pub q: Option<String>,
     /// Only people in this department: one value, trimmed, whatever its case. Empty means

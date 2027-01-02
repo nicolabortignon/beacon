@@ -14768,7 +14768,9 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Search: matches names, emails, job titles and departments, forgiving typos.
+                 * @description Search: from four characters, matches names, emails, job titles and departments,
+                 *     forgiving typos; shorter, matches the start of a word in names, names starting with it
+                 *     first.
                  * @example ada
                  */
                 q?: string;
