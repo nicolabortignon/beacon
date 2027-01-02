@@ -146,6 +146,7 @@ https://spectrum.adobe.com/foundations/typography/typography-system *[research]*
 | S2 default | Beacon | Where it's handled |
 |---|---|---|
 | Adobe Clean via Typekit | Switzer, self-hosted; Typekit loader stubbed | `src/vendor/s2-fonts-stub.ts`; the build fails if `typekit` appears |
+| No page font: text in a plain element whose style has no `font` gets the browser's serif | `body` in the text face, as a safety net; styles still set their own `font` | `global.css` `body` |
 | Help text and errors at 12px in the sans (`ui-sm`) | Geist Mono 12/16 | `global.css` `[slot="description"]`, `[slot="errorMessage"]` |
 | Tooltips at 12px sans | Geist Mono 12/16 | `global.css` `[role="tooltip"]` |
 | `NotificationBadge` count in the sans at 11–12px | Geist Mono 12px | `ui/unread.tsx` (`UNSAFE_style`, documented) |

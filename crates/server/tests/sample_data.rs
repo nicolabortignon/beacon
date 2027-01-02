@@ -531,6 +531,8 @@ fn volatile(table: &str) -> &'static [&'static str] {
     match table {
         "sessions" => &["last_seen_at", "expires_at"],
         "groups" => &["last_post_at"],
+        // Running totals of every media row (Nunki): sample photos come and go with the rest.
+        "media_totals" => &["files", "bytes"],
         _ => &[],
     }
 }

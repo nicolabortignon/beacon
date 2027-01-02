@@ -641,7 +641,16 @@ describe('admin: people', () => {
         within(tabs)
           .getAllByRole('tab')
           .map(tab => tab.textContent)
-      ).toEqual(['People', 'Groups', 'Announcements', 'Reports', 'Organisation', 'Audit log', 'Sample data']);
+      ).toEqual([
+        'People',
+        'Groups',
+        'Announcements',
+        'Reports',
+        'Organisation',
+        'Audit log',
+        'Deployment',
+        'Sample data'
+      ]);
       expect(within(tabs).getByRole('tab', {name: 'People'}).getAttribute('aria-selected')).toBe(
         'true'
       );
@@ -665,7 +674,15 @@ describe('admin: people', () => {
         within(tabs)
           .getAllByRole('tab')
           .map(tab => tab.textContent)
-      ).toEqual(['People', 'Groups', 'Announcements', 'Reports', 'Organisation', 'Audit log']);
+      ).toEqual([
+        'People',
+        'Groups',
+        'Announcements',
+        'Reports',
+        'Organisation',
+        'Audit log',
+        'Deployment'
+      ]);
     });
 
     it('tell members that Admin is not for them', async () => {

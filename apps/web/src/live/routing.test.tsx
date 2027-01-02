@@ -12,7 +12,7 @@ import {
   type QueryKey,
   QueryObserver
 } from '@tanstack/react-query';
-import {act, renderHook} from '@testing-library/react';
+import {act, renderHook, waitFor} from '@testing-library/react';
 import type {ReactNode} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
@@ -576,11 +576,14 @@ describe('counts', () => {
       expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(0);
 
       reply.resolve();
-      await settle();
 
-      expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(1);
-      expect(cached(queryClient).reactions).toEqual(
-        reactionsFixture({like: 1, love: 1, celebrate: 1}, 'love')
+      // The refetch runs after the settled reaction, a few tasks later: on a busy machine, more
+      // than one short settle.
+      await waitFor(() => expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(1));
+      await waitFor(() =>
+        expect(cached(queryClient).reactions).toEqual(
+          reactionsFixture({like: 1, love: 1, celebrate: 1}, 'love')
+        )
       );
     });
 
