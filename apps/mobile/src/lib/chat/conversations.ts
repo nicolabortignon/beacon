@@ -121,7 +121,7 @@ export function conversationsReducer(state: ConversationsState, action: Conversa
       const last = current?.lastMessage;
       if (current === undefined || last === null || last === undefined || last.id !== action.messageId || last.deletedAt !== null) return state;
       const { deletedAt, removedByModerator } = action.removal;
-      const next: Conversation = { ...current, lastMessage: { ...last, excerpt: null, deletedAt, removedByModerator } };
+      const next: Conversation = { ...current, lastMessage: { ...last, excerpt: null, attachmentCount: 0, deletedAt, removedByModerator } };
       return { ...state, items: state.items.map((item) => (item === current ? next : item)) };
     }
     case 'read': {

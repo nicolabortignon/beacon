@@ -40,7 +40,7 @@ use crate::http::{ApiError, ApiQuery, Problem};
 use crate::page::{self, Cursor};
 use crate::photos::PersonPhoto;
 use crate::policy::{sql_can_read_posts, sql_can_see_group, sql_comment_listed};
-use crate::users::{self, PersonAfter, UserSummary};
+use crate::users::{self, DirectoryFilters, PersonAfter, UserSummary};
 
 /// Longest query, in characters.
 pub const MAX_QUERY: usize = 200;
@@ -743,7 +743,14 @@ async fn find_people(
     if query.names.is_empty() {
         return Ok(Vec::new());
     }
-    users::search_people(conn, &query.names, after, limit).await
+    users::search_people(
+        conn,
+        &query.names,
+        &DirectoryFilters::default(),
+        after,
+        limit,
+    )
+    .await
 }
 
 fn person_result(person: UserSummary, query: &Query) -> PersonResult {
