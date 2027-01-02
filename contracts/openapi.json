@@ -548,6 +548,234 @@
         ]
       }
     },
+    "/api/v1/admin/organisation": {
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Rename the organisation",
+        "description": "Changes the organisation's name, which `GET /setup` gives as `orgName` (the sign-in screens,\nthe composer's audience line, invites). Checked as setup checks it. The same name again\nchanges nothing and writes no entry. For owners and admins; audited (`instance.updated`).\nName and logo changes share one limit: 20 a minute.",
+        "operationId": "updateOrganisation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOrganisationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The organisation, as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Organisation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `name`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/organisation/logo": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set the organisation's logo",
+        "description": "Makes one of the caller's uploads the organisation's logo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). Its longest side must be\nat least 96 px. The media worker remakes it, from the upload's `large` variant, as two\nlossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,\ncentred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The\nlogo is media of its own; the upload is deleted. A logo it replaces stops being served at\nonce. For owners and admins; audited (`instance.updated`); counted against the limit of 20\nchanges a minute before the image is processed.",
+        "operationId": "setOrganisationLogo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetOrganisationLogoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The organisation, with its new logo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Organisation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 96 px on its longest side, or an image the worker refused or couldn't process.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: the server is busy with other images, and this one waited 2 minutes for its turn. Try again after the `Retry-After` header's seconds (30).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Remove the organisation's logo",
+        "description": "Leaves the organisation without a logo, so clients show Beacon's wordmark. The logo stops\nbeing served at once. Without a logo, it changes nothing and writes no entry. For owners and\nadmins; audited (`instance.updated`).",
+        "operationId": "removeOrganisationLogo",
+        "responses": {
+          "200": {
+            "description": "The organisation, without a logo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Organisation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/people": {
       "get": {
         "tags": [
@@ -7638,6 +7866,67 @@
         ]
       }
     },
+    "/api/v1/organisation/logo/{id}/{size}": {
+      "get": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "The organisation's logo",
+        "description": "One square of the organisation's logo, as a lossless WebP: `96` or `192` px. Needs no session\n(the sign-in screen shows it), and answers only while `{id}` is the current logo: an old logo,\nany other media's ID or another size is `not_found`. `Cache-Control: no-cache`, with an ETag,\nso a replaced or removed logo stops showing at once. Supports `If-None-Match`.",
+        "operationId": "getOrganisationLogo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The logo's ID, from `orgLogo`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "size",
+            "in": "path",
+            "description": "`96` or `192`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The square, as `image/webp`.",
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified: the `If-None-Match` ETag still holds."
+          },
+          "404": {
+            "description": "`not_found`: not the current logo, or no such size.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/post-views": {
       "post": {
         "tags": [
@@ -9992,7 +10281,7 @@
           "setup"
         ],
         "summary": "Setup status",
-        "description": "Whether the organisation still has to be set up, and its name once it has.",
+        "description": "Whether the organisation still has to be set up, and its name and logo once it has. Needs no\nsession: the sign-in screens show them.",
         "operationId": "getSetupStatus",
         "responses": {
           "200": {
@@ -11377,7 +11666,8 @@
           "moderation.removed",
           "moderation.dismissed",
           "moderation.message_viewed",
-          "people.imported"
+          "people.imported",
+          "instance.updated"
         ]
       },
       "AuditDetails": {
@@ -14194,6 +14484,32 @@
           }
         }
       },
+      "OrgLogo": {
+        "type": "object",
+        "description": "The organisation's logo: transparent squares, served without a session while it's the logo.",
+        "required": [
+          "id",
+          "small",
+          "large"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The logo's media ID: a new one each time the logo changes."
+          },
+          "large": {
+            "type": "string",
+            "description": "The 192 × 192 square: larger places, such as the sign-in screen.",
+            "example": "/api/v1/organisation/logo/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/192"
+          },
+          "small": {
+            "type": "string",
+            "description": "The 96 × 96 square: a header's 32 px mark, up to 3×.",
+            "example": "/api/v1/organisation/logo/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/96"
+          }
+        }
+      },
       "OrgRole": {
         "type": "string",
         "description": "An organisation-wide role.",
@@ -14202,6 +14518,31 @@
           "admin",
           "member"
         ]
+      },
+      "Organisation": {
+        "type": "object",
+        "description": "How the organisation appears: its name, and its logo, if it has one.",
+        "required": [
+          "name",
+          "logo"
+        ],
+        "properties": {
+          "logo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrgLogo",
+                "description": "`null` without a logo: clients show Beacon's wordmark."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "example": "Example Ltd"
+          }
+        }
       },
       "PendingAnnouncements": {
         "type": "object",
@@ -16221,6 +16562,21 @@
           }
         }
       },
+      "SetOrganisationLogoRequest": {
+        "type": "object",
+        "description": "`PUT /admin/organisation/logo`.",
+        "required": [
+          "uploadId"
+        ],
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "One of the caller's uploads (`POST /uploads`) that no post has: a JPEG, PNG, GIF or WebP\nwhose longest side is at least 96 px."
+          }
+        },
+        "additionalProperties": false
+      },
       "SetReactionRequest": {
         "type": "object",
         "description": "React to a post or comment. A different reaction replaces the caller's earlier one.",
@@ -16289,14 +16645,26 @@
       },
       "SetupStatus": {
         "type": "object",
-        "description": "Whether this Beacon still needs first-run setup.",
+        "description": "Whether this Beacon still needs first-run setup, and what anyone may see of the organisation\nbefore signing in.",
         "required": [
           "needsSetup",
-          "orgName"
+          "orgName",
+          "orgLogo"
         ],
         "properties": {
           "needsSetup": {
             "type": "boolean"
+          },
+          "orgLogo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrgLogo",
+                "description": "The organisation's logo, once set up and given one; `null` otherwise, when clients show\nBeacon's wordmark."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "orgName": {
             "type": [
@@ -16426,6 +16794,21 @@
             ],
             "description": "One line of up to 80 characters; `null` or blank takes the name away.",
             "example": "Launch crew"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateOrganisationRequest": {
+        "type": "object",
+        "description": "`PATCH /admin/organisation`.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The organisation's name, checked as setup checks it: trimmed, required, one line, at\nmost 100 characters.",
+            "example": "Example Ltd"
           }
         },
         "additionalProperties": false
@@ -16733,7 +17116,7 @@
     },
     {
       "name": "setup",
-      "description": "First-run setup: the organisation and its owner."
+      "description": "First-run setup, and what anyone may see of the organisation before signing in: its name and its logo."
     },
     {
       "name": "auth",
@@ -16817,7 +17200,7 @@
     },
     {
       "name": "admin",
-      "description": "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy) and the audit log, for owners and admins, and sample data, for owners."
+      "description": "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy), the organisation's name and logo, and the audit log, for owners and admins, and sample data, for owners."
     }
   ]
 }

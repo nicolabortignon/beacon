@@ -19,6 +19,7 @@
 
 use std::time::Duration;
 
+use beacon_media::logo_memory_estimate;
 use bytes::Bytes;
 use tempfile::NamedTempFile;
 use uuid::Uuid;
@@ -66,28 +67,39 @@ impl NotCleaned {
     fn failed(error: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self::Failed(anyhow::Error::new(error))
     }
-}
 
-impl From<NotCleaned> for ApiError {
-    fn from(not_cleaned: NotCleaned) -> Self {
-        match not_cleaned {
-            NotCleaned::Refused(error) => refused(error),
-            NotCleaned::OverBudget => ApiError::invalid("file", OVER_BUDGET),
-            NotCleaned::NoRoom => ApiError::Busy {
+    /// The answer, with an image's problems on `field` (the upload's `file`, a logo's
+    /// `uploadId`).
+    pub(crate) fn into_error_on(self, field: &str) -> ApiError {
+        match self {
+            Self::Refused(error) => refused_on(field, error),
+            Self::OverBudget => ApiError::invalid(field, OVER_BUDGET),
+            Self::NoRoom => ApiError::Busy {
                 detail: "The server is busy processing other images. Try again in 30 seconds.",
                 retry_after_secs: BUSY_RETRY.as_secs(),
             },
-            NotCleaned::Worker(error) => worker_failed(error),
-            NotCleaned::Failed(error) => ApiError::Internal(error),
+            Self::Worker(error) => worker_failed(field, error),
+            Self::Failed(error) => ApiError::Internal(error),
         }
     }
 }
 
+impl From<NotCleaned> for ApiError {
+    fn from(not_cleaned: NotCleaned) -> Self {
+        not_cleaned.into_error_on("file")
+    }
+}
+
 /// The answer to an image the worker refused: `validation_failed` on `file` with the plan's words.
+pub(crate) fn refused(error: MediaError) -> ApiError {
+    refused_on("file", error)
+}
+
+/// [`refused`], on `field`.
 /// [`MediaError::Internal`] is a bug in the pipeline rather than the file's fault, so it's logged
 /// as an error, but it's still answered as an image that couldn't be processed: it comes from a
 /// worker, which a hostile image may have taken over, and mustn't be able to make 500s.
-pub(crate) fn refused(error: MediaError) -> ApiError {
+fn refused_on(field: &str, error: MediaError) -> ApiError {
     let message = match &error {
         MediaError::TooSlow => {
             "This image takes too long to process. Try a smaller one.".to_owned()
@@ -104,20 +116,20 @@ pub(crate) fn refused(error: MediaError) -> ApiError {
             NOT_PROCESSED.to_owned()
         }
     };
-    ApiError::invalid("file", &message)
+    ApiError::invalid(field, &message)
 }
 
 /// The answer to an image whose worker gave none (the worker has logged why): too slow when it ran
 /// out of time, [`NOT_PROCESSED`] when it crashed, went over a limit or answered nonsense, and a
 /// 500 only when the server couldn't run it at all.
-fn worker_failed(error: WorkerError) -> ApiError {
+fn worker_failed(field: &str, error: WorkerError) -> ApiError {
     if error.is_servers_fault() {
         return ApiError::Internal(anyhow::Error::new(error));
     }
     if error.is_too_slow() {
-        return refused(MediaError::TooSlow);
+        return refused_on(field, MediaError::TooSlow);
     }
-    ApiError::invalid("file", NOT_PROCESSED)
+    ApiError::invalid(field, NOT_PROCESSED)
 }
 
 /// Cleans a spooled image that `uploader` sent: refuses it from its size or header, then has a
@@ -185,6 +197,35 @@ pub(crate) async fn clean_bytes(
     run_budgeted(media, weight, wait_until, async move {
         worker
             .process(Input::Bytes(bytes), format, &dimensions, deadline)
+            .await
+            .map_err(NotCleaned::Worker)?
+            .map_err(NotCleaned::Refused)
+    })
+    .await?
+}
+
+/// Makes an organisation's logo from a still already in memory (an upload's `large` variant): a
+/// worker reads its header, then another remakes it as two squares, within the limits, each
+/// waiting for its turn until [`UPLOAD_IMAGE_WAIT`](super::UPLOAD_IMAGE_WAIT) at the latest.
+pub(crate) async fn clean_logo(
+    media: &Media,
+    bytes: Vec<u8>,
+    format: ImageFormat,
+) -> Result<ProcessedImage, NotCleaned> {
+    let limits = ImageLimits::default();
+    let wait_until = tokio::time::Instant::now() + media.image_wait();
+    let bytes = Bytes::from(bytes);
+    let dimensions = probe(media, Input::Bytes(bytes.clone()), format, Some(wait_until))
+        .await?
+        .map_err(NotCleaned::Refused)?;
+    limits.check(&dimensions).map_err(NotCleaned::Refused)?;
+    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let weight = weight(logo_memory_estimate(&dimensions), size)?;
+    let deadline = media.image_deadline();
+    let worker = worker(media)?;
+    run_budgeted(media, weight, Some(wait_until), async move {
+        worker
+            .logo(Input::Bytes(bytes), format, &dimensions, deadline)
             .await
             .map_err(NotCleaned::Worker)?
             .map_err(NotCleaned::Refused)

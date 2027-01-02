@@ -6,6 +6,8 @@
  * All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
  */
 
+import type { OrgLogo } from './organisation';
+
 export type ClientKind = 'web' | 'mobile';
 export type OrgRole = 'owner' | 'admin' | 'member';
 export type InviteRole = Exclude<OrgRole, 'owner'>;
@@ -69,10 +71,12 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
-/** `GET /setup` */
+/** `GET /setup`: anyone may ask, signed in or not. */
 export interface SetupStatus {
   needsSetup: boolean;
   orgName: string | null;
+  /** The organisation's logo, or null: show Beacon's wordmark instead (see `orgBrand`). */
+  orgLogo: OrgLogo | null;
 }
 
 /** `POST /setup` */

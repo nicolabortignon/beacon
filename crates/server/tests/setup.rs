@@ -52,7 +52,7 @@ async fn a_fresh_instance_needs_setup(db: PgPool) {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         body_json(response).await,
-        json!({"needsSetup": true, "orgName": null})
+        json!({"needsSetup": true, "orgName": null, "orgLogo": null})
     );
 }
 
@@ -89,7 +89,7 @@ async fn setup_creates_the_owner_and_signs_them_in_with_a_cookie(db: PgPool) {
     let status = body_json(app.send(Call::get("/api/v1/setup")).await).await;
     assert_eq!(
         status,
-        json!({"needsSetup": false, "orgName": "Example Ltd"})
+        json!({"needsSetup": false, "orgName": "Example Ltd", "orgLogo": null})
     );
     let identity: (String, String, String) =
         sqlx::query_as("select provider, tenant, subject from identities")

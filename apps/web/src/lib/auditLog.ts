@@ -41,7 +41,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'moderation.removed': 'Removed reported content',
   'moderation.dismissed': 'Dismissed a report',
   'moderation.message_viewed': 'Viewed a reported chat message',
-  'people.imported': 'Imported people'
+  'people.imported': 'Imported people',
+  'instance.updated': 'Updated the organisation'
 };
 
 /**
@@ -64,7 +65,7 @@ export const ACTION_KINDS = [
   {id: 'invite.', label: 'Invites'},
   {id: 'user.,session.,people.', label: 'People and devices'},
   {id: 'moderation.', label: 'Moderation'},
-  {id: 'setup.,sample_data.', label: 'The organisation'}
+  {id: 'setup.,sample_data.,instance.', label: 'The organisation'}
 ] as const;
 
 /** Whether `value` is one of the action filters on offer: a kind, or a single action. */

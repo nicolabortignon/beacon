@@ -45,7 +45,9 @@ export type AuditAction =
   | 'moderation.dismissed'
   | 'moderation.message_viewed'
   // Enif: importing people
-  | 'people.imported';
+  | 'people.imported'
+  // Fomalhaut: the organisation's name and logo
+  | 'instance.updated';
 
 /** Every action, in the server's order (auditLog.contract.ts checks none is missing). */
 export const AUDIT_ACTIONS = [
@@ -82,7 +84,8 @@ export const AUDIT_ACTIONS = [
   'moderation.removed',
   'moderation.dismissed',
   'moderation.message_viewed',
-  'people.imported'
+  'people.imported',
+  'instance.updated'
 ] as const satisfies readonly AuditAction[];
 
 /** The kind of thing an entry is about. `instance` is the organisation itself. */

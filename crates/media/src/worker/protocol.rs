@@ -2,8 +2,8 @@
 //!
 //! The server reads it as hostile: a worker that a decoder bug has taken over can write anything.
 //! [`decode`] checks every length against what's left, accepts only the answer it asked for (or a
-//! refusal), and only the variants it asked for, in order, within their largest sides, each
-//! sniffing as the type it claims, and refuses anything after the end. The server also caps how
+//! refusal), and only the variants it asked for, in order, within their largest sides (exactly
+//! square where asked), each sniffing as the type it claims, and refuses anything after the end. The server also caps how
 //! much it reads before any of this.
 
 use std::io::{self, Write};
@@ -69,6 +69,8 @@ pub struct ExpectedVariant {
     pub name: VariantName,
     /// Its longest side, in pixels.
     pub max_side: u32,
+    /// Whether it must be exactly `max_side` × `max_side`, as a logo's squares are.
+    pub square: bool,
 }
 
 /// The variants of [`process_image`](crate::process_image).
@@ -76,27 +78,31 @@ pub const IMAGE_VARIANTS: [ExpectedVariant; 3] = [
     ExpectedVariant {
         name: VariantName::Full,
         max_side: VariantName::Full.max_side(),
+        square: false,
     },
     ExpectedVariant {
         name: VariantName::Large,
         max_side: VariantName::Large.max_side(),
+        square: false,
     },
     ExpectedVariant {
         name: VariantName::Thumb,
         max_side: VariantName::Thumb.max_side(),
+        square: false,
     },
 ];
 
-/// The variants of [`process_logo`](crate::process_logo): two squares, exactly these sides (the
-/// server checks they're square).
+/// The variants of [`process_logo`](crate::process_logo): two squares of exactly these sides.
 pub const LOGO_VARIANTS: [ExpectedVariant; 2] = [
     ExpectedVariant {
         name: crate::LOGO_SIDES[0].0,
         max_side: crate::LOGO_SIDES[0].1,
+        square: true,
     },
     ExpectedVariant {
         name: crate::LOGO_SIDES[1].0,
         max_side: crate::LOGO_SIDES[1].1,
+        square: true,
     },
 ];
 
@@ -380,9 +386,12 @@ fn processed(
         }
         let content_type = content_type(reader.u8()?)?;
         let (variant_width, variant_height) = (reader.u32()?, reader.u32()?);
+        let off_square =
+            want.square && (variant_width, variant_height) != (want.max_side, want.max_side);
         if variant_width == 0
             || variant_height == 0
             || variant_width.max(variant_height) > want.max_side
+            || off_square
         {
             return Err(ProtocolError::new(format!(
                 "{} is {variant_width}×{variant_height}",
@@ -802,15 +811,60 @@ mod tests {
     }
 
     #[test]
+    fn a_logo_answers_exact_squares() {
+        let square = |name: VariantName, side: u32| Variant {
+            height: side,
+            ..variant(name, "image/webp", side)
+        };
+        let logo = ProcessedImage {
+            width: 192,
+            height: 192,
+            animated: false,
+            placeholder: "AAAA".to_owned(),
+            variants: vec![
+                square(VariantName::Large, 192),
+                square(VariantName::Thumb, 96),
+            ],
+        };
+        let logos = Expected::Processed(&LOGO_VARIANTS);
+        assert_eq!(
+            decode(encode(&Response::Processed(logo.clone())), logos),
+            Ok(Response::Processed(logo.clone()))
+        );
+        type Change = fn(&mut ProcessedImage);
+        let refused: [(&str, Change); 3] = [
+            ("a short large", |l| {
+                l.variants[0].height = 191;
+                l.height = 191;
+            }),
+            ("a narrow thumb", |l| l.variants[1].width = 95),
+            ("a smaller square", |l| {
+                l.variants[1].width = 48;
+                l.variants[1].height = 48;
+            }),
+        ];
+        for (what, change) in refused {
+            let mut changed = logo.clone();
+            change(&mut changed);
+            assert!(
+                decode(encode(&Response::Processed(changed)), logos).is_err(),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
     fn a_photo_asks_for_other_variants_without_a_new_answer() {
         let photo_variants = [
             ExpectedVariant {
                 name: VariantName::Large,
                 max_side: 512,
+                square: false,
             },
             ExpectedVariant {
                 name: VariantName::Thumb,
                 max_side: 128,
+                square: false,
             },
         ];
         let mut large = variant(VariantName::Large, "image/jpeg", 512);
@@ -880,10 +934,12 @@ mod tests {
             ExpectedVariant {
                 name: VariantName::Large,
                 max_side: 512,
+                square: false,
             },
             ExpectedVariant {
                 name: VariantName::Thumb,
                 max_side: 128,
+                square: false,
             },
         ];
         assert_eq!(

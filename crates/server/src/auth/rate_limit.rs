@@ -83,6 +83,9 @@ pub enum Limit {
     /// changing privacy): 60 a minute, so a stolen admin session can't rearrange every group in
     /// seconds.
     ManageGroups,
+    /// Changes one owner or admin makes to how the organisation appears (its name, setting and
+    /// removing its logo): 20 a minute.
+    ManageOrganisation,
 }
 
 impl Limit {
@@ -92,7 +95,7 @@ impl Limit {
             Self::LoginPerAccount => 50,
             Self::LoginFailedHere => usize::MAX,
             Self::Setup => 5,
-            Self::Create | Self::Report => 20,
+            Self::Create | Self::Report | Self::ManageOrganisation => 20,
             Self::RealtimeConnect => 30,
             Self::React | Self::MarkRead => 120,
             Self::ViewReport

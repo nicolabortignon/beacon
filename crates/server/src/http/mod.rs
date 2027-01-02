@@ -26,9 +26,9 @@ use crate::media::{serve as media, upload as uploads};
 use crate::moderation::{actions as moderation_actions, queue as moderation, reports};
 use crate::{
     AppState, announcements, audit_log, comments, feed, groups_admin, hashtags, invites,
-    link_previews, notifications, openapi, org_chart, people_admin, people_import, polls,
-    post_settings, posts, preferences, reactions, realtime, sample_data, search, setup, users,
-    views,
+    link_previews, notifications, openapi, org_chart, organisation, people_admin, people_import,
+    polls, post_settings, posts, preferences, reactions, realtime, sample_data, search, setup,
+    users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -163,6 +163,9 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(groups_admin::list))
         .routes(routes!(groups_admin::appoint_admin))
         .routes(routes!(groups_admin::change_privacy))
+        .routes(routes!(organisation::update))
+        .routes(routes!(organisation::set_logo, organisation::remove_logo))
+        .routes(routes!(organisation::logo))
         // Imports carry a file of up to 1 MiB, escaped in JSON.
         .merge(
             OpenApiRouter::new()

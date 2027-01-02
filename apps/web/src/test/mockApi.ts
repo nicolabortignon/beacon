@@ -70,7 +70,8 @@ interface MockState {
 function defaultRoutes(state: MockState, {needsSetup = false}: MockApiOptions): MockRoutes {
   return {
     'GET /api/health': () => json(health),
-    'GET /api/v1/setup': () => json({needsSetup, orgName: needsSetup ? null : ORG_NAME}),
+    'GET /api/v1/setup': () =>
+      json({needsSetup, orgName: needsSetup ? null : ORG_NAME, orgLogo: null}),
     'GET /api/v1/auth/session': () =>
       state.user ? json(sessionFor(state.user)) : problem(401, 'unauthorized'),
     'GET /api/v1/me/preferences': () =>
