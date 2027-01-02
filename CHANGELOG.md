@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+See who is typing and who is active in chat, in the mobile app (Betelgeuse, part 6 of 6).
+
+### Added
+- While others in a conversation write, "Ada Lovelace is typing…" shows under the last message ("Ada Lovelace and Bo Diddley are typing…", then "Several people are typing…"), until they stop, their message arrives, or 6 seconds pass without more. The messages don't move as it comes and goes, and VoiceOver and TalkBack say it once as it appears.
+- While you write, the others see that you're typing, until you send, empty the message box, leave the conversation or put the app in the background. Only opening a conversation tells nobody anything, and nobody sees typing in a conversation with no messages yet.
+- Who is active in Beacon right now: a dot on the avatar of a one-to-one's other person in the chat list ("active now" to screen readers), "Active now" under their name at the top of the conversation, and a dot with "Active now" on a group's People screen. The app counts as active while it's in front and in use, and stops after 5 minutes without a touch, or in the background. Nothing shows while the app is offline, and Beacon keeps no "last seen".
+
 React to chat messages, reply to them, and edit or delete your own, in the mobile app (Bellatrix, part 6 of 9).
 
 ### Added
