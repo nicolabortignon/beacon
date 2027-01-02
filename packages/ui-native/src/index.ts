@@ -7,7 +7,7 @@ export { Badge, type BadgeProps } from './Badge';
 export { formatBadgeCount, tabBarBadgeOptions, unreadLabel, type TabBarBadgeOptions, type TabPosition } from './badgeModel';
 export { Button, type ButtonProps } from './Button';
 export type { ButtonFillStyle, ButtonVariant } from './buttonStyle';
-export { initials, type StatusVariant } from './componentModel';
+export { initials, type IconRenderer, type StatusVariant } from './componentModel';
 export { focusRingStyle, useFocusRing, type FocusRing, type FocusRingHandlers, type FocusRingOptions, type FocusRingPlacement } from './focusRing';
 export { FieldHelpText, type FieldHelpTextProps } from './FieldHelpText';
 export type { FontFamilies } from './fontStyle';

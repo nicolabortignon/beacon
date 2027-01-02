@@ -2,7 +2,17 @@
 // be unit-tested in Node).
 
 import { initialsColors, initialsHueFor, type ColorPalette, type ColorScheme, type InitialsColor } from '@beacon/tokens';
+import type { ReactNode } from 'react';
 import type { GlyphName } from './Glyph';
+
+/**
+ * An icon for a kit slot (an action sheet row, a picker option), drawn in the colour and at the size
+ * the slot asks for, as S2's icon slots take `currentColor` and the line height: neutral, negative,
+ * or disabled, and greyed with the row. Returns the app's icon or a kit glyph, e.g.
+ * `({ color, size }) => <Icon name="globe" color={color} size={size} />`. Icons are decorative: the
+ * label names the row.
+ */
+export type IconRenderer = (props: { readonly color: string; readonly size: number }) => ReactNode;
 
 /** Spectrum's semantic variants. `neutral` stays grey, so it never competes with the accent. */
 export type StatusVariant = 'neutral' | 'informative' | 'positive' | 'notice' | 'negative';

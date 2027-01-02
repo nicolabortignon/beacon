@@ -1,6 +1,6 @@
 import { colors } from '@beacon/tokens';
 import { describe, expect, it, vi } from 'vitest';
-import { actionRowColors, createDeferredAction, scrimColor } from './trayModel';
+import { actionRowAccessibility, actionRowColors, actionRowDetailColors, actionSheetHasSelection, createDeferredAction, scrimColor } from './trayModel';
 
 const idle = { destructive: false, disabled: false, pressed: false };
 
@@ -34,6 +34,62 @@ describe('actionRowColors', () => {
     const disabled = { background: 'transparent', label: c.disabledContent };
     expect(actionRowColors(c, { destructive: false, disabled: true, pressed: true })).toEqual(disabled);
     expect(actionRowColors(c, { destructive: true, disabled: true, pressed: false })).toEqual(disabled);
+  });
+});
+
+describe('actionRowDetailColors', () => {
+  it("sets descriptions in neutral-subdued and the checkmark in the accent colour, as S2's menus do, in both schemes", () => {
+    for (const scheme of ['light', 'dark'] as const) {
+      const c = colors[scheme];
+      expect(actionRowDetailColors(c, { disabled: false, pressed: false })).toEqual({ description: c.neutralSubduedContent, checkmark: c.accentContent });
+    }
+  });
+
+  it('darkens both a step while the row is pressed', () => {
+    const c = colors.light;
+    expect(actionRowDetailColors(c, { disabled: false, pressed: true })).toEqual({ description: c.gray[800], checkmark: c.accentContentDown });
+  });
+
+  it('greys both out on a disabled row', () => {
+    const c = colors.dark;
+    expect(actionRowDetailColors(c, { disabled: true, pressed: true })).toEqual({ description: c.disabledContent, checkmark: c.disabledContent });
+  });
+});
+
+describe('actionSheetHasSelection', () => {
+  it('is true once any row says whether it is selected, false or true', () => {
+    expect(actionSheetHasSelection([{}, { isSelected: false }])).toBe(true);
+    expect(actionSheetHasSelection([{ isSelected: true }])).toBe(true);
+  });
+
+  it('is false for a sheet of plain actions, as every sheet was before options', () => {
+    expect(actionSheetHasSelection([{}, {}])).toBe(false);
+    expect(actionSheetHasSelection([])).toBe(false);
+  });
+});
+
+describe('actionRowAccessibility', () => {
+  it('keeps a plain action a button named by its label, as before', () => {
+    expect(actionRowAccessibility({ label: 'Delete post', accessibilityHint: 'Asks you to confirm first' })).toEqual({
+      role: 'button',
+      label: 'Delete post',
+      hint: 'Asks you to confirm first',
+      state: { disabled: false },
+    });
+    expect(actionRowAccessibility({ label: 'Copy link', disabled: true })).toEqual({ role: 'button', label: 'Copy link', hint: undefined, state: { disabled: true } });
+  });
+
+  it('makes an option a radio button, selected or not', () => {
+    expect(actionRowAccessibility({ label: 'Engineering', isSelected: true })).toMatchObject({ role: 'radio', state: { disabled: false, selected: true } });
+    expect(actionRowAccessibility({ label: 'Sales', isSelected: false, disabled: true })).toMatchObject({ role: 'radio', state: { disabled: true, selected: false } });
+  });
+
+  it('reads the description after the label, then any hint, and skips blank ones', () => {
+    expect(actionRowAccessibility({ label: 'Engineering', description: '12 people', isSelected: false }).hint).toBe('12 people');
+    expect(actionRowAccessibility({ label: 'Archive', description: 'Hides it from the feed', accessibilityHint: 'Asks you to confirm first' }).hint).toBe(
+      'Hides it from the feed, Asks you to confirm first',
+    );
+    expect(actionRowAccessibility({ label: 'Archive', description: '  ' }).hint).toBeUndefined();
   });
 });
 
