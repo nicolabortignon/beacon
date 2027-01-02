@@ -4,9 +4,10 @@
 // instead of a crash while rendering.
 
 import type { components } from '@beacon/api';
+import { directoryFilters } from '@beacon/core';
 import { isRecord, type ApiClient, type ApiResult } from './api';
 import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
-import { nullableText, parseEvery, parseList } from './parsing';
+import { nullableText, parseEvery, parseList, wholeNumber } from './parsing';
 import { parseThemePreference } from './themePreference';
 
 type Schemas = components['schemas'];
@@ -142,18 +143,30 @@ export function updatePreferences(
 }
 
 type UsersQuery = QueryParams<'/users', 'get'>;
+type FacetsQuery = QueryParams<'/users/facets', 'get'>;
 
 export interface DirectoryQuery {
   readonly q?: UsersQuery['q'];
-  /** Null for the first page. */
+  /** Only people in this department (Canopus): left out when empty, or when the server would refuse it. */
+  readonly department?: UsersQuery['department'];
+  /** Only people in this location, likewise. */
+  readonly location?: UsersQuery['location'];
+  /** Null for the first page. A cursor continues only the search and filters it came from. */
   readonly cursor?: UsersQuery['cursor'] | null;
   readonly limit?: UsersQuery['limit'];
 }
 
-/** `GET /users`: active people matching `q`, a page at a time. */
+/** `GET /users`: active people matching `q` and the filters, a page at a time. */
 export function listUsers(api: ApiClient, query: DirectoryQuery, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/users', 'get'>>> {
+  const filters = directoryFilters(query);
   return api.request('GET', contractPath('/users'), {
-    query: { q: query.q?.trim(), cursor: query.cursor, limit: query.limit ?? DIRECTORY_PAGE_SIZE },
+    query: {
+      q: query.q?.trim(),
+      department: filters.department,
+      location: filters.location,
+      cursor: query.cursor,
+      limit: query.limit ?? DIRECTORY_PAGE_SIZE,
+    },
     signal,
     parse: (data) => {
       if (!isRecord(data)) return undefined;
@@ -162,6 +175,19 @@ export function listUsers(api: ApiClient, query: DirectoryQuery, signal?: AbortS
       return items === undefined || nextCursor === undefined ? undefined : { items, nextCursor };
     },
   });
+}
+
+/**
+ * `GET /users/facets`: the departments and locations to filter the directory by, each with how many
+ * people it has. Each list is narrowed by the other filter, so a choice never leads nowhere.
+ */
+export function getDirectoryFacets(
+  api: ApiClient,
+  filters: { readonly department?: FacetsQuery['department'] | null; readonly location?: FacetsQuery['location'] | null },
+  signal?: AbortSignal,
+): Promise<ApiResult<ResponseJson<'/users/facets', 'get'>>> {
+  const { department, location } = directoryFilters(filters);
+  return api.request('GET', contractPath('/users/facets'), { query: { department, location }, signal, parse: parseDirectoryFacets });
 }
 
 /** `GET /users/{id}`: a profile with its manager and direct reports. */
@@ -231,6 +257,33 @@ export function parseUserProfile(data: unknown): Schemas['UserProfile'] | undefi
   const manager = data.manager === null || data.manager === undefined ? null : parseUserSummary(data.manager);
   if (manager === undefined) return undefined;
   return { ...user, manager, reports: parseList(data.reports, parseUserSummary) ?? [] };
+}
+
+/**
+ * The directory's filter choices, read leniently: they only offer choices, so a malformed one is
+ * dropped (as is a second spelling of one already listed, which would repeat it), and a list that
+ * isn't one reads as empty. Only an answer that isn't an object is malformed.
+ */
+export function parseDirectoryFacets(data: unknown): Schemas['DirectoryFacets'] | undefined {
+  if (!isRecord(data)) return undefined;
+  return { departments: parseFacetList(data.departments), locations: parseFacetList(data.locations) };
+}
+
+function parseFacetList(value: unknown): Schemas['DirectoryFacet'][] {
+  const seen = new Set<string>();
+  return (parseList(value, parseFacet) ?? []).filter((facet) => {
+    const key = facet.value.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function parseFacet(data: unknown): Schemas['DirectoryFacet'] | undefined {
+  if (!isRecord(data) || typeof data.value !== 'string') return undefined;
+  const value = data.value.trim();
+  const count = wholeNumber(data.count);
+  return value === '' || count === undefined ? undefined : { value, count };
 }
 
 /**

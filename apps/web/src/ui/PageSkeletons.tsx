@@ -18,8 +18,10 @@
  *   buttons: 32px high (40px on touch screens), `pill` or `edge-to-text` padding,
  *   `text-to-visual` gap.
  * - Side columns: from 1280px the group's Posts tab and the post page show placeholder panels
- *   beside the posts, and the profile its reporting line (stacked after the details below that),
- *   as their pages will. Those columns are hidden from screen readers and are no landmark.
+ *   beside the posts, one above the other, and the profile its reporting line (stacked after the
+ *   details below that), as their pages will: `PageColumns` lays them out. Those columns are
+ *   hidden from screen readers and are no landmark. The feeds have no side column, so no
+ *   placeholders for one.
  * - Buttons: a place is kept for the buttons the reader will have, where the skeleton can tell or
  *   nearly every reader has them: a post's menu (everyone's), a post page's way to its group
  *   ("More from" it under the post, or "Go to" it beside the post from 1280px), on a profile

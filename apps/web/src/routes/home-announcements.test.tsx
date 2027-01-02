@@ -358,12 +358,10 @@ describe('announcements on the home feed', () => {
   });
 });
 
-describe('announcements beside the home feed', () => {
-  const SIDE = 'Announcements, groups and chats';
-
-  it('keeps pinned ones in the strip only, and moves one beside the feed once acknowledged', async () => {
-    setScreenWidth(1280);
-    const {user} = renderHome([announcementFixture(3)], {
+describe('announcements on a wide home feed', () => {
+  it('keeps them pinned at the top of the feed’s column from 1280px, with nothing beside it', async () => {
+    setScreenWidth(1920);
+    const {api} = renderHome([announcementFixture(3)], {
       routes: {
         'GET /api/v1/announcements': () =>
           json({
@@ -374,17 +372,19 @@ describe('announcements beside the home feed', () => {
       }
     });
 
-    const side = await screen.findByRole('region', {name: SIDE});
-    expect(await within(side).findByRole('row', {name: /^Announcement number 2 /})).toBeDefined();
-    expect(within(side).queryByRole('row', {name: /^Announcement number 3 /})).toBeNull();
-    // The strip is the one region named Announcements; the side column adds none.
-    expect(screen.getAllByRole('region', {name: 'Announcements'})).toHaveLength(1);
     const region = await strip();
-
-    await user.click(acknowledgeButton(within(region).getByRole('article')));
-
-    expect(await within(side).findByRole('row', {name: /^Announcement number 3 /})).toBeDefined();
-    expect(screen.queryByRole('region', {name: 'Announcements'})).toBeNull();
+    const feed = await screen.findByRole('feed', {name: 'Home feed'});
+    expect(bannerTitles(region)).toEqual(['Announcement number 3']);
+    // Above the feed, in the page's one column.
+    expect(region.compareDocumentPosition(feed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const page = document.querySelector<HTMLElement>('[data-page-width]')!;
+    expect(page.dataset.pageWidth).toBe('reading');
+    const column = [...page.children].find(child => child.contains(feed));
+    expect(column?.contains(region)).toBe(true);
+    // The strip is the one region named Announcements, and nothing lists the rest beside the feed.
+    expect(screen.getAllByRole('region', {name: 'Announcements'})).toHaveLength(1);
+    expect(screen.queryByText('Announcement number 2')).toBeNull();
+    expect(api.calls('GET /api/v1/announcements')).toHaveLength(0);
   });
 });
 

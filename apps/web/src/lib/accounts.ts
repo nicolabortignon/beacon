@@ -1,4 +1,5 @@
 import type {components} from '@beacon/api';
+import type {DirectoryFilters} from '@beacon/core';
 import {api, contractData} from './api';
 
 type Schemas = components['schemas'];
@@ -40,13 +41,35 @@ export const accountsApi = {
     contractData(api.GET('/api/v1/me/preferences', {signal})),
   updatePreferences: (body: PreferencesBody) =>
     contractData(api.PATCH('/api/v1/me/preferences', {body})),
+  // The directory's filters (Canopus) go only when they're set: none means everyone.
   directory: (
-    {q, cursor, limit = DIRECTORY_PAGE_SIZE}: {q?: string; cursor?: string | null; limit?: number},
+    {
+      q,
+      department,
+      location,
+      cursor,
+      limit = DIRECTORY_PAGE_SIZE
+    }: {q?: string; cursor?: string | null; limit?: number} & DirectoryFilters,
     signal?: AbortSignal
   ) =>
     contractData(
       api.GET('/api/v1/users', {
-        params: {query: {q: q || undefined, cursor: cursor || undefined, limit}},
+        params: {
+          query: {
+            q: q || undefined,
+            department: department || undefined,
+            location: location || undefined,
+            cursor: cursor || undefined,
+            limit
+          }
+        },
+        signal
+      })
+    ),
+  directoryFacets: ({department, location}: DirectoryFilters, signal?: AbortSignal) =>
+    contractData(
+      api.GET('/api/v1/users/facets', {
+        params: {query: {department: department || undefined, location: location || undefined}},
         signal
       })
     ),
