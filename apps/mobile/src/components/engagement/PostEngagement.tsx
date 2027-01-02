@@ -1,11 +1,13 @@
 // A post card's footer: the reaction summary (opening "Who reacted"), "N comments" (opening the
 // post) and "Seen by N" (the list, for those the server allows), then the React and Comment buttons.
+// The reaction summary and the "Seen by" link carry the faces of the last few people on the list
+// they open (Canopus slice 5), decorative, so their labels don't change; "Seen by" as text has none.
 // A tap on React toggles Like; a long press opens the reaction picker with a haptic tap, and screen
 // reader users reach the picker through the button's actions. Changes reach every screen showing the
 // post through the app's event bus.
 
 import type { Post } from '@beacon/core';
-import { Text, useTheme } from '@beacon/ui-native';
+import { AvatarGroup, Text, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text as NativeText, View } from 'react-native';
@@ -13,7 +15,8 @@ import { EngagementIcon } from '@/components/engagement/EngagementIcon';
 import { usePostScreen } from '@/components/engagement/PostScreenContext';
 import { ReactionPicker } from '@/components/engagement/ReactionPicker';
 import { ReactionSummaryButton } from '@/components/engagement/ReactionSummaryButton';
-import { postFooter } from '@/lib/engagement/footer';
+import { usePhotoSource } from '@/components/PersonAvatar';
+import { FACE_SIZE, faceAvatars, postFooter } from '@/lib/engagement/footer';
 import { REACTION_LABELS, reactionButton, reactionCountsParam } from '@/lib/engagement/reactions';
 import { useReaction } from '@/lib/engagement/useReaction';
 import { appEvents } from '@/lib/events';
@@ -33,6 +36,7 @@ export function PostEngagement({ post }: { post: Post }) {
   // The picker's tray is mounted the first time it's wanted, not in every card of a feed.
   const [pickerMounted, setPickerMounted] = useState(false);
   const showFailure = useShowFailure();
+  const photoSource = usePhotoSource();
 
   const reaction = useReaction({
     api,
@@ -95,6 +99,7 @@ export function PostEngagement({ post }: { post: Post }) {
           {summary.total > 0 ? (
             <ReactionSummaryButton
               summary={summary}
+              people={parts.reactionFaces}
               onPress={() => router.push({ pathname: '/posts/[id]/reactions', params: { id: post.id, counts: reactionCountsParam(summary) } })}
             />
           ) : null}
@@ -118,8 +123,11 @@ export function PostEngagement({ post }: { post: Post }) {
                 accessibilityLabel={seen}
                 accessibilityHint="Shows who has seen the post"
                 onPress={() => router.push({ pathname: '/posts/[id]/seen-by', params: { id: post.id } })}
-                style={linkStyle}
+                style={(state) => [linkStyle(state), { flexDirection: 'row', alignItems: 'center', gap: spacing[75] }]}
               >
+                {parts.seenFaces.length > 0 ? (
+                  <AvatarGroup people={faceAvatars(parts.seenFaces, photoSource)} size={FACE_SIZE} background="layer1" decorative />
+                ) : null}
                 <Text variant="meta">{seen}</Text>
               </Pressable>
             ) : null}
