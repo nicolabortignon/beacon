@@ -84,6 +84,25 @@ async fn joining_and_leaving_groups_are_limited(db: PgPool) {
     .await;
     assert!(!is_member(&app, &open, &mo).await);
     assert!(is_member(&app, &left, &mo).await);
+    // Cancelling writes before it counts (only a pending request counts): refused, it rolls back.
+    let statuses: Vec<String> = sqlx::query_scalar(
+        "select status from group_join_requests where group_id = $1 and user_id = $2",
+    )
+    .bind(id_of(&asked))
+    .bind(mo.id)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(statuses, ["pending"]);
+    let asked_closed: i64 = sqlx::query_scalar(
+        "select count(*) from group_join_requests where group_id = $1 and user_id = $2",
+    )
+    .bind(id_of(&closed))
+    .bind(mo.id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(asked_closed, 0, "asking to join wrote nothing");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
