@@ -1243,6 +1243,40 @@ pub fn deliver_new_message(history_from: i64, joined_seq: i64, seq: i64) -> bool
     see_message(history_from, seq) && seq > joined_seq
 }
 
+// Typing and presence (Betelgeuse).
+//
+// Neither is stored: typing is checked afresh for every signal, presence whenever it's read or
+// changes. The organisation role gives nobody more of either.
+
+/// Signalling that you're typing in a conversation: whoever may send to it ([`send_message`]),
+/// once it has a message (`has_messages`). Typing in an empty one-to-one would tell the other
+/// person it was opened, which Arcturus keeps from them until its first message; groups follow
+/// the same rule, so it has one meaning.
+pub fn send_typing(
+    kind: ConversationKind,
+    member: Option<ChatRole>,
+    others_active: bool,
+    has_messages: bool,
+) -> bool {
+    send_message(kind, member, others_active).is_ok() && has_messages
+}
+
+/// Being told that someone is typing in a conversation: its members, as its events
+/// ([`receive_conversation_events`]), decided afresh for every signal. (The typist's own devices
+/// are left out by the caller.)
+pub fn receive_typing(member: Option<ChatRole>) -> bool {
+    receive_conversation_events(member)
+}
+
+/// Whether `viewer` may see whether someone is active: everyone signed in may watch anyone, as the
+/// directory shows everyone, but only people who share their presence (`target_shares`) and whose
+/// account is active (`target_active`) ever read as active. The viewer's role changes nothing
+/// today; guests, when they come, can be narrowed here, and then get no `presence.changed` at all.
+pub fn see_presence(viewer: OrgRole, target_shares: bool, target_active: bool) -> bool {
+    let _ = viewer;
+    target_shares && target_active
+}
+
 /// Fetching a chat message's image or file (Bellatrix): a member (`member`) whose history
 /// includes the message (`sees`, from [`see_message`]), while it isn't deleted. Nobody else,
 /// whatever their organisation role: not its uploader once they've left, nor moderators, who see
@@ -4095,6 +4129,51 @@ mod group_tests {
         // Without sharing the two are the same.
         assert_eq!(deliver_new_message(3, 3, 3), see_message(3, 3));
         assert_eq!(deliver_new_message(3, 3, 4), see_message(3, 4));
+    }
+
+    #[test]
+    fn members_who_may_send_signal_typing_once_the_conversation_has_a_message() {
+        // Others active, with a message: as sending.
+        check_chat(
+            |kind, member| yes_or_no(send_typing(kind, member, true, true)),
+            [("direct", "Y Y N"), ("group", "Y Y N")],
+        );
+        // A one-to-one with someone deactivated: nobody would read it, as sending.
+        check_chat(
+            |kind, member| yes_or_no(send_typing(kind, member, false, true)),
+            [("direct", "N N N"), ("group", "Y Y N")],
+        );
+        // No message yet: typing would tell the other person it was opened (and in a group,
+        // nothing is lost but a typing line above an empty thread).
+        for others_active in [true, false] {
+            check_chat(
+                |kind, member| yes_or_no(send_typing(kind, member, others_active, false)),
+                [("direct", "N N N"), ("group", "N N N")],
+            );
+        }
+    }
+
+    #[test]
+    fn members_receive_typing() {
+        check_chat(
+            |_, member| yes_or_no(receive_typing(member)),
+            [("direct", "Y Y N"), ("group", "Y Y N")],
+        );
+    }
+
+    #[test]
+    fn everyone_sees_the_presence_of_active_accounts_that_share_it() {
+        for viewer in [OrgRole::Owner, OrgRole::Admin, OrgRole::Member] {
+            for target_shares in [false, true] {
+                for target_active in [false, true] {
+                    assert_eq!(
+                        see_presence(viewer, target_shares, target_active),
+                        target_shares && target_active,
+                        "{viewer:?}, shares {target_shares}, active {target_active}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

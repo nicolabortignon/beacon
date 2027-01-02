@@ -2615,9 +2615,13 @@ export interface paths {
          *     `membership.changed` only the person it's about. Resume by reconnecting with the `id` of the
          *     last message, within 10 minutes. With the session cookie, the handshake must come from
          *     Beacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;
-         *     each IP address may have 1,000 open. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,
-         *     `4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and
-         *     resume).
+         *     each IP address may have 1,000 open. Clients may send `RealtimeClientMessage`s (typing and
+         *     presence), JSON text frames of `{type, data}` up to 4 KiB each, 60 a minute in bursts of 20
+         *     (more are dropped); unknown types and malformed frames are ignored. Typing and presence
+         *     messages are never stored or replayed, and their `id` repeats the current cursor. Close codes:
+         *     `1001` shutting down, `1008` more than 120 client messages in a minute, `1009` a message over
+         *     4 KiB, `1011` server error, `4001` the session ended (sign in again), `4008` too slow and
+         *     `4010` idle (reconnect and resume).
          */
         get: operations["connectRealtime"];
         put?: never;
@@ -5080,6 +5084,15 @@ export interface components {
              */
             thumb: string;
         };
+        /**
+         * @description Whether a person is active in Beacon right now. Unknown IDs, deactivated and sample people,
+         *     and people who don't share their presence, all read `active: false`.
+         */
+        PersonPresence: {
+            active: boolean;
+            /** Format: uuid */
+            userId: string;
+        };
         /** @description A person search found. */
         PersonResult: {
             /** @description Their name, with the query's words highlighted. */
@@ -5291,6 +5304,19 @@ export interface components {
         PreferencesUpdate: {
             theme?: components["schemas"]["Theme"];
         };
+        /** @description `presence`: each person watched, in the order asked (duplicates left out, at most 50). */
+        PresenceData: {
+            people: components["schemas"]["PersonPresence"][];
+        };
+        /** @description `presence.set`. */
+        PresenceSetData: {
+            active: boolean;
+        };
+        /** @description `presence.watch`. */
+        PresenceWatchData: {
+            /** @description The people to watch, at most 50 (more are cut to the first 50); `[]` watches nobody. */
+            userIds: string[];
+        };
         /**
          * @description Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty
          *     string) clears an optional field.
@@ -5418,6 +5444,48 @@ export interface components {
             heartbeatSeconds: number;
         };
         /**
+         * @description What a client may send on the stream: JSON text frames of `{type, data}`, each at most
+         *     4 KiB. The server ignores types it doesn't know and frames it can't read, takes 60 a minute
+         *     per socket in bursts of up to 20 (dropping the rest), and closes a socket that sends more
+         *     than 120 in a minute with `1008`.
+         */
+        RealtimeClientMessage: {
+            /**
+             * @description The person is typing in the conversation: send it at most every 3 seconds while the
+             *     composer's text changes. Its other members get `typing.started`, if the person may send
+             *     there and it has a message.
+             */
+            data: components["schemas"]["TypingSignalData"];
+            /** @enum {string} */
+            type: "typing.start";
+        } | {
+            /**
+             * @description The person emptied the composer, sent the message, or closed the conversation. Its other
+             *     members get `typing.stopped` if they were told the person was typing.
+             */
+            data: components["schemas"]["TypingSignalData"];
+            /** @enum {string} */
+            type: "typing.stop";
+        } | {
+            /**
+             * @description This socket is in use (`true`: the page or app is in front and being used) or not
+             *     (`false`: hidden, in the background, or 5 minutes without input). A person is active
+             *     while any of their sockets is; each starts as not in use.
+             */
+            data: components["schemas"]["PresenceSetData"];
+            /** @enum {string} */
+            type: "presence.set";
+        } | {
+            /**
+             * @description Replaces the people this socket watches (those on screen): the server answers
+             *     `presence`, then sends `presence.changed` as they change. Send it again after every
+             *     reconnect.
+             */
+            data: components["schemas"]["PresenceWatchData"];
+            /** @enum {string} */
+            type: "presence.watch";
+        };
+        /**
          * @description What a message says, by `type`, with its `data`. Events about a group's content reach
          *     whoever can read that group's posts when the event is delivered; `message.created`,
          *     `message.updated`, `message.deleted`, `message.reactions.changed` and `conversation.updated`
@@ -5425,6 +5493,10 @@ export interface components {
          *     includes the message); `membership.changed`, `announcement.acknowledged`,
          *     `notification.created`, `conversation.membership.changed` and `message.own_reaction.changed`
          *     reach only the person they're about; `resync`, `ready` and `heartbeat` belong to the socket.
+         *
+         *     `typing.started`, `typing.stopped`, `presence` and `presence.changed` are ephemeral: never
+         *     stored or replayed, dropped rather than queued when a socket is behind, and their `id` repeats
+         *     the socket's current cursor, so they never move it.
          */
         RealtimeEvent: {
             /** @description A post was written. */
@@ -5556,6 +5628,33 @@ export interface components {
             data: components["schemas"]["ConversationMembershipChangedData"];
             /** @enum {string} */
             type: "conversation.membership.changed";
+        } | {
+            /**
+             * @description Someone started or kept typing in a conversation (at most once every 2 seconds each): show
+             *     them as typing for 6 seconds, until `typing.stopped`, or until a `message.created` from
+             *     them. Reaches the conversation's other members, never the typist's own devices. Ephemeral.
+             */
+            data: components["schemas"]["TypingData"];
+            /** @enum {string} */
+            type: "typing.started";
+        } | {
+            /** @description They emptied the composer, sent, or closed the conversation. Ephemeral. */
+            data: components["schemas"]["TypingData"];
+            /** @enum {string} */
+            type: "typing.stopped";
+        } | {
+            /** @description The answer to `presence.watch`: whether each person watched is active now. Ephemeral. */
+            data: components["schemas"]["PresenceData"];
+            /** @enum {string} */
+            type: "presence";
+        } | {
+            /**
+             * @description A person this socket watches became active, or stopped being active (30 seconds after
+             *     their last app went idle or closed). Ephemeral.
+             */
+            data: components["schemas"]["PersonPresence"];
+            /** @enum {string} */
+            type: "presence.changed";
         } | {
             /** @description What was missed can't be replayed: refetch whatever is on screen. */
             data: components["schemas"]["EmptyData"];
@@ -6012,6 +6111,18 @@ export interface components {
             groups: components["schemas"]["GroupResult"][];
             /** @description The best matching people, by name. */
             people: components["schemas"]["PersonResult"][];
+        };
+        /** @description `typing.started` and `typing.stopped`: who, in which conversation. Nothing of what they type. */
+        TypingData: {
+            /** Format: uuid */
+            conversationId: string;
+            /** Format: uuid */
+            userId: string;
+        };
+        /** @description `typing.start` and `typing.stop`. */
+        TypingSignalData: {
+            /** Format: uuid */
+            conversationId: string;
         };
         /** @description How many notifications and chats the caller hasn't read yet, for badges. */
         UnreadCounts: {

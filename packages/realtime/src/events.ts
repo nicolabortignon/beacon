@@ -315,6 +315,35 @@ export interface ConversationMembershipChangedData {
   role: ChatRole | null;
 }
 
+/**
+ * `typing.started`: someone started or kept typing in a conversation (at most once every 2 s each).
+ * Show them as typing for `TYPING_TIMEOUT_MS`, until `typing.stopped`, or until a `message.created`
+ * from them, whichever comes first. Never sent about you, and carries nothing of what they type.
+ *
+ * `typing.stopped`: they emptied the composer, sent, or closed the conversation.
+ */
+export interface TypingData {
+  conversationId: string;
+  userId: string;
+}
+
+/**
+ * Whether a person is active in Beacon right now. Unknown IDs, deactivated and sample people, and
+ * people who don't share their presence, all read `active: false`.
+ */
+export interface PersonPresence {
+  userId: string;
+  active: boolean;
+}
+
+/** `presence`: the answer to `presence.watch`, each person watched in the order asked. */
+export interface PresenceData {
+  people: PersonPresence[];
+}
+
+/** `presence.changed`: a watched person became active, or stopped being active (30 s after going idle). */
+export type PresenceChangedData = PersonPresence;
+
 /** `ready`: replay is done; live from here. */
 export interface ReadyData {
   /** How often `heartbeat` comes; hearing nothing for twice as long means the socket is dead. */
@@ -347,6 +376,10 @@ export interface RealtimeEventMap {
   'message.own_reaction.changed': MessageOwnReactionChangedData;
   'conversation.updated': ConversationUpdatedData;
   'conversation.membership.changed': ConversationMembershipChangedData;
+  'typing.started': TypingData;
+  'typing.stopped': TypingData;
+  presence: PresenceData;
+  'presence.changed': PresenceChangedData;
 }
 
 /** Every message type, the socket's own included (`resync`, `ready`, `heartbeat`). */
@@ -393,13 +426,69 @@ export const REALTIME_EVENT_TYPES = [
   'message.own_reaction.changed',
   'conversation.updated',
   'conversation.membership.changed',
+  'typing.started',
+  'typing.stopped',
+  'presence',
+  'presence.changed',
 ] as const satisfies readonly RealtimeEventType[];
+
+/**
+ * The ephemeral types: never stored or replayed, dropped when the socket is behind. Their `id`
+ * repeats the current cursor, so they never move it.
+ */
+export const EPHEMERAL_EVENT_TYPES = [
+  'typing.started',
+  'typing.stopped',
+  'presence',
+  'presence.changed',
+] as const satisfies readonly RealtimeEventType[];
+
+/** `typing.start` and `typing.stop`: the person is typing in, or stopped typing in, a conversation. */
+export interface TypingSignalData {
+  conversationId: string;
+}
+
+/** `presence.set`: whether this socket is in use (the page or app in front and being used). */
+export interface PresenceSetData {
+  active: boolean;
+}
+
+/** `presence.watch`: the people to watch, at most `PRESENCE_WATCH_MAX` (more are cut); `[]` watches nobody. */
+export interface PresenceWatchData {
+  userIds: string[];
+}
+
+/** What a client may send, by `type`. */
+export interface RealtimeClientMessageMap {
+  'typing.start': TypingSignalData;
+  'typing.stop': TypingSignalData;
+  'presence.set': PresenceSetData;
+  'presence.watch': PresenceWatchData;
+}
+
+export type RealtimeClientMessageType = keyof RealtimeClientMessageMap;
+
+/**
+ * A message from the client: a JSON text frame of `{type, data}`, at most `CLIENT_MESSAGE_MAX_BYTES`.
+ * The server takes 60 a minute per socket in bursts of 20, drops the rest, and closes a socket that
+ * sends more than 120 in a minute (`CLOSE_CODES.tooManyMessages`).
+ */
+export type RealtimeClientMessage<K extends RealtimeClientMessageType = RealtimeClientMessageType> = {
+  [T in K]: { type: T; data: RealtimeClientMessageMap[T] };
+}[K];
+
+/** The largest client message the server takes, in bytes. */
+export const CLIENT_MESSAGE_MAX_BYTES = 4096;
+/** The most people one socket watches; `presence.watch` is cut to this many. */
+export const PRESENCE_WATCH_MAX = 50;
 
 /** The close codes the server uses. */
 export const CLOSE_CODES = {
   /** The server is shutting down: reconnect with backoff and resume. */
   goingAway: 1001,
-  /** A client message was over 1 KiB. */
+  /** More than 120 client messages in a minute (a client bug): reconnect with backoff. */
+  tooManyMessages: 1008,
+  /** A client message was over 4 KiB. */
   tooBig: 1009,
   /** The server failed: reconnect with backoff and resume. */
   serverError: 1011,
