@@ -74,6 +74,14 @@ describe('createApiClient', () => {
     expect(await api.request('GET', '/users', { parse })).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
   });
 
+  it('tells parse the success status, for endpoints whose answers differ only by it', async () => {
+    const parse = (data: unknown, status: number) => ({ data, created: status === 201 });
+    const created = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 201, body: { id: 'r1' } }) });
+    expect(await created.request('POST', '/posts/p1/report', { parse })).toEqual({ ok: true, data: { data: { id: 'r1' }, created: true } });
+    const existing = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 200, body: { id: 'r1' } }) });
+    expect(await existing.request('POST', '/posts/p1/report', { parse })).toEqual({ ok: true, data: { data: { id: 'r1' }, created: false } });
+  });
+
   it('maps problem+json to a typed error with the code, detail and field errors', async () => {
     const fetch = fakeFetch({
       status: 422,
