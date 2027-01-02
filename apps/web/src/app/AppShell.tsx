@@ -255,6 +255,11 @@ const skipLink = style({
   }
 });
 
+// It may shrink below its contents' own width, as the tab bar may: the shell's one column below
+// 1024px (`1fr`) is never narrower than the least width of what's in it, and the header's counts
+// the brand at its full 208px beside the search field. With a logo and a long name that came to
+// 356px, so at 320 the whole page scrolled sideways and the tab bar's end was cut off. Reflow at
+// 320px, WCAG 1.4.10.
 const header = style({
   gridArea: 'header',
   position: 'sticky',
@@ -264,14 +269,15 @@ const header = style({
   alignItems: 'center',
   gap: 16,
   height: 56,
+  minWidth: 0,
   paddingX: 16,
   boxSizing: 'border-box',
   backgroundColor: 'layer-1'
 });
 
 // The organisation's logo and name, or Beacon's wordmark (OrgBrand). Below 1024px a long name gives
-// way to the search field and is cut short, never pushing it or the header's end off screen; it
-// never takes more than the 208 it has from 1024px.
+// way to the search field and is cut short (OrgBrand keeps the logo at its size), never pushing it
+// or the header's end off screen; it never takes more than the 208 it has from 1024px.
 const brand = style({
   display: 'flex',
   alignItems: 'center',

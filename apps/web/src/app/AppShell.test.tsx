@@ -1,7 +1,8 @@
 import {orgLogo} from '@beacon/core';
 import {initialsHueFor} from '@beacon/tokens';
-// The style macro's `css()`, called as a plain function, names the class a macro call would make.
-import {css} from '@react-spectrum/s2/style';
+// The style macro's `css()` and `style()`, called as plain functions, name the classes a macro
+// call would make.
+import {css, style} from '@react-spectrum/s2/style';
 import {QueryClientProvider} from '@tanstack/react-query';
 import {
   createMemoryHistory,
@@ -26,6 +27,15 @@ import {AppRoot, AppShell} from './AppShell';
 import {PageHeading} from './PageHeading';
 
 const SECTIONS = ['Home', 'Groups', 'Chat', 'People', 'Admin'];
+
+/** Whether `element` has every class `styles` sets (less the marker each style() call adds). */
+function hasStyle(element: Element | null, styles: string): boolean {
+  const own = new Set(element?.getAttribute('class')?.split(' '));
+  return styles
+    .split(' ')
+    .filter(name => name !== '' && !name.startsWith('-macro-static-'))
+    .every(name => own.has(name));
+}
 
 describe('AppShell', () => {
   it('lists every section in the main navigation', async () => {
@@ -79,6 +89,33 @@ describe('AppShell', () => {
     expect(within(header).getByRole('searchbox', {name: 'Search Beacon'})).toBeDefined();
     expect(within(header).getByRole('button', {name: 'Account'})).toBeDefined();
     expect(document.title).toBe('Home · Northwind Trading Company of Leeds');
+  });
+
+  it('keeps a long name and a logo inside a 320px window, the name cut short', async () => {
+    setScreenWidth(320);
+    const logo = orgLogo('0190a5d2-0000-7000-8000-00000000a001');
+    // 55 characters, as in the QA that found it.
+    const orgName = 'The Northwind Trading and Shipping Company of Leeds Ltd';
+    renderApp('/', {orgName, orgLogo: logo});
+
+    const header = await screen.findByRole('banner');
+    // The shell's one column below 1024px is `1fr`, which is never narrower than the least width
+    // of what's in it. The header's least width would count the brand at its full 208px beside the
+    // search field: 36px past 320, so the page scrolled sideways and the tab bar's Me was cut off.
+    // Allowed to shrink below that, the header is the window's width, and the name gives way.
+    expect(hasStyle(header, style({minWidth: 0}))).toBe(true);
+    const name = within(header).getByText(orgName);
+    expect(
+      hasStyle(name, style({overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}))
+    ).toBe(true);
+    // The full name is still in the text, for screen readers, and in a tooltip.
+    expect(name.getAttribute('title')).toBe(orgName);
+    // The logo keeps its 32px, beside the shortened name.
+    const mark = header.querySelector('img');
+    expect(mark?.getAttribute('width')).toBe('32');
+    expect(hasStyle(mark, style({flexShrink: 0}))).toBe(true);
+    // The tab bar is still there, Me and all.
+    expect(screen.getByRole('link', {name: 'Me'})).toBeDefined();
   });
 
   it('has a search field labelled "Search Beacon" in a search landmark', async () => {
