@@ -49,6 +49,7 @@ export function messageFixture(
     conversationId: conversationId(1),
     author: summaryOf(member),
     body: `Message number ${n}`,
+    attachments: [],
     createdAt: messageTime(n),
     deletedAt: null,
     removedByModerator: false,
@@ -84,6 +85,7 @@ export function directFixture(n = 1, fields: Partial<Conversation> = {}): Conver
       id: messageId(1),
       author: summaryOf(member),
       excerpt: 'Message number 1',
+      attachmentCount: 0,
       createdAt: messageTime(1),
       deletedAt: null,
       removedByModerator: false
@@ -109,6 +111,7 @@ export function groupChatFixture(n = 2, fields: Partial<Conversation> = {}): Con
       id: messageId(2),
       author: summaryOf(admin),
       excerpt: 'The new icons are in',
+      attachmentCount: 0,
       createdAt: messageTime(2),
       deletedAt: null,
       removedByModerator: false

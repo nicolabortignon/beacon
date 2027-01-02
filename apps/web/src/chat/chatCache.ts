@@ -232,6 +232,7 @@ export function messageArrived(
     id: message.id,
     author: message.author,
     excerpt: isDeleted ? null : excerpt,
+    attachmentCount: isDeleted ? 0 : message.attachments.length,
     createdAt: message.createdAt,
     deletedAt: message.deletedAt,
     removedByModerator: message.removedByModerator

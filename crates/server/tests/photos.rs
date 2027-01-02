@@ -19,6 +19,7 @@ use beacon_server::jobs;
 use beacon_server::media::sandbox::{WORKER_NAME, Worker};
 use common::accounts::{Call, TestApp, test_media};
 use common::body_bytes;
+use common::chat::conversation_uri;
 use common::groups::{
     Person, answer, group_uri, id_of, post_uri, send_in_background, until_waiting_for_locks,
 };
@@ -1306,5 +1307,113 @@ async fn a_photo_row_on_a_post_is_served_only_to_those_who_can_read_the_post(db:
         status_of(&app, &owner, photo["thumb"].as_str().unwrap()).await,
         StatusCode::OK,
         "in the group"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_photo_row_on_a_chat_message_is_served_only_to_those_who_see_the_message(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Member", "member").await;
+    let cy = app.person("Cy Member", "member").await;
+    let photo = photo_from(&app, &ada, "ada.jpg", &jpeg(300, 300)).await["photo"].clone();
+    // A photo is never on a chat message. Were one put on a message of a conversation between
+    // Bo and Cy (by a bug, say), only the conversation decides: not the photo's "anyone signed
+    // in", and not even for Ada, whose photo it is.
+    let chat = app.direct(&bo, &cy).await;
+    let message = app.say(&bo, &chat, "Look").await;
+    sqlx::query(
+        "insert into chat_message_attachments (message_id, media_id, position) values ($1, $2, 0)",
+    )
+    .bind(id_of(&message))
+    .bind(media_id(&photo))
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    for variant in ["thumb", "large"] {
+        let path = photo[variant].as_str().unwrap();
+        for outsider in [&owner, &ada] {
+            assert_eq!(
+                status_of(&app, outsider, path).await,
+                StatusCode::NOT_FOUND,
+                "{variant}, outside the conversation"
+            );
+        }
+        for member in [&bo, &cy] {
+            let (status, headers, _) = fetch(&app, Some(member), path).await;
+            assert_eq!(status, StatusCode::OK, "{variant}, in the conversation");
+            assert_eq!(
+                headers[header::CACHE_CONTROL],
+                "private, no-cache",
+                "revalidated as chat attachments are"
+            );
+        }
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_upload_sent_in_a_chat_message_never_becomes_a_photo(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Member", "member").await;
+    let cy = app.person("Cy Member", "member").await;
+    let chat = app.direct(&ada, &bo).await;
+    let sent = app.upload(&ada, "sent.png", &solid_png(200, 200)).await;
+    let (status, message) = answer(
+        app.send(
+            ada.post(&conversation_uri(&chat, "/messages"))
+                .json(json!({"body": "For you", "attachments": [{"id": sent["id"]}]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{message}");
+    let posted = app.upload(&ada, "posted.png", &solid_png(200, 200)).await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let (status, post) = answer(
+        app.send(
+            ada.post(&group_uri(&group, "/posts"))
+                .json(json!({"body": "Hello", "attachments": [{"id": posted["id"]}]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{post}");
+    let again = json!([{
+        "field": "uploadId",
+        "message": "This upload isn't available. Upload the photo again.",
+    }]);
+
+    // Taken, as every attachment is.
+    let (status, body) = answer(app.send(set_photo(&ada, &sent)).await).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["errors"], again);
+    // And by its attachment row alone, were it ever marked free (by a bug, say): nothing on a
+    // chat message or a post becomes something anyone signed in can see.
+    sqlx::query("update media set attached_at = null where id = any($1)")
+        .bind(vec![id_of(&sent), id_of(&posted)])
+        .execute(&app.db)
+        .await
+        .unwrap();
+    for (what, upload) in [("on a chat message", &sent), ("on a post", &posted)] {
+        let (status, body) = answer(app.send(set_photo(&ada, upload)).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{what}: {body}");
+        assert_eq!(body["errors"], again, "{what}");
+    }
+    assert_eq!(photo_columns(&app, ada.id).await, (None, None, false));
+    assert!(app.audit("user.updated").await.is_empty());
+    // Still on its message, for the conversation only.
+    assert_eq!(
+        status_of(&app, &bo, &media_uri(&sent, "thumb")).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status_of(&app, &cy, &media_uri(&sent, "thumb")).await,
+        StatusCode::NOT_FOUND
     );
 }

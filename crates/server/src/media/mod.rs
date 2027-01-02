@@ -13,6 +13,9 @@ pub(crate) mod serve;
 pub mod store;
 pub(crate) mod upload;
 
+pub use attach::CHAT_ATTACHMENTS_SQL;
+pub use serve::CHAT_READABLE_SQL;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io;
@@ -759,7 +762,7 @@ pub struct MediaUrls {
     pub thumb: Option<String>,
 }
 
-/// A photo or file on a post, or an upload not attached yet.
+/// A photo or file on a post or chat message, or an upload not attached yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
@@ -785,11 +788,12 @@ pub struct Attachment {
     pub urls: MediaUrls,
 }
 
-/// One entry of a post's attachments: display order is array order.
+/// One entry of a post's or chat message's attachments: display order is array order.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AttachmentInput {
-    /// An upload of the caller's that isn't attached yet, or one of the post's attachments.
+    /// An upload of the caller's that isn't attached yet, or (editing a post) one of the post's
+    /// attachments.
     pub id: Uuid,
     /// Images only: 0 to 1,000 characters after trimming, on one line. Files leave it empty.
     #[serde(default, deserialize_with = "crate::groups::not_null")]
