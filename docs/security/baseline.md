@@ -213,6 +213,7 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | Request logs name the route template, never the URI, so IDs and query strings (and invite tokens) stay out; unrouted paths are logged with token-like segments redacted. No bodies, cookies or `Authorization` headers are logged | met | `request_span` `http/middleware.rs:161-204` | `token_like_path_segments_are_redacted`; `tests/invites.rs` `invite_tokens_are_logged_only_as_route_templates` |
 | Internal errors are logged with their cause and answered with a bare `500` problem; no SQL, paths or stack traces reach clients | met | `http/problem.rs:427-442` | `problem.rs` tests |
 | The database URL (with its password) never appears in logs, and media workers can't read it (Gienah's shielding) | met | `config.rs`; `media/sandbox.rs` | `tests/media_worker.rs` |
+| Invite and reset tokens travel in URL paths (`/invite/<token>`, `/reset/<token>`, `/api/v1/invites/<token>/…`, `/api/v1/password-resets/<token>/…`). Beacon logs route templates only, but a reverse proxy in front of it logs full paths by default, so whoever reads its access log could use a pending link | **follow-up** | Deployment guidance: the proxy must not log those paths ([F3](#f3-tls-for-staging-and-production), with an nginx example; `docs/ops/nas.md` Settings). Moving the tokens into the URL fragment (`/reset#<token>`, never sent to any server) is [F9](#f9-smaller-follow-ups) | — |
 | Personal data in logs is limited to IDs (`user_id` at setup), the client address only in the database (sessions, audit) | met | `setup.rs:218` | — |
 | Secrets through files (`BEACON_DATABASE_URL_FILE`), as the design's Config row promises ("secrets via env or `*_FILE` paths") | **follow-up** | Only environment variables today. See [F8](#f8-deployment) | — |
 
@@ -302,6 +303,22 @@ The follow-ups to finish before the MVP, as the independent review of this branc
 
 For production: the same, with a certificate the organisation manages; and no published Beacon port other than the proxy's.
 
+**Whatever the proxy, keep link tokens out of its access log.** Invite and password reset links carry their token in the path: `/invite/<token>` and `/reset/<token>` (the pages), `/api/v1/invites/<token>/preview|accept` and `/api/v1/password-resets/<token>/preview|complete` (what the pages call). Beacon logs only route templates, but proxies log full request lines by default, so anyone who can read the proxy's log (or the log shipper behind it) could use a link that's still pending: a reset link signs them in as its person. Turn access logging off for those paths, or log them without the path. With nginx:
+
+```nginx
+# Invite and reset links carry a secret in the path: never log them.
+location ~ ^/(invite|reset)/ {
+    access_log off;
+    proxy_pass http://beacon;
+}
+location ~ ^/api/v1/(invites|password-resets)/ {
+    access_log off;
+    proxy_pass http://beacon;
+}
+```
+
+(Or keep a log with a `log_format` that leaves out `$request` and `$request_uri` for those locations.) Caddy logs nothing unless a site says `log`; if it does, use `log_skip` with a `path_regexp` matcher for the same paths. UGOS's reverse proxy and `tailscale serve` don't write per-request logs by default.
+
 ### F4. HTTP server timeouts and connection limits
 
 **What:** `axum::serve` gives hyper no timer, so there's no header-read timeout, and nothing caps open connections. A client can hold many connections by sending headers slowly (slowloris). The 30-second request timeout starts only once headers have arrived.
@@ -332,6 +349,7 @@ The script runs `npm audit --omit=dev` for every workspace, and `cargo audit` ag
 
 - Approving join requests in bulk ("approve all"), so a large backlog doesn't wait on `Membership`'s 60 a minute.
 - `posts::update` still counts every valid edit against `Edit`, even one that changes nothing (it predates this branch); the endpoints this branch limited count only real changes.
+- Invite and reset tokens in the URL fragment rather than the path (`/invite#<token>`, `/reset#<token>`): browsers never send the fragment, so the token would stay out of every access log and `Referer` for good, whatever sits in front of Beacon. The pages would read it in the browser and send it in the request body (`POST /invites/preview` and so on), and old path links would keep working for a release. Until then, the proxy guidance under [F3](#f3-tls-for-staging-and-production) applies.
 
 ## How to keep this current
 
