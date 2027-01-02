@@ -157,18 +157,30 @@ describe('adding people to a group chat', () => {
   });
 
   it('starts in the search field, and offers only people who aren’t in it yet', async () => {
-    const {user} = renderGroup();
+    // Colleague 102 is in it, though not among the few people the conversation names. The
+    // directory answers everyone, the reader included, whatever is typed.
+    const cy = colleagues(3)[2]!;
+    const everyone = [summaryOf(owner), summaryOf(admin), summaryOf(member), ada!, bo!, cy];
+    const {user} = renderGroup(groupChatFixture(), {
+      routes: {
+        [MEMBERS]: () => json({items: [...designTeam, memberOf(cy)]}),
+        [DIRECTORY]: () => json({items: everyone, nextCursor: null})
+      }
+    });
 
     await openDialog(user);
 
     const field = within(dialog()).getByRole('searchbox', {name: 'Find people'});
     expect(document.activeElement).toBe(field);
     const offered = () => within(matches()).queryAllByRole('row').map(row => row.textContent);
-    await user.type(field, 'e');
-    await waitFor(() => expect(offered()).toContainEqual(expect.stringContaining('Colleague 100')));
-    for (const name of ['Maya Lindqvist', 'Priya Raman', 'Theo Mensah']) {
-      expect(offered()).not.toContainEqual(expect.stringContaining(name));
-    }
+    await user.type(field, 'o');
+    // Not the reader, the people the conversation names, nor Colleague 102.
+    await waitFor(() =>
+      expect(offered()).toEqual([
+        expect.stringMatching(/^Colleague 100/),
+        expect.stringMatching(/^Colleague 101/)
+      ])
+    );
   });
 
   it('asks about the chat’s history, only new messages chosen to start with', async () => {
