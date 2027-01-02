@@ -1,5 +1,5 @@
 import type { Post } from '@beacon/core';
-import { ProgressCircle, useTheme } from '@beacon/ui-native';
+import { Button, ProgressCircle, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
@@ -17,6 +17,7 @@ import { getPost } from '@/lib/groupsApi';
 import { useLiveSignal } from '@/lib/live/context';
 import { postScreenLiveStep } from '@/lib/live/screens';
 import { postHolders, withLiveCounts, type LiveCounts } from '@/lib/live/signals';
+import { REMOVED_POST_COPY, isRemovedByModerator } from '@/lib/moderation';
 import { useApi } from '@/lib/session';
 import { useNow } from '@/lib/useNow';
 
@@ -62,10 +63,12 @@ export default function PostScreen() {
     if (controller.signal.aborted) return;
     // A post deleted while it was loading stays deleted: the answer may predate it.
     if (result.ok) setState((current) => (current.status === 'deleted' ? current : { status: 'loaded', post: during.reduce(withLiveCounts, result.data) }));
-    // A failed reload keeps the post on screen, unless it's gone or no longer readable.
+    // A failed reload keeps the post on screen, unless it's gone, no longer readable or removed by a moderator.
     else if (result.error.kind !== 'aborted') {
       const { error } = result;
-      setState((current) => (current.status === 'deleted' || (current.status === 'loaded' && !isUnreadable(error)) ? current : { status: 'error', error }));
+      setState((current) =>
+        current.status === 'deleted' || (current.status === 'loaded' && !isUnreadable(error) && !isRemovedByModerator(error)) ? current : { status: 'error', error },
+      );
     }
   }, [api, id]);
 
@@ -152,6 +155,15 @@ export default function PostScreen() {
       ) : state.status === 'deleted' ? (
         <View style={{ minHeight: 320 }}>
           <EmptyState icon="compose" title="This post was deleted" description="It’s no longer available." />
+        </View>
+      ) : isRemovedByModerator(state.error) ? (
+        <View style={{ minHeight: 320 }}>
+          <EmptyState icon="compose" title={REMOVED_POST_COPY.title} description={REMOVED_POST_COPY.description}>
+            {/* Opened from a link (a notification) there may be nowhere to go back to: Home, then. */}
+            <Button variant="secondary" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
+              {router.canGoBack() ? 'Go back' : 'Go to Home'}
+            </Button>
+          </EmptyState>
         </View>
       ) : isProblem(state.error, 'not_found') ? (
         <View style={{ minHeight: 320 }}>
