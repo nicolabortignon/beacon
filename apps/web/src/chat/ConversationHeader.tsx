@@ -20,6 +20,7 @@ import LeaveIcon from '@react-spectrum/s2/icons/Leave';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useNavigate} from '@tanstack/react-router';
 import {useState} from 'react';
@@ -59,9 +60,7 @@ const heading = style({font: 'title-lg', color: 'heading', margin: 0, overflowWr
 // Metadata: Geist Mono at a fixed 12px.
 const subtitle = style({
   margin: 0,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 
