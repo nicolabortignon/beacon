@@ -18,6 +18,7 @@ import {
 } from '@react-spectrum/s2';
 import LeaveIcon from '@react-spectrum/s2/icons/Leave';
 import UserIcon from '@react-spectrum/s2/icons/User';
+import UserAddIcon from '@react-spectrum/s2/icons/UserAdd';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
@@ -33,6 +34,7 @@ import {notificationKeys} from '../lib/notifications';
 import {roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
+import {AddPeopleDialog} from './AddPeopleDialog';
 import {forgetConversation} from './chatCache';
 import {conversationAvatar, conversationSubtitle, otherPerson} from './conversationItem';
 
@@ -64,12 +66,12 @@ const subtitle = style({
   color: 'gray-700'
 });
 
-type OpenDialog = 'people' | 'leave' | null;
+type OpenDialog = 'people' | 'add-people' | 'leave' | null;
 
 /**
  * The top of a conversation's page: the way back to Chat, who it's with (the page's heading), a
- * line about them, and More actions: View profile (one-to-ones), People and Leave conversation
- * (groups).
+ * line about them, and More actions: View profile (one-to-ones), People, Add people (a group's
+ * admins) and Leave conversation (groups).
  */
 export function ConversationHeader({conversation}: {conversation: Conversation}) {
   const title = conversationTitle(conversation);
@@ -96,7 +98,7 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
           aria-label="More actions"
           align="end"
           onAction={key => {
-            if (key === 'people' || key === 'leave') setDialog(key);
+            if (key === 'people' || key === 'add-people' || key === 'leave') setDialog(key);
           }}>
           {other ? (
             <MenuItem id="profile" href={personHref(other.user.id)} textValue="View profile">
@@ -110,6 +112,12 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
               <Text slot="label">People</Text>
             </MenuItem>
           ) : null}
+          {conversation.kind === 'group' && conversation.viewer.canManageMembers ? (
+            <MenuItem id="add-people" textValue="Add people">
+              <UserAddIcon />
+              <Text slot="label">Add people…</Text>
+            </MenuItem>
+          ) : null}
           {conversation.viewer.canLeave ? (
             <MenuItem id="leave" textValue="Leave conversation">
               <LeaveIcon />
@@ -121,6 +129,9 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
       <DialogContainer onDismiss={() => setDialog(null)}>
         {dialog === 'people' && (
           <PeopleDialog conversation={conversation} close={() => setDialog(null)} />
+        )}
+        {dialog === 'add-people' && (
+          <AddPeopleDialog conversation={conversation} close={() => setDialog(null)} />
         )}
         {dialog === 'leave' && <LeaveDialog conversation={conversation} />}
       </DialogContainer>
