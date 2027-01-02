@@ -15,7 +15,6 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
-use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -338,32 +337,9 @@ async fn usable_upload(auth: &AuthSession, id: Uuid) -> Result<MediaRow, ApiErro
 /// The bytes and format of an upload's `large` variant: at most 1,600 px, and always a still (an
 /// animation's first frame).
 async fn still_of(media: &Media, upload: &MediaRow) -> Result<(Vec<u8>, ImageFormat), ApiError> {
-    let format = match upload.content_type_of(VariantName::Large) {
-        "image/jpeg" => ImageFormat::Jpeg,
-        "image/webp" => ImageFormat::WebP,
-        "image/png" => ImageFormat::Png,
-        other => {
-            return Err(ApiError::Internal(anyhow::anyhow!(
-                "an upload's large variant is {other}"
-            )));
-        }
-    };
-    let key = format!("{}/{}", upload.storage_key, VariantName::Large.as_str());
-    let store = media.store();
-    let Some(len) = store.size(&key).await.map_err(anyhow::Error::new)? else {
-        return Err(ApiError::invalid("uploadId", UPLOAD_AGAIN));
-    };
-    let mut reader = store
-        .read(&key, 0..len)
-        .await
-        .map_err(anyhow::Error::new)?
-        .ok_or_else(|| ApiError::invalid("uploadId", UPLOAD_AGAIN))?;
-    let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
-    reader
-        .read_to_end(&mut bytes)
-        .await
-        .map_err(anyhow::Error::new)?;
-    Ok((bytes, format))
+    uploads::large_still(media, upload)
+        .await?
+        .ok_or_else(|| ApiError::invalid("uploadId", UPLOAD_AGAIN))
 }
 
 /// Makes the stored logo `logo` the organisation's, under the instance's lock: the old one

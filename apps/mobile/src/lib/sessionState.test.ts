@@ -25,6 +25,7 @@ const user: User = {
   orgRole: 'member',
   status: 'active',
   createdAt: '2026-12-30T10:00:00Z',
+  photo: null,
 };
 
 const session: Session = {

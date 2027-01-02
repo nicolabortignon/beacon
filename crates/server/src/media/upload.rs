@@ -361,6 +361,42 @@ pub(crate) async fn take_back(db: &PgPool, media: &Media, row: &MediaRow) {
     }
 }
 
+/// The bytes and format of an image upload's `large` variant, at most 1,600 px and always a still
+/// (an animation's first frame), which logos and photos are remade from; `None` when its file
+/// has gone.
+pub(crate) async fn large_still(
+    media: &Media,
+    upload: &MediaRow,
+) -> Result<Option<(Vec<u8>, pipeline::ImageFormat)>, ApiError> {
+    use pipeline::ImageFormat;
+    use tokio::io::AsyncReadExt;
+
+    let format = match upload.content_type_of(VariantName::Large) {
+        "image/jpeg" => ImageFormat::Jpeg,
+        "image/webp" => ImageFormat::WebP,
+        "image/png" => ImageFormat::Png,
+        other => {
+            return Err(ApiError::Internal(anyhow::anyhow!(
+                "an upload's large variant is {other}"
+            )));
+        }
+    };
+    let key = format!("{}/{}", upload.storage_key, VariantName::Large.as_str());
+    let store = media.store();
+    let Some(len) = store.size(&key).await.map_err(anyhow::Error::new)? else {
+        return Ok(None);
+    };
+    let Some(mut reader) = store.read(&key, 0..len).await.map_err(anyhow::Error::new)? else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
+    reader
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(anyhow::Error::new)?;
+    Ok(Some((bytes, format)))
+}
+
 /// Stores `variants` of a processed image under `key`, handing their bytes over as they are.
 pub(crate) async fn store_variants(
     media: &Media,

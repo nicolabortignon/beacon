@@ -39,6 +39,6 @@ export function roleLine({jobTitle, department}: Pick<UserSummary, 'jobTitle' | 
 }
 
 /** The short form of a person that posts and lists carry. */
-export function userSummaryOf({id, displayName, jobTitle, department}: User): UserSummary {
-  return {id, displayName, jobTitle, department};
+export function userSummaryOf({id, displayName, jobTitle, department, photo}: User): UserSummary {
+  return {id, displayName, jobTitle, department, photo};
 }

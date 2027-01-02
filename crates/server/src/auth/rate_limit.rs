@@ -86,6 +86,8 @@ pub enum Limit {
     /// Changes one owner or admin makes to how the organisation appears (its name, setting and
     /// removing its logo): 20 a minute.
     ManageOrganisation,
+    /// New profile photos one person sets: 10 an hour. Removing one isn't limited.
+    ProfilePhoto,
 }
 
 impl Limit {
@@ -106,14 +108,14 @@ impl Limit {
             | Self::ManageGroups => 60,
             Self::Typeahead | Self::ChatRead => 300,
             Self::Edit | Self::Upload | Self::LinkPreview | Self::ImportPreview => 30,
-            Self::Announce | Self::ImportPeople => 10,
+            Self::Announce | Self::ImportPeople | Self::ProfilePhoto => 10,
         }
     }
 
     fn window(self) -> Duration {
         match self {
             Self::LoginPerAccount | Self::LoginFailedHere => 15 * MINUTE,
-            Self::Announce | Self::Report | Self::ImportPeople => 60 * MINUTE,
+            Self::Announce | Self::Report | Self::ImportPeople | Self::ProfilePhoto => 60 * MINUTE,
             _ => MINUTE,
         }
     }

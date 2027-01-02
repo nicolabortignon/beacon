@@ -21,7 +21,7 @@ const comment = (flags: Partial<CommentViewer> = {}, body = 'Hello'): Comment =>
   id: 'c-1',
   postId: 'p-1',
   parentId: null,
-  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null },
   body,
   createdAt: '2027-01-01T09:00:00Z',
   editedAt: null,

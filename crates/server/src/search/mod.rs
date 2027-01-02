@@ -38,6 +38,7 @@ use crate::content;
 use crate::groups::{self, GroupPrivacy, GroupRef, GroupSummary};
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy::{sql_can_read_posts, sql_can_see_group};
 use crate::users::{self, PersonAfter, UserSummary};
 
@@ -899,6 +900,7 @@ struct ContentRow {
     author_name: String,
     author_job_title: Option<String>,
     author_department: Option<String>,
+    author_photo: Option<PersonPhoto>,
     marked: String,
 }
 
@@ -920,7 +922,7 @@ const LOAD_POSTS: &str = concat!(
     "select p.id, p.id as post_id, null::uuid as parent_id, p.created_at, p.edited_at, \
         g.id as group_id, g.name as group_name, g.privacy as group_privacy, \
         u.id as author_id, u.display_name as author_name, u.job_title as author_job_title, \
-        u.department as author_department, ",
+        u.department as author_department, u.photo_media_id as author_photo, ",
     marked_text!("p"),
     " from posts p \
      join groups g on g.id = p.group_id \
@@ -935,7 +937,7 @@ const LOAD_COMMENTS: &str = concat!(
     "select c.id, c.post_id, c.parent_id, c.created_at, c.edited_at, \
         g.id as group_id, g.name as group_name, g.privacy as group_privacy, \
         u.id as author_id, u.display_name as author_name, u.job_title as author_job_title, \
-        u.department as author_department, ",
+        u.department as author_department, u.photo_media_id as author_photo, ",
     marked_text!("c"),
     " from comments c \
      join posts p on p.id = c.post_id \
@@ -989,6 +991,7 @@ async fn load_content(
                 display_name: row.author_name,
                 job_title: row.author_job_title,
                 department: row.author_department,
+                photo: row.author_photo,
             };
             Some(if hit.kind == "post" {
                 SearchResult::Post(PostResult {

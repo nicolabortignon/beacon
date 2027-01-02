@@ -94,7 +94,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
   useReportOpened({ id: post.id, authorId: post.author.id });
 
   const self = useMemo(
-    () => (user === null ? null : { id: user.id, displayName: user.displayName, jobTitle: user.jobTitle, department: user.department }),
+    () => (user === null ? null : { id: user.id, displayName: user.displayName, jobTitle: user.jobTitle, department: user.department, photo: user.photo }),
     [user],
   );
   const selfId = user?.id ?? null;

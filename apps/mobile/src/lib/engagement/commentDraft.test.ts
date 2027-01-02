@@ -16,7 +16,7 @@ import {
 } from './commentDraft';
 import type { CommentAttempt } from './commentSubmission';
 
-const person = (n: number, name: string): UserSummary => ({ id: `01890a5d-ac96-774b-bcce-${String(n).padStart(12, '0')}`, displayName: name, jobTitle: null, department: null });
+const person = (n: number, name: string): UserSummary => ({ id: `01890a5d-ac96-774b-bcce-${String(n).padStart(12, '0')}`, displayName: name, jobTitle: null, department: null, photo: null });
 const ada = person(1, 'Ada Lovelace');
 const grace = person(2, 'Grace Hopper');
 const me = person(3, 'Katherine Johnson');

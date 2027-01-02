@@ -1775,10 +1775,12 @@ export interface paths {
         };
         /**
          * An image or file
-         * @description The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,
-         *     `large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments
-         *     are for anyone who can read their post, unattached uploads for their uploader, and link-preview
-         *     images for anyone signed in; everything else is `not_found`. Files are always downloads, and
+         * @description The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images
+         *     have `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and
+         *     `thumb`); files have `full` only. Attachments are for anyone who can read their post,
+         *     unattached uploads for their uploader, and link-preview images and people's current profile
+         *     photos for anyone signed in; everything else (a replaced or removed photo, say) is
+         *     `not_found`. Files are always downloads, and
          *     `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
          */
         get: operations["getMedia"];
@@ -2548,6 +2550,39 @@ export interface paths {
         patch: operations["updateMyProfile"];
         trace?: never;
     };
+    "/api/v1/users/me/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set my profile photo
+         * @description Makes one of the caller's uploads their profile photo. Upload it first (`POST /uploads`:
+         *     JPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there); it must be at least 128
+         *     px on each side. The media worker remakes it, from the upload's `large` variant (an
+         *     animation's first frame), as two JPEG squares cropped from the centre, laid over white, with
+         *     no metadata but the colour profile: `large`, up to 512 px, and `thumb`, 128 px. Nothing is
+         *     scaled up. The photo is media of its own; the upload is deleted. A photo it replaces stops
+         *     being served at once. Audited (`user.updated` with `photo`). At most 10 new photos an hour,
+         *     counted before the image is processed.
+         */
+        put: operations["setMyPhoto"];
+        post?: never;
+        /**
+         * Remove my profile photo
+         * @description Leaves the caller without a photo, so clients show their initials. The photo stops being
+         *     served at once. Without a photo, it changes nothing and writes no entry. Audited
+         *     (`user.updated` with `photo`). Not rate-limited.
+         */
+        delete: operations["removeMyPhoto"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{id}": {
         parameters: {
             query?: never;
@@ -2564,6 +2599,31 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove someone's profile photo
+         * @description For moderation: an owner or admin removes anyone's photo (an offensive photo shouldn't wait
+         *     for its owner), deactivated people's included. It stops being served at once, and Entra's
+         *     photo (when Beacon syncs them) isn't brought back until the person uploads one of their own.
+         *     Nobody sets someone else's photo. Audited (`user.photo_removed`, with where the photo came
+         *     from: `upload` or `entra`). To remove their own, owners and admins use
+         *     `DELETE /users/me/photo`.
+         */
+        delete: operations["removePhoto"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2777,6 +2837,7 @@ export interface components {
              */
             lastActiveAt: string | null;
             orgRole: components["schemas"]["OrgRole"];
+            photo: components["schemas"]["PersonPhoto"] | null;
             status: components["schemas"]["UserStatus"];
         };
         /** @description A company announcement: a post in the company group, published by its author. */
@@ -2975,7 +3036,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.photo_removed" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -4205,6 +4266,7 @@ export interface components {
             id: string;
             /** @example Analyst */
             jobTitle: string | null;
+            photo: components["schemas"]["PersonPhoto"] | null;
             /**
              * Format: int64
              * @description Active people who report to them directly.
@@ -4270,6 +4332,22 @@ export interface components {
              *     owner).
              */
             usable: boolean;
+        };
+        /**
+         * @description A person's profile photo, square, cropped from the centre: paths under the server's origin.
+         *     A new photo has new paths, so clients may keep each as long as they like.
+         */
+        PersonPhoto: {
+            /**
+             * @description Up to 512 × 512 px (smaller when the photo was), for the profile.
+             * @example /api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/large
+             */
+            large: string;
+            /**
+             * @description 128 × 128 px, for lists and small avatars.
+             * @example /api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/thumb
+             */
+            thumb: string;
         };
         /** @description A person search found. */
         PersonResult: {
@@ -5064,6 +5142,15 @@ export interface components {
              */
             uploadId: string;
         };
+        /** @description `PUT /users/me/photo`. */
+        SetPhotoRequest: {
+            /**
+             * Format: uuid
+             * @description One of the caller's uploads (`POST /uploads`) that no post has: a JPEG, PNG, GIF or WebP
+             *     at least 128 px on each side.
+             */
+            uploadId: string;
+        };
         /** @description React to a post or comment. A different reaction replaces the caller's earlier one. */
         SetReactionRequest: {
             type: components["schemas"]["ReactionType"];
@@ -5218,6 +5305,7 @@ export interface components {
             /** @example London */
             location: string | null;
             orgRole: components["schemas"]["OrgRole"];
+            photo: components["schemas"]["PersonPhoto"] | null;
             /** @example she/her */
             pronouns: string | null;
             status: components["schemas"]["UserStatus"];
@@ -5254,6 +5342,7 @@ export interface components {
             id: string;
             /** @example Analyst */
             jobTitle: string | null;
+            photo: components["schemas"]["PersonPhoto"] | null;
         };
         /** @description Vote in a poll, replacing the caller's votes. */
         VoteRequest: {
@@ -10635,7 +10724,7 @@ export interface operations {
                 Range?: string | null;
             };
             path: {
-                /** @description The upload's or attachment's ID. */
+                /** @description The upload's, attachment's or profile photo's ID. */
                 id: string;
                 /** @description Which size: files have `full` only, link-preview images `large` only. */
                 variant: "full" | "large" | "thumb";
@@ -13121,6 +13210,95 @@ export interface operations {
             };
         };
     };
+    setMyPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPhotoRequest"];
+            };
+        };
+        responses: {
+            /** @description The caller's account, with the new photo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, or an image the worker refused or couldn't process. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: 10 new photos an hour, or 10 images of the caller's waiting to be processed. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the server is busy with other images, and this one waited 2 minutes for its turn. Try again after the `Retry-After` header's seconds (30). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    removeMyPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's account, without a photo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     getUser: {
         parameters: {
             query?: never;
@@ -13152,6 +13330,54 @@ export interface operations {
                 };
             };
             /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    removePhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such person, or they have no photo. */
             404: {
                 headers: {
                     [name: string]: unknown;

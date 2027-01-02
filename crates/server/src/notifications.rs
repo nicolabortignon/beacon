@@ -35,6 +35,7 @@ use crate::groups::{self, GroupPrivacy, GroupRef};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::jobs::{self, Ran};
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy::{sql_notification_visible, sql_notify};
 use crate::realtime::{self, Change, Scope};
 use crate::users::UserSummary;
@@ -677,6 +678,7 @@ struct NotificationRow {
     actor_display_name: String,
     actor_job_title: Option<String>,
     actor_department: Option<String>,
+    actor_photo: Option<PersonPhoto>,
     group_id: Uuid,
     group_name: String,
     #[sqlx(try_from = "String")]
@@ -696,6 +698,7 @@ impl NotificationRow {
                 display_name: self.actor_display_name,
                 job_title: self.actor_job_title,
                 department: self.actor_department,
+                photo: self.actor_photo,
             },
             group: GroupRef {
                 id: self.group_id,
@@ -787,7 +790,7 @@ pub(crate) async fn list(
         "select n.id, n.kind, n.created_at, n.read_at, n.post_id, n.comment_id, \
                 c.parent_id as comment_parent_id, a.id as actor_id, \
                 a.display_name as actor_display_name, a.job_title as actor_job_title, \
-                a.department as actor_department, g.id as group_id, g.name as group_name, \
+                a.department as actor_department, a.photo_media_id as actor_photo, g.id as group_id, g.name as group_name, \
                 g.privacy as group_privacy, \
                 left(coalesce(c.body, p.body), $4) as body_start ",
         visible_notifications!("join users a on a.id = n.actor_id"),

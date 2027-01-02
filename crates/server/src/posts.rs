@@ -29,6 +29,7 @@ use crate::link_previews;
 use crate::media::attach::{self, Wanted};
 use crate::media::{Attachment, AttachmentInput, LinkPreview};
 use crate::notifications;
+use crate::photos::PersonPhoto;
 use crate::policy::{self, Actor, GroupFacts};
 use crate::polls;
 use crate::post_settings::{self, PostSettings};
@@ -158,6 +159,7 @@ pub(crate) struct PostRow {
     author_display_name: String,
     author_job_title: Option<String>,
     author_department: Option<String>,
+    author_photo: Option<PersonPhoto>,
     group_id: Uuid,
     group_name: String,
     #[sqlx(try_from = "String")]
@@ -182,7 +184,8 @@ macro_rules! select_posts {
         "select p.id, p.body, p.created_at, p.edited_at, p.pinned_at, \
                 p.deleted_at is not null as deleted, p.removed_by_moderator, p.author_id, \
                 a.display_name as author_display_name, a.job_title as author_job_title, \
-                a.department as author_department, g.id as group_id, g.name as group_name, \
+                a.department as author_department, a.photo_media_id as author_photo, \
+                g.id as group_id, g.name as group_name, \
                 g.privacy as group_privacy, g.posting as group_posting, \
                 g.is_company as group_is_company, g.archived_at is not null as group_archived, \
                 g.deleted_at is not null as group_deleted, vm.role as viewer_role, \
@@ -264,6 +267,7 @@ impl PostRow {
                 display_name: self.author_display_name,
                 job_title: self.author_job_title,
                 department: self.author_department,
+                photo: self.author_photo,
             },
             body: self.body,
             created_at: self.created_at,

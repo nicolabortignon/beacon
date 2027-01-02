@@ -43,7 +43,7 @@ vi.mock('expo-router', async () => {
 const changeAppState = (state: string) => act(() => appState.listeners.forEach((listener) => listener(state)));
 
 const api = {} as ApiClient;
-const me: UserSummary = { id: '01890a5d-ac96-774b-bcce-000000000003', displayName: 'Katherine Johnson', jobTitle: null, department: null };
+const me: UserSummary = { id: '01890a5d-ac96-774b-bcce-000000000003', displayName: 'Katherine Johnson', jobTitle: null, department: null, photo: null };
 
 const comment = (id: string, overrides: Partial<Comment> = {}): Comment => ({
   id,

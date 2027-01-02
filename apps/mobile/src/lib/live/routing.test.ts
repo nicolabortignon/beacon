@@ -19,7 +19,7 @@ const counts = { like: 1, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny
 const post = (id: string): Post => ({
   id,
   group: { id: 'g-1', name: 'Design', privacy: 'open' },
-  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null },
   body: 'Edited',
   createdAt: '2027-01-01T09:00:00Z',
   editedAt: '2027-01-01T10:00:00Z',

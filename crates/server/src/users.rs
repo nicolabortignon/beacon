@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
+use crate::photos::PersonPhoto;
 use crate::validate;
 
 /// An organisation-wide role.
@@ -117,6 +118,10 @@ pub struct User {
     pub status: UserStatus,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    /// Their profile photo; `null` without one, when clients show their initials.
+    #[sqlx(rename = "photo_media_id")]
+    #[schema(required = true)]
+    pub photo: Option<PersonPhoto>,
 }
 
 /// The columns of [`User`] for a query on `users u`, as a literal for `concat!`, so queries
@@ -124,7 +129,7 @@ pub struct User {
 macro_rules! user_columns {
     () => {
         "u.id, u.email::text as email, u.display_name, u.job_title, u.department, u.location, \
-         u.pronouns, u.bio, u.time_zone, u.org_role, u.status, u.created_at"
+         u.pronouns, u.bio, u.time_zone, u.org_role, u.status, u.created_at, u.photo_media_id"
     };
 }
 pub(crate) use user_columns;
@@ -140,6 +145,10 @@ pub struct UserSummary {
     pub job_title: Option<String>,
     #[schema(required = true, example = "Engines")]
     pub department: Option<String>,
+    /// Their profile photo; `null` without one, when clients show their initials.
+    #[sqlx(rename = "photo_media_id")]
+    #[schema(required = true)]
+    pub photo: Option<PersonPhoto>,
 }
 
 /// A new account that signs in with a password.
@@ -617,7 +626,7 @@ async fn directory_page(
     match cursor {
         None => {
             sqlx::query_as(
-                "select u.id, u.display_name, u.job_title, u.department, \
+                "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
                     lower(u.display_name) as sort_name, null::real as score \
              from users u where u.status = 'active' \
              order by lower(u.display_name), u.id limit $1",
@@ -628,7 +637,7 @@ async fn directory_page(
         }
         Some(cursor) => {
             sqlx::query_as(
-                "select u.id, u.display_name, u.job_title, u.department, \
+                "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
                     lower(u.display_name) as sort_name, null::real as score \
              from users u where u.status = 'active' \
                and (lower(u.display_name), u.id) > ($2, $3) \
@@ -649,7 +658,7 @@ macro_rules! search_sql {
     ($matches:literal) => {
         concat!(
             "select * from ( \
-                 select u.id, u.display_name, u.job_title, u.department, \
+                 select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
                         lower(u.display_name) as sort_name, \
                         word_similarity($1, u.search_text) as score \
                  from users u where u.status = 'active' and (",
@@ -715,7 +724,7 @@ pub(crate) async fn suggest_people(
 ) -> Result<Vec<PersonMatch>, sqlx::Error> {
     let escaped = like_escape(q);
     sqlx::query_as(
-        "select u.id, u.display_name, u.job_title, u.department, \
+        "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
                 lower(u.display_name) as sort_name, \
                 case when lower(u.display_name) like $1 then 1 else 0 end::real as score \
          from users u \
@@ -816,7 +825,7 @@ pub(crate) async fn get(
     .await?
     .ok_or(ApiError::NotFound)?;
     let manager = sqlx::query_as::<_, UserSummary>(
-        "select m.id, m.display_name, m.job_title, m.department \
+        "select m.id, m.display_name, m.job_title, m.department, m.photo_media_id \
          from users u join users m on m.id = u.manager_id \
          where u.id = $1 and m.status = 'active'",
     )
@@ -824,7 +833,7 @@ pub(crate) async fn get(
     .fetch_optional(&auth.db)
     .await?;
     let reports = sqlx::query_as::<_, UserSummary>(
-        "select u.id, u.display_name, u.job_title, u.department from users u \
+        "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id from users u \
          where u.manager_id = $1 and u.status = 'active' order by lower(u.display_name), u.id",
     )
     .bind(id)
