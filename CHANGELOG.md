@@ -7,12 +7,61 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+React to chat messages, reply to them, and edit or delete your own, on the web (Bellatrix, part 5 of 9).
+
+### Added
+- Each chat message has a menu, shown when you point at the message or move into it with the keyboard: Reply, React (the seven reactions posts use), Edit, Delete…, Copy text and Who reacted, as the message allows. Shift+F10 or the context menu key opens it from anywhere in the message.
+- Reactions show under a message as chips with their counts, yours highlighted. Choose a chip to react with it, choose yours again to take it back, or use "Add reaction" for another; each person has one reaction on a message, and a new one replaces theirs. "Who reacted" lists everyone who reacted, newest first, with a tab for each reaction used, as for posts.
+- Reply to a message: "Replying to Ada Lovelace" and what it said show above the message box until you send, or press "Cancel reply" or Escape. The reply quotes it at the top of its bubble, and pressing the quote goes to that message, loading up to 250 earlier messages to find it. A quote says "Message deleted" once its message is deleted, and "Earlier message" when it's from before you joined, with nothing of what it said.
+- Edit your own messages for 24 hours after sending them: Edit, or the Up arrow in an empty message box for your last message, puts the text in the box with Save and Cancel in place of Send (Enter saves, Escape cancels). An edited message says "Edited" after its time. Going to another page or conversation, or signing out, with an edit you haven't saved asks "Discard changes?" first.
+- Delete your own messages at any time: Delete… asks "Delete message?" first. The message keeps its place, saying "You deleted this message" to you and "This message was deleted" to everyone else, with its reactions and attachments gone.
+- If the message you're replying to is deleted while you write, the reply bar closes, what you wrote stays, and screen readers hear "The message you were replying to was deleted." If it's deleted as your reply goes, the reply isn't sent, and Try again sends it without the quote.
+- Report a chat message someone else wrote: "Report…", last in its menu, asks why, as for posts and comments.
+- For keyboard and screen reader users: a "Skip to message box" link at the start of the thread jumps past every message's buttons. Each message reads its author, time, "edited", its quote, its text and its reactions, in that order, and each chip says how many reacted and whether you did ("Like, 3 people, including you"). Your own reactions, edits and deletions are read out ("Reacted with Love", "Message edited", "Message deleted"). Going to a quote moves focus to the quoted message, deleting one moves it to the next message, and Cancel reply, Cancel and Save put it back in the message box.
+
+Chat messages on the server can get reactions, quote the message they answer, and be edited or deleted by their authors (Bellatrix, part 4 of 9: reactions, replies, edit and delete (server)).
+
+### Added
+- Reactions, replies, editing and deleting chat messages on the server (not yet in the apps). The seven reactions posts use, one per person on each message, for the people in the conversation who can write in it, with who reacted. A message can quote the one it answers: someone added to the conversation after the quoted message sees only that it quotes an earlier message, with nothing about it, not even who wrote it. Authors can edit their own messages for 24 hours ("Edited"; the earlier text isn't kept) and delete them at any time, which erases their text, quote, reactions and attachments for everyone and leaves "This message was deleted" in their place. Nobody else can edit or delete someone's message: not a group conversation's admins, nor the organisation's owners and admins. Nobody is notified, and none of it goes in the audit log.
+- A reported chat message edited since its last report gets a snapshot of its own, marked edited, so moderators see what each report was about.
+- Sample data: chats have reactions and the odd reply, and the owner's group has an edited message, a deleted one and a reply. Removing sample data takes sample people's reactions and their messages in chats that stay; real replies to those keep their text and lose the quote.
+- The API: `PATCH` and `DELETE /api/v1/conversations/{id}/messages/{messageId}`, `PUT` and `DELETE …/messages/{messageId}/reaction`, `GET …/messages/{messageId}/reactions`; `SendMessageRequest.replyToId`; `ConversationMessage.replyTo`, `reactions` and `editedAt`. Realtime: `message.updated` and `message.reactions.changed` for everyone in the conversation whose history includes the message, and `message.own_reaction.changed`, which shows your reaction on your other devices. Edits and deletions share the limit on editing (30 a minute); reactions share posts' (120 a minute).
+
+## [0.0.66] - 2027-01-02
+
 Send photos and files in chat on the web (Bellatrix, part 2 of 9).
 
 ### Added
 - Attach up to 10 photos and files to a chat message on the web, with Attach or by dropping or pasting them into the message box, each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
 - Chat messages show their images in a grid that opens the image viewer, and their files as rows to download, above the message's text.
 - A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" when the thread announces it, and "Attachment" or "3 attachments" in the conversation list.
+
+## [0.0.65] - 2027-01-02
+
+Send photos and files in chat in the mobile app (Bellatrix, part 3 of 9).
+
+### Added
+- Attach up to 10 photos and files to a chat message in the app, with "Add photos or files" (the photo library, the camera or a document), each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
+- Chat messages show their images in a grid that opens the image viewer, and their files as rows that download and open the share sheet. Chat images are kept in memory only, never saved on the device.
+- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" in the thread, and "Attachment" or "3 attachments" in the conversation list.
+
+## [0.0.64] - 2027-01-02
+
+Sample data's made-up people have faces now: two thirds of them get a placeholder profile photo, so the directory, posts and chats look like a real organisation's (Canopus).
+
+### Added
+- Sample data gives two thirds of its sample people a profile photo, one of 40 placeholder photos that come with Beacon: people, animals, plants, food and places. They're from Lorem Picsum, which serves photos from Unsplash under the Unsplash Licence; each photographer is credited in Beacon's source code. A photo of a woman or of a man only goes to someone whose first name fits. They're real profile photos, shown and served like anyone's, and removing sample data removes them too, files and all. Nothing is fetched from the internet while Beacon runs: the photos are part of it. Adding 3,000 sample people takes a few seconds longer.
+
+### Changed
+- Current deployment says what "Media stored" is: the photos' and files' sizes added up, which isn't the disk they take, since a file stored once for several people (as sample people's photos are) counts for each.
+
+## [0.0.63] - 2027-01-02
+
+Directory filters on the server: the People directory can be filtered by department and by location, and the server lists the departments and locations to choose from. Nothing shows them yet (Canopus, slice 2: directory filters (server)).
+
+### Added
+- The People directory filters by one department and one location, alone or together and with a search, matching whatever their case; deactivated people are never listed. The API: `GET /api/v1/users?department=&location=` (with `q`, `cursor` and `limit` as before; a cursor works only with the filters it came from).
+- The choices for those filters: the departments of people in the location chosen and the locations of people in the department chosen, each with how many people it has, spellings that differ only in case counted as one, in name order (at most 500 each). The API: `GET /api/v1/users/facets?department=&location=`. Filtered lists and the choices count against the same limit as directory searches (300 a minute). Nothing in the web or mobile app uses them yet.
 
 ## [0.0.62] - 2027-01-02
 
