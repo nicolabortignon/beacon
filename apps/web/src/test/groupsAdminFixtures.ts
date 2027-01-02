@@ -23,6 +23,8 @@ export function adminGroup(
     isSample: false,
     isHidden: false,
     archivedAt: null,
+    deletedAt: null,
+    deletedBy: null,
     createdAt: '2026-12-01T09:00:00Z',
     memberCount: 12,
     adminCount: 1,
@@ -33,6 +35,8 @@ export function adminGroup(
       canAppointAdmin: true,
       canArchive: true,
       privacyOptions: ['closed', 'secret'],
+      canDelete: true,
+      canRestore: false,
       ...viewer
     }
   };
@@ -47,7 +51,13 @@ export function hiddenGroup(number: number, fields: Partial<AdminGroup> = {}): A
     createdAt: '2027-01-03T09:00:00Z',
     memberCount: null,
     adminCount: 0,
-    viewer: {canAppointAdmin: true, canArchive: false, privacyOptions: []},
+    viewer: {
+      canAppointAdmin: true,
+      canArchive: false,
+      privacyOptions: [],
+      canDelete: false,
+      canRestore: false
+    },
     ...fields
   });
 }

@@ -20,7 +20,8 @@ const MAX_QUERY = 100;
 
 export const STATE_LABELS: Record<GroupState, string> = {
   active: 'Active',
-  archived: 'Archived'
+  archived: 'Archived',
+  deleted: 'Deleted'
 };
 
 /** Every privacy, most open first, as the server lists a group's options. */

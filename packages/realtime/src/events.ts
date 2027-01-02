@@ -94,10 +94,13 @@ export interface SeenChangedData {
 
 export type GroupRole = 'admin' | 'moderator' | 'member';
 
-/** `membership.changed`: your membership of a group, or your request to join it, changed. */
+/**
+ * `membership.changed`: your membership of a group, or your request to join it, changed; or the
+ * group was deleted (`role: null`, gone for everyone) or restored (your role again).
+ */
 export interface MembershipChangedData {
   groupId: string;
-  /** Your role now, or `null` when you aren't a member. Refetch the group. */
+  /** Your role now, or `null` when you aren't a member or the group was deleted. Refetch the group. */
   role: GroupRole | null;
 }
 
@@ -129,7 +132,8 @@ export type NotificationKind =
   | 'post_comment'
   | 'comment_reply'
   | 'poll_closed'
-  | 'followed_post_comment';
+  | 'followed_post_comment'
+  | 'group_admin_appointed';
 
 /**
  * `notification.created`: you have a new notification. It carries nothing of its content:
