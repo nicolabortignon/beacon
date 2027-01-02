@@ -133,12 +133,28 @@ export function getUser(api: ApiClient, id: string, signal?: AbortSignal): Promi
 
 const ORG_ROLES: readonly string[] = ['owner', 'admin', 'member'] satisfies OrgRole[];
 
+/** A profile photo's squares, as the server serves them: its own media paths, never elsewhere. */
+const PHOTO_THUMB = /^\/api\/v1\/media\/[0-9a-f-]+\/thumb$/;
+const PHOTO_LARGE = /^\/api\/v1\/media\/[0-9a-f-]+\/large$/;
+
+/**
+ * A person's profile photo (Canopus): both squares as the server's own media paths. Anything else
+ * (no photo, a server from before photos, or something malformed) reads as no photo, so the person
+ * still shows, with their initials.
+ */
+export function parsePersonPhoto(data: unknown): Schemas['PersonPhoto'] | null {
+  if (!isRecord(data)) return null;
+  const { thumb, large } = data;
+  if (typeof thumb !== 'string' || typeof large !== 'string') return null;
+  return PHOTO_THUMB.test(thumb) && PHOTO_LARGE.test(large) ? { thumb, large } : null;
+}
+
 export function parseUserSummary(data: unknown): Schemas['UserSummary'] | undefined {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.displayName !== 'string') return undefined;
   const jobTitle = nullableText(data.jobTitle);
   const department = nullableText(data.department);
   if (jobTitle === undefined || department === undefined) return undefined;
-  return { id: data.id, displayName: data.displayName, jobTitle, department };
+  return { id: data.id, displayName: data.displayName, jobTitle, department, photo: parsePersonPhoto(data.photo) };
 }
 
 export function parseUser(data: unknown): Schemas['User'] | undefined {

@@ -156,6 +156,7 @@ async fn owners_and_admins_publish_their_own_company_group_posts(db: PgPool) {
             "group": {"id": company["id"], "name": "Everyone", "privacy": "open"},
             "author": {
                 "id": owner.id, "displayName": "Olive Owner", "jobTitle": null, "department": null,
+                "photo": null,
             },
             "title": "Office closed on Friday",
             "excerpt": "Hello everyone, The office is closed on Friday. See the page.",

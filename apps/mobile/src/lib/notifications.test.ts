@@ -23,7 +23,7 @@ const nid = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, '0'
 const notification = (n: number, overrides: Partial<Notification> = {}): Notification => ({
   id: nid(n),
   kind: 'post_mention',
-  actor: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null },
+  actor: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null, photo: null },
   group: { id: 'g-1', name: 'Marketing', privacy: 'open' },
   postId: 'p-1',
   commentId: null,
@@ -316,7 +316,7 @@ describe('notificationRow', () => {
   });
 
   it('carries the actor’s account ID, so the row’s avatar has their own colour rather than grey', () => {
-    const maya = { id: '0190a5d2-0000-7000-8000-000000000001', displayName: 'Maya Lindqvist', jobTitle: null, department: null };
+    const maya = { id: '0190a5d2-0000-7000-8000-000000000001', displayName: 'Maya Lindqvist', jobTitle: null, department: null, photo: null };
     expect(notificationRow(notification(1, { actor: maya }), now)).toMatchObject({ actorName: 'Maya Lindqvist', actorId: maya.id });
   });
 });

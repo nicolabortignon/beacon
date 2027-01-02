@@ -69,7 +69,7 @@ impl MemberRow {
 macro_rules! select_members {
     () => {
         concat!(
-            "select u.id, u.display_name, u.job_title, u.department, m.role, m.joined_at, \
+            "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, m.role, m.joined_at, \
                     case m.role when 'admin' then 0 when 'moderator' then 1 else 2 end as rank, \
                     lower(u.display_name) as sort_name, ",
             sql_required_for!("u.id", "u.is_sample"),

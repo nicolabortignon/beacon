@@ -57,6 +57,24 @@ pub fn can_manage_organisation(actor: OrgRole) -> bool {
     matches!(actor, OrgRole::Owner | OrgRole::Admin)
 }
 
+// Profile photos (Canopus).
+
+/// Whether `actor` may set, replace and remove their own profile photo: every active person (a
+/// session is only ever an active person's). Nobody sets anyone else's photo.
+pub fn can_change_own_photo(actor: OrgRole) -> bool {
+    match actor {
+        OrgRole::Owner | OrgRole::Admin | OrgRole::Member => true,
+    }
+}
+
+/// Whether `actor` may remove someone else's profile photo, for moderation (an offensive photo
+/// shouldn't wait for its owner): owners and admins, whoever the person is, deactivated people
+/// included. The only way one person changes another's photo, and it's audited
+/// (`user.photo_removed`).
+pub fn can_remove_photo_of(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
 // People (Enif's admin console). Owners and admins run it; only owners touch the owner role, and
 // the organisation always keeps an active owner.
 
@@ -1545,6 +1563,19 @@ mod tests {
                 can_invite_as(actor, InviteRole::Member) || can_invite_as(actor, InviteRole::Admin);
             assert_eq!(invites_someone, can_manage_invites(actor), "{actor:?}");
         }
+    }
+
+    #[test]
+    fn everyone_changes_their_own_photo_and_owners_and_admins_remove_others() {
+        for actor in ROLES {
+            assert!(can_change_own_photo(actor), "{actor:?}");
+        }
+        let removers: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_remove_photo_of(*role))
+            .collect();
+
+        assert_eq!(removers, [OrgRole::Owner, OrgRole::Admin]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ import {
   listSessions,
   listUsers,
   login,
+  parsePersonPhoto,
   revokeOtherSessions,
   revokeSession,
   updatePreferences,
@@ -27,6 +28,7 @@ const user: User = {
   orgRole: 'member',
   status: 'active',
   createdAt: '2026-12-30T10:00:00Z',
+  photo: null,
 };
 
 function clientAnswering(status: number, body?: unknown) {
@@ -161,8 +163,36 @@ describe('answer parsing', () => {
     expect(await getUser(api, user.id)).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
   });
 
+  it('reads a profile photo as the server’s own media paths, and anything else as none', () => {
+    const id = '0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b';
+    const photo = { thumb: `/api/v1/media/${id}/thumb`, large: `/api/v1/media/${id}/large` };
+    expect(parsePersonPhoto(photo)).toEqual(photo);
+    for (const other of [
+      null,
+      undefined,
+      'photo.jpg',
+      { thumb: photo.thumb },
+      { thumb: photo.large, large: photo.thumb },
+      { thumb: `https://tracker.example/${id}/thumb`, large: photo.large },
+      { thumb: `//tracker.example/api/v1/media/${id}/thumb`, large: photo.large },
+      { thumb: `/api/v1/media/${id}/thumb?x=1`, large: photo.large },
+      { thumb: `/api/v1/uploads/${id}/thumb`, large: photo.large },
+    ]) {
+      expect(parsePersonPhoto(other), JSON.stringify(other)).toBeNull();
+    }
+  });
+
+  it('keeps a person whose photo is malformed, without the photo', async () => {
+    const grace = { id: 'u2', displayName: 'Grace Hopper', jobTitle: null, department: null };
+    const page = clientAnswering(200, { items: [{ ...grace, photo: { thumb: 'https://x.example/a.jpg' } }, grace], nextCursor: null });
+    expect(await listUsers(page.api, {})).toEqual({
+      ok: true,
+      data: { items: [{ ...grace, photo: null }, { ...grace, photo: null }], nextCursor: null },
+    });
+  });
+
   it('drops malformed people from lists instead of failing the whole page', async () => {
-    const grace = { id: 'u2', displayName: 'Grace Hopper', jobTitle: null, department: 'Navy' };
+    const grace = { id: 'u2', displayName: 'Grace Hopper', jobTitle: null, department: 'Navy', photo: null };
     const profile = clientAnswering(200, { ...user, manager: grace, reports: [grace, { id: 7 }, null] });
     expect(await getUser(profile.api, user.id)).toMatchObject({ ok: true, data: { manager: grace, reports: [grace] } });
 

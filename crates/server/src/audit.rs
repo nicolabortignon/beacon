@@ -30,6 +30,10 @@ pub enum Action {
     UserDeactivated,
     /// An owner or admin reactivated someone.
     UserReactivated,
+    /// An owner or admin removed someone's profile photo, for moderation (with where it came
+    /// from, `upload` or `entra`): until the person uploads one of their own, Entra's photo isn't
+    /// brought back.
+    UserPhotoRemoved,
     GroupCreated,
     /// A group's settings changed (the details list the changed fields).
     GroupUpdated,
@@ -100,7 +104,7 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -110,6 +114,7 @@ impl Action {
         Self::UserRoleChanged,
         Self::UserDeactivated,
         Self::UserReactivated,
+        Self::UserPhotoRemoved,
         Self::GroupCreated,
         Self::GroupUpdated,
         Self::GroupArchived,
@@ -163,7 +168,8 @@ impl Action {
             Self::UserUpdated
             | Self::UserRoleChanged
             | Self::UserDeactivated
-            | Self::UserReactivated => "user",
+            | Self::UserReactivated
+            | Self::UserPhotoRemoved => "user",
             Self::GroupCreated
             | Self::GroupUpdated
             | Self::GroupArchived
@@ -202,6 +208,7 @@ impl Action {
             Self::UserRoleChanged => "user.role_changed",
             Self::UserDeactivated => "user.deactivated",
             Self::UserReactivated => "user.reactivated",
+            Self::UserPhotoRemoved => "user.photo_removed",
             Self::GroupCreated => "group.created",
             Self::GroupUpdated => "group.updated",
             Self::GroupArchived => "group.archived",

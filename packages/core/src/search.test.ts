@@ -90,7 +90,7 @@ describe('queries', () => {
 
 describe('searchResultKey', () => {
   it('is unique across kinds', () => {
-    const summary = { id: 'x', displayName: 'X', jobTitle: null, department: null };
+    const summary = { id: 'x', displayName: 'X', jobTitle: null, department: null, photo: null };
     const text = { text: 'x', highlights: [] };
     const group = { id: 'x', name: 'X', privacy: 'open' as const };
     const results: SearchResult[] = [

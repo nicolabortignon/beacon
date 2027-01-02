@@ -25,6 +25,7 @@ use crate::content::Extracted;
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::notifications::{self, UnreadCounts};
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy;
 use crate::posts;
 use crate::realtime::{self, Change, Scope};
@@ -101,6 +102,7 @@ struct MessageRow {
     author_display_name: String,
     author_job_title: Option<String>,
     author_department: Option<String>,
+    author_photo: Option<PersonPhoto>,
     deleted_at: Option<OffsetDateTime>,
     removed_by_moderator: bool,
 }
@@ -115,6 +117,7 @@ impl MessageRow {
                 display_name: self.author_display_name,
                 job_title: self.author_job_title,
                 department: self.author_department,
+                photo: self.author_photo,
             },
             body: self.body,
             created_at: self.created_at,
@@ -132,7 +135,7 @@ macro_rules! select_messages {
                 case when msg.deleted_at is null then msg.body else '' end as body, \
                 msg.created_at, msg.author_id, \
                 a.display_name as author_display_name, a.job_title as author_job_title, \
-                a.department as author_department, msg.deleted_at, msg.removed_by_moderator \
+                a.department as author_department, a.photo_media_id as author_photo, msg.deleted_at, msg.removed_by_moderator \
          from chat_messages msg join users a on a.id = msg.author_id "
     };
 }

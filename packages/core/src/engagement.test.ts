@@ -5,7 +5,7 @@ const comment: Comment = {
   id: 'c-1',
   postId: 'p-1',
   parentId: null,
-  author: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null },
+  author: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null, photo: null },
   body: 'Something rude',
   createdAt: '2027-01-02T09:00:00Z',
   editedAt: '2027-01-02T09:05:00Z',

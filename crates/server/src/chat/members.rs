@@ -51,7 +51,8 @@ pub struct ChangeConversationRoleRequest {
 macro_rules! select_members {
     () => {
         concat!(
-            "select x.conversation_id, u.id, u.display_name, u.job_title, u.department, x.role, \
+            "select x.conversation_id, u.id, u.display_name, u.job_title, u.department, \
+                    u.photo_media_id, x.role, \
                     case when ",
             super::sql_unsaid_direct!(),
             " then now() else x.joined_at end as joined_at, u.status = 'active' as active \

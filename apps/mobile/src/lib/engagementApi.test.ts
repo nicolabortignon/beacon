@@ -25,7 +25,7 @@ import {
 import { noReactionsFixture } from '../test/fixtures';
 
 const BASE = 'https://beacon.example.com';
-const ada: UserSummary = { id: '01890a5d-ac96-774b-bcce-b302099a8057', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: null };
+const ada: UserSummary = { id: '01890a5d-ac96-774b-bcce-b302099a8057', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: null, photo: null };
 
 const reactions: ReactionSummary = {
   counts: { like: 3, love: 1, celebrate: 0, thanks: 2, insightful: 0, funny: 0, sad: 0 },
