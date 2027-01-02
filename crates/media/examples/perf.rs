@@ -11,7 +11,13 @@
 //! cargo run --release -p beacon-media --example perf -- gifnoise  # 250 frames of noise
 //! cargo run --release -p beacon-media --example perf -- 64 64p png64 webp64 webp64lossy \
 //!     webp64alpha webp64alphall gif64                            # each format at 64 MP
+//! cargo build --release -p beacon-server --bin beacon-media-worker
+//! cargo run --release -p beacon-media --example perf -- worker target/release/beacon-media-worker
 //! ```
+//!
+//! `worker` measures what running each job in the media worker costs (Gienah): spawning it for a
+//! check, reading a 12 MP photo's header and cleaning the photo, each through the worker as the
+//! server runs it (an empty environment, `/`, the file as stdin) and in this process.
 //!
 //! Each photo is a JPEG at quality 92 with 4:2:0 chroma, an EXIF orientation of 6 and an ICC
 //! profile, as phones write them. `png` is a 12-megapixel RGBA PNG that fades to transparent, as
@@ -36,6 +42,13 @@ const MIB: f64 = 1024.0 * 1024.0;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [command, worker] = args.as_slice()
+        && command == "worker"
+    {
+        // Made absolute: it runs in `/`, as the server runs it.
+        worker_overhead(&std::path::absolute(worker).expect("the worker's path"));
+        return;
+    }
     if let [command, path, runs, limits] = args.as_slice()
         && command == "measure"
     {
@@ -120,6 +133,100 @@ fn main() {
             .expect("the measurement runs");
         assert!(status.success());
     }
+}
+
+/// The median of `runs` runs of `run`, in milliseconds.
+fn median_ms(runs: usize, mut run: impl FnMut()) -> f64 {
+    let mut times: Vec<Duration> = (0..runs)
+        .map(|_| {
+            let start = Instant::now();
+            run();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    times[runs / 2].as_secs_f64() * 1000.0
+}
+
+/// Runs `worker` as the server does: the job's arguments, an empty environment, `/`, and the
+/// first `job.input_bytes` of the file at `input` (or nothing) as stdin. Returns its answer.
+fn run_worker(worker: &Path, job: &beacon_media::worker::Job, input: Option<&Path>) -> Vec<u8> {
+    let stdin = match input {
+        Some(path) => std::process::Stdio::from(std::fs::File::open(path).expect("the input")),
+        None => std::process::Stdio::null(),
+    };
+    let output = Command::new(worker)
+        .args(job.to_args())
+        .env_clear()
+        .current_dir("/")
+        .stdin(stdin)
+        .output()
+        .expect("the worker runs");
+    assert!(output.status.success(), "{output:?}");
+    output.stdout
+}
+
+/// What the media worker costs on this machine: a bare spawn (`/usr/bin/true`), a check, and a
+/// 12 MP photo's header and cleaning, through the worker and in this process.
+fn worker_overhead(worker: &Path) {
+    use beacon_media::worker::{Job, Limits, Operation};
+
+    let (width, height) = (4000, 3000);
+    let path = std::env::temp_dir().join(format!("beacon-perf-{width}x{height}.jpg"));
+    if !path.exists() {
+        eprintln!("generating {width} × {height}…");
+        std::fs::write(&path, photo(width, height, false)).expect("the photo is written");
+    }
+    let bytes = std::fs::read(&path).expect("the photo is read");
+    let format = beacon_media::ImageFormat::Jpeg;
+    let limits = Limits {
+        address_space: 1 << 30,
+        cpu_seconds: 21,
+    };
+    let true_ms = median_ms(200, || {
+        let status = Command::new("/usr/bin/true").env_clear().status().unwrap();
+        assert!(status.success());
+    });
+    let check = Job {
+        operation: Operation::Check,
+        input_bytes: 0,
+        limits,
+    };
+    let check_ms = median_ms(200, || drop(run_worker(worker, &check, None)));
+    let head = bytes.len().min(1 << 20);
+    let probe_job = Job {
+        operation: Operation::Probe { format },
+        input_bytes: head as u64,
+        limits,
+    };
+    let probe_worker_ms = median_ms(100, || drop(run_worker(worker, &probe_job, Some(&path))));
+    let probe_ms = median_ms(100, || {
+        std::hint::black_box(probe(&bytes[..head], format).unwrap());
+    });
+    let image_job = Job {
+        operation: Operation::Image {
+            format,
+            deadline: Duration::from_secs(15),
+        },
+        input_bytes: bytes.len() as u64,
+        limits,
+    };
+    let image_worker_ms = median_ms(7, || drop(run_worker(worker, &image_job, Some(&path))));
+    let image_ms = median_ms(7, || {
+        std::hint::black_box(process_image(&bytes, format, &ImageLimits::default()).unwrap());
+    });
+    println!(
+        "{width}×{height} JPEG, {:.1} MiB; medians on this machine:",
+        bytes.len() as f64 / MIB
+    );
+    println!("  spawn and exit /usr/bin/true:   {true_ms:.2} ms");
+    println!("  spawn the worker for a check:    {check_ms:.2} ms");
+    println!(
+        "  header, in the worker:           {probe_worker_ms:.2} ms (in process {probe_ms:.2} ms)"
+    );
+    println!(
+        "  clean the photo, in the worker:  {image_worker_ms:.0} ms (in process {image_ms:.0} ms)"
+    );
 }
 
 /// Processes the image at `path` `runs` times under `limits` (`default`, `500mp` for the earlier

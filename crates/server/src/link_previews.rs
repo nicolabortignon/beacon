@@ -612,6 +612,8 @@ async fn store_image(media: &Media, db: &PgPool, image: FetchedImage) -> Option<
                 tracing::info!("no room to clean a link preview's image: kept without it");
                 return None;
             }
+            // The worker's failure is logged where it happened, with what it wrote to stderr.
+            Err(NotCleaned::Worker(_)) => return None,
             Err(error) => {
                 tracing::info!(?error, "a link preview's image can't be used");
                 return None;

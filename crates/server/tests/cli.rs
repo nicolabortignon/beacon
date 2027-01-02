@@ -1,5 +1,6 @@
 //! The command line: `beacon-server setup-token` prints a new one-time setup token while setup is
-//! incomplete, and `serve` refuses to start without a media directory it can write to.
+//! incomplete, and `serve` refuses to start without a media directory it can write to or a media
+//! worker it can run.
 //!
 //! The setup-token tests need Postgres: with `deploy/compose.dev.yaml` running, set
 //! `DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon`.
@@ -99,6 +100,15 @@ async fn the_command_refuses_once_set_up(_: PgPoolOptions, options: PgConnectOpt
 /// Runs `beacon-server serve` with `media_dir` as `BEACON_MEDIA_DIR` (unset for `None`), and
 /// returns how it ended, or `None` if it was still running after 10 seconds.
 async fn serve_with_media_dir(media_dir: Option<std::path::PathBuf>) -> Option<Output> {
+    serve_with(media_dir, None).await
+}
+
+/// [`serve_with_media_dir`], with `worker` as `BEACON_MEDIA_WORKER` (unset for `None`). Stops
+/// early, killing it, once it logs that it's listening.
+async fn serve_with(
+    media_dir: Option<std::path::PathBuf>,
+    worker: Option<&'static str>,
+) -> Option<Output> {
     tokio::task::spawn_blocking(move || {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_beacon-server"));
         command
@@ -110,6 +120,10 @@ async fn serve_with_media_dir(media_dir: Option<std::path::PathBuf>) -> Option<O
         match media_dir {
             Some(dir) => command.env("BEACON_MEDIA_DIR", dir),
             None => command.env_remove("BEACON_MEDIA_DIR"),
+        };
+        match worker {
+            Some(path) => command.env("BEACON_MEDIA_WORKER", path),
+            None => command.env_remove("BEACON_MEDIA_WORKER"),
         };
         let mut child = command.spawn().expect("the binary runs");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -151,4 +165,79 @@ async fn serving_refuses_to_start_when_the_media_directory_cannot_be_written() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("BEACON_MEDIA_DIR"), "{stderr}");
+}
+
+#[tokio::test]
+async fn serving_refuses_to_start_without_its_media_worker() {
+    let root = tempfile::tempdir().unwrap();
+    let output = serve_with(
+        Some(root.path().to_owned()),
+        Some("/nonexistent/beacon-media-worker"),
+    )
+    .await
+    .expect("the server refused to start");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("media worker"), "{stderr}");
+    assert!(stderr.contains("BEACON_MEDIA_WORKER"), "{stderr}");
+}
+
+#[tokio::test]
+async fn serving_checks_the_media_worker_next_to_it_before_listening() {
+    let root = tempfile::tempdir().unwrap();
+    let media_dir = root.path().to_owned();
+    let output = tokio::task::spawn_blocking(move || {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_beacon-server"))
+            .arg("serve")
+            .env("BEACON_BIND", "127.0.0.1:0")
+            .env("BEACON_MEDIA_DIR", media_dir)
+            .env("BEACON_LOG_FORMAT", "json")
+            .env_remove("BEACON_DATABASE_URL")
+            .env_remove("BEACON_MEDIA_WORKER")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("the binary runs");
+        let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut lines = Vec::new();
+        for line in std::io::BufRead::lines(stdout) {
+            let line = line.unwrap();
+            let listening = line.contains("Beacon is listening");
+            lines.push(line);
+            if listening {
+                break;
+            }
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        lines
+    })
+    .await
+    .unwrap();
+
+    let ready = output
+        .iter()
+        .position(|line| line.contains("media worker ready"))
+        .unwrap_or_else(|| panic!("no media worker ready line: {output:#?}"));
+    let listening = output
+        .iter()
+        .position(|line| line.contains("Beacon is listening"))
+        .expect("it listens");
+    assert!(ready < listening, "the worker is checked first");
+    assert!(
+        output[ready].contains("beacon-media-worker"),
+        "{}",
+        output[ready]
+    );
+    assert!(
+        output[ready].contains(r#""readable_environments":"#),
+        "{}",
+        output[ready]
+    );
+    if cfg!(target_os = "linux") {
+        for field in [r#""address_space_enforced":true"#, r#""shielded":true"#] {
+            assert!(output[ready].contains(field), "{field}: {}", output[ready]);
+        }
+    }
 }
