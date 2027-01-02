@@ -1,5 +1,5 @@
 import { Text as NativeText, View, type StyleProp, type ViewStyle } from 'react-native';
-import { avatarColors, avatarFontSize, avatarGlyphSize, personInitials } from './componentModel';
+import { avatarColors, avatarFontSize, avatarGlyphSize, avatarInitials } from './componentModel';
 import { Glyph } from './Glyph';
 import { useTheme } from './theme';
 
@@ -21,7 +21,7 @@ export interface AvatarProps {
  */
 export function Avatar({ name, id, size = 40, style }: AvatarProps) {
   const theme = useTheme();
-  const letters = personInitials(name);
+  const letters = avatarInitials(name, size);
   const { background, content } = avatarColors(theme.colors, theme.colorScheme, letters === null ? undefined : id);
   return (
     <View
@@ -43,6 +43,7 @@ export function Avatar({ name, id, size = 40, style }: AvatarProps) {
         <Glyph name="person" color={content} size={avatarGlyphSize(size)} />
       ) : (
         // Fixed size: scaled-up initials would overflow the circle, and the name next to it scales.
+        // Below 28, one initial.
         <NativeText
           allowFontScaling={false}
           numberOfLines={1}
