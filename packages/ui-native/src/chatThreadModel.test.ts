@@ -38,6 +38,7 @@ import {
   isEdited,
   messageActionItems,
   messageActionsTitle,
+  sheetMessageGone,
   quoteContent,
   quoteLabel,
   reactionChipLabel,
@@ -980,6 +981,25 @@ describe('edits, quotes and reactions', () => {
     it('names whose message the actions are about', () => {
       expect(messageActionsTitle(msg('1', sent))).toBe('Message from Ada Lovelace');
       expect(messageActionsTitle(msg('1', sent, own))).toBe('Your message');
+    });
+  });
+
+  describe('sheetMessageGone', () => {
+    it('closes the actions sheet once its message is deleted or removed, so Copy text can’t copy nothing', () => {
+      const open = msg('1', sent);
+      expect(sheetMessageGone(open, [msg('1', sent, { text: '', deletedAt: sent })])).toBe(true);
+      expect(sheetMessageGone(open, [msg('1', sent, { text: '', removedByModerator: true })])).toBe(true);
+    });
+
+    it('closes it once the message isn’t in the thread any more (a message on its way has the server’s id once sent)', () => {
+      expect(sheetMessageGone(msg('local-1', sent, { ...own, status: 'sending' }), [msg('2', sent)])).toBe(true);
+      expect(sheetMessageGone(msg('1', sent), [])).toBe(true);
+    });
+
+    it('keeps it open while the message is there, edited or reacted to since', () => {
+      const open = msg('1', sent);
+      expect(sheetMessageGone(open, [msg('0', sent), open])).toBe(false);
+      expect(sheetMessageGone(open, [msg('1', sent, { text: 'Fixed', editedAt: sent })])).toBe(false);
     });
   });
 });

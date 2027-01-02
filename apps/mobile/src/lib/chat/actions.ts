@@ -9,6 +9,7 @@ import type { ChatMessageActions } from '@beacon/ui-native';
 import { endsSession, type ApiError } from '../api';
 import { REACTION_LABELS, reactionCountsParam } from '../engagement/reactions';
 import { apiErrorMessage, retryAfterText } from '../messages';
+import { messageText } from './model';
 
 /**
  * What the reader (`me`) may do with `message` at `now`: reply and react while they may send, edit
@@ -36,6 +37,22 @@ export function chatMessageActions(
  */
 export function replyQuoteOf(message: ConversationMessage): ConversationMessageQuote {
   return { state: 'visible', id: message.id, author: message.author, excerpt: chatExcerpt(message.body), attachmentCount: message.attachments.length };
+}
+
+/**
+ * The message the reaction picker is open for (`messageId`), while it can still be reacted to; undefined
+ * once it's deleted, removed by a moderator or gone from the thread, so the picker closes and nothing
+ * is sent.
+ */
+export function reactionPickerMessage(messages: ReadonlyMap<string, ConversationMessage>, messageId: string | null): ConversationMessage | undefined {
+  const message = messageId === null ? undefined : messages.get(messageId);
+  return message === undefined || message.deletedAt !== null || message.removedByModerator ? undefined : message;
+}
+
+/** What Copy text copies: a message's plain text (from its Beacon Markdown); null when it has none, as a tombstone. */
+export function copyableText(body: string | undefined): string | null {
+  const text = body === undefined ? '' : messageText(body);
+  return text.trim() === '' ? null : text;
 }
 
 /** Deleting asks first, in the platform's alert. */

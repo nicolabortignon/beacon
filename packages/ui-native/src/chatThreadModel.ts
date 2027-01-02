@@ -249,6 +249,16 @@ export function messageActionsTitle(message: Pick<ChatMessage, 'isOwn' | 'author
   return message.isOwn ? 'Your message' : `Message from ${message.authorName}`;
 }
 
+/**
+ * Whether a message's open actions sheet should close because what it's about has gone: the message
+ * is a tombstone now (deleted, or removed by a moderator), or it isn't in the thread any more (one on
+ * its way takes the server's id once sent). Its items would act on nothing: Copy text on no text.
+ */
+export function sheetMessageGone(message: Pick<ChatMessage, 'id'>, messages: readonly ChatMessage[]): boolean {
+  const current = messages.find((candidate) => candidate.id === message.id);
+  return current === undefined || isTombstone(current);
+}
+
 /** Which parts of a message the thread draws. */
 export interface ChatMessageParts {
   /** The bubble with its text, or the tombstone in its place. */

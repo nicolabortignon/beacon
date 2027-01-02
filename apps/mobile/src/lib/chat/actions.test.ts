@@ -6,7 +6,9 @@ import {
   DISCARD_EDIT_COPY,
   actionFailure,
   chatMessageActions,
+  copyableText,
   reactionAnnouncement,
+  reactionPickerMessage,
   replyQuoteOf,
   reactionsRoute,
 } from './actions';
@@ -101,5 +103,29 @@ describe('reactionsRoute', () => {
   it('opens who reacted to a message with the counts people used', () => {
     const reacted = message(2, ada, { reactions: { counts: { like: 3, love: 1, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 }, total: 4, viewerReaction: null } });
     expect(reactionsRoute('k-1', reacted)).toEqual({ pathname: '/chat/[id]/reactions', params: { id: 'k-1', message: messageId(2), counts: 'like:3,love:1' } });
+  });
+});
+
+describe('reactionPickerMessage', () => {
+  const byId = (...messages: ReturnType<typeof message>[]) => new Map(messages.map((entry) => [entry.id, entry]));
+
+  it('is the message the picker is open for, while it can be reacted to', () => {
+    expect(reactionPickerMessage(byId(message(1)), messageId(1))).toEqual(message(1));
+  });
+
+  it('is nothing once that message is deleted, removed or gone, so the picker closes', () => {
+    expect(reactionPickerMessage(byId(message(1, ada, { body: '', deletedAt: '2027-01-01T11:00:00Z' })), messageId(1))).toBeUndefined();
+    expect(reactionPickerMessage(byId(message(1, ada, { body: '', removedByModerator: true })), messageId(1))).toBeUndefined();
+    expect(reactionPickerMessage(byId(message(2)), messageId(1))).toBeUndefined();
+    expect(reactionPickerMessage(byId(message(1)), null)).toBeUndefined();
+  });
+});
+
+describe('copyableText', () => {
+  it('is a message’s plain text, or nothing to copy when it has none (a tombstone’s body is empty)', () => {
+    expect(copyableText('Lunch at **one**?')).toBe('Lunch at one?');
+    expect(copyableText('')).toBeNull();
+    expect(copyableText('  \n ')).toBeNull();
+    expect(copyableText(undefined)).toBeNull();
   });
 });

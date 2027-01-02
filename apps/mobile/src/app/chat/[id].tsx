@@ -39,7 +39,9 @@ import {
   DISCARD_EDIT_COPY,
   actionFailure,
   chatMessageActions,
+  copyableText,
   reactionAnnouncement,
+  reactionPickerMessage,
   reactionsRoute,
   type MessageAction,
 } from '@/lib/chat/actions';
@@ -56,7 +58,7 @@ import {
   type ComposeMode,
 } from '@/lib/chat/composeMode';
 import { conversationsStore } from '@/lib/chat/conversations';
-import { conversationAvatar, messageText } from '@/lib/chat/model';
+import { conversationAvatar } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
 import { useConversation } from '@/lib/chat/useConversation';
 import { announce, focusForScreenReader, showFailure } from '@/lib/feedback';
@@ -225,10 +227,10 @@ export default function ConversationScreen() {
   );
   const onCopy = useCallback(
     (messageId: string) => {
-      // Messages still on their way have bodies too.
-      const body = bodies.current.get(messageId);
-      if (body === undefined) return;
-      Clipboard.setStringAsync(messageText(body)).then(
+      // Messages still on their way have bodies too; a tombstone's is empty, with nothing to copy.
+      const text = copyableText(bodies.current.get(messageId));
+      if (text === null) return;
+      Clipboard.setStringAsync(text).then(
         // Android 13 and later show what was copied themselves.
         () => (systemConfirmsCopy(Platform.OS, Platform.Version) ? announce(ACTION_ANNOUNCEMENTS.copied) : showToast('positive', ACTION_ANNOUNCEMENTS.copied)),
         () => showToast('negative', 'Couldn’t copy the text'),
@@ -296,7 +298,11 @@ export default function ConversationScreen() {
     );
   }, []);
   const editMode = useMemo(() => (editing === null ? null : { ...editing, onSave: saveEdit, onCancel: cancelEdit }), [editing, saveEdit, cancelEdit]);
-  const reactingMessage = reactingTo === null ? undefined : messageById.get(reactingTo);
+  // Undefined once that message is deleted (or gone): the picker closes, and sends nothing.
+  const reactingMessage = reactionPickerMessage(messageById, reactingTo);
+  useEffect(() => {
+    if (pickerVisible && reactingMessage === undefined) setPickerVisible(false);
+  }, [pickerVisible, reactingMessage]);
 
   // A message that wasn't sent is read out, with why; one the server turned down is explained too.
   useEffect(
@@ -495,7 +501,7 @@ export default function ConversationScreen() {
         visible={pickerVisible && reactingMessage !== undefined}
         current={reactingMessage?.reactions.viewerReaction ?? null}
         onChoose={(reaction) => {
-          if (reactingTo !== null) react(reactingTo, reaction);
+          if (reactingTo !== null && reactingMessage !== undefined) react(reactingTo, reaction);
         }}
         onClose={() => setPickerVisible(false)}
         subject={reactingMessage === undefined ? 'Message' : reactingMessage.author.id === userId ? 'Your message' : `Message from ${reactingMessage.author.displayName}`}

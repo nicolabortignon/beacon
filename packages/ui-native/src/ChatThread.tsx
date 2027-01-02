@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -45,6 +46,7 @@ import {
   isEdited,
   messageActionItems,
   messageActionsTitle,
+  sheetMessageGone,
   quoteColors,
   quoteContent,
   reactionChipLabel,
@@ -234,7 +236,8 @@ const UnreadLineLayout = createContext<((y: number) => void) | null>(null);
  * `ActionSheet` of what `actionsFor` allows and the app handles: Reply, React, Edit, Delete, Copy text,
  * and Report last. Screen readers get the same items as the message's accessibility actions (VoiceOver
  * and TalkBack custom actions), so nothing needs a long press. Focus goes back to the message when the
- * sheet closes without an action, or after Copy text.
+ * sheet closes without an action, or after Copy text. The sheet closes by itself if its message is
+ * deleted (or leaves the thread) while it's open.
  *
  * A reply shows its quote at the top of its bubble: the quoted message's author and text, "Message
  * deleted", or "Earlier message" (nothing about it). Pressing it (or the message's "Go to the quoted
@@ -428,6 +431,11 @@ export function ChatThread({
     setSheet({ message, items });
     setSheetVisible(true);
   }, []);
+  // Its message deleted (or gone) while the sheet is open: the sheet closes rather than act on nothing,
+  // and focus goes back to the message, whose tombstone says what happened.
+  useEffect(() => {
+    if (sheetVisible && sheet !== null && sheetMessageGone(sheet.message, messages)) setSheetVisible(false);
+  }, [messages, sheet, sheetVisible]);
   const run = useCallback((messageId: string, key: ChatMessageActionKey) => {
     const current = handlers.current;
     const handler = { reply: current.onReply, react: current.onAddReaction, edit: current.onEdit, delete: current.onDelete, copy: current.onCopy, report: current.onReport }[key];
