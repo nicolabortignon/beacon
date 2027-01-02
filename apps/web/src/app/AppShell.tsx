@@ -64,7 +64,7 @@ import {
   useUnreadCounts
 } from '../ui/unread';
 import {useMediaQuery} from '../ui/useMediaQuery';
-import {WIDE_FRAME} from './frame';
+import {SIDE_COLUMN, WIDE_FRAME} from './frame';
 import {Initials} from './Initials';
 import {OrgBrand} from './OrgBrand';
 import {PAGE_HEADING_ID} from './PageHeading';
@@ -102,9 +102,11 @@ declare module '@tanstack/react-router' {
   interface StaticDataRouteOption {
     /**
      * The page fills the window below the header (and above the tab bar), and scrolls inside
-     * itself: a chat conversation. Every other page grows with its content.
+     * itself: a chat conversation. `'wide'` fills it only from `SIDE_COLUMN` (1280px), where the
+     * chat list sits beside the conversation, and lets the page grow with its content below that.
+     * Every other page grows with its content.
      */
-    fillsWindow?: boolean;
+    fillsWindow?: boolean | 'wide';
   }
 }
 
@@ -205,9 +207,10 @@ export function AppRoot() {
 }
 
 // Pages grow with their content and the window scrolls (docs/ui/layout-rules.md, rule 1). The one
-// exception, a page that fills the window (a chat conversation, whose messages scroll inside it),
-// gets a grid exactly the window's height, with the page's row taking what the header, footer and
-// tab bar leave. The wide frame, with its side navigation column, starts at `lg` (WIDE_FRAME).
+// exception, a page that fills the window (a chat conversation, whose messages scroll inside it;
+// from SIDE_COLUMN, the chat split view too), gets a grid exactly the window's height, with the
+// page's row taking what the header, footer and tab bar leave. The wide frame, with its side
+// navigation column, starts at `lg` (WIDE_FRAME).
 const shell = style<{isWindowHigh: boolean}>({
   display: 'grid',
   gridTemplateAreas: {
@@ -377,12 +380,19 @@ export function AppShell() {
   const pathname = useLocation({select: location => location.pathname});
   const section = sectionOf(pathname);
   const isWide = useMediaQuery(WIDE_FRAME, true);
+  const isSideColumn = useMediaQuery(SIDE_COLUMN, false);
   const ownId = useCurrentUser()?.id;
   const unread = useUnreadCounts();
   const tabs = TABS.map(tab => ({...tab, badge: unreadIn(tab.id, unread)}));
-  const fillsWindow = useMatches({
-    select: matches => matches.some(match => match.staticData.fillsWindow === true)
+  const fills = useMatches({
+    select: matches =>
+      matches.some(match => match.staticData.fillsWindow === true)
+        ? 'always'
+        : matches.some(match => match.staticData.fillsWindow === 'wide')
+          ? 'wide'
+          : 'never'
   });
+  const fillsWindow = fills === 'always' || (fills === 'wide' && isSideColumn);
   useThemeFromAccount();
   return (
     <div

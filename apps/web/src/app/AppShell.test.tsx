@@ -2,17 +2,28 @@ import {orgLogo} from '@beacon/core';
 import {initialsHueFor} from '@beacon/tokens';
 // The style macro's `css()`, called as a plain function, names the class a macro call would make.
 import {css} from '@react-spectrum/s2/style';
-import {act, screen, waitFor, within} from '@testing-library/react';
-import type {ReactNode} from 'react';
+import {QueryClientProvider} from '@tanstack/react-query';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider
+} from '@tanstack/react-router';
+import {act, render, screen, waitFor, within} from '@testing-library/react';
+import type {ComponentProps, ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {personHref} from '../lib/links';
+import {createQueryClient} from '../lib/queryClient';
 import {member, owner} from '../test/fixtures';
-import {json, type MockRoutes, problem} from '../test/mockApi';
+import {json, type MockRoutes, mockApi, problem} from '../test/mockApi';
 import {moderationCase, moderationQueue} from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
 import {hitArea} from '../ui/hitArea';
 import {UnreadCountsProvider} from '../ui/unread';
+import {AppRoot, AppShell} from './AppShell';
+import {PageHeading} from './PageHeading';
 
 const SECTIONS = ['Home', 'Groups', 'Chat', 'People', 'Admin'];
 
@@ -514,5 +525,68 @@ describe('Reports', () => {
     expect(within(mainNav()).getByRole('link', {name: 'Me'}).getAttribute('aria-current')).toBe(
       'page'
     );
+  });
+});
+
+// A page fills the window (rule 1's exception) when its route asks: always (`true`, a chat
+// conversation), or only from SIDE_COLUMN, 1280px (`'wide'`, the chat split view). No route in the
+// app asks for `'wide'` on its own yet, so these render the frame around a page that does.
+describe('pages that fill the window', () => {
+  function renderFrameAround(fillsWindow: boolean | 'wide') {
+    mockApi();
+    const queryClient = createQueryClient({maxRetries: 0});
+    const rootRoute = createRootRoute({component: AppRoot});
+    const shellRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      id: 'shell',
+      component: AppShell
+    });
+    const pageRoute = createRoute({
+      getParentRoute: () => shellRoute,
+      path: '/',
+      staticData: {fillsWindow},
+      component: () => <PageHeading>Chat</PageHeading>
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([shellRoute.addChildren([pageRoute])]),
+      history: createMemoryHistory({initialEntries: ['/']}),
+      Wrap: ({children}) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      )
+    });
+    // The app's router type is registered for RouterProvider; this one has its own small tree.
+    const provided = router as unknown as ComponentProps<typeof RouterProvider>['router'];
+    return render(<RouterProvider router={provided} />);
+  }
+
+  const fillsWindow = () => document.querySelector('[data-fills-window]') !== null;
+
+  it("fills the window from 1280px with 'wide', and grows with its content below", async () => {
+    const display = setScreenWidth(1024);
+    renderFrameAround('wide');
+    await screen.findByRole('heading', {level: 1, name: 'Chat'});
+    expect(fillsWindow()).toBe(false);
+
+    display.resize(1280);
+    expect(fillsWindow()).toBe(true);
+
+    display.resize(1279);
+    expect(fillsWindow()).toBe(false);
+  });
+
+  it.each([375, 1024, 1280])('fills the window at %ipx with true', async width => {
+    setScreenWidth(width);
+    renderFrameAround(true);
+    await screen.findByRole('heading', {level: 1, name: 'Chat'});
+
+    expect(fillsWindow()).toBe(true);
+  });
+
+  it('grows with its content at every width otherwise', async () => {
+    setScreenWidth(1920);
+    renderFrameAround(false);
+    await screen.findByRole('heading', {level: 1, name: 'Chat'});
+
+    expect(fillsWindow()).toBe(false);
   });
 });
