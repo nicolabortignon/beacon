@@ -27,6 +27,9 @@ describe('directoryFilters', () => {
     });
     expect(directoryFilters({ department: 'x'.repeat(DIRECTORY_FILTER_MAX + 1) })).toEqual({});
     expect(directoryFilters({ location: 'Lon\u0000don' })).toEqual({});
+    expect(directoryFilters({ location: '\u{1F30D}'.repeat(DIRECTORY_FILTER_MAX) })).toEqual({
+      location: '\u{1F30D}'.repeat(DIRECTORY_FILTER_MAX),
+    });
   });
 });
 

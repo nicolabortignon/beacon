@@ -16,7 +16,8 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 /** A filter's value as the server matches it, or `undefined` when it's no filter. */
 function filterValue(value: string | null | undefined): string | undefined {
   const trimmed = value?.trim() ?? '';
-  if (trimmed === '' || trimmed.length > DIRECTORY_FILTER_MAX || CONTROL.test(trimmed)) {
+  // Counted in characters, as the server counts them, not UTF-16 units.
+  if (trimmed === '' || [...trimmed].length > DIRECTORY_FILTER_MAX || CONTROL.test(trimmed)) {
     return undefined;
   }
   return trimmed;
