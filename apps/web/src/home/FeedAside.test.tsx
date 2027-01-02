@@ -26,9 +26,12 @@ function announcementPage(items: AnnouncementPage['items']): AnnouncementPage {
 
 const groupsPage = (items: GroupSummary[]) => json({items, nextCursor: null});
 
-/** A reader with one announcement, two groups and one conversation, unless `routes` say otherwise. */
-function renderAside(routes: MockRoutes = {}) {
-  return renderComponent(<FeedAside />, {
+/**
+ * A reader with one announcement, two groups and one conversation, unless `routes` say otherwise;
+ * beside Home's pinned announcements with `isBesidePinned`.
+ */
+function renderAside(routes: MockRoutes = {}, isBesidePinned = false) {
+  return renderComponent(<FeedAside besidePinnedAnnouncements={isBesidePinned} />, {
     routes: {
       [LATEST]: () => json(announcementPage([announcementFixture(1)])),
       [GROUPS]: () => groupsPage([groupSummaryOf(everyone), groupSummaryOf(design)]),
@@ -81,11 +84,16 @@ describe('Announcements', () => {
   });
 
   it('leaves out those pinned for the reader above the feed', async () => {
-    renderAside({
-      [LATEST]: () =>
-        json(announcementPage([announcementFixture(3), announcementFixture(2), announcementFixture(1)])),
-      [PENDING]: () => json(pendingFixture([announcementFixture(3)]))
-    });
+    renderAside(
+      {
+        [LATEST]: () =>
+          json(
+            announcementPage([announcementFixture(3), announcementFixture(2), announcementFixture(1)])
+          ),
+        [PENDING]: () => json(pendingFixture([announcementFixture(3)]))
+      },
+      true
+    );
 
     const list = within(await panel('Announcements')).getByRole('grid');
     await within(list).findAllByRole('row');
@@ -95,11 +103,29 @@ describe('Announcements', () => {
     ]);
   });
 
-  it('isn’t there when there’s nothing beyond what’s pinned', async () => {
-    renderAside({
-      [LATEST]: () => json(announcementPage([announcementFixture(1)])),
-      [PENDING]: () => json(pendingFixture([announcementFixture(1)]))
+  it('keeps the ones waiting for the reader where nothing pins them (Saved, hashtags)', async () => {
+    const {api} = renderAside({
+      [LATEST]: () => json(announcementPage([announcementFixture(2), announcementFixture(1)])),
+      [PENDING]: () => json(pendingFixture([announcementFixture(2)]))
     });
+
+    const list = within(await panel('Announcements')).getByRole('grid');
+    await within(list).findAllByRole('row');
+    expect(within(list).getAllByRole('row').map(row => row.getAttribute('aria-label'))).toEqual([
+      'Announcement number 2',
+      'Announcement number 1'
+    ]);
+    expect(api.calls(PENDING)).toHaveLength(0);
+  });
+
+  it('isn’t there when there’s nothing beyond what’s pinned', async () => {
+    renderAside(
+      {
+        [LATEST]: () => json(announcementPage([announcementFixture(1)])),
+        [PENDING]: () => json(pendingFixture([announcementFixture(1)]))
+      },
+      true
+    );
 
     await panel('Your groups');
     await loaded();

@@ -55,11 +55,19 @@ const QUIET_LISTS = {isQuiet: true, overflowMode: 'wrap'} as const;
 
 const note = style({font: 'body', color: 'body', margin: 0});
 
-/** The panels beside a feed. Render it as a page's `aside`, with `FEED_ASIDE_LABEL`. */
-export function FeedAside() {
+/**
+ * The panels beside a feed. Render it as a page's `aside`, with `FEED_ASIDE_LABEL`. On Home,
+ * `besidePinnedAnnouncements`: the announcements waiting for the reader are pinned above its feed,
+ * so this column leaves them out. Saved and hashtags pin nothing, so there it lists them.
+ */
+export function FeedAside({
+  besidePinnedAnnouncements = false
+}: {
+  besidePinnedAnnouncements?: boolean;
+}) {
   return (
     <ListViewContext.Provider value={QUIET_LISTS}>
-      <AnnouncementsPanel />
+      <AnnouncementsPanel leavesOutPinned={besidePinnedAnnouncements} />
       <GroupsPanel />
       <ChatsPanel />
     </ListViewContext.Provider>
@@ -93,15 +101,20 @@ function announcementLine(announcement: Announcement, now: number): string {
 }
 
 /**
- * The latest announcements the reader can see, live or ended, leaving out those pinned for them
- * above the feed. Each opens its post, as the pinned ones do: the announcement's report page is
- * for its author and the organisation's owners and admins. Not there when there are none left.
+ * The latest announcements the reader can see, live or ended, with `leavesOutPinned` leaving out
+ * those pinned for them above the feed. Each opens its post, as the pinned ones do: the
+ * announcement's report page is for its author and the organisation's owners and admins. Not there
+ * when there are none left.
  */
-function AnnouncementsPanel() {
+function AnnouncementsPanel({leavesOutPinned}: {leavesOutPinned: boolean}) {
   const latest = useQuery(latestAnnouncementsQuery);
   // Only to leave them out: the strip above the feed keeps them checked, and live events refresh
   // them (live/routing.ts), so this doesn't poll as well.
-  const pending = useQuery({...pendingAnnouncementsQuery, refetchInterval: false});
+  const pending = useQuery({
+    ...pendingAnnouncementsQuery,
+    refetchInterval: false,
+    enabled: leavesOutPinned
+  });
   const now = useNow();
 
   if (latest.isError && latest.data === undefined) {
@@ -116,7 +129,7 @@ function AnnouncementsPanel() {
     );
   }
   // Until both have answered, so a pinned one never shows here for a moment.
-  const isLoading = latest.isPending || pending.isPending;
+  const isLoading = latest.isPending || (leavesOutPinned && pending.isPending);
   const pinned = new Set(pending.data?.items.map(announcement => announcement.id));
   const items = isLoading
     ? []

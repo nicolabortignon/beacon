@@ -30,7 +30,7 @@ export function HomePage() {
   return (
     <PageLayout
       title="Home"
-      aside={<FeedAside />}
+      aside={<FeedAside besidePinnedAnnouncements />}
       asideLabel={FEED_ASIDE_LABEL}
       narrowAside="hide">
       <PinnedAnnouncements />
