@@ -234,11 +234,35 @@ describe('images in a new post’s text', () => {
     await waitFor(() => expect(api.calls(CREATE)[0]?.body).toEqual({body: 'Before!'}));
   });
 
+  it('selects an image with the arrow keys, and moves past it', async () => {
+    const photo = localFile('office.png', 'image/png');
+    const {api, user} = await insertAfterText([photo]);
+    answerUploads([photo]);
+    await waitFor(() => expect(xhr.pending()).toHaveLength(0));
+
+    // Up from the (empty) line after it selects it; up again goes past it, to the line before.
+    // (From a line with text, Lexical measures lines in the browser, which jsdom can't.)
+    await user.keyboard('{ArrowUp}');
+    await announced('Image selected, without alt text');
+    await user.keyboard('{ArrowUp}!');
+    // Delete at the end of the line before selects it too; down goes past it.
+    await user.keyboard('{Delete}');
+    await announced('Image selected, without alt text');
+    await user.keyboard('{ArrowDown}After');
+
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    expect(api.calls(CREATE)[0]?.body).toMatchObject({
+      body: `Before!\n\n![](attachment:${idOf(photo)})\n\nAfter`
+    });
+  });
+
   it('removes an image with its Remove button, stopping its upload, and goes back to the text', async () => {
     const photo = localFile('office.png', 'image/png');
     const {user, box} = await insertAfterText([photo]);
 
-    await user.click(within(image('Image without alt text')).getByRole('button', {name: 'Remove image'}));
+    const placed = image('Image without alt text');
+    await user.click(within(placed).getByRole('button', {name: 'Remove image'}));
 
     await waitFor(() => expect(images()).toHaveLength(0));
     expect(xhr.latest().aborted).toBe(true);
@@ -330,7 +354,9 @@ describe('images in a new post’s text', () => {
     const photo = localFile('scan.png', 'image/png');
     await insertAfterText([photo]);
 
-    xhr.latest().respond(201, fileFixture(1, {name: 'scan.png', contentType: 'application/octet-stream'}));
+    xhr
+      .latest()
+      .respond(201, fileFixture(1, {name: 'scan.png', contentType: 'application/octet-stream'}));
 
     await waitFor(() => expect(images()).toHaveLength(0));
     expect(within(trayItems()!).getByText('scan.png')).toBeDefined();
@@ -455,7 +481,8 @@ describe('images in a post being edited', () => {
     const {api, user, editor} = renderEditor();
     await editor();
 
-    await user.click(within(image('Image: The office')).getByRole('button', {name: 'Remove image'}));
+    const placed = image('Image: The office');
+    await user.click(within(placed).getByRole('button', {name: 'Remove image'}));
     await waitFor(() => expect(images()).toHaveLength(0));
     await user.click(screen.getByRole('button', {name: 'Save'}));
 

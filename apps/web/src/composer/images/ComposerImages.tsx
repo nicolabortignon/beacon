@@ -266,7 +266,9 @@ export function ComposerImages({
     previousItems.current = now;
     const gone = before.filter(item => !now.some(other => other.key === item.key));
     const files = now.filter(
-      item => item.kind === 'file' && before.some(old => old.key === item.key && old.kind === 'image')
+      item =>
+        item.kind === 'file' &&
+        before.some(old => old.key === item.key && old.kind === 'image')
     );
     const leaving = [...gone, ...files];
     if (leaving.length === 0) return;

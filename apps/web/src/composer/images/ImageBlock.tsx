@@ -184,7 +184,10 @@ export function ImageBlock({
   const item = shown.kind === 'draft' ? shown.item : null;
 
   return (
-    <div role="group" aria-label={alt ? `Image: ${alt}` : 'Image without alt text'} className={block}>
+    <div
+      role="group"
+      aria-label={alt ? `Image: ${alt}` : 'Image without alt text'}
+      className={block}>
       <div className={frame({isSelected})} style={frameSize(shown)}>
         <Picture shown={shown} />
         {item?.status === 'uploading' && (

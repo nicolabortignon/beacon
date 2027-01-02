@@ -85,17 +85,24 @@ export function $selectNode(node: LexicalNode): void {
  * Takes `nodes` out of the text and puts the caret where they were: at the end of what was before
  * them (`backward`), or at the start of what was after them. Returns what they placed.
  */
-export function $takeOut(nodes: readonly ImageNode[], direction: 'backward' | 'forward'): ImageRef[] {
-  const first = nodes[0];
-  const last = nodes[nodes.length - 1];
+export function $takeOut(
+  nodes: readonly ImageNode[],
+  direction: 'backward' | 'forward'
+): ImageRef[] {
+  // In document order (a node selection keeps the order nodes were selected in).
+  const sorted = [...nodes].sort((a, b) => a.getIndexWithinParent() - b.getIndexWithinParent());
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
   if (!first || !last) return [];
   const removing = new Set(nodes.map(node => node.getKey()));
   let previous = first.getPreviousSibling();
-  while (previous !== null && removing.has(previous.getKey())) previous = previous.getPreviousSibling();
+  while (previous !== null && removing.has(previous.getKey())) {
+    previous = previous.getPreviousSibling();
+  }
   let next = last.getNextSibling();
   while (next !== null && removing.has(next.getKey())) next = next.getNextSibling();
-  const refs = nodes.map(node => node.getRef());
-  for (const node of nodes) node.remove();
+  const refs = sorted.map(node => node.getRef());
+  for (const node of sorted) node.remove();
   const target = direction === 'backward' ? (previous ?? next) : (next ?? previous);
   if (target === null) {
     const paragraph = $createParagraphNode();

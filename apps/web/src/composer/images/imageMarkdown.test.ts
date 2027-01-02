@@ -191,9 +191,10 @@ describe('opening a post with images for editing', () => {
 
   it('shows an image that isn’t one of the post’s images, or is placed again, as its alt text', () => {
     expect(
-      imported(`![Ours](attachment:${A})\n\n![Not ours](attachment:${B})\n\n![Again](attachment:${A})`, {
-        isPlaceable: id => id === A
-      })
+      imported(
+        `![Ours](attachment:${A})\n\n![Not ours](attachment:${B})\n\n![Again](attachment:${A})`,
+        {isPlaceable: id => id === A}
+      )
     ).toEqual([{image: A, alt: 'Ours'}, 'paragraph: Not ours', 'paragraph: Again']);
   });
 
