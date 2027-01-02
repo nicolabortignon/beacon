@@ -17,8 +17,8 @@ import type { AvatarGroupPerson, AvatarPhoto, ChatMessage, ChatMessageDeletion, 
 import type { PhotoSource } from '../media/urls';
 
 /**
- * The largest avatar chat shows, in points (a one-to-one's row; the thread's are 32 and a group
- * row's 20), for the variant of people's photos: the 128 px `thumb` suits them all.
+ * The largest avatar chat shows, in points (a one-to-one's row; the thread's and its header's are
+ * 32 and a group's 20), for the variant of people's photos: the 128 px `thumb` suits them all.
  */
 const CHAT_AVATAR_PT = 40;
 
@@ -55,17 +55,42 @@ export interface ConversationRow {
   readonly unreadCount: number;
 }
 
-/** `photoSource` loads people's photos (the app's `usePhotoSource`); without it, rows show initials. */
-export function conversationRow(conversation: Conversation, myId: string | null, photoSource?: PhotoSource): ConversationRow {
+/** Who a conversation's avatar shows: the fields of `ConversationRow` that the kit's `ConversationAvatar` takes. */
+export type ConversationAvatarFields = Pick<ConversationRow, 'avatarId' | 'avatarPhoto' | 'members' | 'memberCount'>;
+
+/**
+ * Who a conversation's avatar shows, in the list and the thread's header: a one-to-one's other
+ * person, for their colour and photo; a group's listed members (up to 5, those there longest first,
+ * never the reader) and its size, for the overlapping avatars and their "+N". `photoSource` loads
+ * people's photos (the app's `usePhotoSource`); without it, initials.
+ */
+export function conversationAvatar(conversation: Conversation, photoSource?: PhotoSource): ConversationAvatarFields {
   const isGroup = conversation.kind === 'group';
   const photo = (user: UserSummary | undefined) => photoSource?.(user?.photo, CHAT_AVATAR_PT) ?? null;
   return {
-    id: conversation.id,
-    name: conversationTitle(conversation),
     avatarId: isGroup ? undefined : conversation.members[0]?.user.id,
     avatarPhoto: isGroup ? undefined : photo(conversation.members[0]?.user),
     members: isGroup ? conversation.members.map(({ user }) => ({ id: user.id, name: user.displayName, photo: photo(user) })) : undefined,
     memberCount: isGroup ? conversation.memberCount : undefined,
+  };
+}
+
+/**
+ * The widest the thread's header title (its avatar and name) may be: the window less the back
+ * button and "More actions" on both sides, as iOS centres the title between them (each a touch
+ * target, `touchTarget`, with the header's `inset`), so a long name ends in "…" instead of running
+ * under them.
+ */
+export function headerTitleMaxWidth(windowWidth: number, touchTarget: number, inset: number): number {
+  return Math.max(0, windowWidth - 2 * (touchTarget + inset));
+}
+
+/** `photoSource` loads people's photos (the app's `usePhotoSource`); without it, rows show initials. */
+export function conversationRow(conversation: Conversation, myId: string | null, photoSource?: PhotoSource): ConversationRow {
+  return {
+    id: conversation.id,
+    name: conversationTitle(conversation),
+    ...conversationAvatar(conversation, photoSource),
     excerpt: previewText(conversation, myId),
     lastMessageDeletion: lastMessageDeletion(conversation),
     lastActivityAt: conversation.lastActivityAt,
