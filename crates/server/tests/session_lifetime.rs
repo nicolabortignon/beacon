@@ -112,8 +112,10 @@ async fn sliding_never_takes_a_session_past_its_cap(db: PgPool) {
         .parse()
         .unwrap();
     let ten_days = 10 * 24 * 60 * 60;
+    // The expiry is the database's time and `Max-Age` counts from the server's clock: a minute
+    // either way for the two clocks (Postgres may run in a VM) and a slow request.
     assert!(
-        (ten_days - 120..=ten_days).contains(&max_age),
+        (ten_days - 120..=ten_days + 60).contains(&max_age),
         "the cookie lives as long as the session: {max_age}"
     );
     let body = body_json(response).await;

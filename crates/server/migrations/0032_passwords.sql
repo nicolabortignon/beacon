@@ -5,7 +5,7 @@
 --   drop table password_resets;
 --   alter table sessions drop column revoked_reason;
 --   put back 0003's revoke_access_of_deactivated_user() (sessions and invites only);
---   delete from _sqlx_migrations where version = 28;
+--   delete from _sqlx_migrations where version = 32;
 -- Sessions capped below stay capped.
 
 -- Why a session was ended, when a password change or reset ended it, so a device presenting it

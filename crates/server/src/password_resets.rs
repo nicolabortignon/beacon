@@ -6,7 +6,7 @@
 //! day, travelling only in the link's path (the server logs route templates, never paths). A link
 //! carries its issuer's authority: it works only while the issuer is active and could still create
 //! it for the person as they are now (`policy::password_reset_carries_authority`). Deactivating
-//! either revokes it (0028's trigger), a role change revokes the links it puts beyond their
+//! either revokes it (0032's trigger), a role change revokes the links it puts beyond their
 //! issuer ([`revoke_links_beyond`]), and using one checks again.
 //!
 //! Using a link sets the password, ends every session of the person's (closing their sockets),

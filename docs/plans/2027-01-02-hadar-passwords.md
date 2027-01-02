@@ -28,7 +28,7 @@
    - **Someone signed in** who opens a reset link is asked to sign out first, as the invite page does.
 3. **"Forgot your password?"** on the web and mobile sign-in screens: a quiet disclosure that reveals "Ask an admin in your organisation for a password reset link." It makes no request, so it reveals nothing about which accounts exist.
 4. **Session lifetime cap (F2):** web sessions end 90 days after they were created, mobile ones after 180, however much they're used.
-   - `expires_at` never passes `created_at + cap`: at creation, when it slides, and (migration 0028) for existing sessions, so very old ones end at deploy: the changelog says so.
+   - `expires_at` never passes `created_at + cap`: at creation, when it slides, and (migration 0032) for existing sessions, so very old ones end at deploy: the changelog says so.
    - The session lookup also checks the cap itself, so no row can outlive it whatever its `expires_at`.
    - Ended rows go with the existing hourly prune (a week after they end), as do ended reset links.
    - The client sees `401` and the usual signed-out flow. A sliding cookie's `Max-Age` follows the capped expiry.
@@ -51,7 +51,7 @@
 
 Sample people are refused by the console's `lock_target` (`403`), as for every console action. `password_reset_carries_authority(issuer_role, target_role)` is the same rule, for using a link.
 
-### Data model: migration `0028_passwords.sql`
+### Data model: migration `0032_passwords.sql` (0028 when planned; renumbered after 0029 was released in 0.0.59, with 0030 and 0031 claimed provisionally)
 
 ```sql
 alter table sessions add column revoked_reason text
@@ -79,7 +79,7 @@ update sessions set expires_at = created_at + interval '180 days'
     where client = 'mobile' and expires_at > created_at + interval '180 days';
 ```
 
-0003's `revoke_access_of_deactivated_user()` is replaced to also revoke open reset links issued by or for the person. `tests/sample_data.rs`'s foreign-key list gains the two keys (sample people never issue or receive links). **Rolling back** (by hand): `drop table password_resets; alter table sessions drop column revoked_reason;`, put back 0003's function, `delete from _sqlx_migrations where version = 28;`. Capped sessions stay capped.
+0003's `revoke_access_of_deactivated_user()` is replaced to also revoke open reset links issued by or for the person. `tests/sample_data.rs`'s foreign-key list gains the two keys (sample people never issue or receive links). **Rolling back** (by hand): `drop table password_resets; alter table sessions drop column revoked_reason;`, put back 0003's function, `delete from _sqlx_migrations where version = 32;`. Capped sessions stay capped.
 
 ### API (`/api/v1`)
 
@@ -150,7 +150,7 @@ Every field is labelled and its errors are announced (S2 `Form` validation); the
 ## Tasks (TDD)
 
 1. Plan (this file) and the board.
-2. Migration 0028; policy rule and tests; error codes; rate limits.
+2. Migration 0032 (planned as 0028); policy rule and tests; error codes; rate limits.
 3. Session cap: create, refresh, lookup; `revoked_reason` and `401 password_changed`; tests.
 4. Change password: endpoint, rotation, revocation, audit, limits; the sign-in guard; tests.
 5. Reset links: create, preview, complete; authority on role change and deactivation; tests.
