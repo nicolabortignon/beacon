@@ -48,6 +48,11 @@ export function ProfilePhotoSection({user}: {user: User}) {
   const [failure, setFailure] = useState<{id: number; message: string} | null>(null);
   // S2's focusable ref, for moving focus to Upload photo once Remove photo… is gone.
   const choose = useRef<{focus(): void; UNSAFE_getDOMNode(): HTMLButtonElement | null}>(null);
+  // One change at a time: while a photo goes up or is removed, another file (chosen, dropped or
+  // pasted) and Remove photo… wait. Each `mutate` starts a mutation of its own, so a second one
+  // would race the first: the slower could win though it wasn't the last choice, and a removal
+  // during an upload would be undone by it. Set at once: `isPending` follows a render later.
+  const working = useRef(false);
 
   function fail(message: string) {
     setFailure(previous => ({id: (previous?.id ?? 0) + 1, message}));
@@ -86,7 +91,10 @@ export function ProfilePhotoSection({user}: {user: User}) {
       toast('positive', 'Photo updated');
     },
     onError: error => fail(error instanceof PhotoRefused ? error.message : photoFailure(error)),
-    onSettled: () => setProgress(null)
+    onSettled: () => {
+      working.current = false;
+      setProgress(null);
+    }
   });
 
   const remove = useMutation({
@@ -97,16 +105,22 @@ export function ProfilePhotoSection({user}: {user: User}) {
       // Remove photo… is gone: focus moves to the way to add one again.
       requestAnimationFrame(() => choose.current?.focus());
     },
-    onError: error => fail(`Your photo wasn’t removed. ${errorMessage(error)}`)
+    onError: error => fail(`Your photo wasn’t removed. ${errorMessage(error)}`),
+    onSettled: () => {
+      working.current = false;
+    }
   });
+  const busy = set.isPending || remove.isPending;
 
   function onFile(file: File) {
+    if (working.current) return;
     setFailure(null);
     const refusal = photoFileRefusal(file);
     if (refusal) {
       fail(refusal);
       return;
     }
+    working.current = true;
     set.mutate(file);
   }
 
@@ -126,6 +140,9 @@ export function ProfilePhotoSection({user}: {user: User}) {
             isFilled={hasPhoto}
             replaceMessage="Drop a photo to replace yours"
             aria-label="Drop a photo to use as your profile photo"
+            // S2's DropZone has no isDisabled: while busy, a drag shows it can't be dropped, and a
+            // drop or paste that comes anyway is ignored by onFile.
+            getDropOperation={busy ? () => 'cancel' : undefined}
             onDrop={async event => {
               const item = event.items.find(item => item.kind === 'file');
               if (item?.kind === 'file') onFile(await item.getFile());
@@ -139,7 +156,11 @@ export function ProfilePhotoSection({user}: {user: User}) {
                     const file = files?.[0];
                     if (file) onFile(file);
                   }}>
-                  <Button ref={choose} variant="secondary" isPending={set.isPending}>
+                  <Button
+                    ref={choose}
+                    variant="secondary"
+                    isPending={set.isPending}
+                    isDisabled={remove.isPending}>
                     {hasPhoto ? 'Change photo' : 'Upload photo'}
                   </Button>
                 </FileTrigger>
@@ -153,7 +174,10 @@ export function ProfilePhotoSection({user}: {user: User}) {
         {hasPhoto && (
           <div>
             <DialogTrigger>
-              <Button variant="secondary" isPending={remove.isPending}>
+              <Button
+                variant="secondary"
+                isPending={remove.isPending}
+                isDisabled={set.isPending}>
                 Remove photo…
               </Button>
               <AlertDialog
@@ -162,6 +186,8 @@ export function ProfilePhotoSection({user}: {user: User}) {
                 primaryActionLabel="Remove photo"
                 cancelLabel="Cancel"
                 onPrimaryAction={() => {
+                  if (working.current) return;
+                  working.current = true;
                   setFailure(null);
                   remove.mutate();
                 }}>
