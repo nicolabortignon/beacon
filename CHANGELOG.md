@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.36] - 2027-01-02
+
 The mobile app's building blocks take more after Spectrum 2: a blue progress circle and bar, toasts that confirm or offer Try again, a picker for choosing from a list, switches you can turn on from anywhere on their row, and overlapping avatars.
 
 ### Added
