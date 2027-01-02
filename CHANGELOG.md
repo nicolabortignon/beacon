@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Beacon's security baseline is checked and tightened: stricter browser headers, limits on every kind of change, harder-to-guess passwords and, over HTTPS, a session cookie no other page can touch (Hadar, security baseline).
+
+### Security
+- Every response now tells browsers to turn off features Beacon never uses (camera, microphone, location, payments and devices such as USB), not to let other sites' windows reach Beacon's or embed its responses, and, when Beacon is reached over HTTPS (`BEACON_PUBLIC_URL` is https, or a trusted proxy says so), to use HTTPS for it for a year. API responses get a content security policy of their own that lets them load and run nothing, should one ever be opened as a page.
+
 ## [0.0.47] - 2027-01-02
 
 Owners and admins make a group required, for everyone or for the people they choose, and the people it's required for stay in it (Gacrux).

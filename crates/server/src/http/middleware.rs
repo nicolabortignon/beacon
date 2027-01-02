@@ -1,12 +1,12 @@
-//! Middleware applied to every request, outermost first: request IDs, tracing, panic recovery,
-//! compression and a timeout.
+//! Middleware applied to every request, outermost first: HSTS over HTTPS, request IDs, tracing,
+//! security headers, panic recovery, compression and a timeout.
 
 use std::any::Any;
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::MatchedPath;
+use axum::extract::{MatchedPath, State};
 use axum::http::{HeaderName, HeaderValue, Request, Response, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
@@ -22,7 +22,9 @@ use tower_http::trace::{OnResponse, TraceLayer};
 use tracing::Span;
 use uuid::Uuid;
 
+use super::RequestMeta;
 use super::problem::Problem;
+use crate::AppState;
 
 /// How long a handler may take to start its response. WebSocket upgrades answer at once, so
 /// long-lived sockets aren't affected. Uploads have longer: see [`upload_timeout`].
@@ -37,10 +39,19 @@ const MAX_REQUEST_ID_LEN: usize = 128;
 /// policy is the backstop if a dependency tries (S2's Adobe font loader is stubbed out at build
 /// time; see docs/research/spectrum-implementation.md). Inline styles stay allowed for React
 /// Spectrum.
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
+const WEB_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
     style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; \
     connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; \
     frame-ancestors 'none'";
+/// API responses are data, never pages: opened in a tab, they may load and run nothing. Media
+/// sets a stricter policy of its own (a sandbox).
+const API_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; frame-ancestors 'none'";
+/// Browser features Beacon never uses, turned off for its pages and anything they embed.
+const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), \
+    serial=(), hid=(), midi=(), bluetooth=(), display-capture=()";
+/// Sent over HTTPS only, where it means something. A year, and for this host alone: no
+/// `includeSubDomains` or `preload`, which would bind the organisation's other hosts too.
+const STRICT_TRANSPORT_SECURITY: &str = "max-age=31536000";
 /// Probes log at debug level, so container health checks don't flood the logs.
 const PROBE_ROUTES: [&str; 2] = ["/api/health", "/api/ready"];
 
@@ -65,9 +76,20 @@ pub(super) fn wrap<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Route
                 "strict-origin-when-cross-origin",
             ))
             .layer(security_header(header::X_FRAME_OPTIONS, "DENY"))
+            .layer(middleware::from_fn(content_security_policy))
             .layer(security_header(
-                header::CONTENT_SECURITY_POLICY,
-                CONTENT_SECURITY_POLICY,
+                HeaderName::from_static("permissions-policy"),
+                PERMISSIONS_POLICY,
+            ))
+            // No window Beacon opens, or that opens Beacon, gets a handle on the other.
+            .layer(security_header(
+                HeaderName::from_static("cross-origin-opener-policy"),
+                "same-origin",
+            ))
+            // Other sites can't embed Beacon's responses (images, scripts, JSON).
+            .layer(security_header(
+                HeaderName::from_static("cross-origin-resource-policy"),
+                "same-origin",
             ))
             .layer(CatchPanicLayer::custom(panic_response))
             .layer(
@@ -100,11 +122,51 @@ fn security_header(name: HeaderName, value: &'static str) -> SetResponseHeaderLa
     SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value))
 }
 
+/// Whether `path` is under the JSON API.
+fn is_api(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
+}
+
+/// The web app's content security policy on its pages and files, the API's on API responses,
+/// unless the response has one of its own.
+async fn content_security_policy(request: Request<Body>, next: Next) -> Response<Body> {
+    let policy = if is_api(request.uri().path()) {
+        API_CONTENT_SECURITY_POLICY
+    } else {
+        WEB_CONTENT_SECURITY_POLICY
+    };
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(policy));
+    response
+}
+
+/// Adds `Strict-Transport-Security` when the client reached Beacon over HTTPS:
+/// `BEACON_PUBLIC_URL` is https, or a trusted reverse proxy says so. Outermost, so every
+/// response gets it, timeouts and panics included.
+pub(super) async fn strict_transport_security(
+    State(state): State<AppState>,
+    request: Request<Body>,
+    next: Next,
+) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let https = RequestMeta::reached_over_https(&parts, &state);
+    let mut response = next.run(Request::from_parts(parts, body)).await;
+    if https {
+        response
+            .headers_mut()
+            .entry(header::STRICT_TRANSPORT_SECURITY)
+            .or_insert(HeaderValue::from_static(STRICT_TRANSPORT_SECURITY));
+    }
+    response
+}
+
 /// Answers 503 when a handler takes longer than [`REQUEST_TIMEOUT`] to start its response: a
 /// problem under `/api`, plain text elsewhere.
 async fn time_out_slow_requests(request: Request<Body>, next: Next) -> Response<Body> {
-    let path = request.uri().path();
-    let api = path == "/api" || path.starts_with("/api/");
+    let api = is_api(request.uri().path());
     let limit = upload_timeout(&request).unwrap_or(REQUEST_TIMEOUT);
     match tokio::time::timeout(limit, next.run(request)).await {
         Ok(response) => response,
