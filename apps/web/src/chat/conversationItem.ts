@@ -37,14 +37,23 @@ export function otherPerson(conversation: Conversation) {
   return conversation.kind === 'direct' ? conversation.members[0] : undefined;
 }
 
-/** A conversation as `ConversationList` shows it. */
+/**
+ * A conversation as `ConversationList` shows it: a one-to-one with the other person's colour, a
+ * group with its listed members (up to 5, those there longest first) and its size, for the
+ * overlapping initials and their "+N".
+ */
 export function conversationItem(conversation: Conversation, readerId: string): ConversationItem {
+  const deletion = lastMessageDeletion(conversation);
   return {
     id: conversation.id,
     name: conversationTitle(conversation),
     avatarId: otherPerson(conversation)?.user.id,
+    ...(conversation.kind === 'group' && {
+      members: conversation.members.map(({user}) => ({id: user.id, name: user.displayName})),
+      memberCount: conversation.memberCount
+    }),
     excerpt: excerptLine(conversation, readerId),
-    lastMessageDeletion: lastMessageDeletion(conversation),
+    ...(deletion && {lastMessageDeletion: deletion}),
     lastActivityAt: conversation.lastActivityAt,
     unreadCount: conversation.unreadCount,
     href: chatHref(conversation.id)

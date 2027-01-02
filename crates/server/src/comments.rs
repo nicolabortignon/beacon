@@ -306,7 +306,8 @@ async fn save_mentions(
             .await?;
     let now: Vec<Uuid> = sqlx::query_scalar(
         "insert into comment_mentions (comment_id, user_id) \
-         select $1, id from users where id = any($2) order by id for key share \
+         select $1, id from users where id = any($2) and status <> 'invited' \
+         order by id for key share \
          returning user_id",
     )
     .bind(comment)

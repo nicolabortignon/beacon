@@ -14,6 +14,9 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'invite.accepted': 'Accepted an invite',
   'session.revoked': 'Signed out a device',
   'user.updated': 'Updated their profile',
+  'user.role_changed': 'Changed someone’s role',
+  'user.deactivated': 'Deactivated someone',
+  'user.reactivated': 'Reactivated someone',
   'group.created': 'Created a group',
   'group.updated': 'Changed a group’s settings',
   'group.archived': 'Archived a group',
@@ -57,7 +60,7 @@ export const ACTION_KINDS = [
   {id: 'comment.', label: 'Comments'},
   {id: 'announcement.', label: 'Announcements'},
   {id: 'invite.', label: 'Invites'},
-  {id: 'user.,session.', label: 'Profiles and devices'},
+  {id: 'user.,session.', label: 'People and devices'},
   {id: 'moderation.', label: 'Moderation'},
   {id: 'setup.,sample_data.', label: 'The organisation'}
 ] as const;

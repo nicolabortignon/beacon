@@ -10,7 +10,8 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../meta' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
 import {Initials} from '../../app/Initials';
-import {formatRelativeTime} from '../../lib/format';
+import {formatRelativeTime, plural} from '../../lib/format';
+import {InitialsGroup, type InitialsGroupPerson} from '../InitialsGroup';
 import {UnreadBadge, unreadCount, unreadLabel} from '../unread';
 import {useNow} from '../useNow';
 import {type ChatMessageDeletion, tombstoneText} from './chatModel';
@@ -20,8 +21,19 @@ export interface ConversationItem {
   id: string;
   /** The group's name, or the other members' names. */
   name: string;
-  /** A one-to-one's other person, for the colour of their initials. Left out for groups (grey). */
+  /** A one-to-one's other person, for the colour of their initials. Left out for groups. */
   avatarId?: string;
+  /**
+   * A group's members besides the reader, as the server lists them (up to 5, those there longest
+   * first): the first two show as overlapping initials. Left out for a one-to-one; a group with no
+   * one listed shows its name's initials in grey.
+   */
+  members?: readonly InitialsGroupPerson[];
+  /**
+   * A group's number of people, the reader included, as the server counts them: the "+N" under the
+   * initials counts the others from it. Left out for a one-to-one.
+   */
+  memberCount?: number;
   /** Plain text of the last message, shown on one line: "Ben: the new icons are in". */
   excerpt?: string;
   /**
@@ -40,13 +52,23 @@ export interface ConversationItem {
 // Inside a ListView row, children are laid out on the row's grid: S2 names its areas "icon",
 // "label", "description" and "trailing-icon". Rows opt out of forced colours (S2 paints their
 // states itself), so every colour here names its forced-colours value too.
+//
+// The leading cell is as wide as a one-to-one's 32px initials in every row, so names line up down
+// the list. A group's two 20px circles, overlapping by S2's quarter, are 35px wide and sit centred
+// on it, 1.5px past each edge (the name stays 10.5px away); "+N" goes under them, not after them
+// as in S2's AvatarGroup, which would push the group's name to the right.
 const avatarCell = style({
   gridArea: 'icon',
   gridRowEnd: 'span 2',
   alignSelf: 'center',
   display: 'flex',
+  justifyContent: 'center',
+  width: 32,
   marginEnd: 12
 });
+
+/** A group shows its first two members, with "+N" for the rest. */
+const GROUP_AVATARS_SHOWN = 2;
 
 const body = style({
   gridColumnStart: 'label',
@@ -113,7 +135,13 @@ function previewOf(conversation: ConversationItem): {text?: string; isTombstone:
  * count as the badge shows it, when, then the last message (or what its tombstone says).
  */
 function labelOf(conversation: ConversationItem, when: string): string {
-  const summary = `${unreadLabel(conversation.name, conversation.unreadCount)}, ${when}`;
+  // A group's size follows its name ("All hands, 20 people, 2 unread"), as the app reads it: the
+  // overlapping initials that show it are hidden from screen readers.
+  const name =
+    conversation.memberCount === undefined
+      ? conversation.name
+      : `${conversation.name}, ${plural(conversation.memberCount, 'person', 'people')}`;
+  const summary = `${unreadLabel(name, conversation.unreadCount)}, ${when}`;
   const {text} = previewOf(conversation);
   return text ? `${summary}. ${text}` : summary;
 }
@@ -124,20 +152,39 @@ export type ConversationListItemProps = ConversationItem & {
 };
 
 /**
- * One conversation: initials (coloured for a person, grey for a group), the name (bold while
- * unread), the last message on one line (or, deleted, what its tombstone says, in Geist Mono), the
- * time, and the unread count. The whole row is a link. It renders a ListViewItem, so it goes
- * inside a ConversationList (or another S2 ListView).
+ * One conversation: a person's initials in their colour, or a group's first two members' initials
+ * overlapping with "+N" under them; the name (bold while unread), the last message on one line (or,
+ * deleted, what its tombstone says, in Geist Mono), the time, and the unread count. The whole row
+ * is a link, named by the conversation, so the initials are hidden from screen readers. It renders
+ * a ListViewItem, so it goes inside a ConversationList (or another S2 ListView).
  */
 export function ConversationListItem(props: ConversationListItemProps) {
-  const {id, name, avatarId, lastActivityAt, unreadCount: count, href} = props;
+  const {
+    id,
+    name,
+    avatarId,
+    members,
+    memberCount,
+    lastActivityAt,
+    unreadCount: count,
+    href
+  } = props;
   const when = formatRelativeTime(lastActivityAt, props.now);
   const isUnread = unreadCount(count) > 0;
   const preview = previewOf(props);
   return (
     <ListViewItem id={id} href={href} textValue={labelOf(props, when)}>
       <span className={avatarCell}>
-        <Initials name={name} id={avatarId} />
+        {members && members.length > 0 ? (
+          <InitialsGroup
+            people={members}
+            max={GROUP_AVATARS_SHOWN}
+            // memberCount includes the reader, who isn't among the members.
+            total={memberCount === undefined ? undefined : memberCount - 1}
+          />
+        ) : (
+          <Initials name={name} id={avatarId} />
+        )}
       </span>
       <span className={body}>
         <span className={nameText}>

@@ -1,8 +1,8 @@
 import type { Group } from '@beacon/core';
-import { ProgressCircle, useTheme } from '@beacon/ui-native';
+import { ProgressCircle, useShowToast, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { AccessibilityInfo, View } from 'react-native';
+import { View } from 'react-native';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { GroupForm } from '@/components/GroupForm';
 import { StackScroll } from '@/components/Screen';
@@ -20,6 +20,7 @@ export default function EditGroupScreen() {
   const api = useApi();
   const router = useRouter();
   const { spacing } = useTheme();
+  const showToast = useShowToast();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [saved, setSaved] = useState(false);
 
@@ -71,7 +72,7 @@ export default function EditGroupScreen() {
           const result = await updateGroup(api, group.id, changes);
           if (!result.ok) return result.error;
           appEvents.emit({ type: 'group-changed', group: result.data });
-          AccessibilityInfo.announceForAccessibilityWithOptions('Group saved.', { queue: true });
+          showToast('positive', 'Group settings saved.');
         }
         setSaved(true);
         return null;

@@ -30,7 +30,7 @@ const lastBy = (author: typeof owner, excerpt: string | null = 'See you at ten')
 describe('conversationItem', () => {
   it('names a one-to-one after the other person, in their colour, linking to it', () => {
     const item = conversationItem(directFixture(1, {unreadCount: 3}), owner.id);
-    expect(item).toEqual({
+    expect(item).toStrictEqual({
       id: directFixture().id,
       name: 'Theo Mensah',
       avatarId: member.id,
@@ -41,7 +41,7 @@ describe('conversationItem', () => {
     });
   });
 
-  it('names a group by its name, or its people, in grey', () => {
+  it('names a group by its name, or its people', () => {
     expect(conversationItem(groupChatFixture(), owner.id)).toMatchObject({
       name: 'Design team',
       avatarId: undefined
@@ -49,6 +49,15 @@ describe('conversationItem', () => {
     expect(conversationItem(groupChatFixture(2, {name: null}), owner.id).name).toBe(
       'Priya Raman and Theo Mensah'
     );
+  });
+
+  it('gives a group’s members, in the server’s order, and its size, the reader included', () => {
+    const item = conversationItem(groupChatFixture(2, {memberCount: 20}), owner.id);
+    expect(item.members).toEqual([
+      {id: admin.id, name: 'Priya Raman'},
+      {id: member.id, name: 'Theo Mensah'}
+    ]);
+    expect(item.memberCount).toBe(20);
   });
 });
 

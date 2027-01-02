@@ -5,7 +5,7 @@
 // (components/engagement/PollBuilder.tsx) or photos and files (components/composer/), never both.
 
 import type { GroupRef, HashtagCount, Post, UserSummary } from '@beacon/core';
-import { ActionButton, Avatar, Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, Tray, useTheme } from '@beacon/ui-native';
+import { ActionButton, Avatar, Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, Tray, useShowToast, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
@@ -72,6 +72,12 @@ const PRIVACY_ICONS: Readonly<Record<GroupRef['privacy'], IconName>> = { open: '
 
 const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
 
+/**
+ * Long enough for the composer to close: its confirmation shows after that, on the screen underneath,
+ * as on iOS a full-screen modal covers the app's toasts.
+ */
+const CLOSED_MS = 500;
+
 export default function ComposeScreen() {
   const params = useLocalSearchParams<{ groupId?: string; postId?: string }>();
   const postId = typeof params.postId === 'string' && params.postId !== '' ? params.postId : null;
@@ -82,6 +88,7 @@ export default function ComposeScreen() {
   const { signedIn } = useSession();
   const theme = useTheme();
   const { colors, spacing } = theme;
+  const showToast = useShowToast();
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
@@ -252,7 +259,8 @@ export default function ComposeScreen() {
     }
     if (result.ok) {
       appEvents.emit(editing ? { type: 'post-updated', post: result.data } : { type: 'post-created', post: result.data });
-      announce(editing ? 'Post saved.' : 'Posted.');
+      const confirmation = editing ? 'Post updated.' : `Posted in ${result.data.group.name}.`;
+      setTimeout(() => showToast('positive', confirmation), CLOSED_MS);
       setDone(true);
       return;
     }

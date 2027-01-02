@@ -71,6 +71,10 @@ pub enum Limit {
     Report,
     /// Decisions one moderator makes about reports (dismissing, removing): 60 a minute.
     Moderate,
+    /// Changes one owner or admin makes to people (invites, new links and revoking them; role
+    /// changes; deactivating and reactivating): 60 a minute, so a stolen admin session can't
+    /// empty the organisation in seconds.
+    ManagePeople,
 }
 
 impl Limit {
@@ -83,7 +87,11 @@ impl Limit {
             Self::Create | Self::Report => 20,
             Self::RealtimeConnect => 30,
             Self::React | Self::MarkRead => 120,
-            Self::ViewReport | Self::Search | Self::ChatMessage | Self::Moderate => 60,
+            Self::ViewReport
+            | Self::Search
+            | Self::ChatMessage
+            | Self::Moderate
+            | Self::ManagePeople => 60,
             Self::Typeahead | Self::ChatRead => 300,
             Self::Edit | Self::Upload | Self::LinkPreview => 30,
             Self::Announce => 10,

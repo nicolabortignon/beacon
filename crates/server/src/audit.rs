@@ -24,6 +24,12 @@ pub enum Action {
     SessionRevoked,
     /// A person changed their profile (the details list the changed fields, not their values).
     UserUpdated,
+    /// An owner or admin changed someone's organisation role (from, to).
+    UserRoleChanged,
+    /// An owner or admin deactivated someone (with how many sessions and invites ended).
+    UserDeactivated,
+    /// An owner or admin reactivated someone.
+    UserReactivated,
     GroupCreated,
     /// A group's settings changed (the details list the changed fields).
     GroupUpdated,
@@ -71,13 +77,16 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 32] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
         Self::InviteAccepted,
         Self::SessionRevoked,
         Self::UserUpdated,
+        Self::UserRoleChanged,
+        Self::UserDeactivated,
+        Self::UserReactivated,
         Self::GroupCreated,
         Self::GroupUpdated,
         Self::GroupArchived,
@@ -116,7 +125,10 @@ impl Action {
             Self::SetupCompleted | Self::SampleDataAdded | Self::SampleDataRemoved => "instance",
             Self::InviteCreated | Self::InviteRevoked | Self::InviteAccepted => "invite",
             Self::SessionRevoked => "session",
-            Self::UserUpdated => "user",
+            Self::UserUpdated
+            | Self::UserRoleChanged
+            | Self::UserDeactivated
+            | Self::UserReactivated => "user",
             Self::GroupCreated
             | Self::GroupUpdated
             | Self::GroupArchived
@@ -146,6 +158,9 @@ impl Action {
             Self::InviteAccepted => "invite.accepted",
             Self::SessionRevoked => "session.revoked",
             Self::UserUpdated => "user.updated",
+            Self::UserRoleChanged => "user.role_changed",
+            Self::UserDeactivated => "user.deactivated",
+            Self::UserReactivated => "user.reactivated",
             Self::GroupCreated => "group.created",
             Self::GroupUpdated => "group.updated",
             Self::GroupArchived => "group.archived",

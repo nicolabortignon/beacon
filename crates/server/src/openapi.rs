@@ -43,7 +43,7 @@ use crate::realtime::RealtimeMessage;
         (name = "chat", description = "One-to-one and group conversations, their people and messages, and the caller's last-read marker. Only members can read a conversation or learn that it exists."),
         (name = "realtime", description = "The realtime event stream: a WebSocket telling clients what changed, with resume."),
         (name = "moderation", description = "The moderation queue: reports about posts, comments and chat messages, gathered by what they're about, and the decisions on them. For organisation owners and admins, and a group's admins and moderators for its posts and comments."),
-        (name = "admin", description = "Running the organisation: sample data, for owners, and the audit log, for owners and admins."),
+        (name = "admin", description = "Running the organisation: people (their roles, deactivating and reactivating them, and invited people's invites) and the audit log, for owners and admins, and sample data, for owners."),
     ),
     // Schemas only query parameters refer to, which utoipa doesn't collect by itself, and the
     // messages of the realtime stream, which a WebSocket carries outside any response.

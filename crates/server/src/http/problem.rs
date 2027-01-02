@@ -97,6 +97,9 @@ pub enum ErrorCode {
     AnnouncementLimit,
     /// The announcement has ended: it's no longer pinned and takes no more acknowledgements.
     AnnouncementEnded,
+    /// The organisation would be left without an active owner: make someone else an owner
+    /// first.
+    LastOwner,
     /// The person has saved the most posts Beacon keeps: remove some from Saved first.
     SavedLimit,
     /// A moderator removed this content: show that it was removed, not what it said.
@@ -257,6 +260,8 @@ pub enum ApiError {
     AnnouncementLimit,
     #[error("announcement ended")]
     AnnouncementEnded,
+    #[error("last owner")]
+    LastOwner,
     #[error("saved limit")]
     SavedLimit,
     /// A moderator removed it: 410 `content_removed`, saying what it was (`post`).
@@ -388,6 +393,9 @@ impl ApiError {
                     "This announcement has ended, so it's no longer pinned and needs no \
                      acknowledgement.",
                 ),
+            Self::LastOwner => problem(StatusCode::CONFLICT, C::LastOwner).with_detail(
+                "The organisation needs at least one owner. Make someone else an owner first.",
+            ),
             Self::SavedLimit => problem(StatusCode::CONFLICT, C::SavedLimit).with_detail(
                 "You've saved 5,000 posts, the most Beacon keeps. Remove some from Saved first.",
             ),

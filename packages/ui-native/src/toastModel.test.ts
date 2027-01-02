@@ -8,6 +8,7 @@ import {
   toastAnnouncement,
   toastBottomOffset,
   toastColors,
+  toastControls,
   toastGlyph,
   toastStays,
   toastTimeout,
@@ -266,6 +267,32 @@ describe('ToastQueue', () => {
     close();
     close();
     expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('toastControls', () => {
+  it('shows toasts on the provider’s queue, with a function that closes each', () => {
+    const { queue, message } = setup();
+    const { showToast } = toastControls(queue);
+    const close = showToast('positive', 'Post deleted.', { actionLabel: 'Undo', onAction: () => undefined });
+    expect(queue.getVisible()).toMatchObject({ variant: 'positive', message: 'Post deleted.', actionLabel: 'Undo' });
+    close();
+    expect(message()).toBeNull();
+  });
+
+  it('clears the queue, the toast on screen and those waiting, so signing out leaves none behind', () => {
+    const { queue, advance, message } = setup();
+    const { showToast, clearToasts } = toastControls(queue);
+    const onClose = vi.fn();
+    showToast('negative', 'The post wasn’t pinned.', { onClose });
+    showToast('positive', 'Post deleted.', { onClose });
+    clearToasts();
+    expect(message()).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(2);
+    // Nothing comes back, and no timer closes anything later.
+    advance(TOAST_TIMEOUT_MS * 2);
+    expect(message()).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
 

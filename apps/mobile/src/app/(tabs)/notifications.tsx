@@ -7,9 +7,10 @@ import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { HeaderButton } from '@/components/HeaderButton';
 import { Screen } from '@/components/Screen';
-import { announce, showFailure } from '@/lib/feedback';
+import { announce } from '@/lib/feedback';
 import { isListLoaded, notificationRoute, notificationRow, notificationsStore } from '@/lib/notifications';
 import { useApi } from '@/lib/session';
+import { useShowFailure } from '@/lib/toast';
 import { useNotifications } from '@/lib/useNotifications';
 import { useNow } from '@/lib/useNow';
 
@@ -24,6 +25,7 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const { spacing } = useTheme();
   const now = useNow();
+  const showFailure = useShowFailure();
   const list = useNotifications(api);
   const { state, items, markRead, markAllRead } = list;
 
