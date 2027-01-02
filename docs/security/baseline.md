@@ -18,9 +18,9 @@ The checklist of Beacon's security baseline: what each item requires, whether Be
 | Uploads | 7 | 0 | 0 | 0 |
 | Authorization and audit | 4 | 1 | 0 | 0 |
 | Secrets and logging | 5 | 0 | 1 | 0 |
-| Dependencies | 3 | 0 | 2 | 0 |
+| Dependencies | 3 | 1 | 2 | 0 |
 | Deployment | 6 | 0 | 4 | 0 |
-| **Total** | **77** | **10** | **17** | **1** |
+| **Total** | **77** | **11** | **17** | **1** |
 
 The biggest gaps aren't code this branch should write: **nobody can change or reset a password**, **there's no TLS in front of staging**, and **the HTTP server has no header-read timeout**. All three are in [Follow-ups](#follow-ups), and in the list [before 0.1.0](#before-010).
 
@@ -216,7 +216,8 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | TLS is rustls with ring; no OpenSSL or native-tls anywhere in the tree (`cargo tree -i ring` shows rustls, sqlx and the link previewer only) | met | `Cargo.toml` | `cargo tree` |
 | Duplicates (`cargo tree -d`) are version splits of well-maintained crates: RustCrypto's `digest` 0.10/0.11 and friends, `rand` 0.9/0.10, `getrandom` 0.2/0.3/0.4, `syn` 2/3, `hashbrown`, `miniz_oxide`. None unmaintained or known-bad that I know of | met | — | — |
 | npm: only two packages have install scripts, `@swc/core` (through `unplugin-parcel-macros`, the S2 style macro) and `fsevents` (through Vite). Both are build tools, not in the production bundle, and npm 11 doesn't run their scripts until they're approved | met | `package-lock.json` | `npm install-scripts ls` |
-| Advisory checks (`cargo audit` or `cargo deny check advisories`, `npm audit --omit=dev`): neither cargo tool is installed here and agents don't install tools | **follow-up** | See [F7](#f7-dependency-advisories) | — |
+| Advisory checks before each release: npm's and RustSec's advisories for the production dependencies | **fixed** | `scripts/security/audit-deps.sh` runs `npm audit --omit=dev` and `cargo audit` (in a throwaway container, since agents don't install tools; so the owner or Martin runs it); `scripts/release.sh` and the README say to run it first. See [F7](#f7-dependency-advisories) | `scripts/test/release_test.sh` (it exists, is executable, is valid bash and `release.sh` names it) |
+| The first run (2027-01-02) found 7 npm advisories, all in the mobile app's production dependencies: `react-native-svg` → `css-select`, `css-what`, `domutils`; `expo` → `@expo/fingerprint` → `minimatch`. Rust was clean | follow-up | Handed to Aston, who owns the mobile app's dependencies ([F7](#f7-dependency-advisories)) | — |
 | `vendor/image-webp` is a patched copy: it won't get upstream fixes by itself | follow-up | Watch image-webp's releases; drop the patch once upstream has the fix ([F7](#f7-dependency-advisories)) | — |
 
 ## Deployment
@@ -259,7 +260,7 @@ The follow-ups to finish before the MVP, as the independent review of this branc
 
 1. **[F1](#f1-password-change-and-reset), password change and reset**, with [F2](#f2-absolute-session-lifetime)'s absolute session lifetime: Martin builds both next, as one feature.
 2. **[F3](#f3-tls-for-staging-and-production), TLS** in front of staging, and in the production docs; HSTS (`BEACON_HSTS_MAX_AGE`) only once Beacon has a host name of its own, starting at 300 seconds.
-3. **[F7](#f7-dependency-advisories), an advisory run** (`cargo deny check advisories` or `cargo audit`, and `npm audit --omit=dev`) before the release, ideally in CI.
+3. **[F7](#f7-dependency-advisories), an advisory run** with `scripts/security/audit-deps.sh` before the release, and the mobile advisories its first run found dealt with (Aston).
 4. **[F4](#f4-http-server-timeouts-and-connection-limits), header timeouts and connection limits**, unless the production docs make a TLS reverse proxy mandatory (it then enforces them).
 5. **[F5](#f5-sign-in-activity)'s warning log**: a `warn` line when sign-in attempts from an address or to an account hit their limit, without the email. The sign-in activity table can follow later.
 
@@ -306,7 +307,9 @@ The limiter is in memory, per process: fine for one container. Before running mo
 
 ### F7. Dependency advisories
 
-**Needs the owner or CI:** agents don't install tools. Run `cargo deny check advisories` (or `cargo audit`) and `npm audit --omit=dev` before each release, ideally in CI, and act on what they find. Watch `image-webp` releases for the fix `vendor/image-webp` carries, and drop the patch then.
+**Met by `scripts/security/audit-deps.sh`, run before each release;** first run 2027-01-02: Rust clean, npm 7 in mobile deps (react-native-svg → css-select, css-what, domutils; expo → @expo/fingerprint → minimatch), handed to Aston.
+
+The script runs `npm audit --omit=dev` for every workspace, and `cargo audit` against `Cargo.lock` in a throwaway `rust` container (only the lock file goes in, read-only; a named volume keeps the cargo-audit build and the RustSec database between runs). Agents don't install tools or start containers, so the owner or Martin runs it; `scripts/release.sh` and the README say to run it first and act on what it finds. It could move into CI once there is one. Still open: the mobile advisories above, and watching `image-webp` releases for the fix `vendor/image-webp` carries, to drop the patch then.
 
 ### F8. Deployment
 

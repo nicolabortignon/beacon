@@ -126,4 +126,4 @@ Uploads and images:
 | `develop` | Integration |
 | `feature/*` | Day-to-day work |
 
-Versions follow SemVer, starting at 0.0.1. Releases are cut with `scripts/release.sh`. See [CLAUDE.md](CLAUDE.md) for the full conventions.
+Versions follow SemVer, starting at 0.0.1. Releases are cut with `scripts/release.sh`. Before each release, run `scripts/security/audit-deps.sh` (npm's and RustSec's advisories for the dependencies; the Rust check runs in a throwaway container) and act on what it finds. See [CLAUDE.md](CLAUDE.md) for the full conventions.
