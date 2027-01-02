@@ -7,6 +7,7 @@
  */
 
 import type { Page, UserSummary } from './accounts';
+import type { Post, PostViewer } from './groups';
 
 /** Beacon's reaction set. */
 export type ReactionType =
@@ -53,6 +54,39 @@ export type PostReactionSummary = ReactionSummary & {
   /** At most 3, newest first, whatever their reaction, as "Who reacted" lists them. */
   recent: UserSummary[];
 };
+
+/**
+ * What `postFaces` reads of a post. `recent` and `recentlySeenBy` are optional because posts kept
+ * from before faces (or answered by an older server) have neither.
+ */
+export type PostFacesSource = Pick<Post, 'seenCount'> & {
+  reactions: ReactionSummary & { recent?: UserSummary[] };
+  recentlySeenBy?: UserSummary[];
+  viewer: Pick<PostViewer, 'canSeeSeenBy'>;
+};
+
+/** The faces shown with a post's engagement: beside its reactions and beside "Seen by". */
+export interface PostFaces {
+  /** The last people to react, newest first; none while nobody reacts. */
+  reactors: UserSummary[];
+  /** The last people to see it, newest first; only for readers who may see who (`canSeeSeenBy`). */
+  seenBy: UserSummary[];
+}
+
+/**
+ * The faces a post shows, the top of the lists its buttons open: `reactions.recent` while anyone
+ * reacts, and `recentlySeenBy` only for a reader who may open "Seen by" and once someone has seen
+ * it; each at most `RECENT_PEOPLE`, and missing fields as none. Shared by the web and mobile.
+ */
+export function postFaces(post: PostFacesSource): PostFaces {
+  const reactors = post.reactions.total > 0 ? (post.reactions.recent ?? []) : [];
+  const seenBy =
+    post.viewer.canSeeSeenBy && post.seenCount > 0 ? (post.recentlySeenBy ?? []) : [];
+  return {
+    reactors: reactors.slice(0, RECENT_PEOPLE),
+    seenBy: seenBy.slice(0, RECENT_PEOPLE),
+  };
+}
 
 /**
  * `PUT /posts/{id}/reaction` and `PUT /comments/{id}/reaction`. A post's answer is a
