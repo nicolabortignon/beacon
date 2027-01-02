@@ -86,7 +86,7 @@ export function PersonPage() {
   const {id} = useParams({from: '/shell/people/$id'});
   const profile = useQuery(profileQuery(id));
 
-  if (profile.isPending) return <ProfilePageSkeleton />;
+  if (profile.isPending) return <ProfilePageSkeleton personId={id} />;
   if (profile.isError) {
     const notFound = problemOf(profile.error)?.status === 404;
     return (
