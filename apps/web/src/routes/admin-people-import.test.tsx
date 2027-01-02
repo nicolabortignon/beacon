@@ -232,7 +232,7 @@ describe('admin: importing people', () => {
 
   it('imports once asked, then offers the results with their links', async () => {
     const downloads = catchDownloads();
-    const {user, api} = renderImport({
+    const {user, api, queryClient} = renderImport({
       routes: {[PREVIEW]: () => json(cleanPreview), [IMPORT]: () => json(result)}
     });
     await user.upload(await filePicker(), csvFile());
@@ -255,6 +255,17 @@ describe('admin: importing people', () => {
     expect(downloads.saved[0]?.name).toMatch(/^beacon-import-results-\d{4}-\d{2}-\d{2}\.csv$/);
     expect(await downloads.text(0)).toBe(result.resultCsv);
     expect(screen.getByText(/Share each link with its person/)).toBeDefined();
+
+    // Moving on, the links go from memory.
+    const holdsLinks = () =>
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .some(mutation => JSON.stringify(mutation.state.data ?? null).includes('invite/abc'));
+    expect(holdsLinks()).toBe(true);
+    await user.click(screen.getByRole('button', {name: 'Import another file'}));
+    await screen.findByRole('heading', {name: 'Choose a file'});
+    await waitFor(() => expect(holdsLinks()).toBe(false));
   });
 
   it('checks again when people changed since the preview', async () => {

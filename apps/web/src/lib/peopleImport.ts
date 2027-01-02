@@ -100,6 +100,9 @@ export function resultSummary(counts: ImportCounts, invitesSent: number): string
   return `${done} ${links} in the results.`;
 }
 
+/** How long a download's address lasts: Safari and older Firefox cancel it if it goes at once. */
+const DOWNLOAD_URL_MS = 1000;
+
 /**
  * Saves `text` as a CSV file called `name`, with a byte order mark so spreadsheets open it as
  * UTF-8. The file is made in the browser: nothing is fetched.
@@ -110,7 +113,7 @@ export function downloadCsv(name: string, text: string): void {
   link.href = url;
   link.download = name;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_MS);
 }
 
 /** “beacon-import-results-2027-01-02.csv”, dated today. */

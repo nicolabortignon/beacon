@@ -117,6 +117,9 @@ export function AdminPeopleImportPage() {
   });
 
   const apply = useMutation({
+    // The result holds the only copy of the new links: it goes from the cache as soon as this
+    // page stops showing it, rather than lingering.
+    gcTime: 0,
     mutationFn: async (file: ChosenFile) => ({file, result: await peopleImportApi.apply(file.csv)}),
     onSuccess: ({file, result}) => {
       setStep({kind: 'done', file, result, downloaded: false});
@@ -189,7 +192,10 @@ export function AdminPeopleImportPage() {
             downloadCsv(resultFileName(), step.result.resultCsv);
             setStep({...step, downloaded: true});
           }}
-          onAgain={() => setStep({kind: 'choose', again: true})}
+          onAgain={() => {
+            apply.reset();
+            setStep({kind: 'choose', again: true});
+          }}
         />
       )}
       <DialogContainer onDismiss={() => setIsConfirming(false)}>

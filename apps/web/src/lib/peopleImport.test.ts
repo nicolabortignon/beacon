@@ -93,7 +93,12 @@ describe('downloadCsv', () => {
       clicked.push(this);
     });
 
+    vi.useFakeTimers();
     downloadCsv('results.csv', 'email\r\nada@x.org\r\n');
+    // Some browsers cancel a download whose address goes at once.
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    vi.runAllTimers();
+    vi.useRealTimers();
 
     expect(clicked).toHaveLength(1);
     expect(clicked[0]?.download).toBe('results.csv');
