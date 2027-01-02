@@ -16804,7 +16804,7 @@
       },
       "PasswordResetLink": {
         "type": "object",
-        "description": "A new password reset link, shown once. Its `Debug` leaves the link out: it holds the token.",
+        "description": "A new password reset link, shown once.",
         "required": [
           "resetUrl",
           "expiresAt"

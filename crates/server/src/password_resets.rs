@@ -37,7 +37,8 @@ use crate::{AppState, people_admin, policy};
 /// How long a reset link works.
 const VALID_HOURS: i32 = 24;
 
-/// A new password reset link, shown once. Its `Debug` leaves the link out: it holds the token.
+/// A new password reset link, shown once.
+// Its `Debug` (below) leaves the link out: it holds the token.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PasswordResetLink {

@@ -4754,7 +4754,7 @@ export interface components {
             /** @example Example Ltd */
             name: string;
         };
-        /** @description A new password reset link, shown once. Its `Debug` leaves the link out: it holds the token. */
+        /** @description A new password reset link, shown once. */
         PasswordResetLink: {
             /**
              * Format: date-time
