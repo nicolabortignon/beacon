@@ -1,7 +1,8 @@
 // The composer's attachments: a row of tiles, one per photo or file, each with its progress, a
 // button to cancel or remove it, Retry when an upload failed and could work another time, and
 // "Add description" for images. What happens is read out: each failure as it happens, and when
-// everything has uploaded.
+// everything has uploaded. A chat message's photos are kept in memory only, never in expo-image's
+// disk cache.
 
 import { MEDIA_LIMITS, type Attachment } from '@beacon/core';
 import { ActionButton, Button, MAX_CONTENT_WIDTH, ProgressCircle, Text, TextField, useTheme } from '@beacon/ui-native';
@@ -14,6 +15,7 @@ import { useMediaSource } from '@/components/media/hooks';
 import { fileTypeFor, formatFileSize } from '@/lib/attachments/files';
 import { attachmentsStatus, cleanAltText, type AttachmentTarget, type DraftAttachment } from '@/lib/attachments/state';
 import type { ComposerAttachments as Attachments } from '@/lib/attachments/useComposerAttachments';
+import { composerTileCachePolicy, type ImageCachePolicy } from '@/lib/media/imageCache';
 import { imagePathFor } from '@/lib/media/urls';
 
 const TILE = 88;
@@ -53,7 +55,10 @@ export interface ComposerAttachmentsProps {
   attachments: Attachments;
   /** While the post is being sent: nothing can be changed. */
   disabled?: boolean;
-  /** What they go on, for the status line's words: a post (the default) or a chat message. */
+  /**
+   * What they go on: a post (the default) or a chat message. It picks the status line's words, and
+   * where the tiles' pictures are kept (a chat message's in memory only).
+   */
   target?: AttachmentTarget;
 }
 
@@ -78,6 +83,7 @@ export function ComposerAttachments({ attachments, disabled = false, target = 'p
   if (items.length === 0) return null;
   const editing = describing === null ? null : (items.find((item) => item.key === describing) ?? null);
   const status = attachmentsStatus(summary, target);
+  const cachePolicy = composerTileCachePolicy(target);
 
   return (
     <View style={{ gap: spacing[100] }}>
@@ -88,6 +94,7 @@ export function ComposerAttachments({ attachments, disabled = false, target = 'p
             item={item}
             name={itemName(items, item)}
             disabled={disabled}
+            cachePolicy={cachePolicy}
             onRemove={() => {
               remove(item.key);
               announce(`${capitalise(itemName(items, item))} removed.`);
@@ -103,6 +110,7 @@ export function ComposerAttachments({ attachments, disabled = false, target = 'p
       {editing !== null ? (
         <AltTextEditor
           item={editing}
+          cachePolicy={cachePolicy}
           onCancel={() => setDescribing(null)}
           onSave={(text) => {
             setAltText(editing.key, text);
@@ -129,12 +137,13 @@ interface TileProps {
   item: DraftAttachment;
   name: string;
   disabled: boolean;
+  cachePolicy: ImageCachePolicy;
   onRemove: () => void;
   onRetry: () => void;
   onDescribe: () => void;
 }
 
-function Tile({ item, name, disabled, onRemove, onRetry, onDescribe }: TileProps) {
+function Tile({ item, name, disabled, cachePolicy, onRemove, onRetry, onDescribe }: TileProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const source = useTileSource(item);
@@ -162,7 +171,7 @@ function Tile({ item, name, disabled, onRemove, onRetry, onDescribe }: TileProps
         }}
       >
         {kind === 'image' && source !== null ? (
-          <Image source={source} contentFit="cover" autoplay={false} accessible={false} style={{ width: '100%', height: '100%' }} />
+          <Image source={source} contentFit="cover" cachePolicy={cachePolicy} autoplay={false} accessible={false} style={{ width: '100%', height: '100%' }} />
         ) : (
           <View style={{ flex: 1, padding: spacing[100], gap: spacing[50], justifyContent: 'center' }}>
             <MediaIcon name={fileTypeFor(file.contentType, file.name).icon} color={colors.neutralContent} size={24} />
@@ -244,7 +253,14 @@ function TileAction({ label, accessibilityLabel, onPress, disabled }: { label: s
 }
 
 /** A sheet for an image's description: one line, at most 1,000 characters. */
-function AltTextEditor({ item, onCancel, onSave }: { item: DraftAttachment; onCancel: () => void; onSave: (text: string) => void }) {
+interface AltTextEditorProps {
+  item: DraftAttachment;
+  cachePolicy: ImageCachePolicy;
+  onCancel: () => void;
+  onSave: (text: string) => void;
+}
+
+function AltTextEditor({ item, cachePolicy, onCancel, onSave }: AltTextEditorProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const insets = useSafeAreaInsets();
@@ -261,7 +277,14 @@ function AltTextEditor({ item, onCancel, onSave }: { item: DraftAttachment; onCa
             Describe this image
           </Text>
           {source !== null ? (
-            <Image source={source} contentFit="contain" autoplay={false} accessible={false} style={{ width: '100%', height: 160, borderRadius: theme.cornerRadius.medium }} />
+            <Image
+              source={source}
+              contentFit="contain"
+              cachePolicy={cachePolicy}
+              autoplay={false}
+              accessible={false}
+              style={{ width: '100%', height: 160, borderRadius: theme.cornerRadius.medium }}
+            />
           ) : null}
           <TextField
             label="Description"

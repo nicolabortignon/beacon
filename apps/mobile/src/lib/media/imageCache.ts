@@ -8,6 +8,7 @@
 // in Node tests.
 
 import type { Attachment } from '@beacon/core';
+import type { AttachmentTarget } from '../attachments/state';
 import type { MediaRequest } from './urls';
 
 /** expo-image's `cachePolicy`, of the two Beacon uses. */
@@ -16,6 +17,14 @@ export type ImageCachePolicy = 'disk' | 'memory';
 /** Chat images in memory only; everything else on disk too (expo-image's default). */
 export function imageCachePolicy(memoryOnly: boolean): ImageCachePolicy {
   return memoryOnly ? 'memory' : 'disk';
+}
+
+/**
+ * The composer's tiles. A chat message's picked photos are kept in memory only, like chat images, so
+ * expo-image writes no copy of the sender's photo to its disk cache; a post's as before.
+ */
+export function composerTileCachePolicy(target: AttachmentTarget): ImageCachePolicy {
+  return imageCachePolicy(target === 'message');
 }
 
 /**

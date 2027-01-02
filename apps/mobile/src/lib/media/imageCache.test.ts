@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { imageCachePolicy, viewerImagePath, viewerPlaceholder } from './imageCache';
+import { composerTileCachePolicy, imageCachePolicy, viewerImagePath, viewerPlaceholder } from './imageCache';
 
 const large = { uri: 'https://beacon.example.com/api/v1/media/m-1/large', headers: { Authorization: 'Bearer t' } };
 
@@ -7,6 +7,13 @@ describe('imageCachePolicy', () => {
   it('keeps post images on disk too, and chat images in memory only', () => {
     expect(imageCachePolicy(false)).toBe('disk');
     expect(imageCachePolicy(true)).toBe('memory');
+  });
+});
+
+describe('composerTileCachePolicy', () => {
+  it('keeps the photos picked for a chat message in memory only, and a post’s as before', () => {
+    expect(composerTileCachePolicy('message')).toBe('memory');
+    expect(composerTileCachePolicy('post')).toBe('disk');
   });
 });
 
