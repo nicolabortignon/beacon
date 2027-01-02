@@ -202,30 +202,45 @@ async fn a_request_queued_behind_a_demotion_sees_the_new_role(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn outsiders_get_their_404_without_waiting_for_a_secret_groups_locks(db: PgPool) {
+async fn outsiders_get_their_answer_without_waiting_for_a_secret_groups_locks(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
     let group = app.group(&ada, "Skunkworks", "secret").await;
     let post = app.write(&ada, &group, "Plans").await;
 
     let held_group = hold_row(&app, "groups", id_of(&group)).await;
     let held_post = hold_row(&app, "posts", id_of(&post)).await;
+    // A plain member outside gets 404 for everything.
     for call in [
-        owner.patch(&group_uri(&group, ""), json!({"name": "Mine"})),
-        owner.post(&group_uri(&group, "/join")),
-        owner
-            .post(&group_uri(&group, "/posts"))
+        bo.patch(&group_uri(&group, ""), json!({"name": "Mine"})),
+        bo.post(&group_uri(&group, "/join")),
+        bo.post(&group_uri(&group, "/posts"))
             .json(json!({"body": "Hi"})),
-        owner.patch(&post_uri(&post, ""), json!({"body": "Edited"})),
-        owner.delete(&post_uri(&post, "")),
-        owner.post(&post_uri(&post, "/pin")),
+        bo.patch(&post_uri(&post, ""), json!({"body": "Edited"})),
+        bo.delete(&post_uri(&post, "")),
+        bo.post(&post_uri(&post, "/pin")),
     ] {
         let answer = tokio::time::timeout(NO_WAIT, send_in_background(&app, call))
             .await
             .expect("answered without waiting for the lock")
             .unwrap();
         assert_eq!(answer.0, StatusCode::NOT_FOUND);
+    }
+    // The organisation's owner reads it, and gets 403 for taking part before joining.
+    for call in [
+        owner
+            .post(&group_uri(&group, "/posts"))
+            .json(json!({"body": "Hi"})),
+        owner.patch(&post_uri(&post, ""), json!({"body": "Edited"})),
+        owner.post(&post_uri(&post, "/pin")),
+    ] {
+        let answer = tokio::time::timeout(NO_WAIT, send_in_background(&app, call))
+            .await
+            .expect("answered without waiting for the lock")
+            .unwrap();
+        assert_eq!(answer.0, StatusCode::FORBIDDEN);
     }
     drop((held_group, held_post));
 }

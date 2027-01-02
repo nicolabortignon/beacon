@@ -1178,7 +1178,11 @@ pub(crate) async fn get(
         });
     }
     post.readable_by(&auth.user)?;
-    Ok(Json(into_post(&mut conn, &state, post, &auth.user).await?))
+    let target = post.target(&auth.user)?;
+    let shown = into_post(&mut conn, &state, post, &auth.user).await?;
+    drop(conn);
+    groups::audit_reading(&auth, target.group_id, &target.facts, &target.actor).await;
+    Ok(Json(shown))
 }
 
 /// Edit a post

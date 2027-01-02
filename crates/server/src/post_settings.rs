@@ -512,13 +512,14 @@ pub(crate) async fn list_saved(
          join groups g on g.id = p.group_id \
          left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
          where s.user_id = $1 and p.deleted_at is null and ",
-        sql_can_read_posts!(),
+        sql_can_read_posts!("$4"),
         " and s.id < coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
          order by s.id desc limit $3"
     ))
     .bind(auth.user.id)
     .bind(cursor.map(|cursor| cursor.saved))
     .bind(limit + 1)
+    .bind(policy::reads_every_group(auth.user.org_role))
     .fetch_all(&auth.db)
     .await?;
     let (saves, next_cursor) = page::split(saves, limit, |&(saved, _)| SavedCursor { saved });
@@ -527,10 +528,11 @@ pub(crate) async fn list_saved(
     let mut rows: Vec<PostRow> = sqlx::query_as(concat!(
         select_posts!(),
         "where p.id = any($2) and p.deleted_at is null and ",
-        sql_can_read_posts!()
+        sql_can_read_posts!("$3")
     ))
     .bind(auth.user.id)
     .bind(&ids)
+    .bind(policy::reads_every_group(auth.user.org_role))
     .fetch_all(&auth.db)
     .await?;
     // In the order they were saved, less any left out just now.

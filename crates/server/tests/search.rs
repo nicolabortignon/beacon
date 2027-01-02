@@ -272,10 +272,11 @@ async fn posts_comments_and_groups_follow_who_may_read_them(db: PgPool) {
         posts.push(id(&post));
     }
 
-    // Outsiders, organisation admins included, see the open group's post and comment, and the
-    // open and closed groups, never the secret one. The queries themselves leave the rest out (a
-    // page of one holds what they can see, and nothing follows), not just the loading after.
-    for outsider in [&member, &admin] {
+    // Members outside see the open group's post and comment, and the open and closed groups,
+    // never the secret one. The queries themselves leave the rest out (a page of one holds what
+    // they can see, and nothing follows), not just the loading after.
+    {
+        let outsider = &member;
         for (kind, visible) in [("posts", &posts[0]), ("comments", &comments[0])] {
             let found = app
                 .search(outsider, &format!("type={kind}&q=zebra&limit=1"))
@@ -307,6 +308,38 @@ async fn posts_comments_and_groups_follow_who_may_read_them(db: PgPool) {
         let suggested = app.suggest(outsider, "zebra").await;
         assert_eq!(suggested["groups"].as_array().unwrap().len(), 2);
     }
+
+    // The organisation's owners and admins outside read every group, so they find everything: a
+    // page of one has more after it.
+    for reader in [&owner, &admin] {
+        let found = app.search(reader, "type=posts&q=zebra&limit=1").await;
+        assert_eq!(found["items"].as_array().unwrap().len(), 1);
+        assert_ne!(found["nextCursor"], Value::Null);
+    }
+    let found = app.find(&admin, "posts", "zebra").await;
+    let mut ids = result_ids(&found["items"]);
+    ids.sort();
+    let mut expected = posts.clone();
+    expected.sort();
+    assert_eq!(ids, expected);
+    let found = app.find(&admin, "comments", "zebra").await;
+    let mut ids = result_ids(&found["items"]);
+    ids.sort();
+    let mut expected = comments.clone();
+    expected.sort();
+    assert_eq!(ids, expected);
+    let mut groups = result_ids(&app.find(&admin, "groups", "zebra").await["items"]);
+    groups.sort();
+    let mut every = vec![id(&open), id(&closed), id(&secret)];
+    every.sort();
+    assert_eq!(groups, every);
+    assert_eq!(
+        app.suggest(&admin, "zebra").await["groups"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
 
     // Members see everything in their groups.
     let found = app.find(&insider, "posts", "zebra").await;
@@ -346,10 +379,11 @@ async fn posts_comments_and_groups_follow_who_may_read_them(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn secret_groups_names_and_descriptions_never_show_to_outsiders(db: PgPool) {
+async fn secret_groups_names_and_descriptions_show_only_to_members_and_org_admins(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
-    let outsider = app.person("Otto Outsider", "admin").await;
+    let outsider = app.person("Otto Outsider", "member").await;
+    let admin = app.person("Olive Admin", "admin").await;
     let group = app.group(&owner, "Lighthouse", "closed").await;
     let (status, _) = answer(
         app.send(owner.patch(
@@ -381,14 +415,26 @@ async fn secret_groups_names_and_descriptions_never_show_to_outsiders(db: PgPool
     );
     assert_eq!(highlighted(&result["description"]), ["acquisition"]);
     assert_eq!(result["name"]["text"], "Lighthouse");
+    // An organisation admin outside finds it too, as a group they aren't in.
+    let found = app.find(&admin, "groups", "acquisitions").await;
+    assert_eq!(result_ids(&found["items"]), [id(&group)]);
+    assert_eq!(found["items"][0]["group"]["viewerRole"], Value::Null);
+    assert_eq!(found["items"][0]["group"]["viewerCanPost"], false);
+    assert_eq!(
+        result_ids(&app.suggest(&admin, "light").await["groups"]),
+        [id(&group)]
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn archived_groups_are_searched_as_before_and_secret_ones_stay_hidden(db: PgPool) {
+async fn archived_groups_are_searched_as_before_and_secret_ones_stay_hidden_from_members_outside(
+    db: PgPool,
+) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
-    let outsider = app.person("Otto Outsider", "admin").await;
+    let outsider = app.person("Otto Outsider", "member").await;
+    let admin = app.person("Olive Admin", "admin").await;
     let open = app.group(&owner, "Walrus club", "open").await;
     let secret = app.group(&owner, "Walrus cabal", "closed").await;
     let (status, _) = answer(
@@ -408,8 +454,8 @@ async fn archived_groups_are_searched_as_before_and_secret_ones_stay_hidden(db: 
         assert_ne!(body["archivedAt"], Value::Null);
     }
 
-    // Outsiders, organisation admins included, still find the archived open group, its posts
-    // and comments, and nothing of the archived secret group.
+    // Members outside still find the archived open group, its posts and comments, and nothing of
+    // the archived secret group.
     let posts = app.find(&outsider, "posts", "walrus").await;
     assert_eq!(result_ids(&posts["items"]), [id(&open_post)]);
     let comments = app.find(&outsider, "comments", "walrus").await;
@@ -425,24 +471,26 @@ async fn archived_groups_are_searched_as_before_and_secret_ones_stay_hidden(db: 
         [id(&open)]
     );
 
-    // Members find both.
-    let mut found = result_ids(&app.find(&owner, "all", "walrus").await["items"]);
-    found.sort();
-    let mut expected = vec![
-        id(&open_post),
-        id(&open_comment),
-        id(&secret_post),
-        id(&secret_comment),
-    ];
-    expected.sort();
-    assert_eq!(found, expected);
-    assert_eq!(
-        app.find(&owner, "groups", "walrus").await["items"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    // Its members find both, and so do the organisation's admins outside it.
+    for reader in [&owner, &admin] {
+        let mut found = result_ids(&app.find(reader, "all", "walrus").await["items"]);
+        found.sort();
+        let mut expected = vec![
+            id(&open_post),
+            id(&open_comment),
+            id(&secret_post),
+            id(&secret_comment),
+        ];
+        expected.sort();
+        assert_eq!(found, expected);
+        assert_eq!(
+            app.find(reader, "groups", "walrus").await["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

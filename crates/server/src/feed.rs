@@ -220,7 +220,8 @@ pub(crate) async fn group(
     ApiQuery(query): ApiQuery<FeedQuery>,
 ) -> Result<Json<GroupPostsPage>, ApiError> {
     let group = groups::visible(&auth, &id).await?;
-    policy::read_posts(&group.facts(), &group.actor(auth.user.org_role)?)?;
+    let (facts, actor) = (group.facts(), group.actor(auth.user.org_role)?);
+    policy::read_posts(&facts, &actor)?;
     let (limit, cursor) = query.page()?;
     let pinned = match cursor {
         Some(_) => Vec::new(),
@@ -257,6 +258,7 @@ pub(crate) async fn group(
         next_cursor,
     };
     snapshot.commit().await?;
+    groups::audit_reading(&auth, group.id, &facts, &actor).await;
     Ok(Json(page))
 }
 
@@ -307,7 +309,7 @@ pub(crate) async fn hashtag(
         select_posts!(),
         "join post_hashtags h on h.post_id = p.id and h.tag = $2 \
          where p.deleted_at is null and ",
-        sql_can_read_posts!(),
+        sql_can_read_posts!("$5"),
         " and h.post_id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
          order by p.id desc limit $4"
     ))
@@ -315,6 +317,7 @@ pub(crate) async fn hashtag(
     .bind(&tag)
     .bind(cursor.map(|cursor| cursor.post))
     .bind(limit + 1)
+    .bind(policy::reads_every_group(auth.user.org_role))
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) = page::split(rows, limit, post_cursor);

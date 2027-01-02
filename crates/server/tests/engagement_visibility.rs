@@ -1,6 +1,8 @@
 //! Everything attached to a post follows the post, on every engagement endpoint:
-//! - outsiders get exactly the 404 of a post that doesn't exist, for a secret group's posts
-//!   (the organisation's owners and admins included) and for a closed group's;
+//! - members outside get exactly the 404 of a post that doesn't exist, for a secret group's posts
+//!   and for a closed group's;
+//! - the organisation's owners and admins outside read everything attached to them, as in an open
+//!   group, but get 403 for writing;
 //! - so does everyone, its author included, once the post is deleted;
 //! - non-members of an open group read everything but get 403 for writing;
 //! - archived groups answer 409, except for deleting comments.
@@ -176,10 +178,9 @@ async fn no_such_post(app: &TestApp, by: &Person) -> (StatusCode, Value) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn outsiders_get_404_for_everything_attached_to_secret_and_closed_posts(db: PgPool) {
+async fn members_outside_get_404_for_everything_attached_to_secret_and_closed_posts(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
-    let org_admin = app.person("Ann Admin", "admin").await;
     let ada = app.person("Ada", "member").await;
     let grace = app.person("Grace", "member").await;
     let outsider = app.person("Otto", "member").await;
@@ -191,7 +192,8 @@ async fn outsiders_get_404_for_everything_attached_to_secret_and_closed_posts(db
         let thread = Thread::new(&app, &ada, &grace, &group).await;
         let before = thread.state(&app).await;
 
-        for person in [&owner, &org_admin, &outsider] {
+        {
+            let person = &outsider;
             let mut calls = thread.reads(person);
             calls.extend(thread.writes(person));
             calls.extend([
@@ -267,6 +269,81 @@ async fn everything_attached_to_a_deleted_post_is_gone_for_everyone(db: PgPool) 
         assert_eq!(app.send(report).await.status(), StatusCode::NO_CONTENT);
     }
     assert_eq!(thread.state(&app).await, before, "nothing changed");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn org_owners_and_admins_outside_read_everything_attached_to_secret_and_closed_posts_but_may_not_take_part(
+    db: PgPool,
+) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let org_admin = app.person("Ann Admin", "admin").await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+
+    for privacy in ["secret", "closed"] {
+        let group = app.group(&ada, privacy, privacy).await;
+        app.make_member(&group, &grace, "member").await;
+        let thread = Thread::new(&app, &ada, &grace, &group).await;
+        let before = thread.state(&app).await;
+
+        for person in [&owner, &org_admin] {
+            for (label, call) in thread.reads(person) {
+                assert_eq!(
+                    app.send(call).await.status(),
+                    StatusCode::OK,
+                    "{privacy}: {label}"
+                );
+            }
+            // Whether a parameter is valid is told to those who may read.
+            for (label, call) in [
+                (
+                    "GET post reactions of a type that doesn't exist",
+                    person.get(&post_uri(&thread.post, "/reactions?type=angry")),
+                ),
+                (
+                    "GET comment reactions of a type that doesn't exist",
+                    person.get(&comment_uri(&thread.comment, "/reactions?type=angry")),
+                ),
+            ] {
+                assert_eq!(
+                    app.send(call).await.status(),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "{privacy}: {label}"
+                );
+            }
+            let mut refused = thread.writes(person);
+            refused.push((
+                "GET seen-by",
+                person.get(&post_uri(&thread.post, "/seen-by")),
+            ));
+            for (label, call) in refused {
+                let (status, problem) = answer(app.send(call).await).await;
+                assert_eq!(
+                    (status, &problem["code"]),
+                    (StatusCode::FORBIDDEN, &json!("forbidden")),
+                    "{privacy}: {label}"
+                );
+            }
+        }
+        assert_eq!(
+            thread.state(&app).await,
+            before,
+            "{privacy}: nothing changed"
+        );
+        for person in [&owner, &org_admin] {
+            let report = person
+                .post("/api/v1/post-views")
+                .json(json!({"postIds": [thread.post["id"]]}));
+            assert_eq!(app.send(report).await.status(), StatusCode::NO_CONTENT);
+        }
+        assert_eq!(
+            thread.state(&app).await["views"],
+            3,
+            "{privacy}: their views count, as any reader's"
+        );
+    }
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

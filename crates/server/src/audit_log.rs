@@ -23,7 +23,8 @@
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::postgres::PgArguments;
+use sqlx::{Arguments, Postgres, QueryBuilder};
 use time::OffsetDateTime;
 use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{AdditionalProperties, ObjectBuilder, Schema, Type};
@@ -447,27 +448,28 @@ impl From<EntryRow> for AuditEntry {
     }
 }
 
-/// The columns of an entry, and the joins that label it, for `viewer` (`$1`).
+/// The columns of an entry, and the joins that label it, for `viewer` (`$1`), who reads every
+/// group when `$2` (always, for the log's readers).
 const SELECT_ENTRIES: &str = concat!(
     "select a.id, a.created_at, a.action, a.target_type, a.target_id, a.details, \
             host(a.ip) as ip, au.id as actor_id, au.display_name as actor_display_name, \
             au.job_title as actor_job_title, au.department as actor_department, au.photo_media_id as actor_photo, \
             case a.target_type \
                 when 'group' then case when ",
-    sql_privacy_shows_group!(),
+    sql_privacy_shows_group!("$2"),
     " then g.name end \
                 when 'user' then tu.display_name \
                 when 'invite' then ti.email::text \
                 when 'announcement' then an.title \
             end as target_label, \
             coalesce(not ",
-    sql_privacy_shows_group!(),
+    sql_privacy_shows_group!("$2"),
     ", a.target_type = 'group') as target_hidden, \
             g.deleted_at is not null as target_deleted \
      from audit_log a \
      left join users au on au.id = a.actor_user_id \
      left join groups g on a.target_type = 'group' and g.id = a.target_id \
-     left join group_members vm on vm.group_id = g.id and vm.user_id = "
+     left join group_members vm on vm.group_id = g.id and vm.user_id = $1"
 );
 
 const SELECT_LABELS: &str = " left join users tu on a.target_type = 'user' and tu.id = a.target_id \
@@ -505,8 +507,16 @@ pub(crate) async fn list(
     }
     let (filters, limit, cursor) = query.check()?;
 
-    let mut sql = QueryBuilder::<Postgres>::new(SELECT_ENTRIES);
-    sql.push_bind(auth.user.id).push(SELECT_LABELS);
+    // The viewer and whether they read every group are `$1` and `$2`; the filters follow.
+    let mut viewer = PgArguments::default();
+    viewer
+        .add(auth.user.id)
+        .map_err(|error| anyhow::anyhow!(error))?;
+    viewer
+        .add(policy::reads_every_group(auth.user.org_role))
+        .map_err(|error| anyhow::anyhow!(error))?;
+    let mut sql = QueryBuilder::<Postgres>::with_arguments(SELECT_ENTRIES, viewer);
+    sql.push(SELECT_LABELS);
     if let Some(actions) = filters.actions {
         sql.push(" and a.action = any(")
             .push_bind(actions)

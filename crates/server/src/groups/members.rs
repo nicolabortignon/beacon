@@ -16,6 +16,7 @@ use crate::AppState;
 use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
+use crate::notifications;
 use crate::page::{self, Cursor};
 use crate::policy::{self, sql_required_for};
 use crate::users::{self, OrgRole, UserSummary};
@@ -177,9 +178,10 @@ pub(crate) async fn join(
 ) -> Result<Json<JoinGroupResponse>, ApiError> {
     let mut tx = auth.db.begin().await?;
     let (group, facts, _) = super::lock_visible(&mut tx, &auth, &id).await?;
-    // Organisation owners and admins join closed groups without asking, so their role counts as
-    // it is now, once the group's lock is theirs, not as their session saw it: demoting them
-    // waits until this commits, and a demotion that came first means they ask like everyone.
+    // Organisation owners and admins join closed and secret groups without asking, so their role
+    // counts as it is now, once the group's lock is theirs, not as their session saw it: demoting
+    // them waits until this commits, and a demotion that came first means they ask like everyone
+    // (closed), or can't see the group at all (secret: `404`, nothing written).
     let org_role = users::current_role_held(&mut tx, auth.user.id)
         .await?
         .ok_or(ApiError::Forbidden("Only active people can join groups."))?;
@@ -217,11 +219,15 @@ pub(crate) async fn join(
                         "orgRole": org_role.as_str(),
                         "role": role.as_str(),
                         "requestId": closed_request,
+                        "privacy": facts.privacy.as_str(),
                     }),
                     ip: auth.meta.ip,
                 },
             )
             .await?;
+            if policy::org_admin_join_is_told(&facts) {
+                notifications::org_admin_joined(&mut tx, group.id, auth.user.id).await?;
+            }
         }
         None
     };

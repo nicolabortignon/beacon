@@ -34,6 +34,7 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content::Extracted;
 use crate::engagement::{self, CommentLock, PostTarget, ReactionSummary};
+use crate::groups;
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::notifications::{self, NewComment};
 use crate::page::{self, Cursor};
@@ -512,11 +513,13 @@ pub(crate) async fn list(
         comment: oldest.id,
     });
     rows.reverse();
-    Ok(Json(CommentsPage {
+    let page = CommentsPage {
         items: present(&auth.db, rows, &post, &auth.user).await?,
         older_cursor,
         total,
-    }))
+    };
+    groups::audit_reading(&auth, post.group_id, &post.facts, &post.actor).await;
+    Ok(Json(page))
 }
 
 /// Write a comment
@@ -696,10 +699,13 @@ pub(crate) async fn replies(
     let (rows, next_cursor) = page::split(rows, limit, |last: &CommentRow| ReplyCursor {
         reply: last.id,
     });
-    Ok(Json(RepliesPage {
+    let page = RepliesPage {
         items: present(&auth.db, rows, &comment.post, &auth.user).await?,
         next_cursor,
-    }))
+    };
+    let post = &comment.post;
+    groups::audit_reading(&auth, post.group_id, &post.facts, &post.actor).await;
+    Ok(Json(page))
 }
 
 /// Edit a comment

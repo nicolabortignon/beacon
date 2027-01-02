@@ -318,6 +318,7 @@ async fn outsiders_get_their_answer_without_waiting_for_a_groups_locks(db: PgPoo
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
     let secret = app.group(&ada, "Skunkworks", "secret").await;
     let open = app.group(&ada, "Engines", "open").await;
     let mut targets: Vec<(Value, Value, Value)> = Vec::new();
@@ -334,25 +335,31 @@ async fn outsiders_get_their_answer_without_waiting_for_a_groups_locks(db: PgPoo
         targets.push((group.clone(), post, comment));
     }
 
-    for ((group, post, comment), expected) in targets
+    // A plain member gets 404 in the secret group and 403 in the open one; the organisation's
+    // owner, who reads both, 403 in both.
+    for ((group, post, comment), (person, expected)) in targets
         .iter()
-        .zip([StatusCode::NOT_FOUND, StatusCode::FORBIDDEN])
+        .zip([(&bo, StatusCode::NOT_FOUND), (&bo, StatusCode::FORBIDDEN)])
+        .chain(targets.iter().zip([
+            (&owner, StatusCode::FORBIDDEN),
+            (&owner, StatusCode::FORBIDDEN),
+        ]))
     {
         let held_group = hold_row(&app, "groups", id_of(group)).await;
         let held_post = hold_row(&app, "posts", id_of(post)).await;
         for call in [
-            owner
+            person
                 .post(&post_uri(post, "/comments"))
                 .json(json!({"body": "Hi"})),
-            owner.patch(&comment_uri(comment, ""), json!({"body": "Mine"})),
-            owner.delete(&comment_uri(comment, "")),
-            owner.put(&post_uri(post, "/reaction"), json!({"type": "like"})),
-            owner.put(&comment_uri(comment, "/reaction"), json!({"type": "like"})),
-            owner.put(
+            person.patch(&comment_uri(comment, ""), json!({"body": "Mine"})),
+            person.delete(&comment_uri(comment, "")),
+            person.put(&post_uri(post, "/reaction"), json!({"type": "like"})),
+            person.put(&comment_uri(comment, "/reaction"), json!({"type": "like"})),
+            person.put(
                 &post_uri(post, "/poll/votes"),
                 json!({"optionIds": [post["poll"]["options"][0]["id"]]}),
             ),
-            owner.post(&post_uri(post, "/poll/close")),
+            person.post(&post_uri(post, "/poll/close")),
         ] {
             let (status, _) = tokio::time::timeout(NO_WAIT, send_in_background(&app, call))
                 .await
@@ -362,10 +369,12 @@ async fn outsiders_get_their_answer_without_waiting_for_a_groups_locks(db: PgPoo
         }
         drop((held_group, held_post));
     }
-    let count: i64 = sqlx::query_scalar("select count(*) from comments where author_id = $1")
-        .bind(owner.id)
-        .fetch_one(&app.db)
-        .await
-        .unwrap();
+    let count: i64 =
+        sqlx::query_scalar("select count(*) from comments where author_id in ($1, $2)")
+            .bind(owner.id)
+            .bind(bo.id)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
     assert_eq!(count, 0);
 }

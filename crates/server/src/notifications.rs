@@ -40,6 +40,7 @@ use crate::page::{self, Cursor};
 use crate::photos::PersonPhoto;
 use crate::policy::{
     sql_can_see_group, sql_content_readable, sql_notification_visible, sql_notify,
+    sql_reads_every_group,
 };
 use crate::realtime::{self, Change, Scope};
 use crate::users::UserSummary;
@@ -259,7 +260,9 @@ struct NotificationCursor {
 impl Cursor for NotificationCursor {}
 
 /// Where notifications are read from, as a literal for `concat!`, ending before `where`: `n` is
-/// the notification, `mc` the moderation case it's about (left-joined: the moderation kinds only),
+/// the notification, `nr` its recipient (whose organisation role says whether they read every
+/// group: [`crate::policy::reads_every_group`], as it is now), `mc` the moderation case it's about
+/// (left-joined: the moderation kinds only),
 /// `p` its post or the case's (left-joined: none for a notification about a group itself, nor for
 /// a chat message's case), `g` that post's group, the group it's about or the case's (left-joined:
 /// none for a chat message's case), `vm` the recipient's membership of it, `s` their subscription
@@ -268,6 +271,7 @@ impl Cursor for NotificationCursor {}
 macro_rules! notification_sources {
     () => {
         "from notifications n \
+         join users nr on nr.id = n.recipient_id \
          left join moderation_cases mc on mc.id = n.case_id \
          left join posts p on p.id = coalesce(n.post_id, mc.post_id) \
          left join groups g on g.id = coalesce(p.group_id, n.group_id, mc.group_id) \
@@ -286,7 +290,7 @@ macro_rules! notification_shows {
     () => {
         concat!(
             "(n.case_id is not null or ",
-            sql_notification_visible!(),
+            sql_notification_visible!(sql_reads_every_group!("nr")),
             ")"
         )
     };
@@ -413,6 +417,33 @@ pub(crate) async fn required_group_added(
     .bind(&people)
     .bind(NotificationKind::RequiredGroupAdded.as_str())
     .bind(by)
+    .fetch_all(&mut *conn)
+    .await?;
+    announce_created(conn, &created).await
+}
+
+/// Tells the members of `group` that the organisation owner or admin `joiner` just joined it
+/// using their admin rights (`org_admin_joined`, Peacock), all in one statement: every active
+/// member but the joiner, never sample people. Only for groups where such a join is told
+/// ([`crate::policy::org_admin_join_is_told`]: secret ones). People are locked (`for key share`)
+/// in ID order, as every writer takes them. Call it in the join's transaction, once they're a
+/// member, and wake the realtime stream once it has committed.
+pub(crate) async fn org_admin_joined(
+    conn: &mut PgConnection,
+    group: Uuid,
+    joiner: Uuid,
+) -> Result<(), sqlx::Error> {
+    let created: Vec<Created> = sqlx::query_as(
+        "insert into notifications (recipient_id, kind, actor_id, group_id) \
+         select u.id, $3, $2, m.group_id \
+         from group_members m join users u on u.id = m.user_id \
+         where m.group_id = $1 and u.id <> $2 and u.status = 'active' and not u.is_sample \
+         order by u.id for key share of u \
+         returning id, recipient_id, kind",
+    )
+    .bind(group)
+    .bind(joiner)
+    .bind(NotificationKind::OrgAdminJoined.as_str())
     .fetch_all(&mut *conn)
     .await?;
     announce_created(conn, &created).await
@@ -895,10 +926,10 @@ macro_rules! notification_fields {
         concat!(
             "cross join lateral (select n.case_id is null as plain, \
                  coalesce(n.kind = 'report_resolved' and mc.outcome = 'dismissed' and ",
-            sql_content_readable!(),
+            sql_content_readable!(sql_reads_every_group!("nr")),
             ", false) as opens, \
                  coalesce(",
-            sql_can_see_group!(),
+            sql_can_see_group!(sql_reads_every_group!("nr")),
             ", false) as group_seen) f "
         )
     };

@@ -531,6 +531,7 @@ pub(crate) async fn get(
     let mut conn = auth.db.acquire().await?;
     let (_, hidden) = groups_admin::peek(&mut conn, &auth, id).await?;
     if hidden {
+        // A deleted group.
         return Err(ApiError::NotFound);
     }
     let scope = current(&mut conn, id).await?.map(|(scope, _)| scope);
@@ -639,7 +640,8 @@ pub(crate) async fn set(
     let mut tx = auth.db.begin().await?;
     let (_, hidden) = groups_admin::peek(&mut tx, &auth, id).await?;
     if hidden {
-        // A group they can't see, refused before the lock, as everywhere.
+        // A group they can't see (for owners and admins, a deleted one), refused before the
+        // lock, as everywhere.
         return Err(ApiError::NotFound);
     }
     let (org_role, group) = groups_admin::lock_group(&mut tx, &auth, id).await?;
@@ -721,16 +723,8 @@ pub(crate) async fn stop(
     let id = groups::parse_id(&id)?;
     let mut tx = auth.db.begin().await?;
     let (seen, _) = groups_admin::peek(&mut tx, &auth, id).await?;
-    let actor = seen.actor(auth.user.org_role)?;
     // A deleted group, refused before the lock.
-    policy::stop_requiring(&seen.facts(), &actor)?;
-    if policy::hidden_by_privacy(&seen.facts(), &actor) && current(&mut tx, id).await?.is_none() {
-        // Nothing to stop in a group they can't see, answered before the lock: the console
-        // already shows that it isn't required.
-        let shown = groups_admin::load(&mut tx, id, auth.user.id, auth.user.org_role).await?;
-        tx.commit().await?;
-        return Ok(Json(shown));
-    }
+    policy::stop_requiring(&seen.facts(), &seen.actor(auth.user.org_role)?)?;
     let (org_role, group) = groups_admin::lock_group(&mut tx, &auth, id).await?;
     policy::stop_requiring(&group.facts(), &group.actor(org_role)?)?;
     if let Some((from, _)) = current(&mut tx, group.id).await? {

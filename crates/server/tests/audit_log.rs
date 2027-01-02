@@ -599,25 +599,24 @@ async fn reading_the_log_is_not_audited(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn secret_groups_keep_their_names_from_admins_outside_them(db: PgPool) {
+async fn secret_groups_entries_name_them_to_owners_and_admins(db: PgPool) {
+    // Peacock: the log's readers see every group, so a secret group they aren't in is labelled
+    // and keeps its details, as any group's entries do.
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let admin = app.person("Ada Admin", "admin").await;
-    let secret = app.group(&owner, "Skunkworks", "secret").await;
+    let mo = app.person("Mo", "member").await;
+    let secret = app.group(&mo, "Skunkworks", "secret").await;
     let query = format!("?targetType=group&targetId={}", id_of(&secret));
 
-    let inside = read(&app, &owner, &query).await;
-    assert_eq!(inside["items"][0]["targetLabel"], "Skunkworks");
-    assert_eq!(inside["items"][0]["details"]["name"], "Skunkworks");
-
-    let outside = read(&app, &admin, &query).await;
-    let created = &outside["items"][0];
-    assert_eq!(created["action"], "group.created");
-    assert_eq!(created["targetLabel"], Value::Null);
-    assert_eq!(
-        created["details"],
-        json!({"privacy": "secret", "posting": "members"})
-    );
+    for reader in [&owner, &admin] {
+        let page = read(&app, reader, &query).await;
+        let created = &page["items"][0];
+        assert_eq!(created["action"], "group.created");
+        assert_eq!(created["targetLabel"], "Skunkworks");
+        assert_eq!(created["details"]["name"], "Skunkworks");
+        assert_eq!(created["details"]["privacy"], "secret");
+    }
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -650,7 +649,9 @@ async fn a_group_that_is_gone_stays_nameless(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn a_secret_groups_entries_keep_only_facts_that_name_nothing(db: PgPool) {
+async fn gone_groups_entries_stay_stripped(db: PgPool) {
+    // A group that's gone (removed with sample data) can't say any more whether it was secret, so
+    // its entries keep only the allowlisted facts, for every reader.
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let outsider = app.person("Ada Admin", "admin").await;
@@ -660,8 +661,7 @@ async fn a_secret_groups_entries_keep_only_facts_that_name_nothing(db: PgPool) {
         app.person("Mia", "member").await,
         app.person("Sam", "member").await,
     );
-    // Requests and an organisation admin's joining happen in closed groups, which may become
-    // secret later.
+    // Requests happen in closed groups, which may become secret later.
     let group = app.group(&owner, "Skunkworks", "closed").await;
     let uri = |rest: &str| format!("/api/v1/groups/{}{rest}", id_of(&group));
     let mut requests = Vec::new();
@@ -673,7 +673,6 @@ async fn a_secret_groups_entries_keep_only_facts_that_name_nothing(db: PgPool) {
     let calls = [
         owner.post(&uri(&format!("/join-requests/{}/approve", requests[0]))),
         owner.post(&uri(&format!("/join-requests/{}/decline", requests[1]))),
-        joiner.post(&uri("/join")),
         owner
             .post(&uri("/members"))
             .json(json!({"userIds": [sam.id]})),
@@ -690,6 +689,9 @@ async fn a_secret_groups_entries_keep_only_facts_that_name_nothing(db: PgPool) {
             &format!("/api/v1/admin/groups/{}/privacy", id_of(&group)),
             json!({"privacy": "secret"}),
         ),
+        // An admin outside reads it (audited), and another joins it (audited).
+        outsider.get(&uri("")),
+        joiner.post(&uri("/join")),
         owner.patch(&uri(""), json!({"description": "Top secret."})),
         owner.post(&uri("/archive")),
         owner.post(&uri("/unarchive")),
@@ -698,60 +700,66 @@ async fn a_secret_groups_entries_keep_only_facts_that_name_nothing(db: PgPool) {
         let (status, body) = answer(app.send(call).await).await;
         assert!(status.is_success(), "{status}: {body}");
     }
-
-    let page = read(
-        &app,
-        &outsider,
-        &format!("?targetType=group&targetId={}", id_of(&group)),
-    )
-    .await;
-
-    let seen: Vec<(&str, Vec<&str>)> = page["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|entry| {
-            assert_eq!(entry["targetLabel"], Value::Null, "{entry}");
-            let mut keys: Vec<&str> = entry["details"]
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect();
-            keys.sort_unstable();
-            (entry["action"].as_str().unwrap(), keys)
-        })
-        .collect();
-    assert_eq!(
-        seen,
-        [
-            ("group.unarchived", vec![]),
-            ("group.archived", vec![]),
-            ("group.updated", vec!["fields"]),
-            ("group.updated", vec!["fields"]),
-            ("group.admin_appointed", vec!["automatic", "from", "userId"]),
-            ("group.member_removed", vec!["role", "userId"]),
-            ("group.role_changed", vec!["from", "to", "userId"]),
-            ("group.member_added", vec!["role", "userId"]),
-            (
-                "group.joined_as_org_admin",
-                vec!["orgRole", "requestId", "role"]
-            ),
-            ("group.request_declined", vec!["requestId", "userId"]),
-            ("group.request_approved", vec!["requestId", "userId"]),
-            ("group.created", vec!["posting", "privacy"]),
-        ]
+    let query = format!("?targetType=group&targetId={}", id_of(&group));
+    // While it's there, its entries are whole for owners and admins, member or not.
+    let whole = read(&app, &outsider, &query).await;
+    assert!(
+        whole["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["targetLabel"] == "Skunkworks"),
+        "{whole}"
     );
-    // Its members still see everything, name included.
-    let inside = read(
-        &app,
-        &owner,
-        &format!("?targetType=group&targetId={}", id_of(&group)),
-    )
-    .await;
-    let created = inside["items"].as_array().unwrap().last().unwrap().clone();
+    let created = whole["items"].as_array().unwrap().last().unwrap().clone();
     assert_eq!(created["details"]["name"], "Skunkworks");
-    assert_eq!(created["targetLabel"], "Skunkworks");
+    // As removing sample data deletes sample groups.
+    sqlx::query("delete from groups where id = $1")
+        .bind(id_of(&group))
+        .execute(&app.db)
+        .await
+        .unwrap();
+
+    for reader in [&outsider, &owner] {
+        let page = read(&app, reader, &query).await;
+        let seen: Vec<(&str, Vec<&str>)> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                assert_eq!(entry["targetLabel"], Value::Null, "{entry}");
+                let mut keys: Vec<&str> = entry["details"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                keys.sort_unstable();
+                (entry["action"].as_str().unwrap(), keys)
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("group.unarchived", vec![]),
+                ("group.archived", vec![]),
+                ("group.updated", vec!["fields"]),
+                (
+                    "group.joined_as_org_admin",
+                    vec!["orgRole", "privacy", "requestId", "role"]
+                ),
+                ("group.read_as_org_admin", vec!["orgRole", "privacy"]),
+                ("group.updated", vec!["fields"]),
+                ("group.admin_appointed", vec!["automatic", "from", "userId"]),
+                ("group.member_removed", vec!["role", "userId"]),
+                ("group.role_changed", vec!["from", "to", "userId"]),
+                ("group.member_added", vec!["role", "userId"]),
+                ("group.request_declined", vec!["requestId", "userId"]),
+                ("group.request_approved", vec!["requestId", "userId"]),
+                ("group.created", vec!["posting", "privacy"]),
+            ]
+        );
+    }
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -778,7 +786,7 @@ async fn a_deleted_groups_entries_keep_its_name_and_say_it_is_deleted(db: PgPool
     }
     let about = |group: &Value| format!("?targetType=group&targetId={}", id_of(group));
 
-    // Owners and admins who'd see it by its privacy keep its name, and learn it's deleted.
+    // Owners and admins keep its name, and learn it's deleted.
     for reader in [&owner, &outsider] {
         let page = read(&app, reader, &about(&design)).await;
         let labels: Vec<(&str, &Value, &Value)> = page["items"]
@@ -803,17 +811,24 @@ async fn a_deleted_groups_entries_keep_its_name_and_say_it_is_deleted(db: PgPool
         );
         assert_eq!(page["items"][0]["details"], json!({"name": "Design"}));
     }
-    // A secret group the reader isn't in stays nameless, its deletion's details too.
-    let outside = read(&app, &outsider, &about(&secret)).await;
-    let deleted = &outside["items"][0];
-    assert_eq!(deleted["action"], "group.deleted");
-    assert_eq!(
-        (&deleted["targetLabel"], &deleted["details"]),
-        (&Value::Null, &json!({}))
-    );
-    let inside = read(&app, &owner, &about(&secret)).await;
-    assert_eq!(inside["items"][0]["targetLabel"], "Skunkworks");
-    assert_eq!(inside["items"][0]["details"], json!({"name": "Skunkworks"}));
+    // A secret group the reader isn't in too: owners and admins see every group.
+    for reader in [&outsider, &owner] {
+        let page = read(&app, reader, &about(&secret)).await;
+        let deleted = &page["items"][0];
+        assert_eq!(deleted["action"], "group.deleted");
+        assert_eq!(
+            (
+                &deleted["targetLabel"],
+                &deleted["targetDeleted"],
+                &deleted["details"]
+            ),
+            (
+                &json!("Skunkworks"),
+                &json!(true),
+                &json!({"name": "Skunkworks"})
+            )
+        );
+    }
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

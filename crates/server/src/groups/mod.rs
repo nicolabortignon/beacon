@@ -435,10 +435,11 @@ pub(crate) async fn visible_summaries(
         group_columns!(),
         " from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
          where g.id = any($2) and ",
-        sql_can_see_group!()
+        sql_can_see_group!("$3")
     ))
     .bind(viewer.id)
     .bind(ids)
+    .bind(policy::reads_every_group(viewer.org_role))
     .fetch_all(&mut *conn)
     .await?;
     count_members(&mut *conn, &mut rows).await?;
@@ -466,6 +467,38 @@ pub(crate) async fn visible(auth: &AuthSession, id: &str) -> Result<GroupRow, Ap
         .ok_or(ApiError::NotFound)?;
     policy::see_group(&group.facts(), &group.actor(auth.user.org_role)?)?;
     Ok(group)
+}
+
+/// Records that the caller opened `group` (its page, its feed, or a post or comment thread in
+/// it) when the rules say so ([`policy::audit_reading`]: an owner or admin outside a secret
+/// group), as `group.read_as_org_admin`, at most once per person and group within
+/// [`audit::READ_AUDIT_WINDOW_SECONDS`]. Call it once the read has succeeded, outside any
+/// transaction of the read's: it writes in one of its own, and a failure is logged, never the
+/// read's failure.
+pub(crate) async fn audit_reading(
+    auth: &AuthSession,
+    group: Uuid,
+    facts: &GroupFacts,
+    actor: &Actor,
+) {
+    if !policy::audit_reading(facts, actor) {
+        return;
+    }
+    let entry = audit::Entry {
+        actor: Some(auth.user.id),
+        action: Action::GroupReadAsOrgAdmin,
+        target_id: Some(group),
+        details: json!({
+            "orgRole": actor.org_role.as_str(),
+            "privacy": facts.privacy.as_str(),
+        }),
+        ip: auth.meta.ip,
+    };
+    if let Err(error) =
+        audit::record_unless_recent(&auth.db, entry, audit::READ_AUDIT_WINDOW_SECONDS).await
+    {
+        tracing::warn!(%error, %group, "couldn't audit an owner or admin reading a secret group");
+    }
 }
 
 /// Like [`visible`], then locks the group's row (see [`lock_row`]) and loads it again, so what
@@ -725,7 +758,7 @@ async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPag
         ", lower(g.name) as sort_name \
          from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
          where vm.user_id is null and g.archived_at is null and g.deleted_at is null \
-           and g.privacy in ('open', 'closed') \
+           and (g.privacy in ('open', 'closed') or $7) \
            and ($2::text is null or lower(g.name) like $3 or $2 <% lower(g.name)) \
            and (lower(g.name), g.id) > (coalesce($4::text, ''), coalesce($5::uuid, '00000000-0000-0000-0000-000000000000')) \
          order by lower(g.name), g.id limit $6"
@@ -736,6 +769,7 @@ async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPag
     .bind(cursor.as_ref().map(|cursor| cursor.name.as_str()))
     .bind(cursor.as_ref().map(|cursor| cursor.id))
     .bind(limit + 1)
+    .bind(policy::reads_every_group(auth.user.org_role))
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -895,7 +929,10 @@ pub(crate) async fn get(
     Path(id): Path<String>,
 ) -> Result<Json<Group>, ApiError> {
     let group = visible(&auth, &id).await?;
-    Ok(Json(group.into_group(auth.user.org_role)?))
+    let (id, facts, actor) = (group.id, group.facts(), group.actor(auth.user.org_role)?);
+    let shown = group.into_group(auth.user.org_role)?;
+    audit_reading(&auth, id, &facts, &actor).await;
+    Ok(Json(shown))
 }
 
 /// Changes to a group's settings. Fields left out stay as they are.

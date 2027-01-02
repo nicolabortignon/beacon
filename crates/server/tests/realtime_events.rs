@@ -563,7 +563,7 @@ async fn declining_a_request_tells_the_person(db: PgPool) {
 }
 
 #[sqlx::test]
-async fn closed_and_secret_groups_are_heard_only_by_their_members(db: PgPool) {
+async fn closed_and_secret_groups_are_heard_by_their_members_and_org_owners_and_admins(db: PgPool) {
     let app = app_with(db, test_limits());
     let owner = app.organisation().await;
     let member = app.person("Ada", "member").await;
@@ -599,25 +599,72 @@ async fn closed_and_secret_groups_are_heard_only_by_their_members(db: PgPool) {
     .await;
     let in_open = app.write(&owner, &open, "Everyone").await;
 
+    // The organisation's admins, outside both groups, hear what their members hear.
+    for socket in [&mut members, &mut admins] {
+        assert_eq!(
+            socket.event("post.created").await["postId"],
+            in_closed["id"]
+        );
+        assert_eq!(
+            socket.event("post.created").await["postId"],
+            in_secret["id"]
+        );
+        let reacted = socket.event("reactions.changed").await;
+        assert_eq!(reacted["postId"], hidden["id"]);
+        assert_eq!(reacted["recent"], json!([hidden["author"]]));
+        socket.event("comment.created").await;
+        socket.event("seen.changed").await;
+        assert_eq!(socket.event("post.created").await["postId"], in_open["id"]);
+    }
+    // Plain members outside hear only the open group.
     assert_eq!(
-        members.event("post.created").await["postId"],
-        in_closed["id"]
+        outsiders.event("post.created").await["postId"],
+        in_open["id"]
     );
+    outsiders.assert_quiet(Duration::from_millis(100)).await;
+}
+
+#[sqlx::test]
+async fn replay_sends_a_secret_groups_events_to_org_admins_not_to_members_outside(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let bob = app.person("Bob", "member").await;
+    let cal = app.person("Cal", "admin").await;
+    let secret = app.group(&owner, "Secret", "secret").await;
+    let open = app.group(&owner, "Open", "open").await;
+    let server = TestServer::start(&app).await;
+    let mut cursors = Vec::new();
+    for person in [&bob, &cal] {
+        let mut socket = server.connect(person).await;
+        cursors.push(
+            socket.expect("ready").await["id"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
+        socket.close().await;
+    }
+
+    let in_secret = app.write(&owner, &secret, "Missed in secret").await;
+    let in_open = app.write(&owner, &open, "Missed in the open").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let mut bobs = server.connect_after(&bob, Some(&cursors[0])).await;
     assert_eq!(
-        members.event("post.created").await["postId"],
+        bobs.expect("post.created").await["data"]["postId"],
+        in_open["id"]
+    );
+    bobs.expect("ready").await;
+    let mut cals = server.connect_after(&cal, Some(&cursors[1])).await;
+    assert_eq!(
+        cals.expect("post.created").await["data"]["postId"],
         in_secret["id"]
     );
-    let reacted = members.event("reactions.changed").await;
-    assert_eq!(reacted["postId"], hidden["id"]);
-    assert_eq!(reacted["recent"], json!([hidden["author"]]));
-    members.event("comment.created").await;
-    members.event("seen.changed").await;
-    assert_eq!(members.event("post.created").await["postId"], in_open["id"]);
-    // Organisation admins get no exception either.
-    for socket in [&mut outsiders, &mut admins] {
-        assert_eq!(socket.event("post.created").await["postId"], in_open["id"]);
-        socket.assert_quiet(Duration::from_millis(100)).await;
-    }
+    assert_eq!(
+        cals.expect("post.created").await["data"]["postId"],
+        in_open["id"]
+    );
+    cals.expect("ready").await;
 }
 
 #[sqlx::test]

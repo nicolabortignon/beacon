@@ -297,21 +297,21 @@ macro_rules! sql_has_active_admin {
 /// The list's order within its two parts: the name in lower case for groups the caller can see
 /// (by their privacy: deleted ones too), and nothing for the others, which follow by ID, so their
 /// place says nothing of their names. Owners and admins see every group, so for the console's
-/// readers there's one part.
+/// readers there's one part. `$reads_all` as in `policy::sql_privacy_shows_group!`.
 macro_rules! sort_name {
-    () => {
+    ($reads_all:literal) => {
         concat!(
             "case when ",
-            sql_privacy_shows_group!(),
+            sql_privacy_shows_group!($reads_all),
             " then lower(g.name) else '' end"
         )
     };
 }
 
-/// Selects [`Row`]s from `groups g` for the caller `$1`, followed by a `where` clause, as a
-/// literal for `concat!`.
+/// Selects [`Row`]s from `groups g` for the caller `$1`, who reads every group when `$reads_all`
+/// (a parameter, such as `"$3"`), followed by a `where` clause, as a literal for `concat!`.
 macro_rules! select_groups {
-    () => {
+    ($reads_all:literal) => {
         concat!(
             "select g.id, g.name, g.privacy, g.posting, g.is_company, g.is_sample, \
                     g.archived_at, g.deleted_at, d.id as deleted_by_id, \
@@ -321,11 +321,11 @@ macro_rules! select_groups {
                     (select rq.scope from group_requirements rq where rq.group_id = g.id) \
                         as required_scope, \
                     not ",
-            sql_privacy_shows_group!(),
+            sql_privacy_shows_group!($reads_all),
             " as hidden, \
                     exists (select 1 from posts p \
                             where p.group_id = g.id and p.deleted_at is null) as has_posts, ",
-            sort_name!(),
+            sort_name!($reads_all),
             " as sort_name \
              from groups g \
              left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
@@ -334,12 +334,13 @@ macro_rules! select_groups {
     };
 }
 
-/// The list for the caller `$1`: privacy `$2`, state `$3` (`null`: active and archived, never
-/// deleted), names like `$4` (groups they can see only), without an active admin `$5`, required
-/// or not `$10` (each `null` for any), after the cursor `($6, $7, $8)`, at most `$9`. Public for
-/// the query plan test.
+/// The list for the caller `$1`, who reads every group when `$11` (always, for the console's
+/// readers): privacy `$2`, state `$3` (`null`: active and archived, never deleted), names like
+/// `$4` (groups they can see only), without an active admin `$5`, required or not `$10` (each
+/// `null` for any), after the cursor `($6, $7, $8)`, at most `$9`. Public for the query plan
+/// test.
 pub const LIST_SQL: &str = concat!(
-    select_groups!(),
+    select_groups!("$11"),
     "where ($2::text is null or g.privacy = $2) \
        and case $3::text \
              when 'deleted' then g.deleted_at is not null \
@@ -349,15 +350,15 @@ pub const LIST_SQL: &str = concat!(
        and ($10::bool is null \
             or exists (select 1 from group_requirements rq where rq.group_id = g.id) = $10) \
        and ($4::text is null or (",
-    sql_privacy_shows_group!(),
+    sql_privacy_shows_group!("$11"),
     " and lower(g.name) like $4)) \
        and ($5::bool is null or ",
     sql_has_active_admin!(),
     " <> $5) \
        and ($6::bool is null or (not ",
-    sql_privacy_shows_group!(),
+    sql_privacy_shows_group!("$11"),
     ", ",
-    sort_name!(),
+    sort_name!("$11"),
     ", g.id) > ($6, $7, $8)) \
      order by hidden, sort_name, g.id limit $9"
 );
@@ -567,11 +568,7 @@ fn admin_group(
         org_role,
         group_role: viewer_role,
     };
-    // In a group they can see, they name the member; in a hidden one Beacon picks, so someone
-    // must be there to pick.
-    let can_appoint_admin = policy::appoint_group_admin(&facts, &actor, !row.hidden, admins > 0)
-        .is_ok()
-        && (!row.hidden || members > 0);
+    let can_appoint_admin = policy::appoint_group_admin(&facts, &actor).is_ok();
     let scope = row
         .required_scope
         .map(RequiredScope::try_from)
@@ -683,6 +680,7 @@ pub(crate) async fn list(
         .bind(filters.cursor.as_ref().map(|cursor| cursor.id))
         .bind(filters.limit + 1)
         .bind(filters.required)
+        .bind(policy::reads_every_group(auth.user.org_role))
         .fetch_all(&mut *conn)
         .await?;
     let (rows, next_cursor) = page::split(rows, filters.limit, |last| GroupsCursor {
@@ -708,9 +706,10 @@ pub(crate) async fn load(
     viewer: Uuid,
     org_role: OrgRole,
 ) -> Result<AdminGroup, ApiError> {
-    let row: Row = sqlx::query_as(concat!(select_groups!(), "where g.id = $2"))
+    let row: Row = sqlx::query_as(concat!(select_groups!("$3"), "where g.id = $2"))
         .bind(viewer)
         .bind(id)
+        .bind(policy::reads_every_group(org_role))
         .fetch_one(&mut *conn)
         .await?;
     let mut shown = present(conn, vec![row], org_role).await?;
@@ -852,27 +851,13 @@ pub(crate) async fn appoint_admin(
 ) -> Result<Json<AdminGroup>, ApiError> {
     may_oversee(&auth)?;
     let id = groups::parse_id(&id)?;
-    let named = request.user_id.is_some();
     let mut tx = auth.db.begin().await?;
-    let (seen, hidden) = peek(&mut tx, &auth, id).await?;
-    if hidden {
-        // Naming someone, or asking while it has an admin, is refused before the lock.
-        let has_active_admin = has_active_admin(&mut tx, id).await?;
-        policy::appoint_group_admin(
-            &seen.facts(),
-            &seen.actor(auth.user.org_role)?,
-            named,
-            has_active_admin,
-        )?;
-    }
+    // A group they can't see (a deleted one), or the company group, refused before the lock.
+    let (seen, _) = peek(&mut tx, &auth, id).await?;
+    policy::appoint_group_admin(&seen.facts(), &seen.actor(auth.user.org_role)?)?;
     let (org_role, group) = lock_group(&mut tx, &auth, id).await?;
+    policy::appoint_group_admin(&group.facts(), &group.actor(org_role)?)?;
     let has_active_admin = has_active_admin(&mut tx, group.id).await?;
-    policy::appoint_group_admin(
-        &group.facts(),
-        &group.actor(org_role)?,
-        named,
-        has_active_admin,
-    )?;
     let (user, from, automatic) = match request.user_id {
         Some(user) => {
             let from = lock_candidate(&mut tx, group.id, user)
@@ -961,7 +946,8 @@ pub(crate) async fn change_privacy(
     let mut tx = auth.db.begin().await?;
     let (_, hidden) = peek(&mut tx, &auth, id).await?;
     if hidden {
-        // A group they can't see, refused before the lock, as everywhere.
+        // A group they can't see (for owners and admins, a deleted one), refused before the
+        // lock, as everywhere.
         return Err(ApiError::NotFound);
     }
     let (org_role, group) = lock_group(&mut tx, &auth, id).await?;
@@ -1097,9 +1083,8 @@ pub(crate) async fn delete(
     may_oversee(&auth)?;
     let id = groups::parse_id(&id)?;
     let mut tx = auth.db.begin().await?;
-    // Refused before the lock, in this order: a group the caller can't see by its privacy, the
-    // company group, then a name that isn't the group's, so the name is never compared with one
-    // the caller can't see.
+    // Refused before the lock, in this order: the company group, then a name that isn't the
+    // group's.
     let seen = groups::load(&mut tx, id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -1169,9 +1154,7 @@ pub(crate) async fn restore(
     may_oversee(&auth)?;
     let id = groups::parse_id(&id)?;
     let mut tx = auth.db.begin().await?;
-    // A live secret group the caller isn't in is refused before the lock, so restoring can't
-    // probe its activity. A deleted one has none: it waits for the lock, and is checked again
-    // under it (still deleted, the caller still an owner or admin).
+    // Checked before the lock, and again under it (the caller still an owner or admin).
     let seen = groups::load(&mut tx, id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;

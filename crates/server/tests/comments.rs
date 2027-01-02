@@ -665,6 +665,7 @@ async fn who_may_comment_is_answered_before_what_is_wrong_with_the_comment(db: P
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
     let open = app.group(&ada, "Open", "open").await;
     let secret = app.group(&ada, "Secret", "secret").await;
     let archived = app.group(&ada, "Archived", "open").await;
@@ -677,8 +678,13 @@ async fn who_may_comment_is_answered_before_what_is_wrong_with_the_comment(db: P
 
     let answers = [
         (
-            commenting(&owner, &secret_post, empty.clone()),
+            commenting(&bo, &secret_post, empty.clone()),
             StatusCode::NOT_FOUND,
+        ),
+        // The organisation's owner reads it, and isn't a member.
+        (
+            commenting(&owner, &secret_post, empty.clone()),
+            StatusCode::FORBIDDEN,
         ),
         (
             commenting(&owner, &open_post, empty.clone()),
