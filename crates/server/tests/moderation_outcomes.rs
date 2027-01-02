@@ -413,6 +413,74 @@ async fn a_deleted_groups_name_is_left_out(db: PgPool) {
     );
 }
 
+/// What the notification shows is decided each time it's listed, not when it's written: leaving
+/// a secret group after the decision takes the group, the link and the excerpt away from what was
+/// already shown, for the reporter and for the author.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn leaving_a_secret_group_after_the_decision_hides_what_it_showed(db: PgPool) {
+    let (app, owner) = org(db).await;
+    let ana = app.person("Ana", "member").await;
+    let ben = app.person("Ben", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let secret = app.group(&cy, "Skunkworks", "secret").await;
+    app.make_member(&secret, &ana, "member").await;
+    app.make_member(&secret, &ben, "member").await;
+    let kept = app.write(&ben, &secret, "Quokkaflux launch plans").await;
+    let gone = app.write(&ben, &secret, "Zebrafrost rumours").await;
+    reported(&app, report_post(&ana, &kept)).await;
+    reported(&app, report_post(&ana, &gone)).await;
+    dismiss(&app, &owner, &kept).await;
+    remove(&app, &owner, &gone).await;
+
+    // While they're in it: the group, and for the dismissal the post and its words.
+    assert_eq!(
+        outcomes_of(&app, &ana).await,
+        [
+            resolved("post", "removed", group_ref(&secret), nothing()),
+            resolved(
+                "post",
+                "dismissed",
+                group_ref(&secret),
+                the_post(&kept, "Quokkaflux launch plans")
+            ),
+        ]
+    );
+    assert_eq!(
+        outcomes_of(&app, &ben).await,
+        [removed("post", group_ref(&secret))]
+    );
+
+    leave(&app, &ana, &secret).await;
+    leave(&app, &ben, &secret).await;
+
+    assert_eq!(
+        outcomes_of(&app, &ana).await,
+        [
+            resolved("post", "removed", Value::Null, nothing()),
+            resolved("post", "dismissed", Value::Null, nothing()),
+        ]
+    );
+    assert_eq!(
+        outcomes_of(&app, &ben).await,
+        [removed("post", Value::Null)],
+        "a moderator removed your post in a group"
+    );
+    for person in [&ana, &ben] {
+        let listed = app.read(person, &format!("{NOTIFICATIONS}?limit=50")).await;
+        let listed = serde_json::to_string(&listed).unwrap();
+        for hidden in [
+            "Skunkworks",
+            secret["id"].as_str().unwrap(),
+            kept["id"].as_str().unwrap(),
+            "Quokkaflux",
+            "Zebrafrost",
+        ] {
+            assert!(!listed.contains(hidden), "{hidden} in {listed}");
+        }
+    }
+}
+
 // The author's notification.
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -662,6 +730,12 @@ async fn each_person_told_hears_notification_created_and_nobody_else(db: PgPool)
     let mut bens = server.ready(&ben).await;
     let mut cys = server.ready(&cy).await;
     let mut owners = server.ready(&owner).await;
+    let mut later = server.connect(&ana).await;
+    let cursor = later.expect("ready").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    later.close().await;
 
     remove(&app, &owner, &post).await;
 
@@ -683,6 +757,21 @@ async fn each_person_told_hears_notification_created_and_nobody_else(db: PgPool)
     cys.assert_quiet(QUIET).await;
     owners.assert_quiet(QUIET).await;
     bens.assert_quiet(QUIET).await;
+
+    // Replayed, the same, and nothing else before the replay ends.
+    server.caught_up().await;
+    let mut anas = server.connect_after(&ana, Some(&cursor)).await;
+    assert_eq!(anas.event("post.deleted").await["postId"], post["id"]);
+    told(anas.event("notification.created").await, "report_resolved");
+    told(anas.event("notification.created").await, "report_resolved");
+    let mut bens = server.connect_after(&ben, Some(&cursor)).await;
+    assert_eq!(bens.event("post.deleted").await["postId"], post["id"]);
+    told(bens.event("notification.created").await, "content_removed");
+    let mut cys = server.connect_after(&cy, Some(&cursor)).await;
+    assert_eq!(cys.event("post.deleted").await["postId"], post["id"]);
+    for socket in [&mut anas, &mut bens, &mut cys] {
+        socket.expect("ready").await;
+    }
 }
 
 // Comment tombstones.
