@@ -7,6 +7,20 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Fixes from a visual check of the web app at every screen width, in light and dark: readable post headings and lists, clearer comments and search, and nothing pushed off a phone's screen.
+
+### Fixed
+- Headings in posts have their own sizes again: "###" was showing at 13px, smaller than the text around it. Bulleted and numbered lists in posts have their bullets and numbers back.
+- The "+2" over a post's last image, when it has more than four, is white on the dark overlay again; in light mode it was almost black.
+- Names and mentions in comments are easier to read: the comment background is lighter, so blue links reach 4.5:1 in light and dark.
+- Mention and hashtag suggestions stay on screen on phones, instead of running off the right edge and making the page scroll sideways.
+- On phones the composer's buttons wrap onto a second line rather than cutting off Post, and keyboard shortcut hints ("Ctrl+Enter to post") are hidden on touch screens.
+- A post focused in a feed (Page Down, Page Up) shows Spectrum's blue focus ring, not the browser's black outline.
+- Search matches stand out in dark mode.
+- On the Security page, the button for signing out of the device you're using says "Sign out of this device", so it can't be mistaken for signing out a device you don't recognise.
+- The sample data page counts chats and chat messages, says chats are included, and says what removing sample data does to them.
+- Why you can't write in a chat uses curly apostrophes, like the rest of Beacon.
+
 ## [0.0.31] - 2027-01-01
 
 Chat on the web: your conversations, live, with unread counts on the Chat tab.
