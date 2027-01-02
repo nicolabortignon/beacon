@@ -2,11 +2,14 @@ import type { User } from '@beacon/core';
 import { Button, InlineAlert, ProgressCircle, Text, TextField, useShowToast, useTheme } from '@beacon/ui-native';
 import { usePreventRemove, useRouter } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Alert, View, type ScrollView, type TextInput } from 'react-native';
+import { Alert, StyleSheet, View, type ScrollView, type TextInput } from 'react-native';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { StackScroll } from '@/components/Screen';
-import { updateProfile } from '@/lib/accountsApi';
+import { removeMyPhoto, updateProfile } from '@/lib/accountsApi';
+import { nativePhotoDevice } from '@/lib/attachments/native';
 import { saveProfile } from '@/lib/forms';
 import type { ErrorMessage } from '@/lib/messages';
+import { changePhoto, photoDeps, photoProgressLabel, removePhoto, type PhotoOutcome, type PhotoProgress } from '@/lib/profilePhoto';
 import { useApi, useSession } from '@/lib/session';
 import { deviceTimeZone } from '@/lib/time';
 import {
@@ -146,6 +149,7 @@ function EditProfileForm({ user }: { user: User }) {
 
   return (
     <StackScroll scrollRef={scrollRef}>
+      <ProfilePhoto user={user} />
       <View style={{ gap: spacing[400] }}>
         <TextField label="Name" description="Shown to everyone in your organisation." autoComplete="name" textContentType="name" {...field('displayName')} />
         <TextField label="Job title" textContentType="jobTitle" {...field('jobTitle')} />
@@ -185,5 +189,118 @@ function EditProfileForm({ user }: { user: User }) {
         Save changes
       </Button>
     </StackScroll>
+  );
+}
+
+/** The photo's size here: the profile's. */
+const PHOTO_SIZE = 88;
+
+/**
+ * The person's photo (or initials) with Choose photo and Remove photo. Each change is saved at once,
+ * apart from the form's Save, and shows everywhere straight away: the session's person is updated.
+ * Choosing opens the library with the system's square crop; the upload's progress shows over the
+ * photo; refusals show under the buttons in the server's words. Removing asks first.
+ */
+function ProfilePhoto({ user }: { user: User }) {
+  const api = useApi();
+  const { updateUser } = useSession();
+  const { spacing } = useTheme();
+  const showToast = useShowToast();
+  const [progress, setProgress] = useState<PhotoProgress | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [alert, setAlert] = useState<ErrorMessage | null>(null);
+  // Set at once, so a second press before the picker opens doesn't open another.
+  const busy = useRef(false);
+  const uploading = progress !== null;
+
+  // Leaving the screen doesn't stop it: the photo is still saved, and the Me tab shows it.
+  const finish = (outcome: PhotoOutcome) => {
+    switch (outcome.kind) {
+      case 'updated':
+        updateUser(outcome.user);
+        showToast('positive', 'Photo updated.');
+        return;
+      case 'removed':
+        updateUser(outcome.user);
+        showToast('positive', 'Photo removed.');
+        return;
+      case 'failed':
+        setAlert(outcome.alert);
+        return;
+      case 'cancelled':
+      case 'signed-out':
+        return;
+    }
+  };
+
+  const choose = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setAlert(null);
+    const outcome = await changePhoto(photoDeps(api, nativePhotoDevice), { key: `photo-${Date.now().toString(36)}`, onProgress: setProgress });
+    busy.current = false;
+    setProgress(null);
+    finish(outcome);
+  };
+
+  const remove = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setRemoving(true);
+    setAlert(null);
+    const outcome = await removePhoto(() => removeMyPhoto(api));
+    busy.current = false;
+    setRemoving(false);
+    finish(outcome);
+  };
+
+  const confirmRemove = () =>
+    Alert.alert(
+      'Remove your photo?',
+      'Your initials show instead.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: () => void remove() },
+      ],
+      // Back closes it on Android, as Cancel does.
+      { cancelable: true },
+    );
+
+  const step = progress === null ? null : photoProgressLabel(progress);
+  return (
+    <View style={{ alignItems: 'center', gap: spacing[300] }}>
+      <View style={{ width: PHOTO_SIZE, height: PHOTO_SIZE }}>
+        <PersonAvatar person={user} size={PHOTO_SIZE} />
+        {step !== null ? (
+          // Over the photo, so in S2's white on a dimmed circle: the grid's "+N" dims photos the same way.
+          <View style={[StyleSheet.absoluteFill, { borderRadius: PHOTO_SIZE / 2, backgroundColor: 'rgba(0, 0, 0, 0.5)', alignItems: 'center', justifyContent: 'center' }]}>
+            <ProgressCircle label={step.label} value={step.value} staticColor="white" />
+          </View>
+        ) : null}
+      </View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing[200] }}>
+        <Button
+          variant="secondary"
+          fillStyle="outline"
+          isPending={uploading}
+          disabled={removing}
+          onPress={choose}
+          accessibilityHint="Opens your photo library, where you can crop a photo to a square"
+        >
+          Choose photo
+        </Button>
+        {user.photo !== null ? (
+          <Button variant="secondary" fillStyle="outline" isPending={removing} disabled={uploading} onPress={confirmRemove}>
+            Remove photo
+          </Button>
+        ) : null}
+      </View>
+      {alert !== null ? (
+        // Cleared when the next try starts, so the same refusal twice is read out again.
+        <InlineAlert variant="negative" title={alert.title} style={{ alignSelf: 'stretch' }}>
+          {alert.detail}
+        </InlineAlert>
+      ) : null}
+    </View>
   );
 }

@@ -1,5 +1,7 @@
 import type { ListedNotification, Notification, UnreadCounts } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
+import { createApiClient } from './api';
+import { createPhotoSource } from './media/urls';
 import { initialListState, type ListState } from './pagedList';
 import {
   NO_READ_MARKS,
@@ -273,7 +275,20 @@ describe('notificationRow', () => {
       time: '5 minutes ago',
       isUnread: true,
       accessibilityHint: 'Opens the post',
+      actorPhoto: null,
     });
+  });
+
+  it('shows the actor’s photo over their initials', () => {
+    const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 'tok_123' });
+    const media = '0190a3c4-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+    const photo = { thumb: `/api/v1/media/${media}/thumb`, large: `/api/v1/media/${media}/large` };
+    const withPhoto = notification(1, { actor: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null, photo } });
+    expect(notificationRow(withPhoto, now, createPhotoSource(api, 2)).actorPhoto).toEqual({
+      uri: `https://beacon.example.com/api/v1/media/${media}/thumb`,
+      headers: { Authorization: 'Bearer tok_123' },
+    });
+    expect(notificationRow(notification(1), now, createPhotoSource(api, 2)).actorPhoto).toBeNull();
   });
 
   it('opens the comment for comment kinds, and says when it was read', () => {

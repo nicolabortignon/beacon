@@ -6,6 +6,7 @@ import { FlatList, View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { HeaderButton } from '@/components/HeaderButton';
+import { usePhotoSource } from '@/components/PersonAvatar';
 import { Screen } from '@/components/Screen';
 import { announce } from '@/lib/feedback';
 import { isListLoaded, notificationRoute, notificationRow, notificationsStore } from '@/lib/notifications';
@@ -25,6 +26,7 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const { spacing } = useTheme();
   const now = useNow();
+  const photoSource = usePhotoSource();
   const showFailure = useShowFailure();
   const list = useNotifications(api);
   const { state, items, markRead, markAllRead } = list;
@@ -101,7 +103,7 @@ export default function NotificationsScreen() {
         data={items}
         extraData={now}
         keyExtractor={(notification) => notification.id}
-        renderItem={({ item }) => <NotificationListItem {...notificationRow(item, now)} onPress={() => open(item)} />}
+        renderItem={({ item }) => <NotificationListItem {...notificationRow(item, now, photoSource)} onPress={() => open(item)} />}
         ListEmptyComponent={empty}
         ListFooterComponent={footer}
         onEndReached={list.loadMore}

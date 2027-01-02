@@ -2,6 +2,7 @@ import { Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Avatar } from './Avatar';
 import { AvatarGroup } from './AvatarGroup';
 import type { AvatarGroupPerson } from './avatarGroupModel';
+import type { AvatarPhoto } from './avatarModel';
 import { tombstoneColors, type ChatMessageDeletion } from './chatThreadModel';
 import {
   CONVERSATION_AVATAR_SIZE,
@@ -28,10 +29,13 @@ export interface ConversationListItemProps {
    * out for a group.
    */
   avatarId?: string;
+  /** In a one-to-one, the other person's photo, over their initials, as `Avatar` takes it. */
+  avatarPhoto?: AvatarPhoto | null;
   /**
    * A group's members besides the reader, in the server's order (those there longest first; it lists
-   * up to 5). The first 2 show as overlapping avatars, with "+N" under them for the rest. Leave it
-   * out for a one-to-one; a group with no one listed shows its name's initials in grey.
+   * up to 5), with their photos. The first 2 show as overlapping avatars, with "+N" under them for
+   * the rest. Leave it out for a one-to-one; a group with no one listed shows its name's initials in
+   * grey.
    */
   members?: readonly AvatarGroupPerson[];
   /**
@@ -73,6 +77,7 @@ export function ConversationListItem({
   id,
   name,
   avatarId,
+  avatarPhoto,
   members,
   memberCount,
   excerpt,
@@ -113,7 +118,7 @@ export function ConversationListItem({
       ]}
     >
       {group === null ? (
-        <Avatar name={name} id={avatarId} size={CONVERSATION_AVATAR_SIZE} />
+        <Avatar name={name} id={avatarId} photo={avatarPhoto} size={CONVERSATION_AVATAR_SIZE} />
       ) : (
         // The one-to-one avatar's square, so names line up down the list. At least: "+N" in very
         // large text may widen it rather than be cut short.

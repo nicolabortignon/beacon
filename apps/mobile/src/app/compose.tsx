@@ -5,7 +5,7 @@
 // (components/engagement/PollBuilder.tsx) or photos and files (components/composer/), never both.
 
 import type { GroupRef, HashtagCount, Post, UserSummary } from '@beacon/core';
-import { ActionButton, Avatar, Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, Tray, useShowToast, useTheme } from '@beacon/ui-native';
+import { ActionButton, Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, Tray, useShowToast, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
@@ -19,6 +19,7 @@ import { AddPollButton, PollBuilder } from '@/components/engagement/PollBuilder'
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { HeaderButton } from '@/components/HeaderButton';
 import { Icon, type IconName } from '@/components/Icon';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { listUsers } from '@/lib/accountsApi';
 import type { ApiResult } from '@/lib/api';
 import { nativeAttachmentDeps } from '@/lib/attachments/native';
@@ -446,7 +447,7 @@ export default function ComposeScreen() {
                   key={person.id}
                   title={person.displayName}
                   strong
-                  leading={<Avatar name={person.displayName} id={person.id} size={32} />}
+                  leading={<PersonAvatar person={person} size={32} />}
                   accessibilityLabel={`Mention ${person.displayName}`}
                   onPress={() => token !== null && dispatch({ type: 'mention', token, person })}
                 />
