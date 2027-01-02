@@ -2,7 +2,7 @@ import { CHAT_LIMITS, cannotSendReason, conversationTitle, type Conversation } f
 import { ActionButton, Button, ChatComposer, ChatThread, InlineAlert, ProgressCircle, Text, useTheme, type ChatMessage } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
@@ -18,6 +18,7 @@ import { useConversation } from '@/lib/chat/useConversation';
 import { announce, showFailure } from '@/lib/feedback';
 import { apiErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
+import { useDockedToastInset } from '@/lib/useDockedToastInset';
 import { useKeyboardVisible } from '@/lib/useKeyboardVisible';
 import { useNow } from '@/lib/useNow';
 
@@ -231,15 +232,23 @@ export default function ConversationScreen() {
           lastReadMessageId={thread.lastReadMessageId}
         />
       )}
-      <ChatComposer
-        accessibilityLabel={`Message ${title}`}
-        onSend={thread.send}
-        maxLength={CHAT_LIMITS.messageMaxLength}
-        isDisabled={removed || !conversation.viewer.canSend}
-        disabledReason={disabledReason}
-        // Clear of the home indicator while the keyboard is down; above the keyboard it needn't be.
-        style={{ paddingBottom: (keyboardVisible ? 0 : insets.bottom) + spacing[100] }}
-      />
+      <ToastsAbove>
+        <ChatComposer
+          accessibilityLabel={`Message ${title}`}
+          onSend={thread.send}
+          maxLength={CHAT_LIMITS.messageMaxLength}
+          isDisabled={removed || !conversation.viewer.canSend}
+          disabledReason={disabledReason}
+          // Clear of the home indicator while the keyboard is down; above the keyboard it needn't be.
+          style={{ paddingBottom: (keyboardVisible ? 0 : insets.bottom) + spacing[100] }}
+        />
+      </ToastsAbove>
     </KeyboardAvoidingView>
   );
+}
+
+/** The composer's place: while it's there and the conversation is on show, toasts sit above it (and the keyboard, on iOS). */
+function ToastsAbove({ children }: { children: ReactNode }) {
+  const onLayout = useDockedToastInset();
+  return <View onLayout={onLayout}>{children}</View>;
 }

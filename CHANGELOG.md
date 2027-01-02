@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+In the app, the short messages at the bottom of the screen stay in sight: above the box where you write in a chat, and over the new post screen on iPhone and iPad.
+
+### Fixed
+- In the mobile app, the short messages at the bottom of the screen, such as "Post deleted." or a failure with "Try again", no longer cover the box where you write in a conversation: they sit above it, and above the keyboard while you type, as they already did above a post's comment bar. On iPhone and iPad they now show over the new post screen too, which used to hide them until you left it: a failure that was still showing when you opened it, for example, stays in sight until you close it. Screen readers still hear each message once, and its button can still be reached at the end of the screen.
+
 ## [0.0.45] - 2027-01-02
 
 Admin › Groups: owners and admins delete groups nobody needs, after typing the group's name, and restore them if they change their mind; and someone made a group's admin is now told (Fomalhaut, part 2 of 3).
