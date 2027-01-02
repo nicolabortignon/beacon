@@ -29,7 +29,7 @@ use crate::http::{ApiError, ApiQuery, Problem};
 use crate::notifications;
 use crate::page::{self, Cursor};
 use crate::policy::{self, Actor, GroupFacts, sql_moderates_any_case, sql_moderates_group_case};
-use crate::users::{User, UserSummary};
+use crate::users::{self, User, UserSummary};
 
 /// Open cases are counted up to this: 100 stands for "99+".
 pub const MAX_OPEN_COUNT: i64 = 100;
@@ -552,6 +552,29 @@ async fn scope_of(conn: &mut PgConnection, viewer: &User) -> Result<ModerationSc
 
 /// The case at path `id` if `viewer` may moderate it; `not_found` otherwise. `lock` holds it
 /// `for update` until the transaction ends.
+/// `user` with the organisation role they hold now, read inside the transaction rather than taken
+/// from their session, which was loaded before the request's transaction began: someone demoted
+/// since is refused, as anyone else would be, and someone deactivated since is signed out.
+/// `held` keeps their row `for share` until the transaction ends, so a role change waits for a
+/// decision to commit. Decisions take it after the item and the case, as joining a group takes
+/// the group, then the person.
+pub(super) async fn viewer_now(
+    conn: &mut PgConnection,
+    user: &User,
+    held: bool,
+) -> Result<User, ApiError> {
+    let role = if held {
+        users::current_role_held(conn, user.id).await?
+    } else {
+        users::current_role(conn, user.id).await?
+    };
+    let mut viewer = user.clone();
+    viewer.org_role = role.ok_or(ApiError::Unauthorized {
+        clear_cookie: false,
+    })?;
+    Ok(viewer)
+}
+
 pub(super) async fn load_case(
     conn: &mut PgConnection,
     id: &str,
@@ -710,6 +733,7 @@ pub(super) async fn show(
     conn: &mut PgConnection,
     row: CaseRow,
     auth: &AuthSession,
+    viewer: &User,
 ) -> Result<ModerationCase, ApiError> {
     if policy::audit_case_view(row.content_kind) {
         audit::record(
@@ -724,7 +748,7 @@ pub(super) async fn show(
         )
         .await?;
     }
-    present(conn, row, &auth.user).await
+    present(conn, row, viewer).await
 }
 
 /// `row` in full, as `viewer` sees it.
@@ -801,7 +825,8 @@ async fn present(
 )]
 pub(crate) async fn overview(auth: AuthSession) -> Result<Json<ModerationOverview>, ApiError> {
     let mut conn = auth.db.acquire().await?;
-    let scope = scope_of(&mut conn, &auth.user).await?;
+    let viewer = viewer_now(&mut conn, &auth.user, false).await?;
+    let scope = scope_of(&mut conn, &viewer).await?;
     let open_cases: i64 = match scope {
         ModerationScope::None => 0,
         ModerationScope::Organisation => {
@@ -865,7 +890,8 @@ pub(crate) async fn list(
     };
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     let mut conn = auth.db.acquire().await?;
-    let scope = scope_of(&mut conn, &auth.user).await?;
+    let viewer_now = viewer_now(&mut conn, &auth.user, false).await?;
+    let scope = scope_of(&mut conn, &viewer_now).await?;
     policy::list_cases(scope)?;
     let groups = scope == ModerationScope::Groups;
     let viewer = auth.user.id;
@@ -936,7 +962,7 @@ pub(crate) async fn list(
     let mut extras = CaseExtras::load(&mut conn, &rows).await?;
     let items = rows
         .into_iter()
-        .map(|row| summarise(row, &mut extras, &auth.user))
+        .map(|row| summarise(row, &mut extras, &viewer_now))
         .collect::<Result<_, _>>()?;
     Ok(Json(ModerationCasesPage { items, next_cursor }))
 }
@@ -965,8 +991,9 @@ pub(crate) async fn get(
     Path(id): Path<String>,
 ) -> Result<Json<ModerationCase>, ApiError> {
     let mut tx = auth.db.begin().await?;
-    let row = load_case(&mut tx, &id, &auth.user, false).await?;
-    let case = show(&mut tx, row, &auth).await?;
+    let viewer = viewer_now(&mut tx, &auth.user, false).await?;
+    let row = load_case(&mut tx, &id, &viewer, false).await?;
+    let case = show(&mut tx, row, &auth, &viewer).await?;
     tx.commit().await?;
     Ok(Json(case))
 }

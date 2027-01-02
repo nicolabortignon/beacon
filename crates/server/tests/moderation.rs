@@ -1231,6 +1231,64 @@ async fn after_a_decision_a_new_report_opens_a_new_case(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_moderator_demoted_while_a_removal_waits_removes_nothing(db: PgPool) {
+    let (app, owner) = org(db).await;
+    let admin = app.person("Ada", "admin").await;
+    let ana = app.person("Ana", "member").await;
+    let ben = app.person("Ben", "member").await;
+    let open = app.group(&ben, "Design", "open").await;
+    let post = app.write(&ben, &open, "Something hateful").await;
+    reported(&app, report_post(&ana, &post, spam())).await;
+    let case = case_about(&app, &post).await;
+    let held = common::groups::hold_row(&app, "posts", id_of(&post)).await;
+    let removing = common::groups::send_in_background(&app, remove(&admin, case, json!({})));
+    common::groups::until_waiting_for_locks(&app, 1).await;
+    // Demoted while the removal waited for the post: it goes by the role she has now.
+    sqlx::query("update users set org_role = 'member' where id = $1")
+        .bind(admin.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    held.rollback().await.unwrap();
+
+    let (status, problem) = removing.await.unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+    let (status, _) = answer(app.send(ana.get(&post_uri(&post, ""))).await).await;
+    assert_eq!(status, StatusCode::OK, "the post is still there");
+    assert!(app.audit("moderation.removed").await.is_empty());
+    assert_eq!(overview(&app, &owner).await["openCases"], 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_moderator_demoted_while_a_dismissal_waits_decides_nothing(db: PgPool) {
+    let (app, owner) = org(db).await;
+    let admin = app.person("Ada", "admin").await;
+    let ana = app.person("Ana", "member").await;
+    let ben = app.person("Ben", "member").await;
+    let open = app.group(&ben, "Design", "open").await;
+    let post = app.write(&ben, &open, "Fine, really").await;
+    reported(&app, report_post(&ana, &post, spam())).await;
+    let case = case_about(&app, &post).await;
+    let held = common::groups::hold_row(&app, "moderation_cases", case).await;
+    let dismissing = common::groups::send_in_background(&app, dismiss(&admin, case, json!({})));
+    common::groups::until_waiting_for_locks(&app, 1).await;
+    // Demoted while the dismissal waited for the case: it goes by the role she has now.
+    sqlx::query("update users set org_role = 'member' where id = $1")
+        .bind(admin.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    held.rollback().await.unwrap();
+
+    let (status, problem) = dismissing.await.unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+    assert!(app.audit("moderation.dismissed").await.is_empty());
+    assert_eq!(overview(&app, &owner).await["openCases"], 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn removing_a_post_removes_it_for_everyone(db: PgPool) {
     let (app, owner) = org(db).await;
     let admin = app.person("Ada", "admin").await;

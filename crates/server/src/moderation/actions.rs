@@ -27,6 +27,7 @@ use crate::chat;
 use crate::comments;
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::posts;
+use crate::users::User;
 
 /// A moderator's decision.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -110,6 +111,20 @@ async fn open_case(
         return Err(ApiError::CaseResolved);
     }
     Ok(row)
+}
+
+/// `auth`'s user as they may decide `row` now: their organisation role read once the item and
+/// the case are locked, and held until the decision commits, so that demoting or deactivating
+/// them either waits for it or, if it came first, refuses it (`not_found`, as for anyone who
+/// doesn't moderate the case). Their session's role is as it was when the request arrived.
+async fn decider(
+    conn: &mut PgConnection,
+    row: &CaseRow,
+    auth: &AuthSession,
+) -> Result<User, ApiError> {
+    let viewer = queue::viewer_now(conn, &auth.user, true).await?;
+    row.moderated_by(&viewer)?;
+    Ok(viewer)
 }
 
 /// What removing a case's item has to do.
@@ -223,6 +238,7 @@ pub(crate) async fn dismiss(
         .check(&[(Limit::Moderate, rate_limit::user_key(auth.user.id))])?;
     let mut tx = auth.db.begin().await?;
     let row = open_case(&mut tx, &auth, &id).await?;
+    let viewer = decider(&mut tx, &row, &auth).await?;
     resolve(&mut tx, row.id, auth.user.id, CaseOutcome::Dismissed, &note).await?;
     audit::record(
         &mut tx,
@@ -235,8 +251,8 @@ pub(crate) async fn dismiss(
         },
     )
     .await?;
-    let row = queue::load_case(&mut tx, &id, &auth.user, false).await?;
-    let case = queue::show(&mut tx, row, &auth).await?;
+    let row = queue::load_case(&mut tx, &id, &viewer, false).await?;
+    let case = queue::show(&mut tx, row, &auth, &viewer).await?;
     tx.commit().await?;
     Ok(Json(case))
 }
@@ -286,6 +302,7 @@ pub(crate) async fn remove(
     }
     let item = lock_item(&mut tx, &found).await?;
     let row = open_case(&mut tx, &auth, &id).await?;
+    let viewer = decider(&mut tx, &row, &auth).await?;
     let by = auth.user.id;
     match item {
         Item::Gone => {}
@@ -334,8 +351,8 @@ pub(crate) async fn remove(
         },
     )
     .await?;
-    let row = queue::load_case(&mut tx, &id, &auth.user, false).await?;
-    let case = queue::show(&mut tx, row, &auth).await?;
+    let row = queue::load_case(&mut tx, &id, &viewer, false).await?;
+    let case = queue::show(&mut tx, row, &auth, &viewer).await?;
     tx.commit().await?;
     state.realtime().wake();
     Ok(Json(case))
