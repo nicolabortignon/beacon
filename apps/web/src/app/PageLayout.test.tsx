@@ -18,9 +18,20 @@ function hasStyle(element: Element | null, styles: string): boolean {
   return classesOf(styles).every(name => own.has(name));
 }
 
-const READING = style({maxWidth: 640});
+// The reading column: up to 800px, centred in the width it has (feeds, release notes, and the main
+// column beside a side column). The form column: up to 560px, at the page's start.
+const READING = style({maxWidth: 800});
+const CENTRED = style({marginX: 'auto'});
 const FORM = style({maxWidth: 560});
-const MEASURE = style({maxWidth: '[66ch]'});
+const MEASURE = style({maxWidth: '[72ch]'});
+
+// A side column is one column of panels, one above the other, at every width: never a grid of
+// them. From `xl` it takes a quarter of the width, at least 320px; stacked below, it lines up with
+// the main column.
+const ONE_ABOVE_THE_OTHER = style({display: 'flex', flexDirection: 'column'});
+const GRID = style({display: 'grid'});
+const A_QUARTER = style({flexBasis: {default: 'auto', xl: '25%'}, minWidth: {default: 0, xl: 320}});
+const LINED_UP = style({maxWidth: {default: 800, xl: 'none'}, marginX: {default: 'auto', xl: 0}});
 
 /** The element `data-page-width` is on: the page. */
 function thePage(): HTMLElement {
@@ -58,16 +69,17 @@ describe('PageLayout widths', () => {
     expect(page.dataset.pageWidth).toBe('full');
     expect(screen.getByText('Body').parentElement).toBe(page);
     expect(hasStyle(page, READING)).toBe(false);
+    expect(hasStyle(page, CENTRED)).toBe(false);
     const heading = screen.getByRole('heading', {level: 1, name: 'Notifications'});
     expect(page.contains(heading)).toBe(true);
   });
 
   it.each([
-    ['reading', READING],
-    ['form', FORM]
+    ['reading', READING, true],
+    ['form', FORM, false]
   ] as const)(
     'holds a %s page, heading and all, in one column as wide as the body',
-    (width, columnStyle) => {
+    (width, columnStyle, isCentred) => {
       renderComponent(
         <PageLayout
           title="Settings"
@@ -83,6 +95,8 @@ describe('PageLayout widths', () => {
       const column = screen.getByText('Body').parentElement!;
       expect(column).not.toBe(page);
       expect(hasStyle(column, columnStyle)).toBe(true);
+      // The reading column sits in the middle, the rest of the width left empty; a form at the start.
+      expect(hasStyle(column, CENTRED)).toBe(isCentred);
       for (const part of [
         screen.getByRole('heading', {level: 1, name: 'Settings'}),
         screen.getByText('How Beacon looks.'),
@@ -166,7 +180,9 @@ describe('PageLayout with a side column', () => {
     expect(page.dataset.pageWidth).toBe('columns');
     const region = screen.getByRole('region', {name: 'Announcements, groups and chats'});
     const main = screen.getByText('Feed').parentElement!;
+    // The main column is a feed's: up to 800, centred in the width the side column leaves.
     expect(hasStyle(main, READING)).toBe(true);
+    expect(hasStyle(main, CENTRED)).toBe(true);
     expect(main.contains(region)).toBe(false);
     expect(comesBefore(main, region)).toBe(true);
     expect(region.contains(screen.getByText('Your groups'))).toBe(true);
@@ -174,6 +190,34 @@ describe('PageLayout with a side column', () => {
     const heading = screen.getByRole('heading', {level: 1, name: 'Home'});
     expect(main.parentElement!.contains(heading)).toBe(false);
     expect(page.contains(heading)).toBe(true);
+  });
+
+  it('keeps the side column’s panels one above the other, a quarter of the width from 1280px', () => {
+    setScreenWidth(1920);
+    renderComponent(
+      <PageLayout
+        title="Design"
+        aside={
+          <>
+            <section aria-label="About">About</section>
+            <section aria-label="Members">Members</section>
+          </>
+        }
+        asideLabel="About Design"
+        narrowAside="hide">
+        <p>Posts</p>
+      </PageLayout>
+    );
+
+    const region = screen.getByRole('region', {name: 'About Design'});
+    // Never two columns of panels, however wide: About above Members.
+    expect(hasStyle(region, ONE_ABOVE_THE_OTHER)).toBe(true);
+    expect(hasStyle(region, GRID)).toBe(false);
+    expect(
+      [...region.children].map(panel => panel.getAttribute('aria-label'))
+    ).toEqual(['About', 'Members']);
+    // A quarter of the page's width, at least 320px: a smaller share than the posts'.
+    expect(hasStyle(region, A_QUARTER)).toBe(true);
   });
 
   it('doesn’t mount a hidden side column below 1280px, and mounts it from there', () => {
@@ -215,9 +259,15 @@ describe('PageLayout with a side column', () => {
     );
 
     const region = screen.getByRole('region', {name: 'Reporting line'});
-    expect(comesBefore(screen.getByText('Contact and details'), region)).toBe(true);
-    // Stacked, it keeps the main column's width, so the two line up.
-    expect(hasStyle(region, style({maxWidth: {default: 640, xl: 'none'}}))).toBe(true);
+    const main = screen.getByText('Contact and details').parentElement!;
+    expect(comesBefore(main, region)).toBe(true);
+    // Stacked, it keeps the main column's width and place (up to 800, centred), so the two line
+    // up, and its panels stay one above the other.
+    expect(hasStyle(main, READING)).toBe(true);
+    expect(hasStyle(main, CENTRED)).toBe(true);
+    expect(hasStyle(region, LINED_UP)).toBe(true);
+    expect(hasStyle(region, ONE_ABOVE_THE_OTHER)).toBe(true);
+    expect(hasStyle(region, GRID)).toBe(false);
   });
 
   it('keeps the columns while the side column’s content loads, with nothing beside them', () => {
@@ -229,8 +279,27 @@ describe('PageLayout with a side column', () => {
     );
 
     expect(thePage().dataset.pageWidth).toBe('columns');
-    expect(hasStyle(screen.getByText('The post').parentElement, READING)).toBe(true);
+    const main = screen.getByText('The post').parentElement!;
+    expect(hasStyle(main, READING)).toBe(true);
     expect(document.querySelector('section')).toBeNull();
+    expect(screen.queryByRole('region')).toBeNull();
+    // The side column's place is kept, empty and hidden, so the main column doesn't move across
+    // when it arrives.
+    const place = main.nextElementSibling;
+    expect(place?.getAttribute('aria-hidden')).toBe('true');
+    expect(place?.textContent).toBe('');
+    expect(hasStyle(place, A_QUARTER)).toBe(true);
+  });
+
+  it('keeps no place for a loading side column below 1280px', () => {
+    setScreenWidth(1024);
+    renderComponent(
+      <PageLayout title="Post" aside={null} asideLabel="About the group">
+        <p>The post</p>
+      </PageLayout>
+    );
+
+    expect(screen.getByText('The post').parentElement!.nextElementSibling).toBeNull();
   });
 
   it('hides a skeleton’s placeholder column from screen readers, and makes it no landmark', () => {
@@ -259,5 +328,7 @@ describe('PageColumns', () => {
     const region = screen.getByRole('region', {name: 'About Design team'});
     expect(comesBefore(screen.getByText('Posts'), region)).toBe(true);
     expect(hasStyle(screen.getByText('Posts').parentElement, READING)).toBe(true);
+    expect(hasStyle(screen.getByText('Posts').parentElement, CENTRED)).toBe(true);
+    expect(hasStyle(region, ONE_ABOVE_THE_OTHER)).toBe(true);
   });
 });

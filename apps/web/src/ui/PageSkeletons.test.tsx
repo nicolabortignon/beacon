@@ -46,20 +46,23 @@ function pageWidth(container: HTMLElement): string | undefined {
 
 /**
  * The skeleton's side column: there, hidden from screen readers and no landmark (its panels are
- * placeholders), or null when it isn't rendered.
+ * placeholders), with its panels one above the other as on the real page, or null when it isn't
+ * rendered.
  */
 function sideColumn(): HTMLElement | null {
   const column = document.querySelector<HTMLElement>('section');
   if (column) {
     expect(column.getAttribute('aria-hidden')).toBe('true');
     expect(screen.queryByRole('region')).toBeNull();
+    const oneAboveTheOther = classesOf(style({display: 'flex', flexDirection: 'column'}));
+    expect(column.className.split(' ')).toEqual(expect.arrayContaining(oneAboveTheOther));
   }
   return column;
 }
 
-/** Whether `text` sits in the reading column: a column of at most 640px. */
+/** Whether `text` sits in the reading column: a column of at most 800px, centred. */
 function inReadingColumn(text: string): boolean {
-  const reading = new Set(classesOf(style({maxWidth: 640})));
+  const reading = new Set(classesOf(style({maxWidth: 800, marginX: 'auto'})));
   let element: HTMLElement | null = screen.getAllByText(text)[0] ?? null;
   while (element && !element.dataset.pageWidth) {
     if ([...reading].every(name => element!.classList.contains(name))) return true;
