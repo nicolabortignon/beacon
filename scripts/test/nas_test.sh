@@ -619,6 +619,8 @@ for f in deploy/compose.yaml deploy/nas/compose.yaml; do
   # hold the server's environment, database URL and all, where a media worker could read it, and
   # the server refuses to start beside one.
   assert_fails "$f runs beacon without an init process" grep -Eq '^ +init: *true' <<< "$beacon_service"
+  # Said outright, so a Docker daemon with "init": true as its default can't add one.
+  assert_ok "$f turns the init process off for beacon" grep -Eq '^ +init: *false' <<< "$beacon_service"
 done
 # Recovery hints start Beacon without its dependencies: `compose up -d beacon` also brings up
 # postgres, and Compose 2.32 and later would recreate it on the volume compose.yaml names, empty if

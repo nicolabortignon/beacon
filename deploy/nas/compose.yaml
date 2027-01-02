@@ -74,7 +74,9 @@ services:
     restart: always
     # No init process: the server is PID 1, so /proc/1 is its own shielded process, not an init
     # holding its environment (the database URL) where a media worker could read it. It handles
-    # SIGTERM itself and reaps its workers, and Beacon refuses to start behind an init.
+    # SIGTERM itself and reaps its workers, and Beacon refuses to start behind an init. Off
+    # outright, so a Docker daemon whose default is "init": true can't add one.
+    init: false
     depends_on:
       postgres:
         condition: service_healthy
