@@ -71,6 +71,8 @@ function renderConversation(
 }
 
 const thread = () => screen.getByRole('region', {name: /^Messages in /});
+/** The thread, waited for: it comes with the messages, after the header and the composer. */
+const findThread = () => screen.findByRole('region', {name: /^Messages in /});
 const composer = () => screen.getByRole('textbox', {name: /^Message /});
 
 /** The server's answer to a send: message `n` from the reader, with the body sent. */
@@ -202,7 +204,7 @@ describe('a conversation', () => {
     api.on(MESSAGES, () => json(messagesPageFixture([messageFixture(1)])));
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
-    expect(await within(thread()).findByText('Message number 1')).toBeDefined();
+    expect(await within(await findThread()).findByText('Message number 1')).toBeDefined();
   });
 
   it('explains when older messages can’t be loaded, and tries again', async () => {
@@ -275,7 +277,7 @@ describe('a conversation', () => {
     await user.type(await screen.findByRole('textbox', {name: 'Message Theo Mensah'}), 'Lunch?');
     await user.keyboard('{Enter}');
 
-    expect(await within(thread()).findByText('Sending…')).toBeDefined();
+    expect(await within(await findThread()).findByText('Sending…')).toBeDefined();
     expect(within(thread()).getByText('Lunch?')).toBeDefined();
     await waitFor(() => expect(answer).toBeDefined());
     act(() => answer?.());
@@ -295,7 +297,7 @@ describe('a conversation', () => {
     await user.type(await screen.findByRole('textbox', {name: 'Message Theo Mensah'}), 'Hello');
     await user.keyboard('{Enter}');
 
-    expect(await within(thread()).findByText('Not sent')).toBeDefined();
+    expect(await within(await findThread()).findByText('Not sent')).toBeDefined();
     expect(await screen.findByText(/^Your message wasn’t sent\./)).toBeDefined();
     api.on(SEND, sent(2));
     await user.click(within(thread()).getByRole('button', {name: 'Try again'}));
@@ -378,7 +380,7 @@ describe('a conversation', () => {
 
     await user.type(await screen.findByRole('textbox', {name: 'Message Theo Mensah'}), 'Hello');
     await user.keyboard('{Enter}');
-    expect(await within(thread()).findByText('Not sent')).toBeDefined();
+    expect(await within(await findThread()).findByText('Not sent')).toBeDefined();
     await user.click(within(thread()).getByRole('button', {name: 'Discard'}));
 
     await waitFor(() => expect(within(thread()).queryByText('Hello')).toBeNull());
@@ -544,7 +546,7 @@ describe('attaching to a message', () => {
     await user.click(sendButton());
 
     // On its way, it shows the image, by its description.
-    expect(await within(thread()).findByText('Sending…')).toBeDefined();
+    expect(await within(await findThread()).findByText('Sending…')).toBeDefined();
     expect(within(thread()).getByRole('button', {name: 'The beach'})).toBeDefined();
     expect(screen.queryByRole('list', {name: 'Attachments'})).toBeNull();
     await waitFor(() => expect(answer).toBeDefined());
