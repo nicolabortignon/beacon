@@ -107,6 +107,9 @@ update sessions set expires_at = created_at + interval '180 days'
 | `user.password_changed` | the person | the person | `{sessionsEnded}` |
 | `user.password_reset_link_created` | the issuer | the person | `{}` |
 | `user.password_reset` | the person | the person | `{issuedBy, sessionsEnded}` |
+| `user.password_reset_link_revoked` | the revoker | the person | `{}` (only when a pending link was revoked) |
+| `user.role_changed` (existing) | | | gains `resetLinksRevoked` |
+| `user.deactivated` (existing) | | | gains `resetLinksRevoked` (issued by or for them) |
 
 ### Web
 

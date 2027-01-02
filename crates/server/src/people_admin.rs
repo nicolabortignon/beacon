@@ -719,17 +719,21 @@ pub(crate) async fn deactivate(
     rate_limit(&state, &auth)?;
     let others = active_owners(&mut tx, Some(target.id)).await?;
     policy::keep_an_owner(target.org_role, None, others)?;
-    let (sessions, invites): (i64, i64) = sqlx::query_as(concat!(
+    let (sessions, invites, links): (i64, i64, i64) = sqlx::query_as(concat!(
         "select (select count(*) from sessions s where s.user_id = $1 and ",
         session::sql_session_live!("s"),
         "), (select count(*) from invites \
              where invited_by = $1 and accepted_at is null and revoked_at is null \
+               and expires_at > now()), \
+            (select count(*) from password_resets \
+             where (issued_by = $1 or user_id = $1) and used_at is null and revoked_at is null \
                and expires_at > now())"
     ))
     .bind(target.id)
     .fetch_one(&mut *tx)
     .await?;
-    // 0003's trigger revokes their sessions and the invites they sent.
+    // 0032's trigger (0003's, extended) revokes their sessions, the invites they sent and the
+    // reset links issued by or for them.
     sqlx::query(
         "update users set status = 'deactivated', deactivated_at = now(), updated_at = now() \
          where id = $1",
@@ -747,6 +751,7 @@ pub(crate) async fn deactivate(
             details: json!({
                 "sessionsEnded": sessions,
                 "invitesRevoked": invites,
+                "resetLinksRevoked": links,
                 "chatAdminsHandedOn": chats,
             }),
             ip: auth.meta.ip,

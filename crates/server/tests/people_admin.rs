@@ -636,7 +636,12 @@ async fn deactivating_signs_someone_out_everywhere_and_stops_them_signing_in(db:
     );
     assert_eq!(
         app.audited("user.deactivated", ann).await,
-        [json!({"sessionsEnded": 2, "invitesRevoked": 1, "chatAdminsHandedOn": 0})]
+        [json!({
+            "sessionsEnded": 2,
+            "invitesRevoked": 1,
+            "resetLinksRevoked": 0,
+            "chatAdminsHandedOn": 0,
+        })]
     );
     assert_eq!(
         app.audit("user.deactivated").await[0].actor_user_id,

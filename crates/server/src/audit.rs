@@ -26,7 +26,8 @@ pub enum Action {
     UserUpdated,
     /// An owner or admin changed someone's organisation role (from, to).
     UserRoleChanged,
-    /// An owner or admin deactivated someone (with how many sessions and invites ended).
+    /// An owner or admin deactivated someone (with how many sessions, invites and reset links
+    /// ended).
     UserDeactivated,
     /// An owner or admin reactivated someone.
     UserReactivated,

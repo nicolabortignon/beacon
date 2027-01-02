@@ -485,6 +485,32 @@ async fn role_changes_say_how_many_links_they_revoked(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn deactivations_say_how_many_links_they_revoked(db: PgPool) {
+    let app = TestApp::new(db);
+    let olive = app.organisation().await;
+    let adam = app.person("Adam Admin", "admin").await;
+    let mia = app.person("Mia Member", "member").await;
+    let max = app.person("Max Member", "member").await;
+    link_for(&app, &adam, mia.id).await;
+    link_for(&app, &olive, adam.id).await;
+    link_for(&app, &olive, max.id).await;
+
+    admin_action(&app, &olive, &adam, "deactivate").await;
+
+    let entries = app.audit("user.deactivated").await;
+    assert_eq!(
+        entries.last().unwrap().details,
+        json!({
+            "sessionsEnded": 1,
+            "invitesRevoked": 0,
+            "resetLinksRevoked": 2,
+            "chatAdminsHandedOn": 0,
+        })
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn changing_your_own_password_ends_links_issued_for_you(db: PgPool) {
     let app = TestApp::new(db);
     let (owner, ada) = owner_and_ada(&app).await;
