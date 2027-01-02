@@ -4,6 +4,7 @@ import {
   CLIENT_HEADER,
   type CreateReportRequest,
   type OrgLogo,
+  type PersonPhoto,
   type PreferencesUpdate,
   type Report,
   type ReportedContentKind,
@@ -117,6 +118,47 @@ function defaultRoutes(
   };
 }
 
+// Profile photos (Canopus): fixtures that carry one, and the photo endpoints. -----------------
+
+/** Photo number `n`, as the server names a photo's two squares. */
+export function personPhoto(n = 1): PersonPhoto {
+  const mediaId = `0192f1e4-7c3a-7d2e-9b10-${String(n).padStart(12, '0')}`;
+  return {thumb: `/api/v1/media/${mediaId}/thumb`, large: `/api/v1/media/${mediaId}/large`};
+}
+
+/** The photo `PUT /users/me/photo` gives the signed-in person. */
+export const NEXT_PHOTO = personPhoto(99);
+
+/** `person` (a User, a UserSummary, a profile…) with photo number `n`. */
+export function withPhoto<P extends {photo: PersonPhoto | null}>(person: P, n = 1): P {
+  return {...person, photo: personPhoto(n)};
+}
+
+/**
+ * The photo endpoints, as the server answers them when all goes well: setting the signed-in
+ * person's photo gives them `NEXT_PHOTO` (and the session follows), removing it leaves them
+ * without, and owners' and admins' removal of anyone's answers 204. Tests replace them for
+ * refusals.
+ */
+function photoRoutes(state: MockState): MockRoutes {
+  return {
+    'PUT /api/v1/users/me/photo': () => {
+      if (!state.user) return problem(401, 'unauthorized');
+      state.user = {...state.user, photo: NEXT_PHOTO};
+      return json(state.user);
+    },
+    'DELETE /api/v1/users/me/photo': () => {
+      if (!state.user) return problem(401, 'unauthorized');
+      state.user = {...state.user, photo: null};
+      return json(state.user);
+    },
+    // After `me`, which this pattern matches too.
+    'DELETE /api/v1/users/:id/photo': () => noContent()
+  };
+}
+
+// ----------------------------------------------------------------------------------------------
+
 function matchPath(pattern: string, path: string): Record<string, string> | undefined {
   const expected = pattern.split('/');
   const actual = path.split('/');
@@ -145,7 +187,9 @@ export function mockApi(options: MockApiOptions = {}) {
     user: options.user === undefined ? owner : options.user,
     theme: options.theme ?? 'system'
   };
-  const routes = new Map(Object.entries({...defaultRoutes(state, options), ...options.routes}));
+  const routes = new Map(
+    Object.entries({...defaultRoutes(state, options), ...photoRoutes(state), ...options.routes})
+  );
   const requests: MockRequest[] = [];
 
   vi.stubGlobal(

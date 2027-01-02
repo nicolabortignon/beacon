@@ -1,7 +1,7 @@
 //! People: accounts, profiles and the directory.
 
 use axum::Json;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
@@ -12,10 +12,11 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::audit::{self, Action};
+use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::photos::PersonPhoto;
-use crate::validate;
+use crate::{AppState, validate};
 
 /// An organisation-wide role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -337,9 +338,11 @@ where
         (status = 200, description = "The updated account.", body = User),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn update_me(
+    State(state): State<AppState>,
     auth: AuthSession,
     ApiJson(update): ApiJson<ProfileUpdate>,
 ) -> Result<Json<User>, ApiError> {
@@ -427,6 +430,10 @@ pub(crate) async fn update_me(
     if changed.is_empty() {
         return Ok(Json(current));
     }
+    // Only a change counts against the limit.
+    state
+        .rate_limiter()
+        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
 
     let updated = sqlx::query_as::<_, User>(concat!(
         "update users as u set display_name = $2, job_title = $3, department = $4, location = $5, \
@@ -558,9 +565,11 @@ struct DirectoryRow {
         (status = 200, description = "A page of people.", body = UserPage),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: a bad `limit`, `cursor` or `q`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn list(
+    State(state): State<AppState>,
     auth: AuthSession,
     ApiQuery(query): ApiQuery<DirectoryQuery>,
 ) -> Result<Json<UserPage>, ApiError> {
@@ -596,6 +605,12 @@ pub(crate) async fn list(
         ),
     };
 
+    // A search reads every name, as typeahead does, and is asked for as people type.
+    if search.is_some() {
+        state
+            .rate_limiter()
+            .check(&[(Limit::Typeahead, rate_limit::user_key(auth.user.id))])?;
+    }
     let rows = match &search {
         None => directory_page(&auth.db, cursor.as_ref(), limit + 1).await?,
         Some(q) => search_page(&auth.db, q, cursor.as_ref(), limit + 1).await?,

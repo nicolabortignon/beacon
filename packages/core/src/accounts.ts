@@ -121,7 +121,8 @@ export interface LoginRequest {
 
 /**
  * Returned by setup, login and invite acceptance. `token` is present only for mobile clients;
- * web clients receive an HttpOnly `beacon_session` cookie instead.
+ * web clients receive an HttpOnly session cookie instead (`__Host-beacon_session` over HTTPS,
+ * `beacon_session` over plain HTTP).
  */
 export interface AuthResponse {
   user: User;

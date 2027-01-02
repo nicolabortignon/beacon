@@ -34,13 +34,13 @@ import {
   TreeItemContent,
   type TreeItemRenderProps
 } from 'react-aria-components';
-import {Initials} from '../app/Initials';
 import {PAGE_HEADING_ID} from '../app/PageHeading';
 import {errorMessage} from '../lib/errors';
 import {plural} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {personHref} from '../lib/links';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {PersonAvatar} from '../ui/PersonAvatar';
 import {useMediaQuery} from '../ui/useMediaQuery';
 import {orgChartChainQuery, orgChartLevelQuery} from './orgChartApi';
 import {
@@ -527,7 +527,9 @@ function PersonRow({node, box, isTarget, renderChild, layout}: PersonRowProps) {
       <TreeItemContent>
         {({isExpanded}) => (
           <>
-            {shouldShowInitials && <Initials name={person.displayName} id={person.id} />}
+            {shouldShowInitials && (
+              <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} />
+            )}
             <div className={cardText}>
               <span className={name}>{person.displayName}</span>
               <RoleText person={person} />
