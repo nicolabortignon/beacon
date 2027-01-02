@@ -2,7 +2,7 @@
 
 The checklist of Beacon's security baseline: what each item requires, whether Beacon meets it, where it's enforced and which test proves it. It covers the server, the web build and how both are deployed. Written for **Hadar** (design doc §10, row 32) and kept up to date as the code changes.
 
-- **Audited:** `develop` at 0.0.47 (`e810b680`), 2027-01-02, by Martin (agent), on `feature/hadar-security-baseline`; rechecked after merging 0.0.48 (Fomalhaut part 3: the organisation's name and logo, whose changes share `ManageOrganisation`, 20 a minute, and whose public logo is in the rate-limit rows below).
+- **Audited:** `develop` at 0.0.47 (`e810b680`), 2027-01-02, by Martin (agent), on `feature/hadar-security-baseline`; rechecked after merging 0.0.48 (Fomalhaut part 3: the organisation's name and logo, whose changes share `ManageOrganisation`, 20 a minute, and whose public logo is in the rate-limit rows below), 0.0.49 and 0.0.50 (Eltanin parts 2 and 3: reporting posts and comments goes through `Report`, deciding through `Moderate`; part 3 adds notifications and tombstones, no endpoints).
 - **Status:** **met**; **fixed**, a gap closed on the Hadar branch (where and its test are named); **follow-up**, a gap left for later, with a recommendation (see [Follow-ups](#follow-ups)); **n/a**, doesn't apply to Beacon yet.
 - **Paths:** server files are under `crates/server/src/` unless they say otherwise; tests under `crates/server/tests/`. Line numbers are those of 0.0.47 and drift as the files change: search for the function named.
 
