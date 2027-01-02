@@ -487,7 +487,7 @@ The web labels them "Deleted a group" and "Restored a group".
 - ~~Telling the new admin~~: done in part 2 (decision 11).
 - **Telling someone made admin by a fellow group admin** (`PATCH /groups/{id}/members/{userId}`), with part 2's `group_admin_appointed` kind.
 - **Group admins deleting their own group**: the research's roles don't give them delete (part 2, decision 4); a later option, through the same rule and confirmation.
-- **The retention job** that removes groups deleted more than 30 days ago, with retention (post-MVP). Until then deleted groups stay restorable.
+- **The retention job** that removes groups deleted more than 30 days ago, with retention (post-MVP). Until then deleted groups stay restorable. **It must keep moderation records** (the Eltanin review, 2027-01-02): `moderation_cases.group_id`, `post_id` and `comment_id` are `on delete cascade` (migration 0017), so hard-deleting a group would erase its reports and their snapshots with it. The retention migration changes those keys to `on delete set null` (cases then keep their snapshot and say the place is gone), or the job archives the cases first; 0017 stays as it is until then.
 - **Telling a group's admins** when someone outside it changes its privacy (optional, the security review), with the same notification work.
 - **Deactivating someone who is a group's last admin** could warn in Admin › People ("Design will have no admin") and link here. **It must leave out hidden groups** (secret groups the reader isn't in): naming them would reveal them, and counting them per person would say who's in them.
 - **The member picker** asks for 50 members and leaves out admins in the browser; a `role` filter on `GET /groups/{id}/members` would let the server leave them out.
