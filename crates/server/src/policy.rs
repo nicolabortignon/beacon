@@ -189,6 +189,9 @@ pub struct GroupFacts {
     /// The company group, which everyone belongs to.
     pub is_company: bool,
     pub archived: bool,
+    /// Deleted from the console (Fomalhaut part 2), and not restored: nobody sees it, anywhere,
+    /// whatever their roles ([`see_group`]).
+    pub deleted: bool,
 }
 
 /// Who is asking: their organisation role and their role in the group, if they're a member.
@@ -243,10 +246,34 @@ pub fn create_group(_org_role: OrgRole) -> Decision {
 }
 
 /// Seeing a group, its members and its settings: open and closed groups are visible to everyone,
-/// secret groups only to their members. Organisation admins get no exception: secret groups stay
-/// private to their members.
+/// secret groups only to their members ([`hidden_by_privacy`]). Organisation admins get no
+/// exception: secret groups stay private to their members.
+///
+/// **A deleted group is seen by nobody**, whatever their roles, until it's restored. Every rule
+/// that takes a group asks this first (directly, or through [`read_posts`] and
+/// [`read_engagement`]), so a deleted group answers everywhere as a group that doesn't exist; the
+/// SQL lists filter with [`sql_group_live!`], inside [`sql_can_see_group!`] and
+/// [`sql_can_read_posts!`]. Only the console and the audit log see deleted groups, on purpose
+/// ([`hidden_by_privacy`], [`sql_privacy_shows_group!`]).
 pub fn see_group(group: &GroupFacts, actor: &Actor) -> Decision {
-    if group.privacy == GroupPrivacy::Secret && !actor.is_member() {
+    if group.deleted || hidden_by_privacy(group, actor) {
+        Err(Denied::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether `group`'s privacy hides it from `actor`: a secret group they aren't in, deleted or
+/// not. The console and the audit log, which show owners and admins deleted groups, go by this
+/// alone; everything else asks [`see_group`].
+pub fn hidden_by_privacy(group: &GroupFacts, actor: &Actor) -> bool {
+    group.privacy == GroupPrivacy::Secret && !actor.is_member()
+}
+
+/// `NotFound` for a deleted group, for the console's rules, which look at deleted groups'
+/// privacy themselves.
+fn unless_deleted(group: &GroupFacts) -> Decision {
+    if group.deleted {
         Err(Denied::NotFound)
     } else {
         Ok(())
@@ -339,7 +366,8 @@ pub fn appoint_group_admin(
     has_active_admin: bool,
 ) -> Decision {
     allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
-    if see_group(group, actor).is_err() {
+    unless_deleted(group)?;
+    if hidden_by_privacy(group, actor) {
         allow_if(
             !named,
             "You can't see who's in this secret group. Leave the member out, and Beacon \
@@ -371,6 +399,34 @@ pub fn oversee_privacy(
     allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
     see_group(group, actor)?;
     privacy_move(group, to, has_posts)
+}
+
+/// Deleting a group from the console (Fomalhaut part 2): organisation owners and admins, on a
+/// group they'd see by its privacy, never the company group. A secret group they aren't in is
+/// `NotFound`, as everywhere: they can't type a name they can't see. Deleting a group that's
+/// deleted already is allowed and changes nothing. Group admins can't delete their own group
+/// (the research's roles give them archiving, not deleting).
+pub fn delete_group(group: &GroupFacts, actor: &Actor) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    if hidden_by_privacy(group, actor) {
+        return Err(Denied::NotFound);
+    }
+    if group.is_company {
+        Err(Denied::CompanyGroup("The company group can't be deleted."))
+    } else {
+        Ok(())
+    }
+}
+
+/// Restoring a deleted group from the console: whoever may delete it, so a secret group they
+/// aren't in stays `NotFound`. Restoring a group that isn't deleted changes nothing.
+pub fn restore_group(group: &GroupFacts, actor: &Actor) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    if hidden_by_privacy(group, actor) {
+        Err(Denied::NotFound)
+    } else {
+        Ok(())
+    }
 }
 
 const ARCHIVERS: &str = "Only the group's admins, and the organisation's owners and admins, can \
@@ -692,6 +748,14 @@ pub fn show_notification(
     content_visible && !muted && read_posts(group, recipient).is_ok()
 }
 
+/// Whether a notification about `group` itself (not one of its posts: `group_admin_appointed`)
+/// is listed and counted for its recipient: while they can see the group. The appointee is a
+/// member, so a secret group shows to them; it stops showing if they leave a secret group, and
+/// while the group is deleted.
+pub fn show_group_notification(group: &GroupFacts, recipient: &Actor) -> bool {
+    see_group(group, recipient).is_ok()
+}
+
 // Saving, following and muting posts.
 
 /// Saving a post, following it, unfollowing and muting it, and undoing each: anyone who can read
@@ -905,12 +969,28 @@ pub fn see_message(history_from: i64, seq: i64) -> bool {
     seq > history_from
 }
 
+/// SQL for the part of [`see_group`] every read path shares: group `g` isn't deleted. It's in
+/// [`sql_can_see_group!`] and [`sql_can_read_posts!`] (and so in [`sql_notify!`] and
+/// [`sql_notification_visible!`]); lists that go by membership alone (the home feed, your
+/// groups, discover, the console's count of groups without an admin) use it directly. A literal
+/// for `concat!`.
+macro_rules! sql_group_live {
+    () => {
+        "g.deleted_at is null"
+    };
+}
+pub(crate) use sql_group_live;
+
 /// SQL for [`read_posts`], so lists and feeds filter exactly as single posts are checked:
 /// whether the caller may read posts in group `g`, where `vm` is the caller's membership row,
 /// left-joined (null when they aren't a member). A literal for `concat!`.
 macro_rules! sql_can_read_posts {
     () => {
-        "(g.privacy = 'open' or vm.user_id is not null)"
+        concat!(
+            "(",
+            $crate::policy::sql_group_live!(),
+            " and (g.privacy = 'open' or vm.user_id is not null))"
+        )
     };
 }
 pub(crate) use sql_can_read_posts;
@@ -932,33 +1012,52 @@ macro_rules! sql_notify {
 }
 pub(crate) use sql_notify;
 
-/// SQL for [`show_notification`], so the list and the unread count hide exactly what the rule
-/// hides: whether a notification about post `p` in group `g` shows to its recipient, where `vm`
-/// is the recipient's membership row, `s` their subscription to the post, and `c` the comment
-/// it's about with `pc` that comment's top-level comment, each left-joined (null when there's
-/// none). A literal for `concat!`.
+/// SQL for [`show_notification`] and [`show_group_notification`], so the list and the unread
+/// count hide exactly what the rules hide: whether a notification in group `g` shows to its
+/// recipient, where `p` is the post it's about (left-joined: null for a notification about the
+/// group itself), `vm` the recipient's membership row, `s` their subscription to the post, and
+/// `c` the comment it's about with `pc` that comment's top-level comment, each left-joined (null
+/// when there's none). A literal for `concat!`.
 macro_rules! sql_notification_visible {
     () => {
         concat!(
-            "(p.deleted_at is null and c.deleted_at is null and pc.deleted_at is null \
+            "(case when p.id is null then ",
+            $crate::policy::sql_can_see_group!(),
+            " else p.deleted_at is null and c.deleted_at is null and pc.deleted_at is null \
              and s.state is distinct from 'muted' and ",
             $crate::policy::sql_can_read_posts!(),
-            ")"
+            " end)"
         )
     };
 }
 pub(crate) use sql_notification_visible;
 
-/// SQL for [`see_group`], so search finds groups, and the audit log names them, exactly as single
-/// groups are checked: whether
+/// SQL for [`see_group`], so search finds groups exactly as single groups are checked: whether
 /// the caller may see group `g`, where `vm` is the caller's membership row, left-joined (null
-/// when they aren't a member). A literal for `concat!`.
+/// when they aren't a member). A deleted group is seen by nobody ([`sql_group_live!`]). A
+/// literal for `concat!`.
 macro_rules! sql_can_see_group {
+    () => {
+        concat!(
+            "(",
+            $crate::policy::sql_group_live!(),
+            " and ",
+            $crate::policy::sql_privacy_shows_group!(),
+            ")"
+        )
+    };
+}
+pub(crate) use sql_can_see_group;
+
+/// SQL for `not` [`hidden_by_privacy`]: whether group `g`'s privacy lets the caller see it,
+/// deleted or not, where `vm` is their membership row, left-joined. Only the console and the
+/// audit log, which show owners and admins deleted groups, use it. A literal for `concat!`.
+macro_rules! sql_privacy_shows_group {
     () => {
         "(g.privacy <> 'secret' or vm.user_id is not null)"
     };
 }
-pub(crate) use sql_can_see_group;
+pub(crate) use sql_privacy_shows_group;
 
 /// SQL for [`read_conversation`] and [`see_message`] together, so every list, page, preview and
 /// count shows exactly the messages a member sees: whether the caller sees message `msg`, where
@@ -1259,6 +1358,7 @@ mod group_tests {
             posting,
             is_company,
             archived,
+            deleted: false,
         }
     }
 
@@ -1870,6 +1970,7 @@ mod group_tests {
                 posting: GroupPosting::Members,
                 is_company: false,
                 archived: false,
+                deleted: false,
             };
             letter(change_privacy(&group, &admin, to, has_posts))
         };
@@ -2037,6 +2138,265 @@ mod group_tests {
                 ("secret archived", "Y Y Y Y"),
                 ("company", "C C C C"),
                 ("company archived", "C C C C"),
+            ],
+        );
+    }
+
+    /// A rule about a group, its other arguments fixed.
+    type Rule = Box<dyn Fn(&GroupFacts, &Actor) -> Decision>;
+
+    /// Every rule that takes a group, with each combination of its other arguments, labelled.
+    /// The console's delete and restore rules aren't here: they look at deleted groups on
+    /// purpose. [`joins_as_org_admin`] isn't either: it only qualifies [`join`].
+    fn group_rules() -> Vec<(String, Rule)> {
+        let mut rules: Vec<(String, Rule)> = Vec::new();
+        let mut add = |label: String, rule: Rule| rules.push((label, rule));
+        let bools = [false, true];
+        let privacies = [
+            GroupPrivacy::Open,
+            GroupPrivacy::Closed,
+            GroupPrivacy::Secret,
+        ];
+        add("see_group".into(), Box::new(see_group));
+        add("read_posts".into(), Box::new(read_posts));
+        add(
+            "receive_group_events".into(),
+            Box::new(|g, a| yes_or_no(receive_group_events(g, a))),
+        );
+        add("edit_group".into(), Box::new(edit_group));
+        for to in privacies {
+            for has_posts in bools {
+                add(
+                    format!("change_privacy {to:?} {has_posts}"),
+                    Box::new(move |g, a| change_privacy(g, a, to, has_posts)),
+                );
+                add(
+                    format!("oversee_privacy {to:?} {has_posts}"),
+                    Box::new(move |g, a| oversee_privacy(g, a, to, has_posts)),
+                );
+            }
+        }
+        for named in bools {
+            for has_admin in bools {
+                add(
+                    format!("appoint_group_admin {named} {has_admin}"),
+                    Box::new(move |g, a| appoint_group_admin(g, a, named, has_admin)),
+                );
+            }
+        }
+        add("archive".into(), Box::new(archive));
+        add("unarchive".into(), Box::new(unarchive));
+        add("join".into(), Box::new(join));
+        add("request_to_join".into(), Box::new(request_to_join));
+        add("cancel_request".into(), Box::new(cancel_request));
+        add("manage_members".into(), Box::new(manage_members));
+        add("change_roles".into(), Box::new(change_roles));
+        for target in [GroupRole::Admin, GroupRole::Moderator, GroupRole::Member] {
+            add(
+                format!("remove_member {target:?}"),
+                Box::new(move |g, a| remove_member(g, a, target)),
+            );
+        }
+        add("leave".into(), Box::new(leave));
+        add("post".into(), Box::new(post));
+        add("pin_post".into(), Box::new(pin_post));
+        add("read_engagement".into(), Box::new(read_engagement));
+        add("comment".into(), Box::new(comment));
+        add("react".into(), Box::new(react));
+        add("track_post".into(), Box::new(track_post));
+        add("manage_announcement".into(), Box::new(manage_announcement));
+        add(
+            "show_group_notification".into(),
+            Box::new(|g, a| yes_or_no(show_group_notification(g, a))),
+        );
+        for flag in bools {
+            add(
+                format!("edit_post {flag}"),
+                Box::new(move |g, a| edit_post(g, a, flag)),
+            );
+            add(
+                format!("delete_post {flag}"),
+                Box::new(move |g, a| delete_post(g, a, flag)),
+            );
+            add(
+                format!("edit_comment {flag}"),
+                Box::new(move |g, a| edit_comment(g, a, flag)),
+            );
+            add(
+                format!("delete_comment {flag}"),
+                Box::new(move |g, a| delete_comment(g, a, flag)),
+            );
+            add(
+                format!("vote {flag}"),
+                Box::new(move |g, a| vote(g, a, flag)),
+            );
+            add(
+                format!("close_poll {flag}"),
+                Box::new(move |g, a| close_poll(g, a, flag)),
+            );
+            add(
+                format!("see_seen_by {flag}"),
+                Box::new(move |g, a| see_seen_by(g, a, flag)),
+            );
+            add(
+                format!("view_counts {flag}"),
+                Box::new(move |g, a| yes_or_no(view_counts(g, a, flag))),
+            );
+            add(
+                format!("publish_announcement {flag}"),
+                Box::new(move |g, a| publish_announcement(g, a, flag)),
+            );
+            add(
+                format!("see_announcement_report {flag}"),
+                Box::new(move |g, a| see_announcement_report(g, a, flag)),
+            );
+            for live in bools {
+                add(
+                    format!("acknowledge_announcement {flag} {live}"),
+                    Box::new(move |g, a| acknowledge_announcement(g, a, flag, live)),
+                );
+                add(
+                    format!("show_notification {flag} {live}"),
+                    Box::new(move |g, a| yes_or_no(show_notification(g, a, flag, live))),
+                );
+                for muted in bools {
+                    add(
+                        format!("notify {flag} {live} {muted}"),
+                        Box::new(move |g, a| yes_or_no(notify(g, a, flag, live, muted))),
+                    );
+                }
+            }
+        }
+        rules
+    }
+
+    #[test]
+    fn every_group_rule_refuses_a_deleted_group() {
+        // Whatever the group and whoever asks, a deleted group answers as one that doesn't exist.
+        // The console's rules refuse people who may not use it first, whatever the group.
+        for (label, rule) in group_rules() {
+            for kind in KINDS {
+                for posting in ANY_POSTING {
+                    let deleted = GroupFacts {
+                        deleted: true,
+                        ..group(kind, posting)
+                    };
+                    for org_role in EVERYONE {
+                        for group_role in GROUP_ROLES {
+                            let actor = Actor {
+                                org_role,
+                                group_role,
+                            };
+                            let console = label.starts_with("appoint_group_admin")
+                                || label.starts_with("oversee_privacy");
+                            let expected = if console && org_role == OrgRole::Member {
+                                'F'
+                            } else {
+                                'N'
+                            };
+                            assert_eq!(
+                                letter(rule(&deleted, &actor)),
+                                expected,
+                                "{label}: {kind} group, posting {posting:?}, {actor:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_by_privacy_is_a_secret_group_the_actor_isnt_in_deleted_or_not() {
+        for deleted in [false, true] {
+            check(
+                |g, a| yes_or_no(!hidden_by_privacy(&GroupFacts { deleted, ..*g }, a)),
+                &ANY_POSTING,
+                &EVERYONE,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y N"),
+                    ("secret archived", "Y Y Y N"),
+                    ("company", "Y Y Y Y"),
+                    ("company archived", "Y Y Y Y"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn org_admins_delete_and_restore_groups_they_would_see_but_the_company_group() {
+        // Deleted or not: deleting a deleted group, or restoring a live one, changes nothing.
+        for deleted in [false, true] {
+            let as_stored = move |g: &GroupFacts| GroupFacts { deleted, ..*g };
+            check(
+                |g, a| delete_group(&as_stored(g), a),
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y N"),
+                    ("secret archived", "Y Y Y N"),
+                    ("company", "C C C C"),
+                    ("company archived", "C C C C"),
+                ],
+            );
+            check(
+                |g, a| restore_group(&as_stored(g), a),
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y N"),
+                    ("secret archived", "Y Y Y N"),
+                    ("company", "Y Y Y Y"),
+                    ("company archived", "Y Y Y Y"),
+                ],
+            );
+            for rule in [delete_group, restore_group] {
+                check(
+                    |g, a| rule(&as_stored(g), a),
+                    &ANY_POSTING,
+                    &[OrgRole::Member],
+                    [
+                        ("open", "F F F F"),
+                        ("open archived", "F F F F"),
+                        ("closed", "F F F F"),
+                        ("closed archived", "F F F F"),
+                        ("secret", "F F F F"),
+                        ("secret archived", "F F F F"),
+                        ("company", "F F F F"),
+                        ("company archived", "F F F F"),
+                    ],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn notifications_about_a_group_show_to_whoever_sees_it() {
+        check(
+            |g, a| yes_or_no(show_group_notification(g, a)),
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
             ],
         );
     }
@@ -2803,6 +3163,44 @@ mod group_tests {
         .await;
     }
 
+    /// `sql_privacy_shows_group!`, which the console and the audit log go by, agrees with
+    /// [`hidden_by_privacy`], deleted groups included.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_privacy_alone_agrees_with_the_rule(db: sqlx::PgPool) {
+        assert_sql_agrees(
+            db,
+            concat!(
+                "select ",
+                sql_privacy_shows_group!(),
+                " from groups g left join group_members vm \
+                 on vm.group_id = g.id and vm.user_id = $2 where g.id = $1"
+            ),
+            |g, a| yes_or_no(!hidden_by_privacy(g, a)),
+        )
+        .await;
+    }
+
+    /// `sql_notification_visible!` for a notification about the group itself (no post) agrees
+    /// with [`show_group_notification`].
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_showing_group_notifications_agrees_with_the_rule(db: sqlx::PgPool) {
+        assert_sql_agrees(
+            db,
+            concat!(
+                "select ",
+                sql_notification_visible!(),
+                " from groups g left join group_members vm \
+                 on vm.group_id = g.id and vm.user_id = $2 \
+                 left join posts p on false left join post_subscriptions s on false \
+                 left join comments c on false left join comments pc on false where g.id = $1"
+            ),
+            |g, a| yes_or_no(show_group_notification(g, a)),
+        )
+        .await;
+    }
+
     /// Checks that `sql` (which answers for group `$1` and person `$2`) agrees with `rule` for
     /// every kind of group that can be stored, posting mode, group role and organisation role.
     async fn assert_sql_agrees(
@@ -2832,15 +3230,21 @@ mod group_tests {
                 ));
             }
         }
-        // An archived company group can't be stored.
-        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
+        // An archived company group can't be stored. Each kind, deleted or not.
+        let kinds = KINDS.into_iter().filter(|kind| *kind != "company archived");
+        for (kind, deleted) in kinds.flat_map(|kind| [(kind, false), (kind, true)]) {
             for posting in ANY_POSTING {
-                let facts = group(kind, posting);
+                let facts = GroupFacts {
+                    deleted,
+                    ..group(kind, posting)
+                };
                 // Rolled back, so the next company group doesn't meet this one.
                 let mut tx = db.begin().await.unwrap();
                 let group: uuid::Uuid = sqlx::query_scalar(
-                    "insert into groups (name, privacy, posting, is_company, created_by, archived_at) \
-                     values ($1, $2, $3, $4, $5, case when $6 then now() end) returning id",
+                    "insert into groups \
+                         (name, privacy, posting, is_company, created_by, archived_at, deleted_at) \
+                     values ($1, $2, $3, $4, $5, case when $6 then now() end, \
+                             case when $7 then now() end) returning id",
                 )
                 .bind(kind)
                 .bind(facts.privacy.as_str())
@@ -2848,6 +3252,7 @@ mod group_tests {
                 .bind(facts.is_company)
                 .bind(people[0].0)
                 .bind(facts.archived)
+                .bind(facts.deleted)
                 .fetch_one(&mut *tx)
                 .await
                 .unwrap();
@@ -2874,7 +3279,7 @@ mod group_tests {
                     assert_eq!(
                         allowed,
                         rule(&facts, actor).is_ok(),
-                        "{kind} group, posting {posting:?}, {actor:?}"
+                        "{kind} group, deleted {deleted}, posting {posting:?}, {actor:?}"
                     );
                 }
                 tx.rollback().await.unwrap();
@@ -2920,8 +3325,10 @@ mod group_tests {
         people: &[(uuid::Uuid, Actor, bool)],
     ) -> uuid::Uuid {
         let group: uuid::Uuid = sqlx::query_scalar(
-            "insert into groups (name, privacy, posting, is_company, created_by, archived_at) \
-             values ($1, $2, $3, $4, $5, case when $6 then now() end) returning id",
+            "insert into groups \
+                 (name, privacy, posting, is_company, created_by, archived_at, deleted_at) \
+             values ($1, $2, $3, $4, $5, case when $6 then now() end, \
+                     case when $7 then now() end) returning id",
         )
         .bind(kind)
         .bind(facts.privacy.as_str())
@@ -2929,6 +3336,7 @@ mod group_tests {
         .bind(facts.is_company)
         .bind(people[0].0)
         .bind(facts.archived)
+        .bind(facts.deleted)
         .fetch_one(&mut *tx)
         .await
         .unwrap();
@@ -2981,8 +3389,12 @@ mod group_tests {
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
     async fn the_sql_for_notifying_agrees_with_the_rule(db: sqlx::PgPool) {
         let people = everyone_in_every_role(&db).await;
-        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
-            let facts = group(kind, GroupPosting::Members);
+        let kinds = KINDS.into_iter().filter(|kind| *kind != "company archived");
+        for (kind, deleted) in kinds.flat_map(|kind| [(kind, false), (kind, true)]) {
+            let facts = GroupFacts {
+                deleted,
+                ..group(kind, GroupPosting::Members)
+            };
             let mut tx = db.begin().await.unwrap();
             let group = stored_group(&mut tx, kind, &facts, &people).await;
             let post: uuid::Uuid = sqlx::query_scalar(
@@ -3019,7 +3431,8 @@ mod group_tests {
                         assert_eq!(
                             told,
                             notify(&facts, actor, is_actor, *active, muted),
-                            "{kind} group, {actor:?}, active {active}, actor {is_actor}, {state:?}"
+                            "{kind} group, deleted {deleted}, {actor:?}, active {active}, \
+                             actor {is_actor}, {state:?}"
                         );
                     }
                 }
@@ -3036,8 +3449,12 @@ mod group_tests {
     async fn the_sql_for_showing_notifications_agrees_with_the_rule(db: sqlx::PgPool) {
         let people = everyone_in_every_role(&db).await;
         let author = people[0].0;
-        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
-            let facts = group(kind, GroupPosting::Members);
+        let kinds = KINDS.into_iter().filter(|kind| *kind != "company archived");
+        for (kind, deleted) in kinds.flat_map(|kind| [(kind, false), (kind, true)]) {
+            let facts = GroupFacts {
+                deleted,
+                ..group(kind, GroupPosting::Members)
+            };
             let mut tx = db.begin().await.unwrap();
             let group = stored_group(&mut tx, kind, &facts, &people).await;
             // What a notification can be about, and whether it's still there: (post deleted,
@@ -3120,8 +3537,8 @@ mod group_tests {
                         assert_eq!(
                             shown,
                             show_notification(&facts, actor, content_visible, muted),
-                            "{kind} group, {actor:?}, post deleted {post_deleted}, comment \
-                             {comment:?}, parent {parent:?}, {state:?}"
+                            "{kind} group, deleted {deleted}, {actor:?}, post deleted \
+                             {post_deleted}, comment {comment:?}, parent {parent:?}, {state:?}"
                         );
                     }
                 }

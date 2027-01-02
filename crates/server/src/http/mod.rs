@@ -161,6 +161,8 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(groups_admin::list))
         .routes(routes!(groups_admin::appoint_admin))
         .routes(routes!(groups_admin::change_privacy))
+        .routes(routes!(groups_admin::delete))
+        .routes(routes!(groups_admin::restore))
         .routes(routes!(chat::list, chat::create))
         .routes(routes!(chat::start_direct))
         .routes(routes!(chat::get, chat::update))

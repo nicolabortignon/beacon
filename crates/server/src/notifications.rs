@@ -71,6 +71,9 @@ pub enum NotificationKind {
     /// Someone commented on (or replied under) a post the recipient follows. At most one unread
     /// per post: it leads to the comments since.
     FollowedPostComment,
+    /// An owner or admin made the recipient an admin of a group, from the admin console. About
+    /// the group itself: no post.
+    GroupAdminAppointed,
 }
 
 impl NotificationKind {
@@ -82,6 +85,7 @@ impl NotificationKind {
             Self::CommentReply => "comment_reply",
             Self::PollClosed => "poll_closed",
             Self::FollowedPostComment => "followed_post_comment",
+            Self::GroupAdminAppointed => "group_admin_appointed",
         }
     }
 }
@@ -97,6 +101,7 @@ impl TryFrom<String> for NotificationKind {
             "comment_reply" => Ok(Self::CommentReply),
             "poll_closed" => Ok(Self::PollClosed),
             "followed_post_comment" => Ok(Self::FollowedPostComment),
+            "group_admin_appointed" => Ok(Self::GroupAdminAppointed),
             _ => Err(format!("unknown notification kind {value:?}")),
         }
     }
@@ -108,12 +113,15 @@ impl TryFrom<String> for NotificationKind {
 pub struct Notification {
     pub id: Uuid,
     pub kind: NotificationKind,
-    /// Who did it: the author of the post or comment, or whoever closed the poll (its author
-    /// when it closed by itself).
+    /// Who did it: the author of the post or comment, whoever closed the poll (its author when it
+    /// closed by itself), or whoever appointed the recipient.
     pub actor: UserSummary,
-    /// The group of the post it's about.
+    /// The group of the post it's about, or the group it's about (`group_admin_appointed`).
     pub group: GroupRef,
-    pub post_id: Uuid,
+    /// The post it's about; `null` for a notification about the group itself
+    /// (`group_admin_appointed`), which leads to the group.
+    #[schema(required = true)]
+    pub post_id: Option<Uuid>,
     /// The comment it's about (`comment_mention`, `post_comment`, `comment_reply`,
     /// `followed_post_comment`); `null` for the others.
     #[schema(required = true)]
@@ -123,7 +131,8 @@ pub struct Notification {
     #[schema(required = true)]
     pub comment_parent_id: Option<Uuid>,
     /// Plain text from the comment (comment kinds) or the post (a poll's is its question), as it
-    /// is now: at most 140 characters, never Markdown or HTML. `null` when there's no text.
+    /// is now: at most 140 characters, never Markdown or HTML. `null` when there's no text, and
+    /// for a notification about the group itself.
     #[schema(required = true, example = "Thanks @Ada Lovelace for the notes!")]
     pub excerpt: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -259,6 +268,31 @@ async fn write(
     Ok(created)
 }
 
+/// Tells `appointee` that `actor` made them an admin of `group`, from the admin console. Nobody
+/// is told about their own appointment. Call it in the appointment's transaction, holding the
+/// group's lock and the appointee's row, and wake the realtime stream once it has committed.
+pub(crate) async fn group_admin_appointed(
+    conn: &mut PgConnection,
+    group: Uuid,
+    appointee: Uuid,
+    actor: Uuid,
+) -> Result<(), sqlx::Error> {
+    if appointee == actor {
+        return Ok(());
+    }
+    let created: Created = sqlx::query_as(
+        "insert into notifications (recipient_id, kind, actor_id, group_id) \
+         values ($1, $2, $3, $4) returning id, recipient_id, kind",
+    )
+    .bind(appointee)
+    .bind(NotificationKind::GroupAdminAppointed.as_str())
+    .bind(actor)
+    .bind(group)
+    .fetch_one(&mut *conn)
+    .await?;
+    announce_created(conn, &[created]).await
+}
+
 /// Keeps one unread `followed_post_comment` per person per post: each one just written in
 /// `created` replaces the unread ones its recipient had about `post`, so it's about the newest
 /// comment, and, being newer than any notification already shown, marking all read "up to" one of
@@ -319,8 +353,8 @@ pub(crate) async fn showing(
         return Ok(HashSet::new());
     }
     let showing: Vec<Uuid> = sqlx::query_scalar(concat!(
-        "select n.id from notifications n join posts p on p.id = n.post_id \
-         join groups g on g.id = p.group_id \
+        "select n.id from notifications n left join posts p on p.id = n.post_id \
+         join groups g on g.id = coalesce(p.group_id, n.group_id) \
          left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
          left join post_subscriptions s on s.post_id = p.id and s.user_id = n.recipient_id \
          left join comments c on c.id = n.comment_id \
@@ -596,7 +630,7 @@ struct NotificationRow {
     kind: NotificationKind,
     created_at: OffsetDateTime,
     read_at: Option<OffsetDateTime>,
-    post_id: Uuid,
+    post_id: Option<Uuid>,
     comment_id: Option<Uuid>,
     comment_parent_id: Option<Uuid>,
     actor_id: Uuid,
@@ -608,8 +642,8 @@ struct NotificationRow {
     #[sqlx(try_from = "String")]
     group_privacy: GroupPrivacy,
     /// The start of the comment's body, or the post's: one character more than an excerpt
-    /// reads, so a cut body can be told from a whole one.
-    body_start: String,
+    /// reads, so a cut body can be told from a whole one. `None` for the group kinds.
+    body_start: Option<String>,
 }
 
 impl NotificationRow {
@@ -631,7 +665,7 @@ impl NotificationRow {
             post_id: self.post_id,
             comment_id: self.comment_id,
             comment_parent_id: self.comment_parent_id,
-            excerpt: excerpt(&self.body_start),
+            excerpt: self.body_start.as_deref().and_then(excerpt),
             created_at: self.created_at,
             read_at: self.read_at,
         }
@@ -640,14 +674,14 @@ impl NotificationRow {
 
 /// The notifications of the recipient `$1` that show to them, with `joins` (a literal) joined
 /// too, followed by more conditions, as a literal for `concat!`. `n` is the notification, `p` its
-/// post, `g` the post's group, `vm` the recipient's membership of it, `s` their subscription to
-/// the post, `c` the comment and `pc` the comment's top-level comment (the last four
-/// left-joined).
+/// post (left-joined: none for a notification about the group itself), `g` the post's group or
+/// the group it's about, `vm` the recipient's membership of it, `s` their subscription to the
+/// post, `c` the comment and `pc` the comment's top-level comment (the last four left-joined).
 macro_rules! visible_notifications {
     ($joins:literal) => {
         concat!(
-            "from notifications n join posts p on p.id = n.post_id \
-             join groups g on g.id = p.group_id ",
+            "from notifications n left join posts p on p.id = n.post_id \
+             join groups g on g.id = coalesce(p.group_id, n.group_id) ",
             $joins,
             " \
              left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
@@ -686,9 +720,9 @@ pub(crate) async fn unread_counts(
 ///
 /// The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
 /// posts and comments, comments on their posts and on posts they follow, replies to their
-/// comments, and polls they voted in closing. Only those they can still read show: one about a
-/// deleted post or comment, in a group they can no longer read, or about a post they've muted, is
-/// left out (and not counted as unread).
+/// comments, polls they voted in closing, and being made a group's admin. Only those they can
+/// still read show: one about a deleted post or comment, in a group they can no longer read (or
+/// that's been deleted), or about a post they've muted, is left out (and not counted as unread).
 #[utoipa::path(
     get,
     path = "/v1/me/notifications",
@@ -944,6 +978,7 @@ mod tests {
             NotificationKind::CommentReply,
             NotificationKind::PollClosed,
             NotificationKind::FollowedPostComment,
+            NotificationKind::GroupAdminAppointed,
         ] {
             assert_eq!(
                 NotificationKind::try_from(kind.as_str().to_owned()),

@@ -63,7 +63,8 @@ pub enum RealtimeEvent {
     /// Someone saw a post for the first time.
     #[serde(rename = "seen.changed")]
     SeenChanged(SeenChangedData),
-    /// The person's membership of a group, or their request to join it, changed.
+    /// The person's membership of a group, or their request to join it, changed; or the group
+    /// was deleted (`role: null`: it's gone for everyone) or restored (their role again).
     #[serde(rename = "membership.changed")]
     MembershipChanged(MembershipChangedData),
     /// A post was published as a company announcement: refetch the pending announcements.
@@ -204,7 +205,8 @@ pub struct SeenChangedData {
 #[serde(rename_all = "camelCase")]
 pub struct MembershipChangedData {
     pub group_id: Uuid,
-    /// The person's role in the group now, or `null` when they aren't a member.
+    /// The person's role in the group now, or `null` when they aren't a member, or the group has
+    /// been deleted.
     #[schema(required = true)]
     pub role: Option<GroupRole>,
 }

@@ -242,6 +242,7 @@ struct GroupRow {
     posting: GroupPosting,
     is_company: bool,
     archived: bool,
+    deleted: bool,
 }
 
 /// A recipient's membership of a conversation, as delivery needs it.
@@ -380,7 +381,8 @@ impl Facts {
         }
         if !groups.is_empty() {
             let rows: Vec<GroupRow> = sqlx::query_as(
-                "select id, privacy, posting, is_company, archived_at is not null as archived \
+                "select id, privacy, posting, is_company, archived_at is not null as archived, \
+                        deleted_at is not null as deleted \
                  from groups where id = any($1)",
             )
             .bind(&groups)
@@ -394,6 +396,7 @@ impl Facts {
                         posting: row.posting,
                         is_company: row.is_company,
                         archived: row.archived,
+                        deleted: row.deleted,
                     },
                 );
             }

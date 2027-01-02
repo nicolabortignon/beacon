@@ -210,7 +210,7 @@
           "admin"
         ],
         "summary": "Groups",
-        "description": "Every group in the organisation, for owners and admins: by name, a page at a time, filtered\nby privacy, state, whether it has an active admin and a search of names. Secret groups the\ncaller isn't in are listed without their name or last post, after the others, and never match\na search.",
+        "description": "Every group in the organisation, for owners and admins: by name, a page at a time, filtered\nby privacy, state, whether it has an active admin and a search of names. Secret groups the\ncaller isn't in are listed without their name or last post, after the others, and never match\na search. Deleted groups are listed only with `state=deleted`, and `withoutAdmin` leaves them\nout.",
         "operationId": "listAdminGroups",
         "parameters": [
           {
@@ -235,7 +235,7 @@
           {
             "name": "state",
             "in": "query",
-            "description": "Only active groups, or only archived ones.",
+            "description": "Only active groups, only archived ones, or only deleted ones. Left out: active and\narchived groups, never deleted ones.",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/GroupState"
@@ -330,7 +330,7 @@
           "admin"
         ],
         "summary": "Appoint a group admin",
-        "description": "Makes a member of a group its admin. In a group the caller can see, they name an active\nmember (`userId`); in a group without an active admin they may leave it out, and the member\nthere longest (a moderator first) is appointed. In a secret group the caller isn't in, only\nthe latter, and only while it has no active admin. Never the company group. Appointing\nsomeone already an admin changes nothing.",
+        "description": "Makes a member of a group its admin. In a group the caller can see, they name an active\nmember (`userId`); in a group without an active admin they may leave it out, and the member\nthere longest (a moderator first) is appointed. In a secret group the caller isn't in, only\nthe latter, and only while it has no active admin. Never the company group, nor a deleted\ngroup. Appointing someone already an admin changes nothing. The new admin is told (a\n`group_admin_appointed` notification), unless they appointed themselves.",
         "operationId": "appointGroupAdmin",
         "parameters": [
           {
@@ -407,6 +407,118 @@
           },
           "422": {
             "description": "`validation_failed`: `userId` isn't an active member, or is needed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{id}/delete": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete a group",
+        "description": "Deletes a group the caller can see, after they type its name (`confirmName`: compared\ntrimmed, in Unicode NFC and ignoring case), whatever it holds. Deleting is soft: nobody sees\nthe group anywhere (its page, posts, comments, search, hashtags, notifications, saved posts,\nevents) until it's restored (`POST /admin/groups/{id}/restore`), and nothing in it is removed.\nMembers are told (`membership.changed` with `role: null`). Archived groups can be deleted;\nthe company group can't (`company_group`). A secret group the caller isn't in is `not_found`,\nbefore its name is compared. Deleting a deleted group changes nothing. Audited\n(`group.deleted`).",
+        "operationId": "deleteGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The group, deleted, as the list shows it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGroup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `confirmName` isn't the group's name.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -519,6 +631,88 @@
           },
           "422": {
             "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{id}/restore": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Restore a group",
+        "description": "Brings a deleted group back exactly as it was: its members and their roles, posts, comments,\nsaves, requests to join and announcements, archived if it was archived. Members are told\n(`membership.changed` with their role). A secret group the caller isn't in is `not_found`.\nRestoring a group that isn't deleted changes nothing. Audited (`group.restored`).",
+        "operationId": "restoreGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group, restored, as the list shows it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGroup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3864,7 +4058,7 @@
           "groups"
         ],
         "summary": "Groups",
-        "description": "`scope=mine` (the default): every group the caller is in, up to 500, archived ones included:\nthe company group first, then by latest post (newest first, groups without posts last), then\nby name. `scope=discover`: open and closed groups the caller isn't in and that aren't\narchived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.",
+        "description": "`scope=mine` (the default): every group the caller is in, up to 500, archived ones included:\nthe company group first, then by latest post (newest first, groups without posts last), then\nby name. `scope=discover`: open and closed groups the caller isn't in and that aren't\narchived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.\nDeleted groups are never listed.",
         "operationId": "listGroups",
         "parameters": [
           {
@@ -5922,7 +6116,7 @@
           "notifications"
         ],
         "summary": "Notifications",
-        "description": "The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in\nposts and comments, comments on their posts and on posts they follow, replies to their\ncomments, and polls they voted in closing. Only those they can still read show: one about a\ndeleted post or comment, in a group they can no longer read, or about a post they've muted, is\nleft out (and not counted as unread).",
+        "description": "The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in\nposts and comments, comments on their posts and on posts they follow, replies to their\ncomments, polls they voted in closing, and being made a group's admin. Only those they can\nstill read show: one about a deleted post or comment, in a group they can no longer read (or\nthat's been deleted), or about a post they've muted, is left out (and not counted as unread).",
         "operationId": "listNotifications",
         "parameters": [
           {
@@ -9736,6 +9930,8 @@
           "isSample",
           "isHidden",
           "archivedAt",
+          "deletedAt",
+          "deletedBy",
           "createdAt",
           "memberCount",
           "adminCount",
@@ -9759,6 +9955,25 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was deleted; `null` unless it's deleted. Nobody sees a deleted group anywhere else\nuntil it's restored."
+          },
+          "deletedBy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserSummary",
+                "description": "Who deleted it; `null` unless it's deleted (or their account is gone)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "type": "string",
@@ -9824,7 +10039,9 @@
         "required": [
           "canAppointAdmin",
           "canArchive",
-          "privacyOptions"
+          "privacyOptions",
+          "canDelete",
+          "canRestore"
         ],
         "properties": {
           "canAppointAdmin": {
@@ -9833,6 +10050,14 @@
           "canArchive": {
             "type": "boolean",
             "description": "Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`)."
+          },
+          "canDelete": {
+            "type": "boolean",
+            "description": "Delete it (`POST /admin/groups/{id}/delete`): a group the caller can see, not deleted,\nnever the company group."
+          },
+          "canRestore": {
+            "type": "boolean",
+            "description": "Restore it (`POST /admin/groups/{id}/restore`): a deleted group the caller can see by its\nprivacy."
           },
           "privacyOptions": {
             "type": "array",
@@ -10438,6 +10663,8 @@
           "group.request_approved",
           "group.request_declined",
           "group.admin_appointed",
+          "group.deleted",
+          "group.restored",
           "post.removed",
           "post.pinned",
           "post.unpinned",
@@ -10466,6 +10693,7 @@
           "targetType",
           "targetId",
           "targetLabel",
+          "targetDeleted",
           "ip",
           "details"
         ],
@@ -10502,6 +10730,10 @@
             ],
             "description": "Where the request came from, when known.",
             "example": "203.0.113.10"
+          },
+          "targetDeleted": {
+            "type": "boolean",
+            "description": "The group it was about has been deleted (it can be restored from Admin › Groups): its\nlabel, if any, is a name nobody can open now. `false` for everything else."
           },
           "targetId": {
             "type": [
@@ -11350,6 +11582,21 @@
         },
         "additionalProperties": false
       },
+      "DeleteGroupRequest": {
+        "type": "object",
+        "description": "Delete a group.",
+        "required": [
+          "confirmName"
+        ],
+        "properties": {
+          "confirmName": {
+            "type": "string",
+            "description": "The group's name, typed to confirm: compared trimmed, in Unicode NFC and ignoring case.",
+            "example": "Design"
+          }
+        },
+        "additionalProperties": false
+      },
       "EmptyData": {
         "type": "object",
         "description": "`resync` and `heartbeat` carry no data."
@@ -11636,10 +11883,11 @@
       },
       "GroupState": {
         "type": "string",
-        "description": "Whether a group is archived, as a filter.",
+        "description": "Whether a group is archived or deleted, as a filter.",
         "enum": [
           "active",
-          "archived"
+          "archived",
+          "deleted"
         ]
       },
       "GroupSummary": {
@@ -12267,7 +12515,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/GroupRole",
-                "description": "The person's role in the group now, or `null` when they aren't a member."
+                "description": "The person's role in the group now, or `null` when they aren't a member, or the group has\nbeen deleted."
               },
               {
                 "type": "null"
@@ -12335,7 +12583,7 @@
         "properties": {
           "actor": {
             "$ref": "#/components/schemas/UserSummary",
-            "description": "Who did it: the author of the post or comment, or whoever closed the poll (its author\nwhen it closed by itself)."
+            "description": "Who did it: the author of the post or comment, whoever closed the poll (its author when it\nclosed by itself), or whoever appointed the recipient."
           },
           "commentId": {
             "type": [
@@ -12362,12 +12610,12 @@
               "string",
               "null"
             ],
-            "description": "Plain text from the comment (comment kinds) or the post (a poll's is its question), as it\nis now: at most 140 characters, never Markdown or HTML. `null` when there's no text.",
+            "description": "Plain text from the comment (comment kinds) or the post (a poll's is its question), as it\nis now: at most 140 characters, never Markdown or HTML. `null` when there's no text, and\nfor a notification about the group itself.",
             "example": "Thanks @Ada Lovelace for the notes!"
           },
           "group": {
             "$ref": "#/components/schemas/GroupRef",
-            "description": "The group of the post it's about."
+            "description": "The group of the post it's about, or the group it's about (`group_admin_appointed`)."
           },
           "id": {
             "type": "string",
@@ -12377,8 +12625,12 @@
             "$ref": "#/components/schemas/NotificationKind"
           },
           "postId": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The post it's about; `null` for a notification about the group itself\n(`group_admin_appointed`), which leads to the group."
           },
           "readAt": {
             "type": [
@@ -12416,7 +12668,8 @@
           "post_comment",
           "comment_reply",
           "poll_closed",
-          "followed_post_comment"
+          "followed_post_comment",
+          "group_admin_appointed"
         ]
       },
       "NotificationsPage": {
@@ -13517,7 +13770,7 @@
           },
           {
             "type": "object",
-            "description": "The person's membership of a group, or their request to join it, changed.",
+            "description": "The person's membership of a group, or their request to join it, changed; or the group\nwas deleted (`role: null`: it's gone for everyone) or restored (their role again).",
             "required": [
               "data",
               "type"
@@ -13525,7 +13778,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/MembershipChangedData",
-                "description": "The person's membership of a group, or their request to join it, changed."
+                "description": "The person's membership of a group, or their request to join it, changed; or the group\nwas deleted (`role: null`: it's gone for everyone) or restored (their role again)."
               },
               "type": {
                 "type": "string",

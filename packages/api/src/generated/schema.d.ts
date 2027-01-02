@@ -80,7 +80,8 @@ export interface paths {
          * @description Every group in the organisation, for owners and admins: by name, a page at a time, filtered
          *     by privacy, state, whether it has an active admin and a search of names. Secret groups the
          *     caller isn't in are listed without their name or last post, after the others, and never match
-         *     a search.
+         *     a search. Deleted groups are listed only with `state=deleted`, and `withoutAdmin` leaves them
+         *     out.
          */
         get: operations["listAdminGroups"];
         put?: never;
@@ -105,10 +106,38 @@ export interface paths {
          * @description Makes a member of a group its admin. In a group the caller can see, they name an active
          *     member (`userId`); in a group without an active admin they may leave it out, and the member
          *     there longest (a moderator first) is appointed. In a secret group the caller isn't in, only
-         *     the latter, and only while it has no active admin. Never the company group. Appointing
-         *     someone already an admin changes nothing.
+         *     the latter, and only while it has no active admin. Never the company group, nor a deleted
+         *     group. Appointing someone already an admin changes nothing. The new admin is told (a
+         *     `group_admin_appointed` notification), unless they appointed themselves.
          */
         post: operations["appointGroupAdmin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/groups/{id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a group
+         * @description Deletes a group the caller can see, after they type its name (`confirmName`: compared
+         *     trimmed, in Unicode NFC and ignoring case), whatever it holds. Deleting is soft: nobody sees
+         *     the group anywhere (its page, posts, comments, search, hashtags, notifications, saved posts,
+         *     events) until it's restored (`POST /admin/groups/{id}/restore`), and nothing in it is removed.
+         *     Members are told (`membership.changed` with `role: null`). Archived groups can be deleted;
+         *     the company group can't (`company_group`). A secret group the caller isn't in is `not_found`,
+         *     before its name is compared. Deleting a deleted group changes nothing. Audited
+         *     (`group.deleted`).
+         */
+        post: operations["deleteGroup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -133,6 +162,29 @@ export interface paths {
          */
         put: operations["changeGroupPrivacy"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/groups/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a group
+         * @description Brings a deleted group back exactly as it was: its members and their roles, posts, comments,
+         *     saves, requests to join and announcements, archived if it was archived. Members are told
+         *     (`membership.changed` with their role). A secret group the caller isn't in is `not_found`.
+         *     Restoring a group that isn't deleted changes nothing. Audited (`group.restored`).
+         */
+        post: operations["restoreGroup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -851,6 +903,7 @@ export interface paths {
          *     the company group first, then by latest post (newest first, groups without posts last), then
          *     by name. `scope=discover`: open and closed groups the caller isn't in and that aren't
          *     archived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.
+         *     Deleted groups are never listed.
          */
         get: operations["listGroups"];
         put?: never;
@@ -1307,9 +1360,9 @@ export interface paths {
          * Notifications
          * @description The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
          *     posts and comments, comments on their posts and on posts they follow, replies to their
-         *     comments, and polls they voted in closing. Only those they can still read show: one about a
-         *     deleted post or comment, in a group they can no longer read, or about a post they've muted, is
-         *     left out (and not counted as unread).
+         *     comments, polls they voted in closing, and being made a group's admin. Only those they can
+         *     still read show: one about a deleted post or comment, in a group they can no longer read (or
+         *     that's been deleted), or about a post they've muted, is left out (and not counted as unread).
          */
         get: operations["listNotifications"];
         put?: never;
@@ -2207,6 +2260,13 @@ export interface components {
             archivedAt: string | null;
             /** Format: date-time */
             createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it was deleted; `null` unless it's deleted. Nobody sees a deleted group anywhere else
+             *     until it's restored.
+             */
+            deletedAt: string | null;
+            deletedBy: components["schemas"]["UserSummary"] | null;
             /** Format: uuid */
             id: string;
             isCompany: boolean;
@@ -2246,6 +2306,16 @@ export interface components {
             canAppointAdmin: boolean;
             /** @description Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`). */
             canArchive: boolean;
+            /**
+             * @description Delete it (`POST /admin/groups/{id}/delete`): a group the caller can see, not deleted,
+             *     never the company group.
+             */
+            canDelete: boolean;
+            /**
+             * @description Restore it (`POST /admin/groups/{id}/restore`): a deleted group the caller can see by its
+             *     privacy.
+             */
+            canRestore: boolean;
             /** @description The privacies it may move to, most open first; empty when none. */
             privacyOptions: components["schemas"]["GroupPrivacy"][];
         };
@@ -2503,7 +2573,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -2522,6 +2592,11 @@ export interface components {
              * @example 203.0.113.10
              */
             ip: string | null;
+            /**
+             * @description The group it was about has been deleted (it can be restored from Admin › Groups): its
+             *     label, if any, is a name nobody can open now. `false` for everything else.
+             */
+            targetDeleted: boolean;
             /**
              * Format: uuid
              * @description What it was about; `null` for the organisation itself.
@@ -2908,6 +2983,14 @@ export interface components {
             linkPreview?: boolean;
             poll?: components["schemas"]["PollInput"] | null;
         };
+        /** @description Delete a group. */
+        DeleteGroupRequest: {
+            /**
+             * @description The group's name, typed to confirm: compared trimmed, in Unicode NFC and ignoring case.
+             * @example Design
+             */
+            confirmName: string;
+        };
         /** @description `resync` and `heartbeat` carry no data. */
         EmptyData: Record<string, never>;
         /** @description A page of the home feed. */
@@ -3013,10 +3096,10 @@ export interface components {
          */
         GroupRole: "admin" | "moderator" | "member";
         /**
-         * @description Whether a group is archived, as a filter.
+         * @description Whether a group is archived or deleted, as a filter.
          * @enum {string}
          */
-        GroupState: "active" | "archived";
+        GroupState: "active" | "archived" | "deleted";
         /** @description A group as listed. */
         GroupSummary: {
             /** Format: date-time */
@@ -3304,8 +3387,8 @@ export interface components {
         /** @description Something someone did that the caller is told about. */
         Notification: {
             /**
-             * @description Who did it: the author of the post or comment, or whoever closed the poll (its author
-             *     when it closed by itself).
+             * @description Who did it: the author of the post or comment, whoever closed the poll (its author when it
+             *     closed by itself), or whoever appointed the recipient.
              */
             actor: components["schemas"]["UserSummary"];
             /**
@@ -3324,17 +3407,22 @@ export interface components {
             createdAt: string;
             /**
              * @description Plain text from the comment (comment kinds) or the post (a poll's is its question), as it
-             *     is now: at most 140 characters, never Markdown or HTML. `null` when there's no text.
+             *     is now: at most 140 characters, never Markdown or HTML. `null` when there's no text, and
+             *     for a notification about the group itself.
              * @example Thanks @Ada Lovelace for the notes!
              */
             excerpt: string | null;
-            /** @description The group of the post it's about. */
+            /** @description The group of the post it's about, or the group it's about (`group_admin_appointed`). */
             group: components["schemas"]["GroupRef"];
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["NotificationKind"];
-            /** Format: uuid */
-            postId: string;
+            /**
+             * Format: uuid
+             * @description The post it's about; `null` for a notification about the group itself
+             *     (`group_admin_appointed`), which leads to the group.
+             */
+            postId: string | null;
             /**
              * Format: date-time
              * @description When the caller first marked it read; `null` while it's unread.
@@ -3351,7 +3439,7 @@ export interface components {
          * @description What a notification is about.
          * @enum {string}
          */
-        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment";
+        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment" | "group_admin_appointed";
         /** @description A page of the caller's notifications. */
         NotificationsPage: {
             /** @description Newest first. */
@@ -3788,7 +3876,10 @@ export interface components {
             /** @enum {string} */
             type: "seen.changed";
         } | {
-            /** @description The person's membership of a group, or their request to join it, changed. */
+            /**
+             * @description The person's membership of a group, or their request to join it, changed; or the group
+             *     was deleted (`role: null`: it's gone for everyone) or restored (their role again).
+             */
             data: components["schemas"]["MembershipChangedData"];
             /** @enum {string} */
             type: "membership.changed";
@@ -4455,7 +4546,10 @@ export interface operations {
                 q?: string;
                 /** @description Only groups with this privacy. */
                 privacy?: components["schemas"]["GroupPrivacy"];
-                /** @description Only active groups, or only archived ones. */
+                /**
+                 * @description Only active groups, only archived ones, or only deleted ones. Left out: active and
+                 *     archived groups, never deleted ones.
+                 */
                 state?: components["schemas"]["GroupState"];
                 /** @description `true`: only groups without an active admin; `false`: only groups with one. */
                 needsAdmin?: boolean;
@@ -4589,6 +4683,87 @@ export interface operations {
             };
         };
     };
+    deleteGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description The group, deleted, as the list shows it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGroup"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `company_group`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `confirmName` isn't the group's name. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     changeGroupPrivacy: {
         parameters: {
             query?: never;
@@ -4652,6 +4827,65 @@ export interface operations {
             };
             /** @description `validation_failed`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    restoreGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The group, restored, as the list shows it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGroup"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

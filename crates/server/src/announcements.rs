@@ -372,6 +372,7 @@ struct AnnouncementRow {
     group_posting: GroupPosting,
     group_is_company: bool,
     group_archived: bool,
+    group_deleted: bool,
     viewer_role: Option<String>,
     acknowledged_at: Option<OffsetDateTime>,
 }
@@ -387,7 +388,8 @@ macro_rules! select_announcements {
                 au.job_title as author_job_title, au.department as author_department, \
                 g.id as group_id, g.name as group_name, g.privacy as group_privacy, \
                 g.posting as group_posting, g.is_company as group_is_company, \
-                g.archived_at is not null as group_archived, vm.role as viewer_role, \
+                g.archived_at is not null as group_archived, \
+                g.deleted_at is not null as group_deleted, vm.role as viewer_role, \
                 k.acknowledged_at \
          from announcements a join posts p on p.id = a.post_id \
          join groups g on g.id = p.group_id join users au on au.id = p.author_id \
@@ -415,6 +417,7 @@ impl AnnouncementRow {
             posting: self.group_posting,
             is_company: self.group_is_company,
             archived: self.group_archived,
+            deleted: self.group_deleted,
         }
     }
 

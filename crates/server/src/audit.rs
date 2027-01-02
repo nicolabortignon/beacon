@@ -49,6 +49,11 @@ pub enum Action {
     /// An organisation owner or admin appointed a group admin from the admin console: a member
     /// they named, or the member there longest (`automatic`), in a group nobody ran.
     GroupAdminAppointed,
+    /// An organisation owner or admin deleted a group from the admin console (with its name): it's
+    /// hidden from everyone until it's restored.
+    GroupDeleted,
+    /// An organisation owner or admin restored a deleted group (with its name).
+    GroupRestored,
     /// Someone other than its author deleted a post.
     PostRemoved,
     PostPinned,
@@ -72,7 +77,7 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -93,6 +98,8 @@ impl Action {
         Self::GroupRequestApproved,
         Self::GroupRequestDeclined,
         Self::GroupAdminAppointed,
+        Self::GroupDeleted,
+        Self::GroupRestored,
         Self::PostRemoved,
         Self::PostPinned,
         Self::PostUnpinned,
@@ -132,7 +139,9 @@ impl Action {
             | Self::GroupRoleChanged
             | Self::GroupRequestApproved
             | Self::GroupRequestDeclined
-            | Self::GroupAdminAppointed => "group",
+            | Self::GroupAdminAppointed
+            | Self::GroupDeleted
+            | Self::GroupRestored => "group",
             Self::PostRemoved | Self::PostPinned | Self::PostUnpinned | Self::PollClosed => "post",
             Self::CommentRemoved => "comment",
             Self::AnnouncementPublished
@@ -163,6 +172,8 @@ impl Action {
             Self::GroupRequestApproved => "group.request_approved",
             Self::GroupRequestDeclined => "group.request_declined",
             Self::GroupAdminAppointed => "group.admin_appointed",
+            Self::GroupDeleted => "group.deleted",
+            Self::GroupRestored => "group.restored",
             Self::PostRemoved => "post.removed",
             Self::PostPinned => "post.pinned",
             Self::PostUnpinned => "post.unpinned",
