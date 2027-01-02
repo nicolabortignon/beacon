@@ -1780,8 +1780,8 @@ export interface paths {
          *     `thumb`); files have `full` only. Attachments are for anyone who can read their post,
          *     unattached uploads for their uploader, and link-preview images and people's current profile
          *     photos for anyone signed in; everything else (a replaced or removed photo, say) is
-         *     `not_found`. Files are always downloads, and
-         *     `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
+         *     `not_found`. Files are always downloads, and `?download=1` downloads an image too. Supports
+         *     `Range`, `If-Range` and `If-None-Match`.
          */
         get: operations["getMedia"];
         put?: never;

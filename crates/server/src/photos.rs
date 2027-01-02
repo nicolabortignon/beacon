@@ -436,6 +436,114 @@ pub(crate) async fn remove_theirs(
 mod tests {
     use super::*;
 
+    /// A stored photo, as `set_mine` leaves one before making it current: a row owned by a new
+    /// person, and its two files. Returns the person too.
+    async fn stored_photo(db: &sqlx::PgPool, media: &Media) -> (Uuid, MediaRow) {
+        let owner: Uuid = sqlx::query_scalar(
+            "insert into users (email, display_name, org_role) \
+             values ('ada@example.com', 'Ada', 'member') returning id",
+        )
+        .fetch_one(db)
+        .await
+        .unwrap();
+        let id = Uuid::now_v7();
+        let row = MediaRow {
+            width: Some(512),
+            height: Some(512),
+            ..MediaRow::file(
+                id,
+                Some(owner),
+                "photo.jpg".to_owned(),
+                "image/jpeg".to_owned(),
+                4,
+                storage_key(id),
+            )
+        };
+        row.insert(db).await.unwrap();
+        for variant in PHOTO_VARIANTS {
+            let key = format!("{}/{}", row.storage_key, variant.as_str());
+            media
+                .store()
+                .put_bytes(&key, b"\xFF\xD8\xFF".to_vec())
+                .await
+                .unwrap();
+        }
+        (owner, row)
+    }
+
+    async fn kept(db: &sqlx::PgPool, media: &Media, row: &MediaRow) -> (bool, bool) {
+        let has_row: bool = sqlx::query_scalar("select exists (select 1 from media where id = $1)")
+            .bind(row.id)
+            .fetch_one(db)
+            .await
+            .unwrap();
+        let key = format!("{}/{}", row.storage_key, VariantName::Large.as_str());
+        let has_files = media.store().size(&key).await.unwrap().is_some();
+        (has_row, has_files)
+    }
+
+    fn media_in(root: &tempfile::TempDir) -> Media {
+        Media::new(
+            crate::media::store::LocalStore::open(root.path()).unwrap(),
+            1,
+        )
+    }
+
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn a_photo_that_became_current_after_all_is_never_taken_back(db: sqlx::PgPool) {
+        let root = tempfile::tempdir().unwrap();
+        let media = media_in(&root);
+        let (owner, current) = stored_photo(&db, &media).await;
+        // The commit went through, but its answer was lost: it's the person's photo.
+        sqlx::query("update users set photo_media_id = $1 where id = $2")
+            .bind(current.id)
+            .bind(owner)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        take_back(&db, &media, &current).await;
+
+        assert_eq!(kept(&db, &media, &current).await, (true, true));
+    }
+
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn a_photo_that_never_became_current_is_taken_back_row_and_files(db: sqlx::PgPool) {
+        let root = tempfile::tempdir().unwrap();
+        let media = media_in(&root);
+        let (_, abandoned) = stored_photo(&db, &media).await;
+
+        take_back(&db, &media, &abandoned).await;
+
+        assert_eq!(kept(&db, &media, &abandoned).await, (false, false));
+    }
+
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn one_photo_is_one_persons(db: sqlx::PgPool) {
+        let root = tempfile::tempdir().unwrap();
+        let media = media_in(&root);
+        let (owner, photo) = stored_photo(&db, &media).await;
+        let other: Uuid = sqlx::query_scalar(
+            "insert into users (email, display_name, org_role) \
+             values ('bo@example.com', 'Bo', 'member') returning id",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let set = |person: Uuid| {
+            sqlx::query("update users set photo_media_id = $1 where id = $2")
+                .bind(photo.id)
+                .bind(person)
+                .execute(&db)
+        };
+        set(owner).await.unwrap();
+
+        assert!(set(other).await.is_err(), "users_photo_idx");
+    }
+
     #[test]
     fn a_photo_names_both_squares_under_the_media_path() {
         let id = Uuid::nil();

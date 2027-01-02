@@ -49,8 +49,8 @@ struct ServedRow {
 /// `thumb`); files have `full` only. Attachments are for anyone who can read their post,
 /// unattached uploads for their uploader, and link-preview images and people's current profile
 /// photos for anyone signed in; everything else (a replaced or removed photo, say) is
-/// `not_found`. Files are always downloads, and
-/// `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
+/// `not_found`. Files are always downloads, and `?download=1` downloads an image too. Supports
+/// `Range`, `If-Range` and `If-None-Match`.
 #[utoipa::path(
     get,
     path = "/v1/media/{id}/{variant}",
@@ -182,7 +182,8 @@ pub(crate) async fn get(
 /// Everything else is `not_found`, even a post in a closed group the caller can see, and a photo
 /// once it's replaced or removed.
 async fn readable(auth: &AuthSession, row: &ServedRow) -> Result<(), ApiError> {
-    if row.is_photo && row.media.detached_at.is_none() {
+    // A photo is never on a post, but if one were, the post would decide.
+    if row.is_photo && row.post_id.is_none() && row.media.detached_at.is_none() {
         return Ok(());
     }
     if let Some(post_id) = row.post_id {
