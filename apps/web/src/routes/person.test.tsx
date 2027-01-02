@@ -299,7 +299,7 @@ describe('removing someone’s photo', () => {
     expect(screen.queryByRole('button', {name: 'Remove photo…'})).toBeNull();
   });
 
-  it('refreshes quietly when the photo had already gone', async () => {
+  it('says when the photo had already gone, and moves focus to their name', async () => {
     const {user, api} = renderTheo({remove: () => problem(404, 'not_found')});
 
     const header = await profileHeader();
@@ -308,10 +308,18 @@ describe('removing someone’s photo', () => {
       within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Remove photo'})
     );
 
+    // Someone else removed it (not this admin, so the audit log doesn't name them).
+    expect(await screen.findByText('Theo Mensah’s photo was already removed')).toBeDefined();
     await waitFor(() => expect(header.querySelector('img')).toBeNull());
     expect(api.calls('GET /api/v1/users/:id').length).toBeGreaterThan(1);
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('Photo removed')).toBeNull();
     expect(screen.queryByText(/wasn’t removed/)).toBeNull();
+    // The button has gone with the photo, so focus goes to the profile's heading.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('heading', {level: 1, name: 'Theo Mensah'})
+      )
+    );
   });
 
   it('says why it wasn’t removed, and offers to try again', async () => {

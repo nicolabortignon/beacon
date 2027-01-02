@@ -1,15 +1,15 @@
 import type { User } from '@beacon/core';
 import { Button, InlineAlert, ProgressCircle, Text, TextField, useShowToast, useTheme } from '@beacon/ui-native';
 import { usePreventRemove, useRouter } from 'expo-router';
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Alert, StyleSheet, View, type ScrollView, type TextInput } from 'react-native';
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
+import { AccessibilityInfo, Alert, StyleSheet, View, type Pressable, type ScrollView, type TextInput } from 'react-native';
 import { PersonAvatar } from '@/components/PersonAvatar';
 import { StackScroll } from '@/components/Screen';
 import { removeMyPhoto, updateProfile } from '@/lib/accountsApi';
 import { nativePhotoDevice } from '@/lib/attachments/native';
 import { saveProfile } from '@/lib/forms';
 import type { ErrorMessage } from '@/lib/messages';
-import { changePhoto, photoDeps, photoProgressLabel, removePhoto, type PhotoOutcome, type PhotoProgress } from '@/lib/profilePhoto';
+import { changePhoto, photoDeps, photoProgressLabel, photoTasks, removePhoto } from '@/lib/profilePhoto';
 import { useApi, useSession } from '@/lib/session';
 import { deviceTimeZone } from '@/lib/time';
 import {
@@ -194,64 +194,52 @@ function EditProfileForm({ user }: { user: User }) {
 
 /** The photo's size here: the profile's. */
 const PHOTO_SIZE = 88;
+/** Time for the screen to lose Remove photo before the screen reader moves to Choose photo. */
+const FOCUS_AFTER_CHANGE_MS = 100;
 
 /**
  * The person's photo (or initials) with Choose photo and Remove photo. Each change is saved at once,
- * apart from the form's Save, and shows everywhere straight away: the session's person is updated.
- * Choosing opens the library with the system's square crop; the upload's progress shows over the
- * photo; refusals show under the buttons in the server's words. Removing asks first.
+ * apart from the form's Save, and the session's person is updated: here and on the Me tab it shows
+ * straight away, while other screens already loaded show it once they load again (settlePhoto says
+ * why). Choosing opens the library with the system's square crop; the upload's progress shows over
+ * the photo; refusals show under the buttons in the server's words. Removing asks first.
  */
 function ProfilePhoto({ user }: { user: User }) {
   const api = useApi();
-  const { updateUser } = useSession();
+  const { updateUser, refresh } = useSession();
   const { spacing } = useTheme();
   const showToast = useShowToast();
-  const [progress, setProgress] = useState<PhotoProgress | null>(null);
-  const [removing, setRemoving] = useState(false);
   const [alert, setAlert] = useState<ErrorMessage | null>(null);
-  // Set at once, so a second press before the picker opens doesn't open another.
-  const busy = useRef(false);
+  // The change under way lives outside the screen (lib/profilePhoto's photoTasks): leaving doesn't
+  // stop it, and coming back shows its progress and allows no second one until it ends.
+  const work = useSyncExternalStore(photoTasks.subscribe, photoTasks.getSnapshot);
+  const progress = work.kind === 'changing' ? work.progress : null;
   const uploading = progress !== null;
+  const removing = work.kind === 'removing';
+  const chooseButton = useRef<ComponentRef<typeof Pressable>>(null);
 
-  // Leaving the screen doesn't stop it: the photo is still saved, and the Me tab shows it.
-  const finish = (outcome: PhotoOutcome) => {
-    switch (outcome.kind) {
-      case 'updated':
-        updateUser(outcome.user);
-        showToast('positive', 'Photo updated.');
-        return;
-      case 'removed':
-        updateUser(outcome.user);
-        showToast('positive', 'Photo removed.');
-        return;
-      case 'failed':
-        setAlert(outcome.alert);
-        return;
-      case 'cancelled':
-      case 'signed-out':
-        return;
-    }
+  // While it's on show, this screen hears how a change went; once it's gone, a toast says it.
+  useEffect(
+    () =>
+      photoTasks.attach({
+        showAlert: setAlert,
+        focusChoose: () =>
+          setTimeout(() => {
+            if (chooseButton.current !== null) AccessibilityInfo.sendAccessibilityEvent(chooseButton.current, 'focus');
+          }, FOCUS_AFTER_CHANGE_MS),
+      }),
+    [],
+  );
+
+  // The session and the toasts outlive the screen, so the result is recorded and said after it's gone.
+  const app = { updateUser, refresh, showToast };
+  const choose = () => {
+    const key = `photo-${Date.now().toString(36)}`;
+    const started = photoTasks.change((onProgress) => changePhoto(photoDeps(api, nativePhotoDevice), { key, onProgress }), app);
+    if (started) setAlert(null);
   };
-
-  const choose = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    setAlert(null);
-    const outcome = await changePhoto(photoDeps(api, nativePhotoDevice), { key: `photo-${Date.now().toString(36)}`, onProgress: setProgress });
-    busy.current = false;
-    setProgress(null);
-    finish(outcome);
-  };
-
-  const remove = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    setRemoving(true);
-    setAlert(null);
-    const outcome = await removePhoto(() => removeMyPhoto(api));
-    busy.current = false;
-    setRemoving(false);
-    finish(outcome);
+  const remove = () => {
+    if (photoTasks.remove(() => removePhoto(() => removeMyPhoto(api)), app)) setAlert(null);
   };
 
   const confirmRemove = () =>
@@ -260,7 +248,7 @@ function ProfilePhoto({ user }: { user: User }) {
       'Your initials show instead.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Remove', style: 'destructive', onPress: () => void remove() },
+        { text: 'Remove', style: 'destructive', onPress: remove },
       ],
       // Back closes it on Android, as Cancel does.
       { cancelable: true },
@@ -280,6 +268,9 @@ function ProfilePhoto({ user }: { user: User }) {
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing[200] }}>
         <Button
+          // The kit's Button doesn't declare `ref` yet (its TextField does): React 19 passes it as a
+          // prop, and Button hands the props it doesn't use to its Pressable, so it lands there.
+          {...{ ref: chooseButton }}
           variant="secondary"
           fillStyle="outline"
           isPending={uploading}
@@ -290,7 +281,7 @@ function ProfilePhoto({ user }: { user: User }) {
           Choose photo
         </Button>
         {user.photo !== null ? (
-          <Button variant="secondary" fillStyle="outline" isPending={removing} disabled={uploading} onPress={confirmRemove}>
+          <Button variant="secondary" fillStyle="outline" isPending={removing} disabled={work.kind === 'changing'} onPress={confirmRemove}>
             Remove photo
           </Button>
         ) : null}

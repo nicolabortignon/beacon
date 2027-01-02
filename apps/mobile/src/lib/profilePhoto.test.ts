@@ -5,15 +5,21 @@ import type { LocalFile } from './attachments/state';
 import type { PickedFile } from './attachments/useComposerAttachments';
 import type { UploadTransport } from './mediaApi';
 import {
+  PHOTO_MAY_NOT_HAVE_CHANGED,
   PHOTO_NOT_CHANGED,
   PHOTO_NOT_REMOVED,
   changePhoto,
+  createPhotoTasks,
   photoDeps,
   photoProgressLabel,
   photoRefusal,
   removePhoto,
+  settlePhoto,
+  type PhotoApp,
   type PhotoDeps,
+  type PhotoOutcome,
   type PhotoProgress,
+  type PhotoScreen,
 } from './profilePhoto';
 
 const MEDIA = '0190a3c4-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
@@ -178,7 +184,8 @@ describe('changePhoto', () => {
 
   it('says when to try again after too many new photos, or while the server is busy with images', async () => {
     const limited = deps({ setPhoto: vi.fn(async () => failure<User>(http(429, { code: 'rate_limited', retryAfterSeconds: 2400 }))) });
-    expect((await run(limited)).outcome).toMatchObject({ alert: { title: PHOTO_NOT_CHANGED, detail: 'Too many new photos for now. Try again in 40 minutes.' } });
+    expect((await run(limited)).outcome).toMatchObject({ kind: 'failed', alert: { title: PHOTO_NOT_CHANGED, detail: 'Too many new photos for now. Try again in 40 minutes.' } });
+    expect(limited.deleteUpload).toHaveBeenCalledWith('up-1');
 
     const detail = 'The server is busy with other images. Try again in 30 seconds.';
     const busy = deps({ setPhoto: vi.fn(async () => failure<User>(http(503, { code: 'busy', detail, retryAfterSeconds: 30 }))) });
@@ -187,9 +194,25 @@ describe('changePhoto', () => {
     expect((await run(quietBusy)).outcome).toMatchObject({ alert: { detail: 'The server is busy processing other images. Try again in 30 seconds.' } });
   });
 
-  it('says other failures as the app always does', async () => {
-    const device = deps({ setPhoto: vi.fn(async () => failure<User>({ kind: 'network' })) });
-    expect((await run(device)).outcome).toEqual({ kind: 'failed', alert: { title: PHOTO_NOT_CHANGED, detail: "Can't reach the server. Check your connection, then try again." } });
+  it('leaves the upload when the answer doesn’t say whether it became the photo, and says it may not have', async () => {
+    // A proxy that stopped waiting for the media worker, which can take two minutes.
+    const gatewayTimeout = deps({ setPhoto: vi.fn(async () => failure<User>(http(504))) });
+    expect((await run(gatewayTimeout)).outcome).toEqual({
+      kind: 'unconfirmed',
+      alert: { title: PHOTO_MAY_NOT_HAVE_CHANGED, detail: "The server isn't available right now. Try again in a few minutes." },
+    });
+    expect(gatewayTimeout.deleteUpload).not.toHaveBeenCalled();
+    expect(gatewayTimeout.discard).toHaveBeenCalledWith(staged);
+
+    const offline = deps({ setPhoto: vi.fn(async () => failure<User>({ kind: 'network' })) });
+    expect((await run(offline)).outcome).toEqual({
+      kind: 'unconfirmed',
+      alert: { title: PHOTO_MAY_NOT_HAVE_CHANGED, detail: "Can't reach the server. Check your connection, then try again." },
+    });
+    expect(offline.deleteUpload).not.toHaveBeenCalled();
+    const slow = deps({ setPhoto: vi.fn(async () => failure<User>({ kind: 'timeout' })) });
+    expect((await run(slow)).outcome).toMatchObject({ kind: 'unconfirmed' });
+    expect(slow.deleteUpload).not.toHaveBeenCalled();
   });
 
   it('says nothing once the session has ended: the app is already back at sign-in', async () => {
@@ -214,6 +237,179 @@ describe('removePhoto', () => {
       alert: { title: PHOTO_NOT_REMOVED, detail: "Can't reach the server. Check your connection, then try again." },
     });
     expect(await removePhoto(async () => failure<User>(http(401, { code: 'unauthorized' })))).toEqual({ kind: 'signed-out' });
+  });
+});
+
+/** The app's part of a photo's outcome: the session and the kit's toasts. */
+function app() {
+  return {
+    updateUser: vi.fn<PhotoApp['updateUser']>(),
+    refresh: vi.fn<PhotoApp['refresh']>(),
+    showToast: vi.fn<PhotoApp['showToast']>(),
+  };
+}
+
+/** Edit profile's part, while it's on show: its alert and Choose photo. */
+function editProfile() {
+  return { showAlert: vi.fn<PhotoScreen['showAlert']>(), focusChoose: vi.fn<PhotoScreen['focusChoose']>() };
+}
+
+describe('settlePhoto', () => {
+  it('records the person and says so when the photo changed or went', () => {
+    const updated = app();
+    settlePhoto({ kind: 'updated', user: { ...ada, photo } }, updated, editProfile());
+    expect(updated.updateUser).toHaveBeenCalledWith({ ...ada, photo });
+    expect(updated.showToast).toHaveBeenCalledWith('positive', 'Photo updated.');
+    const removed = app();
+    settlePhoto({ kind: 'removed', user: ada }, removed, editProfile());
+    expect(removed.updateUser).toHaveBeenCalledWith(ada);
+    expect(removed.showToast).toHaveBeenCalledWith('positive', 'Photo removed.');
+    expect(removed.refresh).not.toHaveBeenCalled();
+  });
+
+  it('moves the screen reader to Choose photo once Remove photo has gone with the photo', () => {
+    const removed = editProfile();
+    settlePhoto({ kind: 'removed', user: ada }, app(), removed);
+    expect(removed.focusChoose).toHaveBeenCalledOnce();
+    // A new photo keeps Remove photo, and focus stays where it is.
+    const updated = editProfile();
+    settlePhoto({ kind: 'updated', user: { ...ada, photo } }, app(), updated);
+    expect(updated.focusChoose).not.toHaveBeenCalled();
+    // Nor is there anything to move once Edit profile has gone.
+    expect(() => settlePhoto({ kind: 'removed', user: ada }, app(), null)).not.toThrow();
+  });
+
+  it('shows a refusal, and asks for the person again only when it’s unclear what happened', () => {
+    const alert = { title: PHOTO_NOT_CHANGED, detail: 'Choose a photo at least 128 pixels wide and tall.' };
+    const refused = { app: app(), screen: editProfile() };
+    settlePhoto({ kind: 'failed', alert }, refused.app, refused.screen);
+    expect(refused.screen.showAlert).toHaveBeenCalledWith(alert);
+    expect(refused.app.refresh).not.toHaveBeenCalled();
+    expect(refused.app.showToast).not.toHaveBeenCalled();
+
+    const unclear = { title: PHOTO_MAY_NOT_HAVE_CHANGED, detail: "Can't reach the server. Check your connection, then try again." };
+    const unconfirmed = { app: app(), screen: editProfile() };
+    settlePhoto({ kind: 'unconfirmed', alert: unclear }, unconfirmed.app, unconfirmed.screen);
+    expect(unconfirmed.app.refresh).toHaveBeenCalledOnce();
+    expect(unconfirmed.screen.showAlert).toHaveBeenCalledWith(unclear);
+    expect(unconfirmed.app.updateUser).not.toHaveBeenCalled();
+  });
+
+  it('says a failure in a toast once Edit profile has gone, rather than nowhere', () => {
+    const away = app();
+    settlePhoto({ kind: 'failed', alert: { title: PHOTO_NOT_CHANGED, detail: 'Choose a photo at least 128 pixels wide and tall.' } }, away, null);
+    expect(away.showToast).toHaveBeenCalledWith('negative', 'Your photo wasn’t changed. Choose a photo at least 128 pixels wide and tall.');
+    const unclear = app();
+    settlePhoto({ kind: 'unconfirmed', alert: { title: PHOTO_MAY_NOT_HAVE_CHANGED, detail: "Can't reach the server. Check your connection, then try again." } }, unclear, null);
+    expect(unclear.refresh).toHaveBeenCalledOnce();
+    expect(unclear.showToast).toHaveBeenCalledWith('negative', "Your photo may not have changed. Can't reach the server. Check your connection, then try again.");
+  });
+
+  it('does nothing when the picker was closed or the session ended', () => {
+    for (const outcome of [{ kind: 'cancelled' }, { kind: 'signed-out' }] as const) {
+      const quiet = { app: app(), screen: editProfile() };
+      settlePhoto(outcome, quiet.app, quiet.screen);
+      const spies = [...Object.values(quiet.app), ...Object.values(quiet.screen)];
+      expect(spies.every((spy) => spy.mock.calls.length === 0)).toBe(true);
+    }
+  });
+});
+
+describe('createPhotoTasks', () => {
+  /** A change or removal that ends when the test says. */
+  function later() {
+    let end!: (outcome: PhotoOutcome) => void;
+    const outcome = new Promise<PhotoOutcome>((resolve) => {
+      end = resolve;
+    });
+    return { outcome, end };
+  }
+
+  it('shows a new photo’s progress to Edit profile, opened again or not, and blocks a second change until it ends', async () => {
+    const tasks = createPhotoTasks();
+    const changes = vi.fn();
+    tasks.subscribe(changes);
+    const upload = later();
+    let report!: (progress: PhotoProgress) => void;
+    expect(
+      tasks.change((onProgress) => {
+        report = onProgress;
+        return upload.outcome;
+      }, app()),
+    ).toBe(true);
+    // The picker is open.
+    expect(tasks.getSnapshot()).toEqual({ kind: 'changing', progress: null });
+    report({ phase: 'uploading', fraction: 0.5 });
+    // What an Edit profile opened now reads: the upload, half way.
+    expect(tasks.getSnapshot()).toEqual({ kind: 'changing', progress: { phase: 'uploading', fraction: 0.5 } });
+    expect(changes).toHaveBeenCalledTimes(2);
+
+    const another = vi.fn(async (): Promise<PhotoOutcome> => ({ kind: 'cancelled' }));
+    expect(tasks.change(another, app())).toBe(false);
+    expect(tasks.remove(another, app())).toBe(false);
+    expect(another).not.toHaveBeenCalled();
+
+    upload.end({ kind: 'updated', user: { ...ada, photo } });
+    await vi.waitFor(() => expect(tasks.getSnapshot()).toEqual({ kind: 'idle' }));
+    expect(tasks.change(another, app())).toBe(true);
+  });
+
+  it('shows a removal in progress, and blocks a new photo meanwhile', async () => {
+    const tasks = createPhotoTasks();
+    const removal = later();
+    expect(tasks.remove(() => removal.outcome, app())).toBe(true);
+    expect(tasks.getSnapshot()).toEqual({ kind: 'removing' });
+    expect(tasks.change(async () => ({ kind: 'cancelled' }), app())).toBe(false);
+    removal.end({ kind: 'removed', user: ada });
+    await vi.waitFor(() => expect(tasks.getSnapshot()).toEqual({ kind: 'idle' }));
+  });
+
+  it('tells the Edit profile on show how it went, even one opened after it started', async () => {
+    const tasks = createPhotoTasks();
+    const first = editProfile();
+    const leave = tasks.attach(first);
+    const device = app();
+    const upload = later();
+    tasks.change(() => upload.outcome, device);
+    // The person leaves Edit profile and opens it again.
+    leave();
+    const second = editProfile();
+    tasks.attach(second);
+    const alert = { title: PHOTO_NOT_CHANGED, detail: 'Choose a photo at least 128 pixels wide and tall.' };
+    upload.end({ kind: 'failed', alert });
+    await vi.waitFor(() => expect(second.showAlert).toHaveBeenCalledWith(alert));
+    expect(first.showAlert).not.toHaveBeenCalled();
+    expect(device.showToast).not.toHaveBeenCalled();
+  });
+
+  it('says a failure after leaving Edit profile in a toast, and still records a photo that took', async () => {
+    const tasks = createPhotoTasks();
+    const screen = editProfile();
+    const leave = tasks.attach(screen);
+    const device = app();
+    const upload = later();
+    tasks.change(() => upload.outcome, device);
+    leave();
+    upload.end({ kind: 'failed', alert: { title: PHOTO_NOT_CHANGED, detail: 'Too many new photos for now. Try again in 40 minutes.' } });
+    await vi.waitFor(() => expect(device.showToast).toHaveBeenCalledWith('negative', 'Your photo wasn’t changed. Too many new photos for now. Try again in 40 minutes.'));
+    expect(screen.showAlert).not.toHaveBeenCalled();
+
+    const next = later();
+    tasks.change(() => next.outcome, device);
+    next.end({ kind: 'updated', user: { ...ada, photo } });
+    await vi.waitFor(() => expect(device.updateUser).toHaveBeenCalledWith({ ...ada, photo }));
+    expect(device.showToast).toHaveBeenLastCalledWith('positive', 'Photo updated.');
+  });
+
+  it('ends a change that throws, saying so, so the next one can start', async () => {
+    const tasks = createPhotoTasks();
+    const screen = editProfile();
+    tasks.attach(screen);
+    tasks.change(async () => Promise.reject(new Error('unexpected')), app());
+    await vi.waitFor(() => expect(tasks.getSnapshot()).toEqual({ kind: 'idle' }));
+    expect(screen.showAlert).toHaveBeenCalledWith({ title: PHOTO_NOT_CHANGED, detail: 'Something went wrong. Try again.' });
+    tasks.remove(async () => Promise.reject(new Error('unexpected')), app());
+    await vi.waitFor(() => expect(screen.showAlert).toHaveBeenLastCalledWith({ title: PHOTO_NOT_REMOVED, detail: 'Something went wrong. Try again.' }));
   });
 });
 

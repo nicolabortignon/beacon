@@ -12,21 +12,31 @@ import {toast, tryAgain} from '../lib/toast';
  * Remove photo… on someone else's profile, for owners and admins (Canopus): for moderation, as an
  * offensive photo shouldn't wait for its owner. After asking, their initials show in its place
  * everywhere the app shows them; the server records it in the audit log. A photo that had already
- * gone (404) just refreshes the profile.
+ * gone (404: they have none now) is said to have been, and the profile is loaded again.
  */
 export function RemovePersonPhoto({person}: {person: Pick<UserProfile, 'id' | 'displayName'>}) {
   const queryClient = useQueryClient();
+
+  /** Their initials in place of the photo, everywhere, with focus on their name. */
+  function showGone() {
+    showPhoto(queryClient, person.id, null);
+    // The button goes with the photo: focus moves to the profile's heading, their name.
+    requestAnimationFrame(() => document.getElementById(PAGE_HEADING_ID)?.focus());
+  }
+
   const remove = useMutation({
     mutationFn: () => photosApi.removeTheirs(person.id),
     onSuccess: () => {
-      showPhoto(queryClient, person.id, null);
+      showGone();
       toast('positive', 'Photo removed');
-      // The button goes with the photo: focus moves to the profile's heading, their name.
-      requestAnimationFrame(() => document.getElementById(PAGE_HEADING_ID)?.focus());
     },
     onError: error => {
       if (problemOf(error)?.status === 404) {
+        showGone();
         void queryClient.invalidateQueries({queryKey: profileQuery(person.id).queryKey});
+        // Not "Photo removed": someone else did it (the person, or another owner or admin), and the
+        // audit log doesn't record a removal by this reader.
+        toast('neutral', `${person.displayName}’s photo was already removed`);
         return;
       }
       toast(

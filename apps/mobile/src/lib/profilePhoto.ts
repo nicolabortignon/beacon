@@ -21,6 +21,8 @@ export const PHOTO_MIN_SIDE = 128;
 /** The inline alert's title when a new photo didn't take, and when removing it failed. */
 export const PHOTO_NOT_CHANGED = 'Your photo wasn’t changed';
 export const PHOTO_NOT_REMOVED = 'Your photo wasn’t removed';
+/** Its title when the server's answer (or its absence) doesn't say whether the new photo took. */
+export const PHOTO_MAY_NOT_HAVE_CHANGED = 'Your photo may not have changed';
 
 const TOO_LARGE = 'This photo is larger than 20 MB. Choose a smaller one.';
 /** The server's own words for it, said before the photo is sent. */
@@ -61,6 +63,11 @@ export type PhotoOutcome =
   | { readonly kind: 'updated'; readonly user: User }
   | { readonly kind: 'removed'; readonly user: User }
   | { readonly kind: 'failed'; readonly alert: ErrorMessage }
+  /**
+   * No answer, or a server error, while the upload was being made the photo: it may have become the
+   * photo all the same. The person is asked for again, so the app shows the photo they have.
+   */
+  | { readonly kind: 'unconfirmed'; readonly alert: ErrorMessage }
   /** The session ended meanwhile: the app is already back at sign-in, with its own notice. */
   | { readonly kind: 'signed-out' };
 
@@ -99,9 +106,20 @@ function setPhotoFailure(error: ApiError): string {
 }
 
 /**
+ * Whether the server clearly refused to make the upload the photo (4xx: not a photo, too small, too
+ * many new photos, not allowed), so it isn't and won't be. No answer, a timeout, an answer that
+ * couldn't be read or a server error (a proxy's 502 or 504 while the media worker, which can take
+ * two minutes, is still making the photo) leave it unclear.
+ */
+function refusedPhoto(error: ApiError): boolean {
+  return error.kind === 'http' && error.status >= 400 && error.status < 500;
+}
+
+/**
  * Picks a photo and makes it the person's, reporting each step. The copies on the device are deleted
- * however it ends, and an upload that didn't become the photo is deleted from the server straight
- * away rather than at its daily clean-up.
+ * however it ends, and an upload the server refused as the photo is deleted from the server straight
+ * away rather than at its daily clean-up. One that may have become the photo (no clear answer) is
+ * left to that clean-up, which deletes only the uploads nothing uses.
  */
 export async function changePhoto(deps: PhotoDeps, options: { readonly key: string; readonly onProgress: (progress: PhotoProgress) => void }): Promise<PhotoOutcome> {
   const { key, onProgress } = options;
@@ -138,6 +156,7 @@ export async function changePhoto(deps: PhotoDeps, options: { readonly key: stri
     const set = await deps.setPhoto(uploaded.data.id);
     if (set.ok) return { kind: 'updated', user: set.data };
     if (endsSession(set.error)) return { kind: 'signed-out' };
+    if (!refusedPhoto(set.error)) return { kind: 'unconfirmed', alert: { title: PHOTO_MAY_NOT_HAVE_CHANGED, detail: setPhotoFailure(set.error) } };
     deps.deleteUpload(uploaded.data.id).catch(() => undefined);
     return failed(setPhotoFailure(set.error));
   } finally {
@@ -152,6 +171,145 @@ export async function removePhoto(remove: () => Promise<ApiResult<User>>): Promi
   if (endsSession(result.error)) return { kind: 'signed-out' };
   return { kind: 'failed', alert: { title: PHOTO_NOT_REMOVED, detail: sentence(result.error) } };
 }
+
+/** The app's part of a photo's outcome, which outlives Edit profile: the session and the kit's toasts. */
+export interface PhotoApp {
+  /** Records the person as the server has them now, wherever the session's person shows. */
+  readonly updateUser: (user: User) => void;
+  /** Asks the server for the person again (`GET /auth/session`). */
+  readonly refresh: () => void;
+  readonly showToast: (variant: 'positive' | 'negative', message: string) => void;
+}
+
+/** Edit profile's part, while it's on show. */
+export interface PhotoScreen {
+  /** Shows a failure under the photo's buttons. */
+  readonly showAlert: (alert: ErrorMessage) => void;
+  /** Moves the screen reader to Choose photo (Remove photo has gone with the photo). */
+  readonly focusChoose: () => void;
+}
+
+/** A failure's alert on one line, for a toast (as lib/toast.ts's `failureText`, which needs the kit). */
+function alertText({ title, detail }: ErrorMessage): string {
+  const stop = /[.!?…]$/.test(title) ? '' : '.';
+  return `${title}${stop} ${detail}`;
+}
+
+/**
+ * Tells the person how it went: a new photo or its removal is recorded and confirmed in a toast (and
+ * after a removal, the screen reader moves to Choose photo), and a failure shows in Edit profile's
+ * alert, or in a toast once the person has left it (`screen` null). When it's unclear whether the new
+ * photo took, the person is asked for again too, so the session's person has the photo they really
+ * have.
+ *
+ * Only the session's person is updated: Edit profile and the Me tab show the change at once. The app
+ * has no shared cache of people (each screen holds its own copy, lib/live/signals.ts), so screens
+ * already loaded (feeds and posts, comments, the directory and profiles, the org chart, groups'
+ * members, search, notifications, chat) keep the old photo's paths until they load again. The server
+ * answers those paths 404 at once, so they show the old photo where expo-image has cached it, and the
+ * initials elsewhere.
+ */
+export function settlePhoto(outcome: PhotoOutcome, app: PhotoApp, screen: PhotoScreen | null): void {
+  switch (outcome.kind) {
+    case 'updated':
+      app.updateUser(outcome.user);
+      app.showToast('positive', 'Photo updated.');
+      return;
+    case 'removed':
+      app.updateUser(outcome.user);
+      app.showToast('positive', 'Photo removed.');
+      // The button that had focus has gone: the way to add a photo again takes it, as on the web.
+      screen?.focusChoose();
+      return;
+    case 'unconfirmed':
+    case 'failed':
+      if (outcome.kind === 'unconfirmed') app.refresh();
+      if (screen !== null) screen.showAlert(outcome.alert);
+      else app.showToast('negative', alertText(outcome.alert));
+      return;
+    case 'cancelled':
+    case 'signed-out':
+      return;
+  }
+}
+
+/** What's happening to the person's photo. */
+export type PhotoWork =
+  | { readonly kind: 'idle' }
+  /** A new photo: the picker is open (no progress yet), then it's prepared, uploaded and saved. */
+  | { readonly kind: 'changing'; readonly progress: PhotoProgress | null }
+  | { readonly kind: 'removing' };
+
+/**
+ * The photo's one change at a time, kept outside Edit profile so it outlives the screen: leaving it
+ * doesn't stop an upload, and coming back shows its progress and allows no second one until it ends.
+ * It tells the Edit profile on show how it went (`attach`), or the app in a toast once nobody is.
+ */
+export interface PhotoTasks {
+  readonly getSnapshot: () => PhotoWork;
+  /** Calls `listener` whenever the work changes; returns a function that stops. For useSyncExternalStore. */
+  readonly subscribe: (listener: () => void) => () => void;
+  /** Edit profile, on show: it hears failures and moves focus. Returns a function for when it goes. */
+  readonly attach: (screen: PhotoScreen) => () => void;
+  /** Picks and sets a new photo (`changePhoto`), unless a change is under way: then false, and nothing starts. */
+  readonly change: (run: (onProgress: (progress: PhotoProgress) => void) => Promise<PhotoOutcome>, app: PhotoApp) => boolean;
+  /** Removes the photo (`removePhoto`), unless a change is under way: then false. */
+  readonly remove: (run: () => Promise<PhotoOutcome>, app: PhotoApp) => boolean;
+}
+
+const IDLE: PhotoWork = { kind: 'idle' };
+const UNEXPECTED = 'Something went wrong. Try again.';
+
+export function createPhotoTasks(): PhotoTasks {
+  let work = IDLE;
+  let screen: PhotoScreen | null = null;
+  const listeners = new Set<() => void>();
+  const update = (next: PhotoWork) => {
+    work = next;
+    for (const listener of [...listeners]) listener();
+  };
+
+  const start = (first: PhotoWork, run: () => Promise<PhotoOutcome>, app: PhotoApp): boolean => {
+    if (work.kind !== 'idle') return false;
+    update(first);
+    const title = first.kind === 'removing' ? PHOTO_NOT_REMOVED : PHOTO_NOT_CHANGED;
+    // Never left running: a step that throws (none should) still ends the work, so the next can start.
+    void run()
+      .catch((): PhotoOutcome => ({ kind: 'failed', alert: { title, detail: UNEXPECTED } }))
+      .then((outcome) => {
+        update(IDLE);
+        settlePhoto(outcome, app, screen);
+      });
+    return true;
+  };
+
+  return {
+    getSnapshot: () => work,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    attach: (next) => {
+      screen = next;
+      return () => {
+        if (screen === next) screen = null;
+      };
+    },
+    change: (run, app) =>
+      start(
+        { kind: 'changing', progress: null },
+        () =>
+          run((progress) => {
+            if (work.kind === 'changing') update({ kind: 'changing', progress });
+          }),
+        app,
+      ),
+    remove: (run, app) => start({ kind: 'removing' }, run, app),
+  };
+}
+
+/** The app's photo work: one person is signed in at a time, and has one photo. */
+export const photoTasks = createPhotoTasks();
 
 /** The device's part: the picker, the copy and the upload's transport (attachments/native.ts in the app). */
 export interface PhotoDevice {
