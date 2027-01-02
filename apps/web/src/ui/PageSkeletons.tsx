@@ -21,9 +21,10 @@
  *   beside the posts, and the profile its reporting line (stacked after the details below that),
  *   as their pages will. Those columns are hidden from screen readers and are no landmark.
  * - Buttons: a place is kept for the buttons the reader will have, where the skeleton can tell or
- *   nearly every reader has them: a post's menu (everyone's), a post page's "More from" its
- *   group, on a profile Message, or Edit profile on the reader's own (the route says whose it
- *   is; Saved is in the account menu), and a post's Like (with its reaction picker) and Comment.
+ *   nearly every reader has them: a post's menu (everyone's), a post page's way to its group
+ *   ("More from" it under the post, or "Go to" it beside the post from 1280px), on a profile
+ *   Message, or Edit profile on the reader's own (the route says whose it is; Saved is in the
+ *   account menu), and a post's Like (with its reaction picker) and Comment.
  *   Those two are for the group's members, who are nearly every reader of a post (it reached them
  *   through their feed or a notification); a non-member reading an open group won't have them. A
  *   group's Join, Ask to join or menu, and its new post box, depend on the reader's membership and
@@ -47,12 +48,14 @@ import ThumbUpIcon from '@react-spectrum/s2/icons/ThumbUp';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode} from 'react';
 import {VisuallyHidden} from 'react-aria-components';
+import {SIDE_COLUMN} from '../app/frame';
 import {PageHeading} from '../app/PageHeading';
 import {PageColumns, PageLayout} from '../app/PageLayout';
 import {useCurrentUser} from '../lib/session';
 import {autoColumns} from './layout' with {type: 'macro'};
 import {metaFont} from './meta' with {type: 'macro'};
 import {PersonAvatar} from './PersonAvatar';
+import {useMediaQuery} from './useMediaQuery';
 
 const heading = style({font: 'heading-xl', color: 'heading', margin: 0});
 
@@ -204,16 +207,19 @@ export function PostPlaceholders({count = 1}: {count?: number}) {
 }
 
 /**
- * The post page's content while it loads (routes/post.tsx): the post, then the button to more
- * posts from its group.
+ * The post page's content while it loads (routes/post.tsx): the post, then below 1280px the
+ * button to more posts from its group (from 1280px, the way to the group is in the side column).
  */
 export function PostPagePlaceholders() {
+  const isSideColumn = useMediaQuery(SIDE_COLUMN, false);
   return (
     <>
       <PostPlaceholders />
-      <div>
-        <ButtonPlaceholder kind="button" label="More from the group" />
-      </div>
+      {!isSideColumn && (
+        <div>
+          <ButtonPlaceholder kind="button" label="More from the group" />
+        </div>
+      )}
     </>
   );
 }
@@ -237,16 +243,71 @@ function PanelPlaceholder({title, lines}: {title: string; lines: readonly string
   );
 }
 
-/** A group's panels beside its posts from 1280px: what it's about, and who's in it. */
-function GroupPanelPlaceholders({count}: {count: 1 | 2}) {
+const panelLine = style({font: 'body', margin: 0});
+
+/**
+ * What a group is about, as `GroupAside` shows it (groups/GroupAside.tsx): under `title`, its
+ * description, then `link`, then privacy and who can post, then `end`.
+ */
+function GroupAboutPlaceholder({
+  title,
+  link,
+  end
+}: {
+  title: string;
+  link?: ReactNode;
+  end?: ReactNode;
+}) {
+  return (
+    <div aria-hidden="true" className={style({display: 'flex', flexDirection: 'column', gap: 16})}>
+      <p className={style({font: 'title-lg', margin: 0})}>
+        <Placeholder>{title}</Placeholder>
+      </p>
+      <p className={panelLine}>
+        <Placeholder>What the group is for, in a sentence or two of its description.</Placeholder>
+      </p>
+      {link}
+      <DetailPlaceholder label="Privacy" value="Open" />
+      <DetailPlaceholder label="Who can post" value="All members" />
+      {end}
+    </div>
+  );
+}
+
+/**
+ * A group's panels beside its posts from 1280px, as `GroupAside`: what it's about, with the way to
+ * its About tab, and who's in it, with the way to its Members tab.
+ */
+function GroupAsidePlaceholders() {
   return (
     <>
-      <PanelPlaceholder
+      <GroupAboutPlaceholder
         title="About"
-        lines={['What the group is for, in a sentence or two of its description.', 'Open group']}
+        link={
+          <p className={panelLine}>
+            <Placeholder>More about this group</Placeholder>
+          </p>
+        }
       />
-      {count === 2 && <PanelPlaceholder title="Members" lines={['24 members']} />}
+      <PanelPlaceholder title="Members" lines={['MPT +21', 'See all 24 members']} />
     </>
+  );
+}
+
+/**
+ * The post page's side column from 1280px while the post loads, until it says which group it's
+ * in: a panel about the group, as `PostGroupAside`, with the way to it.
+ */
+export function PostAsidePlaceholders() {
+  return (
+    <GroupAboutPlaceholder
+      title="The group’s name"
+      end={
+        <div>
+          <ButtonPlaceholder kind="button" label="Go to the group" />
+        </div>
+      }
+    />
   );
 }
 
@@ -281,7 +342,7 @@ export function GroupPageSkeleton() {
         {/* S2's tab panel sits 4px below the tabs; the group's panel adds 24. */}
         <div className={style({marginTop: 4, paddingTop: 24})}>
           <PageColumns
-            aside={<GroupPanelPlaceholders count={2} />}
+            aside={<GroupAsidePlaceholders />}
             asideLabel={null}
             narrowAside="hide">
             <PostPlaceholders count={2} />
@@ -302,7 +363,7 @@ export function PostPageSkeleton() {
     <PageLayout
       title="Post"
       heading={<LoadingHeadingText status="Loading post…" placeholder="Post by someone" />}
-      aside={<GroupPanelPlaceholders count={1} />}
+      aside={<PostAsidePlaceholders />}
       asideLabel={null}
       narrowAside="hide">
       <PostPagePlaceholders />

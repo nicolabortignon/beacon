@@ -112,6 +112,17 @@ describe('PostPageSkeleton', () => {
     expect(place?.className.split(' ')).toEqual(expect.arrayContaining(button));
     expectNothingToPress();
   });
+
+  it('moves the way to the group into the panel beside the post at 1280px', () => {
+    setScreenWidth(1280);
+    renderComponent(<PostPageSkeleton />);
+
+    expect(screen.queryByText('More from the group')).toBeNull();
+    const side = sideColumn();
+    expect(side?.textContent).toContain('Who can post');
+    expect(side?.contains(buttonPlace('Go to the group'))).toBe(true);
+    expectNothingToPress();
+  });
 });
 
 describe('ProfilePageSkeleton', () => {
@@ -180,7 +191,11 @@ describe('GroupPageSkeleton', () => {
     expect(sideColumn()).toBeNull();
 
     display.resize(1280);
-    expect(sideColumn()?.children).toHaveLength(2);
+    const side = sideColumn();
+    expect(side?.children).toHaveLength(2);
+    // As GroupAside: what it's about, then who's in it, each with the way to its tab.
+    expect(side?.children[0]?.textContent).toContain('More about this group');
+    expect(side?.children[1]?.textContent).toContain('See all 24 members');
     expectNothingToPress();
   });
 });
