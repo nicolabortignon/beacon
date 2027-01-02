@@ -135,8 +135,8 @@ pub(crate) async fn change(
         .await?;
 
     let mut tx = auth.db.begin().await?;
-    // Their reset links first, as using one locks the link before the password: a reset and a
-    // change at once queue, rather than deadlock.
+    // Their reset links first, then the password, then their sessions: the order using a link and
+    // deactivating them lock the same rows in, so those and a change queue rather than deadlock.
     revoke_reset_links_for(&mut tx, auth.user.id).await?;
     // Only over the password that was verified: a change or reset that committed meanwhile means
     // the current password given is no longer the current one.
