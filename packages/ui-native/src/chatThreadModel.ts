@@ -579,6 +579,15 @@ export function shouldLoadOlder({ hasOlder, isLoadingOlder, hasScrolled, fitsVie
   return hasOlder && !isLoadingOlder && (hasScrolled || fitsViewport);
 }
 
+/**
+ * The thread's first line (`startNote`, e.g. "You can read messages sent since you joined"), above
+ * its oldest message: shown only once no older messages remain, so it never sits above a gap. Null
+ * without one. The web thread's rule is the same.
+ */
+export function startLine(startNote: string | undefined, hasOlder: boolean): string | null {
+  return startNote !== undefined && startNote !== '' && !hasOlder ? startNote : null;
+}
+
 /** How far below the top of the view, in points, the unread line sits when the thread opens at it. */
 export const UNREAD_LINE_INSET = 12;
 

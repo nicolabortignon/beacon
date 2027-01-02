@@ -10,6 +10,15 @@ describe('tagColors', () => {
       expect(tagColors(c, { pressed: true }).background).toBe(c.gray[300]);
     }
   });
+
+  it('takes S2’s disabled colours while it can’t be removed, pressed or not', () => {
+    for (const scheme of ['light', 'dark'] as const) {
+      const c = colors[scheme];
+      const disabled = { background: c.disabledBackground, content: c.disabledContent };
+      expect(tagColors(c, { pressed: false, disabled: true })).toEqual(disabled);
+      expect(tagColors(c, { pressed: true, disabled: true })).toEqual(disabled);
+    }
+  });
 });
 
 describe('tagRemoveLabel', () => {
