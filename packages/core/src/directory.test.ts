@@ -27,6 +27,9 @@ describe('directoryFilters', () => {
     });
     expect(directoryFilters({ department: 'x'.repeat(DIRECTORY_FILTER_MAX + 1) })).toEqual({});
     expect(directoryFilters({ location: 'Lon\u0000don' })).toEqual({});
+    // Line and paragraph separators break a line, so the server refuses them too.
+    expect(directoryFilters({ department: 'R\u2028D' })).toEqual({});
+    expect(directoryFilters({ department: 'R\u2029D' })).toEqual({});
     expect(directoryFilters({ location: '\u{1F30D}'.repeat(DIRECTORY_FILTER_MAX) })).toEqual({
       location: '\u{1F30D}'.repeat(DIRECTORY_FILTER_MAX),
     });

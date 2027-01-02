@@ -9,9 +9,10 @@ import type { DirectoryFilters } from './accounts';
 /** The longest value a filter may have: the profile fields' own limit. */
 export const DIRECTORY_FILTER_MAX = 100;
 
-// Control characters, which the server refuses in a filter.
+// Control characters, and the line and paragraph separators, which the server refuses in a filter
+// (`validate::optional_line`).
 // eslint-disable-next-line no-control-regex -- control characters are what this looks for
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 /** A filter's value as the server matches it, or `undefined` when it's no filter. */
 function filterValue(value: string | null | undefined): string | undefined {
