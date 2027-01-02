@@ -92,7 +92,7 @@ Also note anything the steps above got wrong or left out, and fix this page.
 
 ## Also practise, now and then
 
-- **Restoring from the copy off the NAS** (the one that matters if the NAS's disk dies): copy a backup back into `backups/full/` on the NAS (with `rsync -aH`, so it keeps its hard links), check it with `beaconctl verify-backup <name>`, and restore it as above.
+- **Restoring from the copy off the NAS** (the one that matters if the NAS's disk dies): copy a backup back into `backups/full/` on the NAS (with `rsync -aH`, so it keeps its hard links), check it with `beaconctl verify-backup <name>`, and restore it as above. Stop the backup service first (`beaconctl compose stop backup`) unless you restore before the next nightly run: the run's pruning would remove a backup that old. A restore that succeeds starts the service again (otherwise: `beaconctl compose up -d --no-deps backup`).
 - **The nightly backup itself:** the morning after the drill, `beaconctl status` should show a backup from that night, `ok`.
 
 ## If it goes wrong

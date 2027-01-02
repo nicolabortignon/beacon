@@ -213,7 +213,10 @@ services:
       - media:/media:ro
       - ${BEACON_STACK_DIR:?missing in .env}/backups:/backups
       - ${BEACON_STACK_DIR:?missing in .env}/backup:/opt/beacon-backup:ro
-    # A backup in progress removes its partial copy and ends its database session on SIGTERM.
+    # On SIGTERM a backup in progress stops once the command it's running returns (bash runs its
+    # trap between commands, so a pg_dump or copy finishes first), then removes its partial copy
+    # and ends its database session. Killed when the grace period runs out, its session ends with
+    # its connection, and the next run removes the .partial-<name> it left.
     stop_grace_period: 2m
 
   # Restores (`beaconctl restore-backup`), in one-off containers only: the only container

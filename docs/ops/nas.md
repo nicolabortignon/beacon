@@ -227,7 +227,7 @@ A backup is written as `backups/full/.partial-<name>/` and renamed only once it'
   `-H` keeps the hard links: without it, every backup's media is stored in full.
 - **And now and then**, a copy on a disk that then stays unplugged.
 
-To restore from a copy, put the backup's folder back into `backups/full/` (with `rsync -aH`), check it with `beaconctl verify-backup <name>`, and restore it as below. The [restore drill](restore-drill.md) includes this.
+To restore from a copy, put the backup's folder back into `backups/full/` (with `rsync -aH`), check it with `beaconctl verify-backup <name>`, and restore it as below. The [restore drill](restore-drill.md) includes this. Restore it before the next nightly run, or stop the backup service first (`beaconctl compose stop backup`): every run prunes by date, so a backup older than retention keeps, or a second one from a day that already has a newer one, is removed like any other. A restore that succeeds starts the service again; otherwise `beaconctl compose up -d --no-deps backup` does.
 
 ## Restoring a full backup
 

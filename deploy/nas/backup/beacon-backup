@@ -417,6 +417,9 @@ cmd_run() {
   ensure_root
   ATTEMPT_AT="$(utc_now)"
   trap on_run_exit EXIT
+  # SIGTERM (the service stopping) ends the run once the command in progress returns: bash runs
+  # traps between commands, so a pg_dump or copy finishes first. Killed before that, it leaves a
+  # .partial-<name>, which the next run removes.
   trap 'exit 143' TERM INT HUP
   # A psql that died mustn't kill this with SIGPIPE: writes to it fail instead.
   trap '' PIPE
