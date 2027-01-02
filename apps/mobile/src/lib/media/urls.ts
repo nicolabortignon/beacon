@@ -42,6 +42,11 @@ const THUMB_PX = 400;
  */
 export function imagePathFor(urls: MediaUrls, boxPx: number): string {
   if (boxPx <= THUMB_PX && urls.thumb !== null) return urls.thumb;
+  return largeImagePath(urls);
+}
+
+/** The `large` variant, as an image placed in a post's text uses, or `full` when there is none. */
+export function largeImagePath(urls: MediaUrls): string {
   return urls.large ?? urls.full;
 }
 

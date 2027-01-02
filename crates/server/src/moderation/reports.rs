@@ -341,6 +341,14 @@ async fn message_item(
         policy::see_message(member.history_from, message.seq),
         message.author_id == viewer.id,
     )?;
+    // What its attachments are, never the files (a message's attachments never change).
+    let attachments = attach::of_messages(&mut *conn, &[message.id])
+        .await?
+        .remove(&message.id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(ReportedAttachment::from)
+        .collect();
     Ok(Item {
         kind: ContentKind::Message,
         content_id: message.id,
@@ -352,7 +360,7 @@ async fn message_item(
         author_id: message.author_id,
         content: Content {
             body: message.body,
-            attachments: Vec::new(),
+            attachments,
             poll_options: None,
             created_at: message.created_at,
             edited_at: None,

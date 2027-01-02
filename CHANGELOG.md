@@ -15,6 +15,31 @@ A post's reaction count and faces always agree, and removing sample data is fast
 ### Changed
 - Removing sample data takes about 2 seconds for 3,000 people instead of about 5 (new database indexes, added by an automatic migration on upgrade).
 
+## [0.0.62] - 2027-01-02
+
+Images can go anywhere in a post: on the web, writers put them between paragraphs, where the text talks about them, and everyone sees them there, on the web and in the app (Mirfak).
+
+### Added
+- Put images in a post's text on the web: "Insert image" in the composer's toolbar, or pasting or dropping an image into the text, uploads it as before and puts it on a line of its own where the cursor is. Each image in the text has "Add alt text" ("Describe the image for people who can't see it", up to 300 characters) and Remove; Delete or Backspace removes it too. Images you don't put in the text, and files, stay below the post as before.
+- Readers see those images where the writer put them, at their large size, on the web and in the app. Tapping or clicking one opens the image viewer, which goes through the post's images in the order they appear: those in the text, then those below it. Screen readers read each by its description, or as "Image" when it has none.
+- Search finds posts by what their images' descriptions say, whether the image is in the text or below it.
+- A report shows an image from the reported post's text as a placeholder with its description ("Image: …"); reports never show the image itself.
+- The API: a post's body places one of the post's own image attachments with a line of its own, `![alt text](attachment:<id>)` (an image block in Beacon Markdown). `@beacon/core` reads it as an `image` block, lists them in `images`, and writes one with `serializeImage`.
+
+### Changed
+- The server refuses (`validation_failed`) a post whose text places anything but its own images, a file, or the same image twice, or describes one in more than 300 characters or with line breaks or invisible formatting; and an edit that removes an attachment its text still shows. Comments and chat messages can't place images.
+- Older versions of the mobile app show images placed in a post's text below it, with the rest, and their description as a line of text where the image is, until they're updated.
+- Names, titles and image descriptions count the Arabic letter mark (U+061C) as invisible formatting, as they do the left-to-right and right-to-left marks.
+
+## [0.0.61] - 2027-01-02
+
+Chat messages on the server can carry images and files, which only the people in the conversation who can see the message can open (Bellatrix, part 1 of 9: chat attachments (server)).
+
+### Added
+- Chat attachments on the server (not yet in the apps): a message can carry up to 10 images and files, uploaded as for posts (images are cleaned in the sandboxed image worker, with their location removed), with a description on each image, and no text at all if you like. They can't be changed once sent. Only the people in the conversation whose history includes the message can open them: not someone added afterwards, not the organisation's owners and admins, not moderators, and not even the person who sent them once they've left. They stop loading the moment their message is removed or you leave the conversation, even from the browser's cache, and the files of messages that go (a conversation everyone has left, say) are deleted within the hour.
+- A reported chat message's snapshot lists what its attachments were (names, types, sizes and descriptions), never the files, as for posts.
+- The API: `SendMessageRequest.attachments`, `ConversationMessage.attachments` (in `message.created` too) and `ConversationMessagePreview.attachmentCount`; `GET /media/{id}/{variant}` serves chat attachments `Cache-Control: private, no-cache`, so every display checks they may still be read, and uploads not attached yet too, since an attachment keeps its upload's address. Retrying a send with the same `Idempotency-Key` compares the attachments' descriptions as well.
+
 ## [0.0.60] - 2027-01-02
 
 Posts show the faces of the last people to react, and of the last people to see them for those who may see who (Canopus, part 5).

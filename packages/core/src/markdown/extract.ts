@@ -1,4 +1,4 @@
-import type { BeaconMarkdownExtract, Block, Inline } from './ast';
+import type { BeaconMarkdownExtract, Block, Inline, PlacedImage } from './ast';
 import { parsePost } from './parse';
 import { trimWhiteSpace } from './text';
 
@@ -64,6 +64,7 @@ function blockText(block: Block): string {
     case 'code':
       return block.text;
     case 'divider':
+    case 'image':
       return '';
   }
 }
@@ -91,11 +92,24 @@ export function beaconMarkdownBlockTexts(blocks: Block[]): string[] {
         for (const item of block.items) item.forEach(visit);
         break;
       case 'divider':
+      case 'image':
         break;
     }
   };
   blocks.forEach(visit);
   return texts;
+}
+
+/** Every image block, wherever it is, in order, repeats kept. */
+export function beaconMarkdownImages(blocks: readonly Block[]): PlacedImage[] {
+  const images: PlacedImage[] = [];
+  const visit = (block: Block): void => {
+    if (block.type === 'image') images.push({ attachmentId: block.attachmentId, alt: block.alt });
+    else if (block.type === 'quote') block.children.forEach(visit);
+    else if (block.type === 'list') for (const item of block.items) item.forEach(visit);
+  };
+  blocks.forEach(visit);
+  return images;
 }
 
 /** An `href` the tree gives a web link: its scheme is already lowercase. */
@@ -148,6 +162,7 @@ export function extractBeaconMarkdown(source: string): BeaconMarkdownExtract {
     hashtags: [...found.hashtags],
     links: [...found.links],
     plainText: beaconMarkdownPlainText(blocks),
+    images: beaconMarkdownImages(blocks),
     tooDeep: blockDepth(blocks) >= MAX_BLOCK_DEPTH,
     ambiguousIndentLine,
   };

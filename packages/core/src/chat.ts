@@ -11,6 +11,7 @@
  */
 
 import type { Page, UserSummary } from './accounts';
+import type { Attachment, AttachmentInput } from './media';
 
 /** Between exactly two people (one per pair), or a group of 2 to 250. */
 export type ConversationKind = 'direct' | 'group';
@@ -39,12 +40,18 @@ export interface ConversationMessage {
   id: string;
   conversationId: string;
   author: UserSummary;
-  /** Beacon Markdown; `''` once the message is deleted. */
+  /** Beacon Markdown; `''` once the message is deleted, and may be `''` when it has attachments. */
   body: string;
+  /**
+   * Its images and files, in display order; `[]` when it has none, and once it's deleted. Their
+   * `urls` load only for members whose history includes the message, and are served `no-cache`:
+   * keep chat images in memory only, so they stop showing once the message is deleted or you leave.
+   */
+  attachments: Attachment[];
   createdAt: string;
   /**
    * When it was deleted, or `null`. A deleted message stays in its place as a tombstone, with its
-   * author and time: show that it was removed, never an empty bubble.
+   * author and time (and no attachments): show that it was removed, never an empty bubble.
    */
   deletedAt: string | null;
   /** A moderator removed it after someone reported it: "Removed by a moderator". */
@@ -57,6 +64,8 @@ export interface ConversationMessagePreview {
   author: UserSummary;
   /** Plain text, at most 140 characters; render as text. `null` when there's no text, or it was deleted. */
   excerpt: string | null;
+  /** How many images and files it has, 0 to 10 (so "Photo" can stand in for a missing excerpt); 0 once deleted. */
+  attachmentCount: number;
   createdAt: string;
   /** When it was deleted, or `null`: it's still the last message, shown as removed. */
   deletedAt: string | null;
@@ -141,9 +150,14 @@ export interface ChangeConversationRoleRequest {
   role: ChatRole;
 }
 
-/** `POST /conversations/{id}/messages`, with an `Idempotency-Key` from the outbox. */
+/**
+ * `POST /conversations/{id}/messages`, with an `Idempotency-Key` from the outbox. `attachments`:
+ * up to 10 of the caller's unattached uploads (`POST /uploads`), in display order, descriptions
+ * for images only; with attachments `body` may be `''`. They can't be changed once sent.
+ */
 export interface SendMessageRequest {
   body: string;
+  attachments?: AttachmentInput[];
 }
 
 /**
@@ -157,6 +171,8 @@ export interface MarkConversationReadRequest {
 export const CHAT_LIMITS = {
   /** Longest message, in characters (code points) after trimming: the composer's `maxLength`. */
   messageMaxLength: 4000,
+  /** Most images and files on one message, as on a post. */
+  attachmentsPerMessage: 10,
   /** Longest group name, in characters. */
   nameMaxLength: 80,
   /** Most people in a group, its creator included. */

@@ -25,6 +25,7 @@ describe('announcementTitleError', () => {
     expect(announcementTitleError('Office\u200bmove')).toBe('Remove invisible formatting characters.');
     expect(announcementTitleError('\u202eevom eciffO')).toBe('Remove invisible formatting characters.');
     expect(announcementTitleError('\ufeffOffice move')).toBe('Remove invisible formatting characters.');
+    expect(announcementTitleError('\u0645\u061c1')).toBe('Remove invisible formatting characters.');
   });
 
   it('trims a trailing line break before looking for control characters, as the server does', () => {

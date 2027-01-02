@@ -1,4 +1,4 @@
-import {parseBeaconMarkdown} from '@beacon/core';
+import {type Attachment, parseBeaconMarkdown} from '@beacon/core';
 import {
   AlertDialog,
   Button,
@@ -23,8 +23,11 @@ import {PersonAvatar} from '../ui/PersonAvatar';
 import {BeaconMarkdown} from './BeaconMarkdown';
 import {UnsentPollPreview} from './engagement/poll/UnsentPollPreview';
 import {PostMedia} from './media/PostMedia';
+import {usePostImages} from './media/usePostImages';
 import {Byline, byline, card, header, metaRow} from './PostCard';
 import {metadata} from './RelativeTime';
+
+const NO_ATTACHMENTS: readonly Attachment[] = [];
 
 const status = style({display: 'inline-flex', alignItems: 'center', gap: 4});
 
@@ -71,6 +74,7 @@ export function UnsentPostCard({
   const bodyId = useId();
   const articleRef = useRef<HTMLElement>(null);
   const blocks = useMemo(() => parseBeaconMarkdown(unsent.body), [unsent.body]);
+  const images = usePostImages(blocks, unsent.attachments ?? NO_ATTACHMENTS);
   const [isEditing, setEditing] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   // An edited version waiting for the reader to say it may go, though both could be posted.
@@ -136,6 +140,7 @@ export function UnsentPostCard({
           <DraftEditor
             body={unsent.body}
             allowsEmpty={(unsent.attachments?.length ?? 0) > 0}
+            attachments={unsent.attachments}
             poll={unsent.poll ?? null}
             onSubmit={(body, poll) => {
               const version = {body, poll};
@@ -148,10 +153,13 @@ export function UnsentPostCard({
             }}
           />
         ) : (
-          <BeaconMarkdown blocks={blocks} />
+          <BeaconMarkdown blocks={blocks} renderImage={images.renderImage} />
         )}
       </div>
-      {!isEditing && unsent.attachments && <PostMedia attachments={unsent.attachments} />}
+      {!isEditing && unsent.attachments && (
+        <PostMedia attachments={unsent.attachments} images={images} />
+      )}
+      {images.viewer}
       {unsent.poll && !isEditing && <UnsentPollPreview poll={unsent.poll} />}
       {failed && !isEditing && (
         <ButtonGroup>
