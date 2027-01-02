@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.78] - 2027-01-02
+
 Beacon has had its 3,000-person load test, and two slow spots it found are fixed (Hadar).
 
 ### Added
