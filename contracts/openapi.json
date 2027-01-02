@@ -6024,7 +6024,7 @@
           "moderation"
         ],
         "summary": "A moderation case",
-        "description": "A case in full: what was reported, as it was (a snapshot each time it was reported after an\nedit), the reports and who made them, and what became of the item. For those who moderate\nit; `not_found` for everyone else. Opening a chat message's case is audited every time.",
+        "description": "A case in full: what was reported, as it was (a snapshot each time it was reported after an\nedit), the reports and who made them, and what became of the item. For those who moderate\nit; `not_found` for everyone else. Opening a chat message's case is audited every time, as\nis the answer to a decision about one.",
         "operationId": "getModerationCase",
         "parameters": [
           {
@@ -6086,7 +6086,7 @@
           "moderation"
         ],
         "summary": "Dismiss a case",
-        "description": "Decides that a case's reports need no action: the content stays, and the case is resolved\nwith who decided, when and the note. For the case's moderators; audited. A case decided\nalready is `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.",
+        "description": "Decides that a case's reports need no action: the content stays, and the case is resolved\nwith who decided, when and the note. For the case's moderators; audited (for a chat message,\nthe answer shows it, so it's audited as a look too). A case decided already is\n`case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.",
         "operationId": "dismissModerationCase",
         "parameters": [
           {
@@ -6188,7 +6188,7 @@
           "moderation"
         ],
         "summary": "Remove reported content",
-        "description": "Removes a case's post, comment or chat message for everyone and resolves the case. It's a\nsoft delete marked as a moderator's: posts and comments leave every feed, list, count and\nsearch (the post's address answers `410 content_removed`), a live announcement of the post\nends, and a chat message stays in its place as a tombstone (\"Removed by a moderator\").\nRealtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or\ngone is left as it is, and the case still resolves as removed. For the case's moderators;\naudited. A case decided already is `case_resolved`.",
+        "description": "Removes a case's post, comment or chat message for everyone and resolves the case. It's a\nsoft delete marked as a moderator's: posts and comments leave every feed, list, count and\nsearch (the post's address answers `410 content_removed`), a live announcement of the post\nends, and a chat message stays in its place as a tombstone (\"Removed by a moderator\").\nRealtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or\ngone is left as it is, and the case still resolves as removed. For the case's moderators;\naudited (for a chat message, the answer shows it, so it's audited as a look too). A case\ndecided already is `case_resolved`.",
         "operationId": "removeModerationCaseContent",
         "parameters": [
           {

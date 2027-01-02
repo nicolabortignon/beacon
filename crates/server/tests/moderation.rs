@@ -1449,6 +1449,11 @@ async fn removing_a_chat_message_leaves_a_tombstone_in_its_place(db: PgPool) {
             "note": null,
         })]
     );
+    assert_eq!(
+        app.audited("moderation.message_viewed", case).await,
+        [json!({"messageId": rude["id"], "authorId": ben.id})],
+        "the answer showed the message, so it's a look too"
+    );
     let (status, _) = code(app.send(report_message(&ana, &chat, &rude, spam())).await).await;
     assert_eq!(
         status,

@@ -1410,7 +1410,8 @@ export interface paths {
          * A moderation case
          * @description A case in full: what was reported, as it was (a snapshot each time it was reported after an
          *     edit), the reports and who made them, and what became of the item. For those who moderate
-         *     it; `not_found` for everyone else. Opening a chat message's case is audited every time.
+         *     it; `not_found` for everyone else. Opening a chat message's case is audited every time, as
+         *     is the answer to a decision about one.
          */
         get: operations["getModerationCase"];
         put?: never;
@@ -1433,8 +1434,9 @@ export interface paths {
         /**
          * Dismiss a case
          * @description Decides that a case's reports need no action: the content stays, and the case is resolved
-         *     with who decided, when and the note. For the case's moderators; audited. A case decided
-         *     already is `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.
+         *     with who decided, when and the note. For the case's moderators; audited (for a chat message,
+         *     the answer shows it, so it's audited as a look too). A case decided already is
+         *     `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.
          */
         post: operations["dismissModerationCase"];
         delete?: never;
@@ -1460,7 +1462,8 @@ export interface paths {
          *     ends, and a chat message stays in its place as a tombstone ("Removed by a moderator").
          *     Realtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or
          *     gone is left as it is, and the case still resolves as removed. For the case's moderators;
-         *     audited. A case decided already is `case_resolved`.
+         *     audited (for a chat message, the answer shows it, so it's audited as a look too). A case
+         *     decided already is `case_resolved`.
          */
         post: operations["removeModerationCaseContent"];
         delete?: never;

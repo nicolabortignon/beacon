@@ -703,8 +703,32 @@ async fn live(
     }
 }
 
+/// `row` in full for `auth`'s user, who moderates it: what the case endpoints answer. Every
+/// answer that shows a chat message is audited as a look at it (`moderation.message_viewed`),
+/// the answers to decisions included, so that action alone lists everyone who saw one.
+pub(super) async fn show(
+    conn: &mut PgConnection,
+    row: CaseRow,
+    auth: &AuthSession,
+) -> Result<ModerationCase, ApiError> {
+    if policy::audit_case_view(row.content_kind) {
+        audit::record(
+            &mut *conn,
+            audit::Entry {
+                actor: Some(auth.user.id),
+                action: Action::ModerationMessageViewed,
+                target_id: Some(row.id),
+                details: json!({"messageId": row.content_id, "authorId": row.author_id}),
+                ip: auth.meta.ip,
+            },
+        )
+        .await?;
+    }
+    present(conn, row, &auth.user).await
+}
+
 /// `row` in full, as `viewer` sees it.
-pub(super) async fn present(
+async fn present(
     conn: &mut PgConnection,
     row: CaseRow,
     viewer: &User,
@@ -921,7 +945,8 @@ pub(crate) async fn list(
 ///
 /// A case in full: what was reported, as it was (a snapshot each time it was reported after an
 /// edit), the reports and who made them, and what became of the item. For those who moderate
-/// it; `not_found` for everyone else. Opening a chat message's case is audited every time.
+/// it; `not_found` for everyone else. Opening a chat message's case is audited every time, as
+/// is the answer to a decision about one.
 #[utoipa::path(
     get,
     path = "/v1/moderation/cases/{id}",
@@ -941,20 +966,7 @@ pub(crate) async fn get(
 ) -> Result<Json<ModerationCase>, ApiError> {
     let mut tx = auth.db.begin().await?;
     let row = load_case(&mut tx, &id, &auth.user, false).await?;
-    if policy::audit_case_view(row.content_kind) {
-        audit::record(
-            &mut tx,
-            audit::Entry {
-                actor: Some(auth.user.id),
-                action: Action::ModerationMessageViewed,
-                target_id: Some(row.id),
-                details: json!({"messageId": row.content_id, "authorId": row.author_id}),
-                ip: auth.meta.ip,
-            },
-        )
-        .await?;
-    }
-    let case = present(&mut tx, row, &auth.user).await?;
+    let case = show(&mut tx, row, &auth).await?;
     tx.commit().await?;
     Ok(Json(case))
 }

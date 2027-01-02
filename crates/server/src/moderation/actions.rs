@@ -191,8 +191,9 @@ async fn lock_item(conn: &mut PgConnection, row: &CaseRow) -> Result<Item, ApiEr
 /// Dismiss a case
 ///
 /// Decides that a case's reports need no action: the content stays, and the case is resolved
-/// with who decided, when and the note. For the case's moderators; audited. A case decided
-/// already is `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.
+/// with who decided, when and the note. For the case's moderators; audited (for a chat message,
+/// the answer shows it, so it's audited as a look too). A case decided already is
+/// `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.
 #[utoipa::path(
     post,
     path = "/v1/moderation/cases/{id}/dismiss",
@@ -235,7 +236,7 @@ pub(crate) async fn dismiss(
     )
     .await?;
     let row = queue::load_case(&mut tx, &id, &auth.user, false).await?;
-    let case = queue::present(&mut tx, row, &auth.user).await?;
+    let case = queue::show(&mut tx, row, &auth).await?;
     tx.commit().await?;
     Ok(Json(case))
 }
@@ -248,7 +249,8 @@ pub(crate) async fn dismiss(
 /// ends, and a chat message stays in its place as a tombstone ("Removed by a moderator").
 /// Realtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or
 /// gone is left as it is, and the case still resolves as removed. For the case's moderators;
-/// audited. A case decided already is `case_resolved`.
+/// audited (for a chat message, the answer shows it, so it's audited as a look too). A case
+/// decided already is `case_resolved`.
 #[utoipa::path(
     post,
     path = "/v1/moderation/cases/{id}/remove",
@@ -333,7 +335,7 @@ pub(crate) async fn remove(
     )
     .await?;
     let row = queue::load_case(&mut tx, &id, &auth.user, false).await?;
-    let case = queue::present(&mut tx, row, &auth.user).await?;
+    let case = queue::show(&mut tx, row, &auth).await?;
     tx.commit().await?;
     state.realtime().wake();
     Ok(Json(case))

@@ -838,8 +838,9 @@ pub fn list_shows_case_content(kind: ContentKind) -> bool {
     kind != ContentKind::Message
 }
 
-/// Whether opening a case is audited (`moderation.message_viewed`), every time: for chat
-/// messages, a member's words from a conversation the moderator isn't in.
+/// Whether showing a case is audited (`moderation.message_viewed`), every time, whether opened
+/// or in the answer to a decision: for chat messages, a member's words from a conversation the
+/// moderator isn't in.
 pub fn audit_case_view(kind: ContentKind) -> bool {
     kind == ContentKind::Message
 }
