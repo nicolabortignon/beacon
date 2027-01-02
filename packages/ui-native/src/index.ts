@@ -21,7 +21,7 @@ export { NotificationListItem, type NotificationListItemProps } from './Notifica
 export { RadioGroup, type RadioGroupOption, type RadioGroupProps } from './RadioGroup';
 export { SearchField, type SearchFieldProps } from './SearchField';
 export { SegmentedControl, type SegmentedControlOption, type SegmentedControlProps } from './SegmentedControl';
-export { Checkbox, Radio, Switch, type ChoiceProps, type RadioProps, type SwitchProps } from './SelectionControls';
+export { Checkbox, Radio, Switch, SwitchRow, type ChoiceProps, type RadioProps, type SwitchProps, type SwitchRowProps } from './SelectionControls';
 export { boxShadow } from './shadow';
 export { StatusLight, type StatusLightProps } from './StatusLight';
 export type { StatusLightSize } from './statusLightModel';
