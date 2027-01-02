@@ -9,9 +9,10 @@ import {
   parseBeaconMarkdown,
   type Conversation,
   type ConversationMessage,
+  type ConversationMessagePreview,
   type ConversationMessagesPage,
 } from '@beacon/core';
-import type { AvatarGroupPerson, ChatMessage, ChatMessageStatus } from '@beacon/ui-native';
+import type { AvatarGroupPerson, ChatMessage, ChatMessageDeletion, ChatMessageStatus } from '@beacon/ui-native';
 
 /** IDs are UUIDv7s, the same length in lowercase hex, so they sort in time order as text. */
 export function isNewerId(a: string, b: string | null | undefined): boolean {
@@ -34,6 +35,12 @@ export interface ConversationRow {
   readonly memberCount: number | undefined;
   /** The last message: "You: …" for your own, "Ada Lovelace: …" for someone else's in a group. */
   readonly excerpt: string | null;
+  /**
+   * How the last message was deleted, when it was: the row says so ("Removed by a moderator") in
+   * place of the excerpt, which is null, without "You:" or the author's name (the words are
+   * Beacon's, not theirs). Undefined for a message that's there.
+   */
+  readonly lastMessageDeletion: ChatMessageDeletion | undefined;
   readonly lastActivityAt: string;
   readonly unreadCount: number;
 }
@@ -47,15 +54,26 @@ export function conversationRow(conversation: Conversation, myId: string | null)
     members: isGroup ? conversation.members.map(({ user }) => ({ id: user.id, name: user.displayName })) : undefined,
     memberCount: isGroup ? conversation.memberCount : undefined,
     excerpt: previewText(conversation, myId),
+    lastMessageDeletion: lastMessageDeletion(conversation),
     lastActivityAt: conversation.lastActivityAt,
     unreadCount: conversation.unreadCount,
   };
 }
 
+function isDeleted(preview: ConversationMessagePreview): boolean {
+  return preview.deletedAt !== null || preview.removedByModerator;
+}
+
+function lastMessageDeletion(conversation: Conversation): ChatMessageDeletion | undefined {
+  const last = conversation.lastMessage;
+  if (last === null || !isDeleted(last)) return undefined;
+  return { deletedAt: last.deletedAt, removedByModerator: last.removedByModerator };
+}
+
 function previewText(conversation: Conversation, myId: string | null): string | null {
   const last = conversation.lastMessage;
   const text = last?.excerpt?.trim() ?? '';
-  if (last === null || text === '') return null;
+  if (last === null || text === '' || isDeleted(last)) return null;
   if (last.author.id === myId) return `You: ${text}`;
   return conversation.kind === 'group' ? `${last.author.displayName}: ${text}` : text;
 }

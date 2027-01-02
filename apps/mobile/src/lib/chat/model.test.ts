@@ -25,6 +25,7 @@ describe('conversationRow', () => {
       members: undefined,
       memberCount: undefined,
       excerpt: 'See you at 3',
+      lastMessageDeletion: undefined,
       lastActivityAt: message(1).createdAt,
       unreadCount: 2,
     });
@@ -56,6 +57,18 @@ describe('conversationRow', () => {
     expect(conversationRow(groupConversation(), me.id).excerpt).toBeNull();
     const blank = withLastMessage(groupConversation(), message(1));
     expect(conversationRow({ ...blank, lastMessage: { ...blank.lastMessage!, excerpt: null } }, me.id).excerpt).toBeNull();
+  });
+
+  it('says how a deleted last message was deleted, with no excerpt and no name before it, whoever wrote it', () => {
+    const removal = { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true };
+    for (const author of [me, bo]) {
+      const removed = withLastMessage(groupConversation(), message(1, author, { body: '', ...removal }));
+      expect(conversationRow(removed, me.id)).toMatchObject({ excerpt: null, lastMessageDeletion: removal });
+    }
+    // A preview that still has text (from before a fetch) shows the deletion all the same.
+    const deleted = withLastMessage(directConversation(), message(1, ada, { deletedAt: removal.deletedAt }));
+    expect(conversationRow(deleted, me.id)).toMatchObject({ excerpt: null, lastMessageDeletion: { deletedAt: removal.deletedAt, removedByModerator: false } });
+    expect(conversationRow(withLastMessage(directConversation(), message(1)), me.id).lastMessageDeletion).toBeUndefined();
   });
 });
 
