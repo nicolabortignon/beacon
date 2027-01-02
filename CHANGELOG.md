@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.75] - 2027-01-02
+
 Filter the People directory by department and by location, on the web and in the mobile app (Canopus, part 2).
 
 ### Added
