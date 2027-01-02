@@ -8,6 +8,7 @@
 import {
   MODERATION_LIMITS,
   REPORT_REASONS,
+  canReport,
   checkReportNote,
   reportPath,
   type CaseStatus,
@@ -30,6 +31,14 @@ type ReportAnswer = ResponseJson<'/posts/{id}/report', 'post', 201> &
   ResponseJson<'/posts/{id}/report', 'post', 200> &
   ResponseJson<'/comments/{id}/report', 'post', 201> &
   ResponseJson<'/comments/{id}/report', 'post', 200>;
+
+/**
+ * Whether to offer "Report" on a post or a comment: only on what others wrote (`canReport`), and
+ * not until the app knows who the person is.
+ */
+export function mayReport(content: { readonly authorId: string }, viewerId: string | null): boolean {
+  return viewerId !== null && canReport(content, viewerId);
+}
 
 /** What became of a report. */
 export interface ReportSent {

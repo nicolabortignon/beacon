@@ -157,6 +157,13 @@ describe('post actions', () => {
     expect(postMenuActions(theirs, { mayAnnounce: false })).toEqual([...own, 'edit', 'pin', 'delete']);
     expect(postMenuActions(post({}), { mayAnnounce: true })).toEqual([...own, 'announce']);
   });
+
+  it('offer reporting it, before deleting, when the reader may report it', () => {
+    const moderated = post({ canPin: true, canDelete: true });
+    expect(postMenuActions(moderated, { mayReport: true })).toEqual([...own, 'pin', 'report', 'delete']);
+    expect(postMenuActions(moderated, { mayReport: false })).toEqual([...own, 'pin', 'delete']);
+    expect(postMenuActions(post({}), { mayReport: true })).toEqual([...own, 'report']);
+  });
 });
 
 describe('removing members (the plan’s rules table)', () => {

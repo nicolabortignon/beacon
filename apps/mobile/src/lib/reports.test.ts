@@ -8,7 +8,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeServer } from '../test/fakeServer';
 import type { ApiClient, ApiError } from './api';
-import { checkReport, noteDescription, reportFailure, reportSentToast, reportSheetTitle, sendReport, useReport } from './reports';
+import { checkReport, mayReport, noteDescription, reportFailure, reportSentToast, reportSheetTitle, sendReport, useReport } from './reports';
 
 const session = vi.hoisted(() => ({ api: null as ApiClient | null }));
 vi.mock('./session', () => ({ useApi: () => session.api }));
@@ -118,6 +118,17 @@ describe('useReport', () => {
     hook.unmount();
     expect(server.requests[0]!.signal.aborted).toBe(true);
     expect(await sent).toEqual({ ok: false, error: { kind: 'aborted' } });
+  });
+});
+
+describe('mayReport', () => {
+  it('offers reporting what others wrote, never your own', () => {
+    expect(mayReport({ authorId: 'u-ada' }, 'u-me')).toBe(true);
+    expect(mayReport({ authorId: 'u-me' }, 'u-me')).toBe(false);
+  });
+
+  it('waits until the app knows who you are', () => {
+    expect(mayReport({ authorId: 'u-ada' }, null)).toBe(false);
   });
 });
 
