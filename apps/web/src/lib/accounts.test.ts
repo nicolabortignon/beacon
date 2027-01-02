@@ -79,6 +79,24 @@ describe('accountsApi', () => {
     expect(problemError.retryAfterSeconds).toBe(30);
   });
 
+  it('changes the password and uses reset links at their own addresses (Hadar)', async () => {
+    const requests = answerWith(() => json({sessionsEnded: 2}));
+    await accountsApi.changePassword({currentPassword: 'old one', newPassword: 'new one'});
+    await accountsApi.passwordResetPreview('t/k');
+    await accountsApi.completePasswordReset('t/k', {newPassword: 'new one', client: 'web'});
+
+    const [change, preview, complete] = requests;
+    expect(change?.method).toBe('POST');
+    expect(new URL(change?.url ?? '').pathname).toBe('/api/v1/me/password');
+    expect(change?.headers.get(CLIENT_HEADER)).toBe('web');
+    expect(await change?.json()).toEqual({currentPassword: 'old one', newPassword: 'new one'});
+    expect(preview?.method).toBe('GET');
+    expect(new URL(preview?.url ?? '').pathname).toBe('/api/v1/password-resets/t%2Fk/preview');
+    expect(complete?.method).toBe('POST');
+    expect(new URL(complete?.url ?? '').pathname).toBe('/api/v1/password-resets/t%2Fk/complete');
+    expect(await complete?.json()).toEqual({newPassword: 'new one', client: 'web'});
+  });
+
   it('passes on a failure to reach the server', async () => {
     vi.stubGlobal(
       'fetch',
