@@ -126,7 +126,7 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -p "${NAS_PORT:-2
 | `beaconctl resolve` | Clear `NEEDS_ATTENTION` once you've fixed what it describes, so deploys run again |
 | `beaconctl compose <args>` | Docker Compose for this stack, e.g. `compose ps` or `compose --profile updater restart updater` |
 
-`rollback` doesn't touch the database. If the newer version changed it in a way the older one can't handle, the rollback fails safely and the newer version starts again. To return to the data as it was before an upgrade, restore that upgrade's dump: it's named after the version that was running when it was taken.
+`rollback` doesn't touch the database. If the newer version changed it in a way the older one can't handle, the rollback fails safely and the newer version starts again. To return to the data as it was before an upgrade, restore that upgrade's dump: it's named after the version that was running when it was taken. An older version refuses a database that has a migration it doesn't know, so rolling back past a release with a migration always takes that route: restore the dump, or undo the migration by hand as its file's header says (for example 0038, Peacock: delete the `org_admin_joined` notifications first, then put the two checks back and delete its `_sqlx_migrations` row).
 
 ### The Current deployment page
 
