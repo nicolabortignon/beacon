@@ -252,3 +252,35 @@ export function cannotSendReason(
   }
   return 'You can’t send messages in this conversation.';
 }
+
+/**
+ * Who added someone to a group chat and what they chose, for People (web and mobile): "Added by
+ * Ada Lovelace · Chat history shared", "Added by you · New messages only" when `me` (the reader's
+ * ID) added them, or the choice alone when who added them isn't known. `null` for people there
+ * from the start, and for a history this version doesn't know.
+ */
+export function memberHistoryLine(
+  member: Pick<ConversationMember, 'history' | 'addedBy'>,
+  me: string,
+): string | null {
+  const choice =
+    member.history === 'shared'
+      ? 'Chat history shared'
+      : member.history === 'since_joining'
+        ? 'New messages only'
+        : null;
+  if (choice === null) return null;
+  const { addedBy } = member;
+  if (addedBy === null) return choice;
+  return `Added by ${addedBy.id === me ? 'you' : addedBy.displayName} · ${choice}`;
+}
+
+/**
+ * The thread's first line, above its oldest message: "You can read messages sent since you joined"
+ * for someone added with only new messages; otherwise `null`.
+ */
+export function threadStartNote(conversation: Pick<Conversation, 'viewer'>): string | null {
+  return conversation.viewer.history === 'since_joining'
+    ? 'You can read messages sent since you joined'
+    : null;
+}
