@@ -12,6 +12,7 @@ Filter the People directory by department and by location, on the web and in the
 ### Added
 - Filter the People directory by department and by location, alone or together and with a search, on the web and in the mobile app. Each filter lists its choices with how many people have each, narrowed by the other filter, so no choice leads to an empty list. The filters in use show beside the search and clear in one go, and on the web they stay in the address, so a filtered list can be shared.
 - A profile's department and location open the directory filtered by them.
+- Choosing a department keeps the departments on offer while its locations load, and the other way round; in the mobile app, a filter says "Loading choices…" meanwhile. If the choices can't be loaded, both filters still work, offering everyone and the value in use, beside Try again. On the web, a search that finds nobody within the filters says so ("No one in Engines matches “zzz”"), and a filter typed into the address is spelt as its picker spells it.
 
 ## [0.0.68] - 2027-01-02
 
