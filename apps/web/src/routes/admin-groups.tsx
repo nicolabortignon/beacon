@@ -67,9 +67,11 @@ const filterBar = style({
 });
 
 // The table scrolls sideways inside its own region on narrow screens, never the page. Its columns'
-// least widths fit their longest values ("Archived", "23 Nov 2026") on one line, and add up to the
-// page's width at 1280px and over (960 less its padding), so nothing scrolls there.
-const tableRegion = style({minWidth: 0, width: 'full'});
+// least widths fit their longest values ("Archived", "23 Nov 2026") on one line, and add up to
+// 896px: every column shows from 1280px (960px of page); at 1024px (704px) the table scrolls.
+// Inline-size containment keeps the region's width from depending on the table's, whatever sizes
+// the boxes around it.
+const tableRegion = style({minWidth: 0, width: 'full', contain: 'inline-size'});
 
 /** How many groups the filters found, for the shared announcer. */
 function announcedGroups(count: number): string {
@@ -207,16 +209,31 @@ export function AdminGroupsPage() {
             aria-label="Groups"
             overflowMode="wrap"
             loadingState={groups.isPending ? 'loading' : 'idle'}>
+            {/* Weighted, so the page's extra width goes to the names (twice the share of the
+                admins); privacy, state, counts and dates stop at a width that holds their
+                values. */}
             <TableHeader>
-              <Column isRowHeader minWidth={160}>
+              <Column isRowHeader minWidth={160} defaultWidth="2fr">
                 Name
               </Column>
-              <Column minWidth={108}>Privacy</Column>
-              <Column minWidth={112}>State</Column>
-              <Column minWidth={96}>Members</Column>
-              <Column minWidth={108}>Admins</Column>
-              <Column minWidth={112}>Last post</Column>
-              <Column minWidth={116}>Created</Column>
+              <Column minWidth={108} maxWidth={140}>
+                Privacy
+              </Column>
+              <Column minWidth={112} maxWidth={200}>
+                State
+              </Column>
+              <Column minWidth={96} maxWidth={120}>
+                Members
+              </Column>
+              <Column minWidth={108} defaultWidth="1fr" maxWidth={320}>
+                Admins
+              </Column>
+              <Column minWidth={112} maxWidth={160}>
+                Last post
+              </Column>
+              <Column minWidth={116} maxWidth={160}>
+                Created
+              </Column>
               <Column width={84} align="end">
                 Actions
               </Column>
