@@ -13,6 +13,7 @@ import {Initials} from '../../app/Initials';
 import {formatRelativeTime} from '../../lib/format';
 import {UnreadBadge, unreadCount, unreadLabel} from '../unread';
 import {useNow} from '../useNow';
+import {type ChatMessageDeletion, tombstoneText} from './chatModel';
 
 /** One conversation, as the chat list shows it. Plain props: the list knows nothing of the API. */
 export interface ConversationItem {
@@ -23,6 +24,11 @@ export interface ConversationItem {
   avatarId?: string;
   /** Plain text of the last message, shown on one line: "Ben: the new icons are in". */
   excerpt?: string;
+  /**
+   * How the last message was deleted, when it was: in place of an excerpt, the row says what the
+   * thread's tombstone says ("Removed by a moderator", or "This message was deleted").
+   */
+  lastMessageDeletion?: ChatMessageDeletion;
   /** When the last message was sent (ISO 8601). */
   lastActivityAt: string;
   /** Messages the reader hasn't read; the server stops counting at 100 ("99+"). */
@@ -78,6 +84,14 @@ const trailing = style({
   marginStart: 8
 });
 
+// What a deleted last message's tombstone says, set as the thread sets it: Geist Mono at a fixed
+// 12px in neutral-subdued, so it doesn't read as something its author wrote.
+const tombstoneLine = style({
+  ...metaFont(),
+  color: {default: 'neutral-subdued', forcedColors: 'ButtonText'},
+  truncate: true
+});
+
 // Metadata: Geist Mono at a fixed 12px.
 const time = style({
   ...metaFont(),
@@ -85,13 +99,23 @@ const time = style({
   color: {default: 'gray-700', forcedColors: 'ButtonText'}
 });
 
+/** The last message as the row shows it: what its tombstone says when it was deleted. */
+function previewOf(conversation: ConversationItem): {text?: string; isTombstone: boolean} {
+  const tombstone =
+    conversation.lastMessageDeletion && tombstoneText(conversation.lastMessageDeletion);
+  return tombstone
+    ? {text: tombstone, isTombstone: true}
+    : {text: conversation.excerpt, isTombstone: false};
+}
+
 /**
  * The row's accessible name, which is also what typeahead matches: the conversation, its unread
- * count as the badge shows it, when, then the last message.
+ * count as the badge shows it, when, then the last message (or what its tombstone says).
  */
 function labelOf(conversation: ConversationItem, when: string): string {
   const summary = `${unreadLabel(conversation.name, conversation.unreadCount)}, ${when}`;
-  return conversation.excerpt ? `${summary}. ${conversation.excerpt}` : summary;
+  const {text} = previewOf(conversation);
+  return text ? `${summary}. ${text}` : summary;
 }
 
 export type ConversationListItemProps = ConversationItem & {
@@ -101,13 +125,15 @@ export type ConversationListItemProps = ConversationItem & {
 
 /**
  * One conversation: initials (coloured for a person, grey for a group), the name (bold while
- * unread), the last message on one line, the time, and the unread count. The whole row is a link.
- * It renders a ListViewItem, so it goes inside a ConversationList (or another S2 ListView).
+ * unread), the last message on one line (or, deleted, what its tombstone says, in Geist Mono), the
+ * time, and the unread count. The whole row is a link. It renders a ListViewItem, so it goes
+ * inside a ConversationList (or another S2 ListView).
  */
 export function ConversationListItem(props: ConversationListItemProps) {
-  const {id, name, avatarId, excerpt, lastActivityAt, unreadCount: count, href} = props;
+  const {id, name, avatarId, lastActivityAt, unreadCount: count, href} = props;
   const when = formatRelativeTime(lastActivityAt, props.now);
   const isUnread = unreadCount(count) > 0;
+  const preview = previewOf(props);
   return (
     <ListViewItem id={id} href={href} textValue={labelOf(props, when)}>
       <span className={avatarCell}>
@@ -117,7 +143,9 @@ export function ConversationListItem(props: ConversationListItemProps) {
         <span className={nameText}>
           {isUnread ? <strong className={strong}>{name}</strong> : name}
         </span>
-        {excerpt && <span className={excerptText}>{excerpt}</span>}
+        {preview.text && (
+          <span className={preview.isTombstone ? tombstoneLine : excerptText}>{preview.text}</span>
+        )}
       </span>
       <span className={trailing}>
         <time dateTime={lastActivityAt} className={time}>
