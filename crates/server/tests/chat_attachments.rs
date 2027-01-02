@@ -1020,6 +1020,37 @@ async fn every_way_attachment_rows_go_marks_their_media_for_purging(db: PgPool) 
     );
 }
 
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_clean_up_that_fails_later_still_deletes_the_files_it_purged(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
+    let chat = app.direct(&ada, &bo).await;
+    let gone = app.upload(&ada, "gone.pdf", PDF).await;
+    let message = sent(&app, &ada, &chat, "", listing(&[&gone])).await;
+    sqlx::query("delete from chat_messages where id = $1")
+        .bind(id_of(&message))
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(exists(&app, &gone).await, (true, true));
+    // A later step of the clean-up fails: the table it deletes from is out of reach.
+    sqlx::query("alter table jobs rename to jobs_out_of_reach")
+        .execute(&app.db)
+        .await
+        .unwrap();
+
+    let media = app.state.media().unwrap().clone();
+    assert!(cleanup::run(&app.db, &media).await.is_err());
+    assert_eq!(
+        exists(&app, &gone).await,
+        (false, false),
+        "no file outlives its row"
+    );
+}
+
 // Realtime.
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
