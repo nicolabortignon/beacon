@@ -4,9 +4,11 @@
 //! Who sees what is [`crate::policy::moderation_scope`] and [`crate::policy::moderate_case`]:
 //! owners and admins every case, a group's admins and moderators its posts' and comments' (not
 //! while it's deleted), nobody a case about what they wrote. A case about a chat message lists no
-//! author or excerpt; opening it shows the one message, and each opening is audited. A case in a
-//! secret group the caller isn't in says so without naming it, as does one in a deleted group
-//! they couldn't see, and no case gives the IDs to open an item the caller couldn't open anyway.
+//! author or excerpt; opening it shows the one message, and each opening is audited. A case names
+//! its group as the caller sees the group (`policy::see_case_group`): owners and admins see every
+//! group, secret ones included (Peacock), and a group's moderators are its members, so today every
+//! live group is named; a case in a group the caller couldn't see would say so without naming it,
+//! and no case gives the IDs to open an item the caller couldn't open anyway.
 
 use std::collections::HashMap;
 
@@ -58,10 +60,12 @@ pub struct ModerationOverview {
 pub enum PlaceKind {
     /// A group the caller can see: `group` names it.
     Group,
-    /// A secret group the caller isn't in: which one isn't said.
+    /// A secret group the caller isn't in: which one isn't said. Nobody gets it since Peacock
+    /// (owners and admins see every group, and a group's moderators are its members); kept until
+    /// the apps stop reading it.
     SecretGroup,
     /// A group that's been deleted (restorable from Admin › Groups): `group` names it when the
-    /// caller could see it by its privacy, otherwise `null`, as for a secret group they aren't in.
+    /// caller could see it by its privacy (owners and admins always can), otherwise `null`.
     DeletedGroup,
     /// A chat conversation: only its kind is said.
     Conversation,

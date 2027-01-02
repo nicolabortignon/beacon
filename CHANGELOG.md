@@ -7,6 +7,20 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.81] - 2027-01-02
+
+Peacock, part 2 of 4: owners and admins see every group. Your organisation's owners and admins can now open every group, secret groups included, and read it as its members do, without joining.
+
+### Added
+- Owners and admins can join a secret group straight away, as they already join closed groups. Joining is recorded in the audit log (now with the group's privacy), and the group's members get a notification saying who joined. The same happens when a requirement adds an owner or admin to a secret group (recorded "via requirement"), so requiring a group is never a quiet way in.
+- When an owner or admin opens a secret group they aren't in (its page, its posts, its members, or a post or its comments by link), or sees its posts in a hashtag's posts or their Saved list, that's recorded in the audit log as "Read a secret group as an organisation admin", at most once an hour for each group. Search results, notifications and closed groups aren't recorded.
+- The API: the notification kind `org_admin_joined`, the audit action `group.read_as_org_admin`, and `privacy` in `group.joined_as_org_admin`'s details (with an automatic migration on upgrade). The words that say who can see a group changed first, in 0.0.76 (part 1); the web and mobile apps' own changes follow in parts 3 and 4.
+
+### Changed
+- Secret groups are no longer hidden from the organisation's owners and admins: they can find them (in Discover, search and hashtags), see who's in them and read their posts, comments and polls, with live updates. They can't post, comment, react or vote without joining; trying says so instead of "not found". Closed groups' posts are readable by them too. Their home feed and "Your groups" still show only the groups they're in. Plain members outside a secret group still can't find it at all, and chats stay private to the people in them.
+- Admin › Groups and the audit log name secret groups and show their member counts and details, and every console action works on them as on any other group, without joining. Moderation cases in a secret group name the group.
+- Owners and admins who are mentioned in a secret or closed group, or follow a post there, are notified as anyone reading an open group is, and their views count in "Seen by" as anyone's do.
+
 ## [0.0.80] - 2027-01-02
 
 Chat on the server can show who is typing and who is active right now (Betelgeuse, part 2 of 6: typing and presence (server)); nothing shows until the apps are updated.

@@ -28,6 +28,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'group.unarchived': 'Unarchived a group',
   'group.member_added': 'Added someone to a group',
   'group.joined_as_org_admin': 'Joined a group as an organisation admin',
+  'group.read_as_org_admin': 'Read a secret group as an organisation admin',
   'group.member_removed': 'Removed someone from a group',
   'group.role_changed': 'Changed someone’s group role',
   'group.request_approved': 'Approved a request to join',

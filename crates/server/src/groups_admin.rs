@@ -4,23 +4,17 @@
 //! 0.0.3. See `docs/plans/2027-01-02-fomalhaut-admin-groups.md`.
 //!
 //! Who may do what is in `policy` (`can_oversee_groups`, `appoint_group_admin`,
-//! `oversee_privacy`). A secret group the caller isn't in stays hidden: it's listed with its ID,
-//! privacy, when it was created, whether it's archived or sample data, how many active admins it
-//! has and whether anyone is left to appoint; never its name, anything written in it, or how many
-//! members it has, and searching never matches it. The audit log already shows owners and admins
-//! that such a group exists and its membership changes, but not everything: joining an open group
-//! and leaving aren't audited, so member counts would say more, and admin counts say a little
-//! more (the plan's decision 2).
+//! `oversee_privacy`). **Every group is named here** (Peacock, 2027-01-02): owners and admins,
+//! the console's only readers, see every group, secret ones included
+//! (`policy::reads_every_group`), so secret groups are listed with their name, member count and
+//! last post, matched by searches and sorted with the rest, and every action works on them as on
+//! any group. Until then a secret group the caller wasn't in was a hidden row, listed without
+//! its name; `AdminGroup.isHidden` and the list's `hidden` sort key stay, always `false`, until
+//! the web and mobile apps stop reading them (the plan's Follow-ups).
 //!
-//! **A disclosure made on purpose:** appointing an admin in a hidden group, where Beacon picks the
-//! member there longest, names that member in the audit log (`group.admin_appointed`), since
-//! owners must know who holds admin power in a secret group, as `group.role_changed` already shows
-//! them. So it reveals one member to owners and admins; deactivating appointees again and again
-//! would reveal more, but each round is destructive and audited under the actor's name.
-//!
-//! What a caller who can't see a group may never do there is refused before waiting for the
-//! group's lock, so only people who can see it, or who may act in it, ever wait for it (as
-//! `groups::lock_visible`): the time a refusal takes says nothing about the group's activity.
+//! What a caller who can't see a group (a deleted one, for every action but restoring) may never
+//! do there is refused before waiting for the group's lock, so only people who can see it, or who
+//! may act in it, ever wait for it (as `groups::lock_visible`).
 //! Every change then takes the group's row lock and reads the caller's role again, holding their
 //! row until it commits, so someone demoted or deactivated while their request waited acts with
 //! the role they have now; every change is audited in the same transaction.
@@ -96,16 +90,17 @@ const MAX_CONFIRM_NAME: usize = 200;
 #[serde(rename_all = "camelCase")]
 pub struct AdminGroup {
     pub id: Uuid,
-    /// `null` for a secret group the caller isn't in: they see that it exists, not what it's
-    /// called.
+    /// Always given: owners and admins see every group's name, secret ones included. (It was
+    /// `null` for a secret group the caller wasn't in, until Peacock.)
     #[schema(required = true, example = "Design")]
     pub name: Option<String>,
     pub privacy: GroupPrivacy,
     pub is_company: bool,
     /// Made-up groups from sample data.
     pub is_sample: bool,
-    /// A secret group the caller isn't in: no name, member count or last post, and the only thing
-    /// to do is have an admin appointed while it has none.
+    /// Always `false`: owners and admins see every group (Peacock). It was a secret group the
+    /// caller wasn't in, listed without its name, member count or last post; kept until the apps
+    /// stop reading it.
     pub is_hidden: bool,
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
@@ -115,29 +110,26 @@ pub struct AdminGroup {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
     pub deleted_at: Option<OffsetDateTime>,
-    /// Who deleted it; `null` unless it's deleted, for hidden groups (the audit log says who), and
-    /// once their account is gone.
+    /// Who deleted it; `null` unless it's deleted, and once their account is gone.
     #[schema(required = true)]
     pub deleted_by: Option<UserSummary>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
-    /// Active members; `null` for hidden groups (joining an open group and leaving aren't
-    /// audited, so the count would say more than the audit log does).
+    /// Active members. Always given (it was `null` for hidden groups, until Peacock).
     #[schema(required = true)]
     pub member_count: Option<i64>,
     /// Active admins (in a real group, sample people don't count). 0: nobody runs the group.
     pub admin_count: i64,
-    /// When the latest post was written; `null` without posts, and for hidden groups.
+    /// When the latest post was written; `null` without posts.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
     pub last_post_at: Option<OffsetDateTime>,
     /// The caller's role in the group, or `null` when they aren't a member.
     #[schema(required = true)]
     pub viewer_role: Option<GroupRole>,
-    /// The group is required (Gacrux), hidden groups included.
+    /// The group is required (Gacrux).
     pub is_required: bool,
-    /// Who it's required for; `null` when it isn't required, and for hidden groups (who it's
-    /// required for is the group's own business, and a count would bound its member count).
+    /// Who it's required for; `null` when it isn't required.
     #[schema(required = true)]
     pub requirement: Option<AdminGroupRequirement>,
     pub viewer: AdminGroupViewer,
@@ -167,13 +159,12 @@ pub struct AdminGroupViewer {
     /// Make it required, or change who it's required for
     /// (`PUT /admin/groups/{id}/requirement`).
     pub can_require: bool,
-    /// Stop requiring it (`DELETE /admin/groups/{id}/requirement`): while it's required, hidden
-    /// groups included.
+    /// Stop requiring it (`DELETE /admin/groups/{id}/requirement`): while it's required.
     pub can_stop_requiring: bool,
     /// Delete it (`POST /admin/groups/{id}/delete`): a group the caller can see, not deleted,
     /// never the company group.
     pub can_delete: bool,
-    /// Restore it (`POST /admin/groups/{id}/restore`): any deleted group, hidden ones included.
+    /// Restore it (`POST /admin/groups/{id}/restore`): any deleted group.
     pub can_restore: bool,
 }
 
@@ -181,7 +172,7 @@ pub struct AdminGroupViewer {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminGroupsPage {
-    /// By name; secret groups the caller isn't in come last, by creation.
+    /// By name, secret groups included.
     pub items: Vec<AdminGroup>,
     /// Pass as `cursor` for the next page; `null` on the last page.
     #[schema(required = true)]
@@ -195,8 +186,7 @@ pub struct AdminGroupsPage {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query, rename_all = "camelCase")]
 pub struct AdminGroupsQuery {
-    /// Matches group names anywhere, ignoring case. Secret groups the caller isn't in never
-    /// match.
+    /// Matches group names anywhere, ignoring case, secret groups' included.
     #[param(example = "design")]
     pub q: Option<String>,
     /// Only groups with this privacy.
@@ -224,8 +214,7 @@ pub struct AdminGroupsQuery {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppointGroupAdminRequest {
     /// An active member of the group. Leave it out, in a group without an active admin, to
-    /// appoint the member there longest (a moderator first); in a secret group you aren't in,
-    /// that's the only way.
+    /// appoint the member there longest (a moderator first).
     #[serde(default, deserialize_with = "groups::not_null")]
     #[schema(nullable = false)]
     pub user_id: Option<Uuid>,
@@ -249,9 +238,10 @@ pub struct ChangeGroupPrivacyRequest {
     pub privacy: GroupPrivacy,
 }
 
-/// Where a page of the list ends: whether its last group is hidden, its sort name (empty for a
-/// hidden group, so a cursor never carries a name the caller can't see) and its ID. The field
-/// names are this list's own, so no other list's cursor fits.
+/// Where a page of the list ends: whether its last group is hidden (always `false` since
+/// Peacock), its sort name (empty for a hidden group, so a cursor never carried a name the caller
+/// couldn't see) and its ID. The field names are this list's own, so no other list's cursor
+/// fits.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GroupsCursor {
@@ -285,7 +275,8 @@ struct Row {
     created_at: OffsetDateTime,
     last_post_at: Option<OffsetDateTime>,
     viewer_role: Option<String>,
-    /// A secret group the caller isn't in, deleted or not.
+    /// A secret group the caller isn't in, deleted or not, unless they read every group: never,
+    /// for the console's readers.
     hidden: bool,
     has_posts: bool,
     sort_name: String,
@@ -305,21 +296,22 @@ macro_rules! sql_has_active_admin {
 
 /// The list's order within its two parts: the name in lower case for groups the caller can see
 /// (by their privacy: deleted ones too), and nothing for the others, which follow by ID, so their
-/// place says nothing of their names.
+/// place says nothing of their names. Owners and admins see every group, so for the console's
+/// readers there's one part. `$reads_all` as in `policy::sql_privacy_shows_group!`.
 macro_rules! sort_name {
-    () => {
+    ($reads_all:literal) => {
         concat!(
             "case when ",
-            sql_privacy_shows_group!(),
+            sql_privacy_shows_group!($reads_all),
             " then lower(g.name) else '' end"
         )
     };
 }
 
-/// Selects [`Row`]s from `groups g` for the caller `$1`, followed by a `where` clause, as a
-/// literal for `concat!`.
+/// Selects [`Row`]s from `groups g` for the caller `$1`, who reads every group when `$reads_all`
+/// (a parameter, such as `"$3"`), followed by a `where` clause, as a literal for `concat!`.
 macro_rules! select_groups {
-    () => {
+    ($reads_all:literal) => {
         concat!(
             "select g.id, g.name, g.privacy, g.posting, g.is_company, g.is_sample, \
                     g.archived_at, g.deleted_at, d.id as deleted_by_id, \
@@ -329,11 +321,11 @@ macro_rules! select_groups {
                     (select rq.scope from group_requirements rq where rq.group_id = g.id) \
                         as required_scope, \
                     not ",
-            sql_privacy_shows_group!(),
+            sql_privacy_shows_group!($reads_all),
             " as hidden, \
                     exists (select 1 from posts p \
                             where p.group_id = g.id and p.deleted_at is null) as has_posts, ",
-            sort_name!(),
+            sort_name!($reads_all),
             " as sort_name \
              from groups g \
              left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
@@ -342,12 +334,13 @@ macro_rules! select_groups {
     };
 }
 
-/// The list for the caller `$1`: privacy `$2`, state `$3` (`null`: active and archived, never
-/// deleted), names like `$4` (groups they can see only), without an active admin `$5`, required
-/// or not `$10` (each `null` for any), after the cursor `($6, $7, $8)`, at most `$9`. Public for
-/// the query plan test.
+/// The list for the caller `$1`, who reads every group when `$11` (always, for the console's
+/// readers): privacy `$2`, state `$3` (`null`: active and archived, never deleted), names like
+/// `$4` (groups they can see only), without an active admin `$5`, required or not `$10` (each
+/// `null` for any), after the cursor `($6, $7, $8)`, at most `$9`. Public for the query plan
+/// test.
 pub const LIST_SQL: &str = concat!(
-    select_groups!(),
+    select_groups!("$11"),
     "where ($2::text is null or g.privacy = $2) \
        and case $3::text \
              when 'deleted' then g.deleted_at is not null \
@@ -357,15 +350,15 @@ pub const LIST_SQL: &str = concat!(
        and ($10::bool is null \
             or exists (select 1 from group_requirements rq where rq.group_id = g.id) = $10) \
        and ($4::text is null or (",
-    sql_privacy_shows_group!(),
+    sql_privacy_shows_group!("$11"),
     " and lower(g.name) like $4)) \
        and ($5::bool is null or ",
     sql_has_active_admin!(),
     " <> $5) \
        and ($6::bool is null or (not ",
-    sql_privacy_shows_group!(),
+    sql_privacy_shows_group!("$11"),
     ", ",
-    sort_name!(),
+    sort_name!("$11"),
     ", g.id) > ($6, $7, $8)) \
      order by hidden, sort_name, g.id limit $9"
 );
@@ -575,11 +568,7 @@ fn admin_group(
         org_role,
         group_role: viewer_role,
     };
-    // In a group they can see, they name the member; in a hidden one Beacon picks, so someone
-    // must be there to pick.
-    let can_appoint_admin = policy::appoint_group_admin(&facts, &actor, !row.hidden, admins > 0)
-        .is_ok()
-        && (!row.hidden || members > 0);
+    let can_appoint_admin = policy::appoint_group_admin(&facts, &actor).is_ok();
     let scope = row
         .required_scope
         .map(RequiredScope::try_from)
@@ -654,9 +643,9 @@ fn admin_group(
 ///
 /// Every group in the organisation, for owners and admins: by name, a page at a time, filtered
 /// by privacy, state, whether it has an active admin, whether it's required and a search of
-/// names. Secret groups the caller isn't in are listed without their name or last post, after the
-/// others, and never match a search. Deleted groups are listed only with `state=deleted`, and
-/// `withoutAdmin` leaves them out.
+/// names. Secret groups are listed, named and matched as the others are: owners and admins see
+/// every group. Deleted groups are listed only with `state=deleted`, and `withoutAdmin` leaves
+/// them out.
 #[utoipa::path(
     get,
     path = "/v1/admin/groups",
@@ -691,6 +680,7 @@ pub(crate) async fn list(
         .bind(filters.cursor.as_ref().map(|cursor| cursor.id))
         .bind(filters.limit + 1)
         .bind(filters.required)
+        .bind(policy::reads_every_group(auth.user.org_role))
         .fetch_all(&mut *conn)
         .await?;
     let (rows, next_cursor) = page::split(rows, filters.limit, |last| GroupsCursor {
@@ -716,9 +706,10 @@ pub(crate) async fn load(
     viewer: Uuid,
     org_role: OrgRole,
 ) -> Result<AdminGroup, ApiError> {
-    let row: Row = sqlx::query_as(concat!(select_groups!(), "where g.id = $2"))
+    let row: Row = sqlx::query_as(concat!(select_groups!("$3"), "where g.id = $2"))
         .bind(viewer)
         .bind(id)
+        .bind(policy::reads_every_group(org_role))
         .fetch_one(&mut *conn)
         .await?;
     let mut shown = present(conn, vec![row], org_role).await?;
@@ -726,9 +717,10 @@ pub(crate) async fn load(
 }
 
 /// The group `id` as it is before its lock, with the caller's membership, and whether they can't
-/// see it (a secret group they aren't in); `404` when there's no such group. Each change refuses
-/// here what such a caller may never do, so only people who can see a group, or who may act in
-/// it, ever wait for its lock (as `groups::lock_visible`).
+/// see it (`policy::see_group`: for the console's readers, who see every group, a deleted one);
+/// `404` when there's no such group. Each change refuses here what such a caller may never do,
+/// so only people who can see a group, or who may act in it, ever wait for its lock (as
+/// `groups::lock_visible`).
 pub(crate) async fn peek(
     conn: &mut PgConnection,
     auth: &AuthSession,
@@ -828,10 +820,9 @@ async fn longest_member(
 
 /// Appoint a group admin
 ///
-/// Makes a member of a group its admin. In a group the caller can see, they name an active
+/// Makes a member of a group its admin, secret groups included. The caller names an active
 /// member (`userId`); in a group without an active admin they may leave it out, and the member
-/// there longest (a moderator first) is appointed. In a secret group the caller isn't in, only
-/// the latter, and only while it has no active admin. Never the company group, nor a deleted
+/// there longest (a moderator first) is appointed. Never the company group, nor a deleted
 /// group. Appointing someone already an admin changes nothing. The new admin is told (a
 /// `group_admin_appointed` notification), unless they appointed themselves.
 #[utoipa::path(
@@ -845,7 +836,7 @@ async fn longest_member(
     responses(
         (status = 200, description = "The group, with its new admin.", body = AdminGroup),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: not an owner or admin; in a secret group the caller isn't in, a member named, or an admin there already; or nobody left who could be appointed.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: not an owner or admin, or nobody left who could be appointed.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`company_group`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: `userId` isn't an active member, or is needed.", body = Problem, content_type = "application/problem+json"),
@@ -860,27 +851,13 @@ pub(crate) async fn appoint_admin(
 ) -> Result<Json<AdminGroup>, ApiError> {
     may_oversee(&auth)?;
     let id = groups::parse_id(&id)?;
-    let named = request.user_id.is_some();
     let mut tx = auth.db.begin().await?;
-    let (seen, hidden) = peek(&mut tx, &auth, id).await?;
-    if hidden {
-        // Naming someone, or asking while it has an admin, is refused before the lock.
-        let has_active_admin = has_active_admin(&mut tx, id).await?;
-        policy::appoint_group_admin(
-            &seen.facts(),
-            &seen.actor(auth.user.org_role)?,
-            named,
-            has_active_admin,
-        )?;
-    }
+    // A group they can't see (a deleted one), or the company group, refused before the lock.
+    let (seen, _) = peek(&mut tx, &auth, id).await?;
+    policy::appoint_group_admin(&seen.facts(), &seen.actor(auth.user.org_role)?)?;
     let (org_role, group) = lock_group(&mut tx, &auth, id).await?;
+    policy::appoint_group_admin(&group.facts(), &group.actor(org_role)?)?;
     let has_active_admin = has_active_admin(&mut tx, group.id).await?;
-    policy::appoint_group_admin(
-        &group.facts(),
-        &group.actor(org_role)?,
-        named,
-        has_active_admin,
-    )?;
     let (user, from, automatic) = match request.user_id {
         Some(user) => {
             let from = lock_candidate(&mut tx, group.id, user)
@@ -935,11 +912,10 @@ pub(crate) async fn appoint_admin(
 
 /// Change a group's privacy
 ///
-/// Moves a group the caller can see to another privacy, by the group admins' own rule: it can
-/// always become more private, and less private only while it has no posts
-/// (`privacy_widening`). The company group stays open (`company_group`). Making it secret
-/// cancels its pending requests to join; a caller who isn't a member then sees it as hidden.
-/// Setting the privacy it has changes nothing.
+/// Moves a group to another privacy, by the group admins' own rule: it can always become more
+/// private, and less private only while it has no posts (`privacy_widening`). The company group
+/// stays open (`company_group`). Making it secret cancels its pending requests to join. Setting
+/// the privacy it has changes nothing.
 #[utoipa::path(
     put,
     path = "/v1/admin/groups/{id}/privacy",
@@ -952,7 +928,7 @@ pub(crate) async fn appoint_admin(
         (status = 200, description = "The group, as the caller now sees it.", body = AdminGroup),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, or a secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a deleted group.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`privacy_widening` or `company_group`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
@@ -970,7 +946,8 @@ pub(crate) async fn change_privacy(
     let mut tx = auth.db.begin().await?;
     let (_, hidden) = peek(&mut tx, &auth, id).await?;
     if hidden {
-        // A group they can't see, refused before the lock, as everywhere.
+        // A group they can't see (for owners and admins, a deleted one), refused before the
+        // lock, as everywhere.
         return Err(ApiError::NotFound);
     }
     let (org_role, group) = lock_group(&mut tx, &auth, id).await?;
@@ -1072,13 +1049,12 @@ async fn tell_members(
 
 /// Delete a group
 ///
-/// Deletes a group the caller can see, after they type its name (`confirmName`: compared
-/// trimmed, in Unicode NFC and ignoring case), whatever it holds. Deleting is soft: nobody sees
+/// Deletes a group, secret ones included, after the caller types its name (`confirmName`:
+/// compared trimmed, in Unicode NFC and ignoring case), whatever it holds. Deleting is soft: nobody sees
 /// the group anywhere (its page, posts, comments, search, hashtags, notifications, saved posts,
 /// events) until it's restored (`POST /admin/groups/{id}/restore`), and nothing in it is removed.
 /// Members are told (`membership.changed` with `role: null`). Archived groups can be deleted;
-/// the company group can't (`company_group`). A secret group the caller isn't in is `not_found`,
-/// before its name is compared. Deleting a deleted group changes nothing. Audited
+/// the company group can't (`company_group`). Deleting a deleted group changes nothing. Audited
 /// (`group.deleted`).
 #[utoipa::path(
     post,
@@ -1092,7 +1068,7 @@ async fn tell_members(
         (status = 200, description = "The group, deleted, as the list shows it.", body = AdminGroup),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, or a secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`company_group`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: `confirmName` isn't the group's name.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
@@ -1107,9 +1083,8 @@ pub(crate) async fn delete(
     may_oversee(&auth)?;
     let id = groups::parse_id(&id)?;
     let mut tx = auth.db.begin().await?;
-    // Refused before the lock, in this order: a group the caller can't see by its privacy, the
-    // company group, then a name that isn't the group's, so the name is never compared with one
-    // the caller can't see.
+    // Refused before the lock, in this order: the company group, then a name that isn't the
+    // group's.
     let seen = groups::load(&mut tx, id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -1154,10 +1129,8 @@ pub(crate) async fn delete(
 /// saves, requests to join and announcements, archived if it was archived. Members are told
 /// (`membership.changed` with their role). A required group's requirement applies again, so
 /// whoever it covers who became active meanwhile is added, told and audited, as when they join
-/// it by becoming active. A deleted secret group the caller isn't in is
-/// restored too, so it can't be stranded when whoever deleted it loses their role; the answer is
-/// its hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group
-/// that isn't deleted changes nothing. Audited (`group.restored`).
+/// it by becoming active. Secret groups too, whoever deleted them. Restoring a group that isn't
+/// deleted changes nothing. Audited (`group.restored`).
 #[utoipa::path(
     post,
     path = "/v1/admin/groups/{id}/restore",
@@ -1169,7 +1142,7 @@ pub(crate) async fn delete(
         (status = 200, description = "The group, restored, as the list shows it.", body = AdminGroup),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, or a live secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -1181,9 +1154,7 @@ pub(crate) async fn restore(
     may_oversee(&auth)?;
     let id = groups::parse_id(&id)?;
     let mut tx = auth.db.begin().await?;
-    // A live secret group the caller isn't in is refused before the lock, so restoring can't
-    // probe its activity. A deleted one has none: it waits for the lock, and is checked again
-    // under it (still deleted, the caller still an owner or admin).
+    // Checked before the lock, and again under it (the caller still an owner or admin).
     let seen = groups::load(&mut tx, id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;

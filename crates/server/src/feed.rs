@@ -140,7 +140,7 @@ pub struct FeedSeenRequest {
     responses(
         (status = 204, description = "Marked."),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: a post in a closed group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: a post in a closed group the caller isn't in (unless they're an owner or admin of the organisation).", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such post the caller can see.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
@@ -196,7 +196,8 @@ pub struct GroupPostsPage {
 /// A group's posts
 ///
 /// Posts in a group the caller may read. The first page (without `cursor`) also carries the
-/// pinned posts, which `items` leaves out.
+/// pinned posts, which `items` leaves out. An owner or admin reading a secret group they aren't
+/// in is audited (`group.read_as_org_admin`, at most once an hour per group).
 #[utoipa::path(
     get,
     path = "/v1/groups/{id}/posts",
@@ -207,7 +208,7 @@ pub struct GroupPostsPage {
     responses(
         (status = 200, description = "A page of the group's posts.", body = GroupPostsPage),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: a closed group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: a closed group the caller isn't in, unless they're an owner or admin of the organisation.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: a bad `limit` or `cursor`.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -219,7 +220,8 @@ pub(crate) async fn group(
     ApiQuery(query): ApiQuery<FeedQuery>,
 ) -> Result<Json<GroupPostsPage>, ApiError> {
     let group = groups::visible(&auth, &id).await?;
-    policy::read_posts(&group.facts(), &group.actor(auth.user.org_role)?)?;
+    let (facts, actor) = (group.facts(), group.actor(auth.user.org_role)?);
+    policy::read_posts(&facts, &actor)?;
     let (limit, cursor) = query.page()?;
     let pinned = match cursor {
         Some(_) => Vec::new(),
@@ -256,6 +258,7 @@ pub(crate) async fn group(
         next_cursor,
     };
     snapshot.commit().await?;
+    groups::audit_reading(&auth, group.id, &facts, &actor).await;
     Ok(Json(page))
 }
 
@@ -276,7 +279,9 @@ pub struct HashtagPostsPage {
 /// A hashtag's posts
 ///
 /// Posts with a hashtag that the caller may read, newest first. The tag is normalised, so
-/// `Launch` and `launch` are the same; a leading `#` is optional.
+/// `Launch` and `launch` are the same; a leading `#` is optional. For the organisation's owners
+/// and admins, a page with posts of a secret group they aren't in is audited as reading it
+/// (`group.read_as_org_admin`, at most once an hour per group).
 #[utoipa::path(
     get,
     path = "/v1/hashtags/{tag}/posts",
@@ -306,7 +311,7 @@ pub(crate) async fn hashtag(
         select_posts!(),
         "join post_hashtags h on h.post_id = p.id and h.tag = $2 \
          where p.deleted_at is null and ",
-        sql_can_read_posts!(),
+        sql_can_read_posts!("$5"),
         " and h.post_id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
          order by p.id desc limit $4"
     ))
@@ -314,13 +319,22 @@ pub(crate) async fn hashtag(
     .bind(&tag)
     .bind(cursor.map(|cursor| cursor.post))
     .bind(limit + 1)
+    .bind(policy::reads_every_group(auth.user.org_role))
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) = page::split(rows, limit, post_cursor);
+    let read = rows
+        .iter()
+        .map(|row| row.group(&auth.user))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut conn = auth.db.acquire().await?;
+    let items = posts::into_posts(&mut conn, &state, rows, &auth.user).await?;
+    drop(conn);
+    // Whole posts: reading a secret group the caller isn't in, as its feed is.
+    groups::audit_page_reading(&auth, &read).await;
     Ok(Json(HashtagPostsPage {
         tag,
-        items: posts::into_posts(&mut conn, &state, rows, &auth.user).await?,
+        items,
         next_cursor,
     }))
 }

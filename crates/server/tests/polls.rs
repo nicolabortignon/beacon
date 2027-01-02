@@ -115,6 +115,7 @@ async fn invalid_polls_are_refused_field_by_field(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
     let group = app.group(&ada, "Engines", "open").await;
     let secret = app.group(&ada, "Secret", "secret").await;
     let create = |by: &Person, group: &Value, poll: Value| {
@@ -196,10 +197,15 @@ async fn invalid_polls_are_refused_field_by_field(db: PgPool) {
     // Who may post is answered before what's wrong with the poll.
     let bad = json!({"options": ["Only"]});
     assert_eq!(
+        app.send(create(&bo, &secret, bad.clone())).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
         app.send(create(&owner, &secret, bad.clone()))
             .await
             .status(),
-        StatusCode::NOT_FOUND
+        StatusCode::FORBIDDEN,
+        "the organisation's owner reads it, and isn't a member"
     );
     assert_eq!(
         app.send(create(&owner, &group, bad)).await.status(),

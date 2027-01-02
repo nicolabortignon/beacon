@@ -927,7 +927,7 @@ async fn owners_and_admins_keep_a_deleted_groups_cases_and_its_moderators_lose_t
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn a_deleted_secret_groups_cases_keep_its_name_from_outsiders(db: PgPool) {
+async fn a_deleted_secret_groups_cases_name_it_to_every_owner_and_admin(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ann = app.person("Ann Admin", "admin").await;
@@ -947,12 +947,9 @@ async fn a_deleted_secret_groups_cases_keep_its_name_from_outsiders(db: PgPool) 
     );
     assert_eq!(
         place(&app, &owner, &case, "open").await,
-        deleted_place(None),
-        "the owner isn't"
+        deleted_place(Some(&hush)),
+        "the owner isn't, and reads every group"
     );
-    let opened = read(&app, &owner, &case_uri(&case, "")).await.to_string();
-    assert!(!opened.contains("Hush"), "{opened}");
-    assert!(!opened.contains(&id_of(&hush).to_string()), "{opened}");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

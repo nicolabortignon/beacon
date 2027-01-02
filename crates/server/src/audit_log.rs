@@ -4,10 +4,12 @@
 //! - **Not audited.** Reading the log changes nothing, so it writes no entry.
 //! - **Labels.** Each entry names its target where that's one join away: a group's name, a
 //!   person's name, an invite's email address, an announcement's title.
-//! - **Secret groups.** Owners and admins see that a secret group they aren't in exists, and its
-//!   membership changes, but not its name (`policy::hidden_by_privacy`): its entries have no
-//!   label, and their details keep only [`kept_for_hidden_group`]'s facts. An entry about a group
-//!   that's gone counts as hidden too, since nobody can tell any more whether it was secret.
+//! - **Secret groups.** The log's readers are owners and admins, who see every group, secret
+//!   ones included (`policy::reads_every_group`, Peacock): secret groups' entries are labelled
+//!   and keep all their details, as every group's do. An entry about a group that's gone is
+//!   hidden (no label, and only [`kept_for_hidden_group`]'s facts), since nobody can tell any more
+//!   whether it was secret; so would be a secret group's for a reader who didn't see every group
+//!   (`policy::hidden_by_privacy`), should one ever read the log.
 //! - **Deleted groups** (Fomalhaut part 2) keep their entries and, for readers their privacy
 //!   lets see them, their name: the entry says the group is deleted (`targetDeleted`), so the
 //!   name isn't taken for a group anyone can open. Privacy alone decides what's hidden here
@@ -21,7 +23,8 @@
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::postgres::PgArguments;
+use sqlx::{Arguments, Postgres, QueryBuilder};
 use time::OffsetDateTime;
 use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{AdditionalProperties, ObjectBuilder, Schema, Type};
@@ -307,8 +310,8 @@ pub struct AuditEntry {
     /// What it was about; `null` for the organisation itself.
     #[schema(required = true)]
     pub target_id: Option<Uuid>,
-    /// A name for what it was about, where there's one: a group's (unless it's a secret group
-    /// the caller isn't in), a person's, an invite's email address or an announcement's title.
+    /// A name for what it was about, where there's one: a group's (secret ones included), a
+    /// person's, an invite's email address or an announcement's title.
     /// `null` for everything else, and once the target is gone.
     #[schema(required = true, example = "Engineering")]
     pub target_label: Option<String>,
@@ -348,14 +351,16 @@ struct EntryRow {
     actor_department: Option<String>,
     actor_photo: Option<PersonPhoto>,
     target_label: Option<String>,
-    /// A secret group the caller isn't in.
+    /// A group that's gone, or a secret group the caller isn't in (never, for readers who see
+    /// every group).
     target_hidden: bool,
     target_deleted: bool,
 }
 
-/// The details a secret group's entry keeps for someone outside the group: who and which roles,
-/// what kind of group, which settings changed, but never a name or anything else written in it.
-/// An allowlist, so a fact added to an action later stays hidden until it's listed here.
+/// The details a hidden group's entry keeps (a group that's gone, or a secret group for a reader
+/// who doesn't see every group): who and which roles, what kind of group, which settings
+/// changed, but never a name or anything else written in it. An allowlist, so a fact added to an
+/// action later stays hidden until it's listed here.
 fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
     match action {
         Action::GroupCreated => &["privacy", "posting", "isCompany", "migration"],
@@ -364,8 +369,10 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         // `via: "requirement"`: added by a requirement when they became active.
         Action::GroupMemberAdded => &["userId", "role", "via"],
         Action::GroupMemberRemoved => &["userId", "role"],
-        Action::GroupJoinedAsOrgAdmin => &["orgRole", "role", "requestId"],
+        // `via: "requirement"`: a requirement added them (Peacock).
+        Action::GroupJoinedAsOrgAdmin => &["orgRole", "role", "requestId", "privacy", "via"],
         Action::GroupRoleChanged => &["userId", "from", "to"],
+        Action::GroupReadAsOrgAdmin => &["orgRole", "privacy"],
         Action::GroupRequestApproved | Action::GroupRequestDeclined => &["requestId", "userId"],
         Action::GroupAdminAppointed => &["userId", "from", "automatic"],
         // Their only detail is the name.
@@ -442,27 +449,28 @@ impl From<EntryRow> for AuditEntry {
     }
 }
 
-/// The columns of an entry, and the joins that label it, for `viewer` (`$1`).
+/// The columns of an entry, and the joins that label it, for `viewer` (`$1`), who reads every
+/// group when `$2` (always, for the log's readers).
 const SELECT_ENTRIES: &str = concat!(
     "select a.id, a.created_at, a.action, a.target_type, a.target_id, a.details, \
             host(a.ip) as ip, au.id as actor_id, au.display_name as actor_display_name, \
             au.job_title as actor_job_title, au.department as actor_department, au.photo_media_id as actor_photo, \
             case a.target_type \
                 when 'group' then case when ",
-    sql_privacy_shows_group!(),
+    sql_privacy_shows_group!("$2"),
     " then g.name end \
                 when 'user' then tu.display_name \
                 when 'invite' then ti.email::text \
                 when 'announcement' then an.title \
             end as target_label, \
             coalesce(not ",
-    sql_privacy_shows_group!(),
+    sql_privacy_shows_group!("$2"),
     ", a.target_type = 'group') as target_hidden, \
             g.deleted_at is not null as target_deleted \
      from audit_log a \
      left join users au on au.id = a.actor_user_id \
      left join groups g on a.target_type = 'group' and g.id = a.target_id \
-     left join group_members vm on vm.group_id = g.id and vm.user_id = "
+     left join group_members vm on vm.group_id = g.id and vm.user_id = $1"
 );
 
 const SELECT_LABELS: &str = " left join users tu on a.target_type = 'user' and tu.id = a.target_id \
@@ -500,8 +508,16 @@ pub(crate) async fn list(
     }
     let (filters, limit, cursor) = query.check()?;
 
-    let mut sql = QueryBuilder::<Postgres>::new(SELECT_ENTRIES);
-    sql.push_bind(auth.user.id).push(SELECT_LABELS);
+    // The viewer and whether they read every group are `$1` and `$2`; the filters follow.
+    let mut viewer = PgArguments::default();
+    viewer
+        .add(auth.user.id)
+        .map_err(|error| anyhow::anyhow!(error))?;
+    viewer
+        .add(policy::reads_every_group(auth.user.org_role))
+        .map_err(|error| anyhow::anyhow!(error))?;
+    let mut sql = QueryBuilder::<Postgres>::with_arguments(SELECT_ENTRIES, viewer);
+    sql.push(SELECT_LABELS);
     if let Some(actions) = filters.actions {
         sql.push(" and a.action = any(")
             .push_bind(actions)

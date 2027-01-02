@@ -591,13 +591,9 @@ async fn members_may_not_require_groups(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn unknown_groups_and_secret_groups_outside_the_caller_are_not_found_before_the_lock(
-    db: PgPool,
-) {
+async fn unknown_groups_are_not_found(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
-    let mo = app.person("Mo Member", "member").await;
-    let secret = app.group(&mo, "Skunkworks", "secret").await;
     let unknown = json!({"id": Uuid::now_v7()});
 
     for group in [&unknown, &json!({"id": "not-a-uuid"})] {
@@ -611,31 +607,202 @@ async fn unknown_groups_and_secret_groups_outside_the_caller_are_not_found_befor
             (StatusCode::NOT_FOUND, json!("not_found"))
         );
     }
-    // Its members are busy: the group's row is held, as posting, joining or leaving holds it.
-    let held = hold_row(&app, "groups", id_of(&secret)).await;
-    for call in [
-        require_everyone(&owner, &secret),
-        require_people(&owner, &secret, &[&mo]),
-        preview(&owner, &secret, json!({"scope": "everyone"})),
-        owner.get(&requirement_uri(&secret)),
-    ] {
-        let answered = tokio::time::timeout(Duration::from_secs(5), app.send(call))
-            .await
-            .expect("answered without waiting for the group's lock");
-        assert_eq!(answered.status(), StatusCode::NOT_FOUND);
-    }
-    // Stopping a requirement it doesn't have is answered at once too.
-    let answered = tokio::time::timeout(Duration::from_secs(5), app.send(stop(&owner, &secret)))
+}
+
+/// Who told the members of `group` that an organisation owner or admin joined it
+/// (`org_admin_joined`): each notification's (recipient, actor), by recipient then actor.
+async fn told_of_org_admin_joins(app: &TestApp, group: &Value) -> Vec<(Uuid, Uuid)> {
+    sqlx::query_as(
+        "select recipient_id, actor_id from notifications where group_id = $1 \
+         and kind = 'org_admin_joined' order by recipient_id, actor_id",
+    )
+    .bind(id_of(group))
+    .fetch_all(&app.db)
+    .await
+    .unwrap()
+}
+
+/// The `group.joined_as_org_admin` entries about `group`, oldest first: who joined, and details.
+async fn org_admin_joins(app: &TestApp, group: &Value) -> Vec<(Option<Uuid>, Value)> {
+    app.audit("group.joined_as_org_admin")
         .await
-        .expect("answered without waiting for the group's lock");
-    let (status, row) = answer(answered).await;
-    assert_eq!(status, StatusCode::OK, "{row}");
+        .into_iter()
+        .filter(|entry| entry.target_id == Some(id_of(group)))
+        .map(|entry| (entry.actor_user_id, entry.details))
+        .collect()
+}
+
+fn joined_by_requirement(org_role: &str) -> Value {
+    json!({
+        "orgRole": org_role,
+        "role": "member",
+        "requestId": null,
+        "privacy": "secret",
+        "via": "requirement",
+    })
+}
+
+/// `pairs` sorted, as [`told_of_org_admin_joins`] lists them.
+fn sorted(mut pairs: Vec<(Uuid, Uuid)>) -> Vec<(Uuid, Uuid)> {
+    pairs.sort();
+    pairs
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn org_owners_and_admins_require_a_secret_group_theyre_not_in_as_any_group(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let bo = app.person("Bo Member", "member").await;
+    let secret = app.group(&mo, "Skunkworks", "secret").await;
+
+    let preview = ok(
+        &app,
+        preview(
+            &owner,
+            &secret,
+            json!({"scope": "people", "userIds": [bo.id]}),
+        ),
+    )
+    .await;
     assert_eq!(
-        (row["isHidden"].clone(), row["isRequired"].clone()),
-        (json!(true), json!(false))
+        (preview["inScope"].clone(), preview["toAdd"].clone()),
+        (json!(1), json!(1))
     );
-    held.rollback().await.unwrap();
-    assert_eq!(stored(&app, &secret).await, None);
+    let set = ok(&app, require_people(&owner, &secret, &[&bo])).await;
+    assert_eq!(set["group"]["name"], "Skunkworks", "{set}");
+    assert_eq!(
+        role_in(&app, &secret, bo.id).await.as_deref(),
+        Some("member")
+    );
+    assert_eq!(
+        role_in(&app, &secret, owner.id).await,
+        None,
+        "requiring isn't joining"
+    );
+    // A plain member added tells nobody they joined as an admin.
+    assert!(told_of_org_admin_joins(&app, &secret).await.is_empty());
+    assert!(org_admin_joins(&app, &secret).await.is_empty());
+
+    // An owner who puts themselves on the list joins as they would with their admin rights:
+    // audited, and the members are told.
+    ok(&app, require_people(&owner, &secret, &[&bo, &owner])).await;
+    assert_eq!(
+        role_in(&app, &secret, owner.id).await.as_deref(),
+        Some("member")
+    );
+    assert_eq!(
+        org_admin_joins(&app, &secret).await,
+        [(Some(owner.id), joined_by_requirement("owner"))]
+    );
+    assert_eq!(
+        told_of_org_admin_joins(&app, &secret).await,
+        sorted(vec![(mo.id, owner.id), (bo.id, owner.id)])
+    );
+
+    // Required for everyone: the admin it adds is audited and told of too, to everyone in it.
+    let changed = ok(&app, require_everyone(&ada, &secret)).await;
+    assert_eq!(
+        changed["group"]["requirement"]["scope"], "everyone",
+        "{changed}"
+    );
+    assert_eq!(
+        org_admin_joins(&app, &secret).await,
+        [
+            (Some(owner.id), joined_by_requirement("owner")),
+            (Some(ada.id), joined_by_requirement("admin")),
+        ]
+    );
+    assert_eq!(
+        told_of_org_admin_joins(&app, &secret).await,
+        sorted(vec![
+            (mo.id, owner.id),
+            (bo.id, owner.id),
+            (mo.id, ada.id),
+            (bo.id, ada.id),
+            (owner.id, ada.id),
+        ])
+    );
+    // Stopping the requirement leaves them members, as anyone it added.
+    ok(&app, stop(&owner, &secret)).await;
+    assert_eq!(
+        role_in(&app, &secret, ada.id).await.as_deref(),
+        Some("member")
+    );
+    // Plain members never reach the console.
+    assert_eq!(
+        code(app.send(require_everyone(&bo, &secret)).await).await,
+        (StatusCode::FORBIDDEN, json!("forbidden"))
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn admins_a_requirement_adds_later_are_audited_and_told_of_in_secret_groups_only(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let cal = app.person("Cal Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let secret = app.group(&mo, "Skunkworks", "secret").await;
+    let closed = app.group(&mo, "Engines", "closed").await;
+    app.deactivate(&cal).await;
+    for group in [&secret, &closed] {
+        ok(&app, require_everyone(&owner, group)).await;
+    }
+    // The owner joined both by the requirement; only the secret group is told.
+    assert_eq!(
+        told_of_org_admin_joins(&app, &secret).await,
+        [(mo.id, owner.id)]
+    );
+    assert!(told_of_org_admin_joins(&app, &closed).await.is_empty());
+    assert!(org_admin_joins(&app, &closed).await.is_empty());
+
+    // Reactivated, Cal joins both groups required of everyone.
+    reactivate(&app, &owner, cal.id).await;
+    assert_eq!(
+        role_in(&app, &secret, cal.id).await.as_deref(),
+        Some("member")
+    );
+    assert_eq!(
+        role_in(&app, &closed, cal.id).await.as_deref(),
+        Some("member")
+    );
+    assert_eq!(
+        org_admin_joins(&app, &secret).await,
+        [
+            (Some(owner.id), joined_by_requirement("owner")),
+            (Some(cal.id), joined_by_requirement("admin")),
+        ]
+    );
+    assert_eq!(
+        told_of_org_admin_joins(&app, &secret).await,
+        sorted(vec![(mo.id, owner.id), (mo.id, cal.id), (owner.id, cal.id)])
+    );
+    assert!(told_of_org_admin_joins(&app, &closed).await.is_empty());
+    assert!(org_admin_joins(&app, &closed).await.is_empty());
+
+    // Deleted while Cal is away, restored once he's back: the restore's catch-up tells too.
+    let ivy = app.person("Ivy Admin", "admin").await;
+    app.deactivate(&ivy).await;
+    ok(&app, delete_group(&owner, &secret)).await;
+    reactivate(&app, &owner, ivy.id).await;
+    assert_eq!(role_in(&app, &secret, ivy.id).await, None);
+    ok(&app, restore_group(&owner, &secret)).await;
+    assert_eq!(
+        role_in(&app, &secret, ivy.id).await.as_deref(),
+        Some("member")
+    );
+    let joins = org_admin_joins(&app, &secret).await;
+    assert_eq!(
+        joins.last(),
+        Some(&(Some(ivy.id), joined_by_requirement("admin")))
+    );
+    let told = told_of_org_admin_joins(&app, &secret).await;
+    for member in [mo.id, owner.id, cal.id] {
+        assert!(told.contains(&(member, ivy.id)), "{member}: {told:?}");
+    }
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -914,7 +1081,7 @@ async fn a_required_group_cant_be_archived_until_it_isnt(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn the_console_lists_requirements_filters_by_them_and_hides_who_for_hidden_rows(db: PgPool) {
+async fn the_console_lists_requirements_and_filters_by_them_secret_groups_included(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada Admin", "admin").await;
@@ -927,6 +1094,7 @@ async fn the_console_lists_requirements_filters_by_them_and_hides_who_for_hidden
     ok(&app, require_people(&owner, &crew, &[&mo])).await;
     ok(&app, require_people(&ada, &skunkworks, &[&mo])).await;
 
+    // The owner isn't in Skunkworks, and sees its requirement as any group's.
     let rows = ok(&app, owner.get(&format!("{GROUPS}?required=true"))).await;
     let shown: Vec<(Value, Value, Value)> = rows["items"]
         .as_array()
@@ -953,12 +1121,19 @@ async fn the_console_lists_requirements_filters_by_them_and_hides_who_for_hidden
                 json!({"scope": "everyone", "peopleCount": null}),
                 json!(true)
             ),
-            // Hidden: that it's required, nothing about who.
-            (json!(null), json!(null), json!(false)),
+            (
+                json!("Skunkworks"),
+                json!({"scope": "people", "peopleCount": 1}),
+                json!(true)
+            ),
         ]
     );
+    assert_eq!(rows["items"][2]["isHidden"], false);
     assert_eq!(rows["items"][2]["isRequired"], true);
     assert_eq!(rows["items"][2]["viewer"]["canStopRequiring"], true);
+    let who = ok(&app, owner.get(&requirement_uri(&skunkworks))).await;
+    assert_eq!(who["scope"], "people");
+    assert_eq!(who["people"][0]["id"], json!(mo.id));
     let others = ok(&app, owner.get(&format!("{GROUPS}?required=false"))).await;
     let names: Vec<&str> = others["items"]
         .as_array()
@@ -1014,7 +1189,7 @@ async fn stopping_keeps_every_member_and_is_audited_once(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn an_outsider_stops_a_secret_groups_requirement_and_learns_nothing(db: PgPool) {
+async fn an_org_owner_outside_a_secret_group_stops_its_requirement_as_any_groups(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada Admin", "admin").await;
@@ -1024,15 +1199,15 @@ async fn an_outsider_stops_a_secret_groups_requirement_and_learns_nothing(db: Pg
 
     let row = ok(&app, stop(&owner, &skunkworks)).await;
 
-    assert_eq!(row["isHidden"], true);
-    assert_eq!(row["name"], Value::Null);
+    assert_eq!(row["isHidden"], false);
+    assert_eq!(row["name"], "Skunkworks");
     assert_eq!(row["isRequired"], false);
     assert_eq!(stored(&app, &skunkworks).await, None);
     assert_eq!(
         app.send(leave(&mo, &skunkworks)).await.status(),
         StatusCode::NO_CONTENT
     );
-    // The audit log shows the outsider who, never how many.
+    // Owners and admins read a secret group's audit log in full, as any group's.
     let log = ok(
         &app,
         owner.get(&format!(
@@ -1067,7 +1242,7 @@ async fn an_outsider_stops_a_secret_groups_requirement_and_learns_nothing(db: Pg
             ),
             (
                 "group.required_set".to_owned(),
-                json!({"scope": "people", "userIds": [mo.id]})
+                json!({"scope": "people", "added": 1, "userIds": [mo.id]})
             ),
         ]
     );

@@ -32,7 +32,11 @@ export type AuditAction =
   | 'group.archived'
   | 'group.unarchived'
   | 'group.member_added'
+  // An owner or admin joined a closed or secret group without asking (details: `orgRole`, `role`,
+  // `requestId`, `privacy`), or a requirement added them to a secret group (`via: "requirement"`)
   | 'group.joined_as_org_admin'
+  // Peacock: an owner or admin opened a secret group they aren't in (at most once an hour)
+  | 'group.read_as_org_admin'
   | 'group.member_removed'
   | 'group.role_changed'
   | 'group.request_approved'
@@ -84,6 +88,7 @@ export const AUDIT_ACTIONS = [
   'group.unarchived',
   'group.member_added',
   'group.joined_as_org_admin',
+  'group.read_as_org_admin',
   'group.member_removed',
   'group.role_changed',
   'group.request_approved',
@@ -139,9 +144,9 @@ export interface AuditEntry {
   /** `null` for the organisation itself. */
   targetId: string | null;
   /**
-   * A group's name (unless it's a secret group the reader isn't in), a person's name, an invite's
-   * email address or an announcement's title; `null` for everything else, and once the target is
-   * gone.
+   * A group's name (secret groups' included: owners and admins see every group), a person's name,
+   * an invite's email address or an announcement's title; `null` for everything else, and once the
+   * target is gone.
    */
   targetLabel: string | null;
   /**

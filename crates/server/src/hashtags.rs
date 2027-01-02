@@ -1,7 +1,8 @@
 //! Hashtags: the ones in use, for typeahead and discovery, counted over the posts the caller may
-//! read, so a secret group's hashtags never show to outsiders. Counts come from
-//! `group_hashtag_counts` (posts per group and tag, kept in step by every write), summed over the
-//! groups the caller may read: open groups and their own. Nothing global is consulted, not even
+//! read, so a secret group's hashtags never show to outsiders (the organisation's owners and
+//! admins read every group, so theirs include them). Counts come from `group_hashtag_counts`
+//! (posts per group and tag, kept in step by every write), summed over the groups the caller may
+//! read: open groups and their own, and for owners and admins every group. Nothing global is consulted, not even
 //! to choose candidates, so a tag used only in groups the caller can't read never shows and never
 //! pushes another tag out of the list.
 
@@ -13,7 +14,7 @@ use crate::auth::session::AuthSession;
 use crate::content;
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::page;
-use crate::policy::sql_can_read_posts;
+use crate::policy::{self, sql_can_read_posts};
 
 /// Default number of hashtags listed.
 const DEFAULT_LIMIT: i64 = 10;
@@ -50,8 +51,8 @@ pub struct HashtagList {
     pub items: Vec<HashtagCount>,
 }
 
-/// The tags meeting `$tag_condition`, with their posts summed over the groups the caller (`$1`)
-/// may read, most used first (`$2` of them).
+/// The tags meeting `$tag_condition`, with their posts summed over the groups the caller (`$1`,
+/// who reads every group when `$3`) may read, most used first (`$2` of them).
 ///
 /// The readable groups are gathered into an array first rather than joined: with a join,
 /// Postgres 19 pre-aggregates the counts by (tag, group) below it, which is their primary key,
@@ -68,7 +69,7 @@ macro_rules! sum_readable_counts {
                select g.id from groups g \
                left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
                where ",
-            sql_can_read_posts!(),
+            sql_can_read_posts!("$3"),
             ")) group by c.tag order by post_count desc, c.tag limit $2"
         )
     };
@@ -120,10 +121,12 @@ pub(crate) async fn list(
             None => return Ok(Json(HashtagList { items: Vec::new() })),
         }
     };
+    let reads_all = policy::reads_every_group(auth.user.org_role);
     let items = if prefix.is_empty() {
         sqlx::query_as::<_, HashtagCount>(sum_readable_counts!("true"))
             .bind(auth.user.id)
             .bind(limit)
+            .bind(reads_all)
             .fetch_all(&auth.db)
             .await?
     } else {
@@ -132,9 +135,10 @@ pub(crate) async fn list(
             return Ok(Json(HashtagList { items: Vec::new() }));
         };
         // A range rather than LIKE: the index serves it even under a generic plan.
-        sqlx::query_as::<_, HashtagCount>(sum_readable_counts!("c.tag >= $3 and c.tag < $4"))
+        sqlx::query_as::<_, HashtagCount>(sum_readable_counts!("c.tag >= $4 and c.tag < $5"))
             .bind(auth.user.id)
             .bind(limit)
+            .bind(reads_all)
             .bind(&prefix)
             .bind(end)
             .fetch_all(&auth.db)

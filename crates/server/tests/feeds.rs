@@ -148,31 +148,41 @@ async fn group_feeds_carry_pinned_posts_on_the_first_page(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn closed_group_posts_are_for_members(db: PgPool) {
+async fn closed_group_posts_are_for_members_and_org_owners_and_admins(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
     let group = app.group(&ada, "Engines", "closed").await;
     let post = app.write(&ada, &group, "Members only").await;
 
     let forbidden = (StatusCode::FORBIDDEN, json!("forbidden"));
     assert_eq!(
-        code(app.send(owner.get(&group_uri(&group, "/posts"))).await).await,
+        code(app.send(bo.get(&group_uri(&group, "/posts"))).await).await,
         forbidden
     );
     assert_eq!(
-        code(app.send(owner.get(&post_uri(&post, ""))).await).await,
+        code(app.send(bo.get(&post_uri(&post, ""))).await).await,
         forbidden
     );
     assert_eq!(
-        code(app.send(mark_seen(&owner, &post["id"])).await).await,
+        code(app.send(mark_seen(&bo, &post["id"])).await).await,
         forbidden
     );
-    let (status, _) = answer(app.send(owner.get(&group_uri(&group, "/members"))).await).await;
+    let (status, _) = answer(app.send(bo.get(&group_uri(&group, "/members"))).await).await;
     assert_eq!(
         status,
         StatusCode::OK,
         "member lists are visible with the group"
+    );
+    // The organisation's owners and admins read every group's posts, and their views count.
+    let feed = page(&app, &owner, &group_uri(&group, "/posts")).await;
+    assert_eq!(bodies(&feed["items"]), ["Members only"]);
+    let (status, _) = answer(app.send(owner.get(&post_uri(&post, ""))).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        app.send(mark_seen(&owner, &post["id"])).await.status(),
+        StatusCode::NO_CONTENT
     );
 }
 
@@ -182,6 +192,7 @@ async fn hashtag_feeds_and_counts_cover_only_posts_the_caller_can_read(db: PgPoo
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
     let open = app.group(&ada, "Open", "open").await;
     let closed = app.group(&ada, "Closed", "closed").await;
     app.write(&ada, &open, "Open #Launch").await;
@@ -200,10 +211,17 @@ async fn hashtag_feeds_and_counts_cover_only_posts_the_caller_can_read(db: PgPoo
             "Open #Launch"
         ]
     );
-    let for_owner = page(&app, &owner, "/api/v1/hashtags/%23launch/posts").await;
+    let for_bo = page(&app, &bo, "/api/v1/hashtags/%23launch/posts").await;
     assert_eq!(
-        bodies(&for_owner["items"]),
+        bodies(&for_bo["items"]),
         ["Open again #launch #lunch", "Open #Launch"]
+    );
+    // The organisation's owners and admins read the closed group too.
+    let for_owner = page(&app, &owner, "/api/v1/hashtags/launch/posts").await;
+    assert_eq!(bodies(&for_owner["items"]), bodies(&for_ada["items"]));
+    assert_eq!(
+        counts(&app, &owner, "?q=lau").await,
+        json!([{"tag": "launch", "postCount": 3}, {"tag": "launchpad", "postCount": 1}])
     );
 
     assert_eq!(
@@ -211,33 +229,33 @@ async fn hashtag_feeds_and_counts_cover_only_posts_the_caller_can_read(db: PgPoo
         json!([{"tag": "launch", "postCount": 3}, {"tag": "launchpad", "postCount": 1}])
     );
     assert_eq!(
-        counts(&app, &owner, "?q=%23LAU").await,
+        counts(&app, &bo, "?q=%23LAU").await,
         json!([{"tag": "launch", "postCount": 2}])
     );
     assert_eq!(
-        counts(&app, &owner, "").await,
+        counts(&app, &bo, "").await,
         json!([{"tag": "launch", "postCount": 2}, {"tag": "lunch", "postCount": 1}])
     );
     assert_eq!(
-        counts(&app, &owner, "?q=l&limit=1").await,
+        counts(&app, &bo, "?q=l&limit=1").await,
         json!([{"tag": "launch", "postCount": 2}])
     );
-    assert_eq!(counts(&app, &owner, "?q=c%2B%2B").await, json!([]));
+    assert_eq!(counts(&app, &bo, "?q=c%2B%2B").await, json!([]));
     assert_eq!(
-        counts(&app, &owner, "?q=l_").await,
+        counts(&app, &bo, "?q=l_").await,
         json!([]),
         "_ isn't a wildcard"
     );
-    let (status, problem) = answer(app.send(owner.get("/api/v1/hashtags?limit=21")).await).await;
+    let (status, problem) = answer(app.send(bo.get("/api/v1/hashtags?limit=21")).await).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(problem["errors"][0]["field"], "limit");
     assert_eq!(
-        code(app.send(owner.get("/api/v1/hashtags/c%2B%2B/posts")).await).await,
+        code(app.send(bo.get("/api/v1/hashtags/c%2B%2B/posts")).await).await,
         (StatusCode::NOT_FOUND, json!("not_found")),
         "not a hashtag"
     );
     assert_eq!(
-        page(&app, &owner, "/api/v1/hashtags/unused/posts").await["items"],
+        page(&app, &bo, "/api/v1/hashtags/unused/posts").await["items"],
         json!([])
     );
 }
@@ -301,10 +319,13 @@ async fn hashtag_counts_follow_creates_edits_and_deletes(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn hashtag_counts_follow_privacy_and_never_show_secret_use(db: PgPool) {
+async fn hashtag_counts_follow_who_may_read_and_show_secret_use_only_to_those_who_read_it(
+    db: PgPool,
+) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
     let open = app.group(&ada, "Open", "open").await;
     let secret = app.group(&ada, "Secret", "secret").await;
     app.write(&ada, &open, "#launch").await;
@@ -314,20 +335,29 @@ async fn hashtag_counts_follow_privacy_and_never_show_secret_use(db: PgPool) {
     }
 
     assert_eq!(
-        counts(&app, &owner, "").await,
+        counts(&app, &bo, "").await,
         json!([{"tag": "launch", "postCount": 1}])
     );
-    assert_eq!(counts(&app, &owner, "?q=h").await, json!([]));
+    assert_eq!(counts(&app, &bo, "?q=h").await, json!([]));
     assert_eq!(
         counts(&app, &ada, "").await,
         json!([{"tag": "launch", "postCount": 6}, {"tag": "hidden", "postCount": 5}])
     );
+    // The organisation's owners and admins read every group, secret ones included.
+    assert_eq!(
+        counts(&app, &owner, "").await,
+        json!([{"tag": "launch", "postCount": 6}, {"tag": "hidden", "postCount": 5}])
+    );
     let close = ada.patch(&group_uri(&open, ""), json!({"privacy": "closed"}));
     assert_eq!(app.send(close).await.status(), StatusCode::OK);
-    assert_eq!(counts(&app, &owner, "").await, json!([]));
-    assert_eq!(counts(&app, &owner, "?q=la").await, json!([]));
+    assert_eq!(counts(&app, &bo, "").await, json!([]));
+    assert_eq!(counts(&app, &bo, "?q=la").await, json!([]));
     assert_eq!(
         counts(&app, &ada, "?q=la").await,
+        json!([{"tag": "launch", "postCount": 6}])
+    );
+    assert_eq!(
+        counts(&app, &owner, "?q=la").await,
         json!([{"tag": "launch", "postCount": 6}])
     );
     assert_counts_match_posts(&app).await;

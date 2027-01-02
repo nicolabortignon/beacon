@@ -230,12 +230,18 @@ impl PostRow {
     }
 
     /// Refuses unless `viewer` may read the post: `not_found` for deleted posts and secret
-    /// groups, `forbidden` for closed groups they aren't in.
+    /// groups, `forbidden` for closed groups they aren't in; the organisation's owners and admins
+    /// read every group's ([`policy::read_posts`]).
     pub fn readable_by(&self, viewer: &User) -> Result<(), ApiError> {
         if self.deleted {
             return Err(ApiError::NotFound);
         }
         Ok(policy::read_posts(&self.facts(), &self.actor(viewer)?)?)
+    }
+
+    /// The group it's in, with what the rules need to know about it and `viewer` in it.
+    pub(crate) fn group(&self, viewer: &User) -> Result<(Uuid, GroupFacts, Actor), ApiError> {
+        Ok((self.group_id, self.facts(), self.actor(viewer)?))
     }
 
     /// What the rules about what's attached to the post need to know.
@@ -1140,8 +1146,10 @@ pub(crate) async fn create(
 /// A post
 ///
 /// A post the caller may read: any in open groups, and in closed and secret groups they're a
-/// member of. One a moderator removed answers `410 content_removed` to those who could read it,
-/// so they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
+/// member of; the organisation's owners and admins read them in every group (opening one in a
+/// secret group they aren't in is audited: `group.read_as_org_admin`, at most once an hour per
+/// group). One a moderator removed answers `410 content_removed` to those who could read it, so
+/// they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
 #[utoipa::path(
     get,
     path = "/v1/posts/{id}",
@@ -1152,8 +1160,8 @@ pub(crate) async fn create(
     responses(
         (status = 200, description = "The post.", body = Post),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: a closed group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such post, deleted, or in a secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: a closed group the caller isn't in, unless they're an owner or admin of the organisation.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such post, deleted, or in a secret group the caller isn't in (and isn't an owner or admin of the organisation).", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`content_removed`: a moderator removed it.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -1176,7 +1184,11 @@ pub(crate) async fn get(
         });
     }
     post.readable_by(&auth.user)?;
-    Ok(Json(into_post(&mut conn, &state, post, &auth.user).await?))
+    let target = post.target(&auth.user)?;
+    let shown = into_post(&mut conn, &state, post, &auth.user).await?;
+    drop(conn);
+    groups::audit_reading(&auth, target.group_id, &target.facts, &target.actor).await;
+    Ok(Json(shown))
 }
 
 /// Edit a post

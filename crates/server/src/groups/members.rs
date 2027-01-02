@@ -16,6 +16,7 @@ use crate::AppState;
 use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
+use crate::notifications;
 use crate::page::{self, Cursor};
 use crate::policy::{self, sql_required_for};
 use crate::users::{self, OrgRole, UserSummary};
@@ -151,9 +152,10 @@ pub struct JoinGroupResponse {
 ///
 /// Joins an open group straight away (`request` is `null`). For a closed group, asks to join
 /// and returns the pending request; asking again returns the same request. Organisation owners
-/// and admins join closed groups straight away instead, as members, which closes any request
-/// they'd made and is audited. Calling it as a member changes nothing. Archived groups can't be
-/// joined (`group_archived`).
+/// and admins join closed and secret groups straight away instead, as members, which closes any
+/// request they'd made and is audited (`group.joined_as_org_admin`, with the group's `privacy`);
+/// a secret group's other members are told who joined (`org_admin_joined`). Calling it as a
+/// member changes nothing. Archived groups can't be joined (`group_archived`).
 #[utoipa::path(
     post,
     path = "/v1/groups/{id}/join",
@@ -176,9 +178,10 @@ pub(crate) async fn join(
 ) -> Result<Json<JoinGroupResponse>, ApiError> {
     let mut tx = auth.db.begin().await?;
     let (group, facts, _) = super::lock_visible(&mut tx, &auth, &id).await?;
-    // Organisation owners and admins join closed groups without asking, so their role counts as
-    // it is now, once the group's lock is theirs, not as their session saw it: demoting them
-    // waits until this commits, and a demotion that came first means they ask like everyone.
+    // Organisation owners and admins join closed and secret groups without asking, so their role
+    // counts as it is now, once the group's lock is theirs, not as their session saw it: demoting
+    // them waits until this commits, and a demotion that came first means they ask like everyone
+    // (closed), or can't see the group at all (secret: `404`, nothing written).
     let org_role = users::current_role_held(&mut tx, auth.user.id)
         .await?
         .ok_or(ApiError::Forbidden("Only active people can join groups."))?;
@@ -216,11 +219,15 @@ pub(crate) async fn join(
                         "orgRole": org_role.as_str(),
                         "role": role.as_str(),
                         "requestId": closed_request,
+                        "privacy": facts.privacy.as_str(),
                     }),
                     ip: auth.meta.ip,
                 },
             )
             .await?;
+            if policy::org_admin_join_is_told(&facts) {
+                notifications::org_admin_joined(&mut tx, group.id, auth.user.id).await?;
+            }
         }
         None
     };
@@ -275,7 +282,9 @@ impl Cursor for MemberCursor {}
 ///
 /// Active members of a group the caller can see: admins, then moderators, then members, each
 /// by name. Paginated with `cursor` and `limit`. Whether each is required (`isRequired`) shows
-/// to those who may manage the group's members.
+/// to those who may manage the group's members. For the organisation's owners and admins, the
+/// members of a secret group they aren't in are audited as reading it (`group.read_as_org_admin`,
+/// at most once an hour per group).
 #[utoipa::path(
     get,
     path = "/v1/groups/{id}/members",
@@ -296,7 +305,8 @@ pub(crate) async fn list(
     ApiQuery(query): ApiQuery<MemberQuery>,
 ) -> Result<Json<GroupMemberPage>, ApiError> {
     let group = super::visible(&auth, &id).await?;
-    let manages = policy::manage_members(&group.facts(), &group.actor(auth.user.org_role)?).is_ok();
+    let (facts, actor) = (group.facts(), group.actor(auth.user.org_role)?);
+    let manages = policy::manage_members(&facts, &actor).is_ok();
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     // Control characters are spaces, as in search (a NUL can't even reach Postgres).
     let search = Some(crate::search::clean(query.q.as_deref()))
@@ -331,6 +341,8 @@ pub(crate) async fn list(
         name: last.sort_name.clone(),
         id: last.user.id,
     });
+    // Who's in a secret group is part of reading it.
+    super::audit_reading(&auth, group.id, &facts, &actor).await;
     Ok(Json(GroupMemberPage {
         items: rows.into_iter().map(|row| row.shown(manages)).collect(),
         next_cursor,
