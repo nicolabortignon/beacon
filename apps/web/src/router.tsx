@@ -14,9 +14,10 @@ import {
 import {AppRoot, AppShell} from './app/AppShell';
 import {announcementQuery} from './lib/announcements';
 import {auditFiltersFrom} from './lib/auditLog';
-import {peopleFiltersFrom} from './lib/peopleAdmin';
+import {conversationQuery} from './lib/chat';
 import {groupQuery} from './lib/groups';
 import {profileQuery} from './lib/people';
+import {peopleFiltersFrom} from './lib/peopleAdmin';
 import {
   loadSession,
   safeReturnPath,
@@ -26,7 +27,6 @@ import {
 } from './lib/session';
 import {LiveUpdates} from './live';
 import {LiveUnreadCounts} from './notifications/LiveUnreadCounts';
-import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
 import {NotFoundPage} from './routes/not-found';
 
@@ -41,9 +41,12 @@ const pages = {
   search: lazyRouteComponent(() => import('./routes/search'), 'SearchPage'),
   groups: lazyRouteComponent(() => import('./routes/groups'), 'GroupsPage'),
   group: lazyRouteComponent(() => import('./routes/group'), 'GroupPage'),
+  chat: lazyRouteComponent(() => import('./routes/chat'), 'ChatPage'),
+  conversation: lazyRouteComponent(() => import('./routes/chat-conversation'), 'ConversationPage'),
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
   person: lazyRouteComponent(() => import('./routes/person'), 'PersonPage'),
   me: lazyRouteComponent(() => import('./routes/me'), 'MePage'),
+  saved: lazyRouteComponent(() => import('./routes/saved'), 'SavedPage'),
   settings: lazyRouteComponent(() => import('./routes/settings'), 'SettingsLayout'),
   profileSettings: lazyRouteComponent(
     () => import('./routes/settings-profile'),
@@ -213,16 +216,30 @@ const groupRoute = createRoute({
   component: pages.group
 });
 
+/** The reader's conversations (Atria). */
 const chatRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'chat',
-  component: () => (
-    <ComingSoon
-      title="Chat"
-      heading="Chat is on its way"
-      description="Your conversations with colleagues and groups will appear here."
-    />
-  )
+  component: pages.chat
+});
+
+/**
+ * One conversation: the one page that fills the window (see AppShell), its messages scrolling
+ * inside it. An address that isn't a conversation's ID has no page.
+ */
+const conversationRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'chat/$id',
+  staticData: {fillsWindow: true},
+  beforeLoad: ({params}) => {
+    if (!UUID.test(params.id)) throw notFound();
+  },
+  // Loaded before the page shows, so its heading (the focus target) is there on arrival, and the
+  // unread line is placed from the reader's marker as it is now. Errors are left to the page.
+  loader: ({context: {queryClient}, params: {id}}) =>
+    queryClient.prefetchQuery(conversationQuery(id)),
+  component: pages.conversation,
+  notFoundComponent: NotFoundPage
 });
 
 const notificationsRoute = createRoute({
@@ -247,6 +264,13 @@ const meRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'me',
   component: pages.me
+});
+
+// The reader's saved posts (Alpheratz), from the account menu, the Me page and their own profile.
+const savedRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'saved',
+  component: pages.saved
 });
 
 const peopleRoute = createRoute({
@@ -413,9 +437,11 @@ const routeTree = rootRoute.addChildren([
     groupsRoute,
     groupRoute,
     chatRoute,
+    conversationRoute,
     notificationsRoute,
     announcementRoute,
     meRoute,
+    savedRoute,
     peopleRoute,
     personRoute,
     settingsRoute.addChildren([

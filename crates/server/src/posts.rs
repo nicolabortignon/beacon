@@ -31,6 +31,7 @@ use crate::media::{Attachment, AttachmentInput, LinkPreview};
 use crate::notifications;
 use crate::policy::{self, Actor, GroupFacts};
 use crate::polls;
+use crate::post_settings::{self, PostSettings};
 use crate::realtime::{self, Change, Scope};
 use crate::search;
 use crate::users::{User, UserSummary};
@@ -57,6 +58,13 @@ pub struct PostViewer {
     pub can_react: bool,
     /// See who has seen the post: its author and the group's admins and moderators.
     pub can_see_seen_by: bool,
+    /// In the caller's Saved list. Private to them, like `following` and `muted`.
+    pub saved: bool,
+    /// The caller is told about new comments: they wrote the post, commented on it or followed
+    /// it, and haven't unfollowed or muted it since.
+    pub following: bool,
+    /// The post tells the caller nothing, even mentions.
+    pub muted: bool,
 }
 
 /// A post.
@@ -110,6 +118,8 @@ pub(crate) struct PostExtras {
     pub can_comment: bool,
     pub can_react: bool,
     pub can_see_seen_by: bool,
+    /// The caller's own settings for the post (Alpheratz).
+    pub settings: PostSettings,
 }
 
 /// The one source of placeholders: what a post carries before [`load_extras`] fills in what it
@@ -128,6 +138,8 @@ pub(crate) fn placeholder_extras() -> PostExtras {
         can_comment: false,
         can_react: false,
         can_see_seen_by: false,
+        // Saved, following, muted: Alpheratz.
+        settings: PostSettings::default(),
     }
 }
 
@@ -232,6 +244,9 @@ impl PostRow {
                 can_comment: extras.can_comment,
                 can_react: extras.can_react,
                 can_see_seen_by: extras.can_see_seen_by,
+                saved: extras.settings.saved,
+                following: extras.settings.following,
+                muted: extras.settings.muted,
             },
             id: self.id,
             group: GroupRef {
@@ -328,6 +343,12 @@ async fn load_extras(
             extras.can_comment = engagement.can_comment;
             extras.can_react = engagement.can_react;
             extras.can_see_seen_by = engagement.can_see_seen_by;
+        }
+    }
+    // Saved, following, muted: Alpheratz.
+    for (post, settings) in post_settings::for_posts(&mut *conn, viewer.id, &ids).await? {
+        if let Some(extras) = extras.get_mut(&post) {
+            extras.settings = settings;
         }
     }
     Ok(extras)
@@ -914,6 +935,8 @@ pub(crate) async fn create(
     attach::replace(&mut tx, post_id, &wanted).await?;
     polls::create(&mut tx, post_id, poll.as_ref()).await?;
     save_extracted(&mut tx, post_id, group.id, auth.user.id, &extracted).await?;
+    // Its author follows it, to hear about its comments.
+    post_settings::follow_automatically(&mut tx, post_id, auth.user.id).await?;
     let fetching = match &preview_url {
         Some(url) => {
             link_previews::request_fetch(&mut tx, &state, url, auth.user.id, post_id).await?
@@ -1171,7 +1194,8 @@ async fn check_new_attachments(
 ///
 /// Deletes a post for everyone. For its author while they can see the group (even after
 /// leaving a closed group), and the group's admins and moderators; deleting someone else's post
-/// is audited. A live announcement of the post ends with it (audited as `announcement.ended`).
+/// is audited. A live announcement of the post ends with it (audited as `announcement.ended`),
+/// and it leaves everyone's Saved list.
 #[utoipa::path(
     delete,
     path = "/v1/posts/{id}",
@@ -1215,6 +1239,8 @@ pub(crate) async fn delete(
         .fetch_all(&mut *tx)
         .await?;
     count_hashtags(&mut tx, post.group_id, &[], &tags).await?;
+    // Everyone's saves of it and subscriptions to it go: it can't come back.
+    post_settings::forget_post(&mut tx, post.id).await?;
     if !is_author {
         audit::record(
             &mut tx,

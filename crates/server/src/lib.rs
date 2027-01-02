@@ -28,6 +28,7 @@ mod page;
 pub mod people_admin;
 pub mod policy;
 pub mod polls;
+pub mod post_settings;
 pub mod posts;
 pub mod preferences;
 pub mod reactions;

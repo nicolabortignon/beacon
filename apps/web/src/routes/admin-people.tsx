@@ -39,6 +39,7 @@ import {useShowMore} from '../lib/useShowMore';
 import {announce} from '../ui/announce';
 import {InviteButton} from '../people-admin/InviteDialog';
 import {PersonActions} from '../people-admin/PersonActions';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** Typing pauses this long before the list is searched. */
 export const PEOPLE_SEARCH_DELAY_MS = 300;
@@ -130,9 +131,7 @@ export function AdminLayout() {
 // Metadata: Geist Mono at a fixed 12px. `color` comes after `font` wherever both are set, since
 // `font` sets a colour too.
 const mono = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 

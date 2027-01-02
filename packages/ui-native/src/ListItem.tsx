@@ -1,7 +1,9 @@
 import { Children, Fragment, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { combinedLabel } from './componentModel';
+import { combinedLabel, listItemAccessibility } from './componentModel';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { Glyph } from './Glyph';
+import { CheckboxBox } from './SelectionControls';
 import { Text } from './Text';
 import { useTheme } from './theme';
 
@@ -27,10 +29,21 @@ export interface ListItemProps {
   accessibilityLabel?: string;
   /** What pressing does, e.g. "Opens their profile". */
   accessibilityHint?: string;
+  /**
+   * Makes the row selectable, as in Spectrum's list view with multiple selection: a checkbox at its
+   * start shows whether it's chosen, pressing it (`onPress`) toggles, and screen readers hear a
+   * checkbox with its state.
+   */
+  selected?: boolean;
+  /** Dims the row and ignores presses, e.g. once as many are chosen as allowed. */
+  disabled?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
-/** A list row at least as tall as the platform's touch target; pressed rows turn grey. */
+/**
+ * A list row at least as tall as the platform's touch target; pressed rows turn grey. A pressable row
+ * draws S2's focus ring just inside its edges with keyboard focus, as S2's list rows do.
+ */
 export function ListItem({
   title,
   strong = false,
@@ -42,10 +55,14 @@ export function ListItem({
   onPress,
   accessibilityLabel,
   accessibilityHint,
+  selected,
+  disabled = false,
   style,
 }: ListItemProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
+  const accessibility = listItemAccessibility({ selected, disabled, pressable: onPress !== undefined });
+  const { focusVisible, focusProps } = useFocusRing();
   const metaLines = meta.filter((line): line is string => line !== null && line !== undefined && line !== '');
   const label = accessibilityLabel ?? combinedLabel([title, description, ...metaLines]);
   const rowStyle: ViewStyle = {
@@ -57,14 +74,17 @@ export function ListItem({
     paddingHorizontal: spacing[300],
   };
 
+  const titleColor = disabled ? colors.disabledContent : strong ? colors.titleText : colors.neutralContent;
   const body = (
     <>
-      {leading}
+      {selected !== undefined ? <CheckboxBox checked={selected} disabled={disabled} /> : null}
+      {/* Spectrum's disabled opacity, for an avatar or icon that has no disabled colours of its own. */}
+      {leading !== undefined && disabled ? <View style={{ opacity: theme.opacity.disabled }}>{leading}</View> : leading}
       <View style={{ flex: 1, gap: spacing[50] }}>
-        <Text variant={strong ? 'titleSm' : 'ui'} style={{ color: strong ? colors.titleText : colors.neutralContent }}>
+        <Text variant={strong ? 'titleSm' : 'ui'} style={{ color: titleColor }}>
           {title}
         </Text>
-        {description !== undefined && description !== null && description !== '' ? <Text tone="subdued">{description}</Text> : null}
+        {description !== undefined && description !== null && description !== '' ? <Text tone={disabled ? 'disabled' : 'subdued'}>{description}</Text> : null}
         {metaLines.map((line, index) => (
           // Lines can repeat, so their position is the key.
           <Text key={index} variant="meta">
@@ -88,11 +108,14 @@ export function ListItem({
 
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={accessibility.role}
       accessibilityLabel={label}
       accessibilityHint={accessibilityHint}
+      accessibilityState={accessibility.state}
+      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [rowStyle, { backgroundColor: pressed ? colors.gray[200] : 'transparent' }, style]}
+      {...focusProps}
+      style={({ pressed }) => [rowStyle, { backgroundColor: pressed ? colors.gray[200] : 'transparent' }, focusRingStyle(colors, focusVisible, 'inside'), style]}
     >
       {body}
       {trailing}

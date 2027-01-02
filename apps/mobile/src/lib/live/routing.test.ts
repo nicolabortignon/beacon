@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeRealtimeClient } from '../../test/fakeRealtime';
 import { postPlaceholders, postViewer } from '../../test/fixtures';
 import { createApiClient, type ApiFetch } from '../api';
+import { createOwnSettings } from '../postSettings';
 import { createLocalChanges, localChangeKeys } from './localChanges';
 import { LIVE_REFETCH_SPREAD_MS, routeLiveEvents, type LiveAnnouncements } from './routing';
 import { createLiveSignals, createPostHolders, type LiveSignal } from './signals';
@@ -52,6 +53,7 @@ function setup(options: { random?: () => number; announcements?: LiveAnnouncemen
   signals.subscribe((signal) => received.push(signal));
   const holders = createPostHolders();
   const changes = createLocalChanges();
+  const ownSettings = createOwnSettings();
   const notifications = { invalidate: vi.fn() };
   const announcements = options.announcements === undefined ? { invalidate: vi.fn(), isAcknowledging: vi.fn(() => false) } : options.announcements;
   const stop = routeLiveEvents(client, {
@@ -60,12 +62,13 @@ function setup(options: { random?: () => number; announcements?: LiveAnnouncemen
     signals,
     holders,
     changes,
+    ownSettings,
     notifications,
     announcements,
     random: options.random ?? (() => 0),
   });
   const waits = () => vi.advanceTimersByTimeAsync(0);
-  return { socket, received, holders, changes, notifications, announcements, requests, stop, waits, of: (type: LiveSignal['type']) => received.filter((signal) => signal.type === type) };
+  return { socket, received, holders, changes, ownSettings, notifications, announcements, requests, stop, waits, of: (type: LiveSignal['type']) => received.filter((signal) => signal.type === type) };
 }
 
 beforeEach(() => {
@@ -196,6 +199,18 @@ describe('posts', () => {
     await newer?.answer(200, { ...post('p-1'), body: 'Newer' });
     await older?.answer(200, { ...post('p-1'), body: 'Older' });
     expect(live.of('post-refreshed').map((signal) => signal.type === 'post-refreshed' && signal.post.body)).toEqual(['Newer']);
+  });
+
+  it('keeps the reader’s own settings, changed while an edited post was on its way, over its older copy', async () => {
+    const live = setup();
+    live.holders.hold(() => true);
+    live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
+    await live.waits();
+    // The reader saves the post here meanwhile, and the server has it before the copy arrives.
+    live.ownSettings.begin('p-1')();
+    live.ownSettings.shown('p-1', { saved: true, following: false, muted: false });
+    await live.requests[0]?.answer(200, post('p-1'));
+    expect(live.of('post-refreshed')).toEqual([{ type: 'post-refreshed', post: { ...post('p-1'), viewer: postViewer({ saved: true }) } }]);
   });
 
   it('says nothing when the edited post can’t be fetched: its deletion takes it from there', async () => {

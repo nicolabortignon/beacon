@@ -212,6 +212,8 @@ describe('parsing', () => {
     expect(parsePost({ ...post('p-1'), viewer: { canComment: true, canReact: 'yes', canSeeSeenBy: 1 } })?.viewer).toEqual(
       postViewer({ canComment: true }),
     );
+    expect(parsePost({ ...post('p-1'), viewer: { saved: true, following: 'yes', muted: 1 } })?.viewer).toEqual(postViewer({ saved: true }));
+    expect(parsePost({ ...post('p-1'), viewer: { following: true, muted: true } })?.viewer).toEqual(postViewer({ following: true, muted: true }));
   });
 
   it('reads viewerCanPost on groups and lists, where only true counts', async () => {

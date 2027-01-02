@@ -110,7 +110,9 @@ async fn members_post_and_anyone_who_can_read_sees_the_post(db: PgPool) {
         json!({
             "canEdit": true, "canDelete": true, "canPin": true,
             "canComment": true, "canReact": true, "canSeeSeenBy": true,
-        })
+            "saved": false, "following": true, "muted": false,
+        }),
+        "its author follows it"
     );
     let (status, seen) = answer(app.send(grace.get(&post_uri(&post, ""))).await).await;
     assert_eq!(status, StatusCode::OK);
@@ -120,6 +122,7 @@ async fn members_post_and_anyone_who_can_read_sees_the_post(db: PgPool) {
         json!({
             "canEdit": false, "canDelete": false, "canPin": false,
             "canComment": false, "canReact": false, "canSeeSeenBy": false,
+            "saved": false, "following": false, "muted": false,
         })
     );
     let (_, group_now) = answer(app.send(ada.get(&group_uri(&group, ""))).await).await;

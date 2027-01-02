@@ -20,6 +20,88 @@ Admin › People: owners and admins see everyone, invite colleagues, change role
 - The Admin pages' navigation no longer widens the page on narrow screens: it's now Spectrum 2 tabs, which fold into a menu when they don't fit, instead of links that ran off the edge below about 400px. It no longer shifts as the current page's name turns bold.
 - Admin › People no longer shows invites in a table of fixed height that scrolled inside the page, with email addresses cut short beside an empty Actions column: the new list grows with the page, and its actions sit in a narrow column aligned with their header.
 
+## [0.0.34] - 2027-01-02
+
+Times, counts and other small print on the web now share one style, and the counts and times you can press are easier to hit.
+
+### Changed
+- The web app's small print (times, counts, file sizes, hints and other details) comes from one shared definition: Geist Mono at a fixed 12px on a 16px line. It already looked that way; now it can't drift apart. That alone changes nothing on screen.
+- Counts and times you can press, such as "4 comments", "Seen by 3", a poll answer's votes and an audit entry's time, are now one shared kind of button, and easier to hit: the area you can press is at least 24 pixels square, and 44 on touch screens (in the audit log, where the whole row opens the entry too, it stays 24), though the text stays just as small and where it was. Their names, keyboard use and focus ring are as before, and they no longer flash grey when tapped on a touch screen, like Beacon's other buttons.
+- The version at the foot of the page ("Beacon 0.0.30 · abc1234") is small print throughout: signed in, its link to What's new was bold text at 14px beside a smaller commit; now it reads in the same small grey type as when you're signed out, underlined when you point at it, with the same larger pressable area as those buttons.
+- Text that only screen readers hear, such as "your vote" in a poll or why a muted post stays quiet, is hidden in React Aria's standard way. The words are the same.
+
+## [0.0.33] - 2027-01-02
+
+Chat in the mobile app: your conversations in the Chat tab, live, with unread counts.
+
+### Added
+- Chat in the mobile app: the Chat tab lists your one-to-one and group conversations, latest first, with how many messages are unread in each ("99+" from 100) and a badge on the tab counting the conversations with unread messages. A conversation opens at its first unread message, under an "Unread messages" line; new messages arrive as they're sent (and screen readers hear them), older ones load as you scroll up, and messages render Beacon Markdown, links, mentions and hashtags included. Reading a conversation marks it read, at most once a second. Messages you send show at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" with "Try again", and is never sent twice, even if the first try did arrive. Start a one-to-one with "Message" on a colleague's profile, or a one-to-one or group (with a name, if you like) from "New chat"; see a group's people and leave it. A one-to-one with someone whose account is deactivated says why you can't write to it.
+- The mobile app's building blocks for this: list rows you can select, with a checkbox (Spectrum 2's list view with multiple selection), and removable tags.
+
+## [0.0.32] - 2027-01-02
+
+Fixes from a visual check of the web app at every screen width, in light and dark: readable post headings and lists, clearer comments and search, nothing pushed off a phone's screen, and the whole width for pages on tablets.
+
+### Changed
+- On tablets held upright, and other screens narrower than 1024 pixels, the web app now keeps its navigation in the tab bar along the bottom, as on phones, so pages get the whole width. The side navigation used to take a third of the screen there, which cut off columns of the audit log.
+
+### Fixed
+- The "Skip to content" link, which appears when you press Tab at the top of any page, can be read again: it showed as an empty dark pill, its text the same colour as its background, in light and dark.
+- Initials show in each person's own colour, a dark shade of the circle's hue, as designed, instead of always in grey.
+- Headings in posts have their own sizes again: "###" was showing at 13px, smaller than the text around it. Bulleted and numbered lists in posts have their bullets and numbers back.
+- The "+2" over a post's last image, when it has more than four, is white on the dark overlay again; in light mode it was almost black.
+- Names and mentions in comments are easier to read: the comment background is lighter, so blue links reach 4.5:1 in light and dark.
+- Mention and hashtag suggestions stay on screen on phones, instead of running off the right edge and making the page scroll sideways.
+- On phones the composer's buttons wrap onto a second line rather than cutting off Post, and keyboard shortcut hints ("Ctrl+Enter to post") are hidden on touch screens.
+- A post focused in a feed (Page Down, Page Up) shows Spectrum's blue focus ring, not the browser's black outline.
+- Search matches stand out in dark mode.
+- On the Security page, the button for signing out of the device you're using says "Sign out of this device", so it can't be mistaken for signing out a device you don't recognise.
+- The sample data page counts chats and chat messages, says chats are included, and says what removing sample data does to them.
+- Why you can't write in a chat uses curly apostrophes, like the rest of Beacon.
+- The preview text in announcement banners is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line. A heading at the top of the post that repeats the announcement's title no longer shows again right under it.
+- The navigation on your settings pages now lines up with the page below it on phones and tablets, where it used to sit further out than the page's own edge.
+
+
+## [0.0.31] - 2027-01-01
+
+Chat on the web: your conversations, live, with unread counts on the Chat tab.
+
+### Added
+- Chat on the web: Chat lists your conversations, latest first, each with its last message, when, and how many messages you haven't read ("99+" from 100), and the Chat tab and side navigation count the conversations with unread messages. Opening one shows its messages, with Markdown as in posts, day by day, grouped by person, with a line where the unread ones start; older ones load as you scroll up. New messages arrive as they're sent, and screen readers hear them; a conversation you're looking at is marked read as they come.
+- Writing a message: Enter sends (Shift+Enter adds a line), up to 4,000 characters. It shows at once as "Sending…", then "Sent"; one that couldn't be sent stays as "Not sent", with a toast saying why, and "Try again" sends it once, even if the first try got through. You can't write to someone whose account is deactivated, and the field says so.
+- Starting a chat: "New chat" finds people by name, email address, job title or department. One person opens your one-to-one with them; two or more start a group, which you can name. "Message" on someone's profile opens your one-to-one with them. In a group, More actions lists its people and lets you leave it; in a one-to-one, it opens their profile.
+
+## [0.0.30] - 2027-01-01
+
+Easier to see and to use in the mobile app: a focus ring for keyboard users, switches that stand out when off, Spectrum 2 text fields, and everyone's own colour in notifications.
+
+### Added
+- A radio group among the mobile app's building blocks, as in Spectrum 2: a question, its options (each with an optional line of explanation), help underneath, and an error message that turns the options red and is read out when it appears. The mobile "Report" sheet will use it for its reasons.
+
+### Fixed
+- Keyboard users on phones and tablets (an iPad or Android keyboard, an Android D-pad) now see where focus is: buttons, fields, search, segmented controls, checkboxes, radio buttons, switches, list rows, notifications and action sheet rows draw Spectrum 2's blue focus ring when they have keyboard focus, and not after a tap. iOS already draws its own highlight on controls with Full Keyboard Access, so there the ring appears on text fields.
+- Switches are easier to see when off: the off track is now a mid grey, at least 3:1 against the page in light and dark, where it was a pale grey that almost disappeared on white.
+- Notice alerts have their own icon, a diamond, as in Spectrum 2, so they no longer look like error alerts in everything but colour.
+- Text fields in the mobile app follow Spectrum 2 more closely: its spacing inside the field, a darker border with focus, help text that's easier to read and greys out with the field, and an alert icon before every error message, so errors don't rely on colour alone. Search fields get the same darker border with focus.
+- Notifications now show the initials of whoever did it in that person's own colour, on the web and in the mobile app, instead of grey for everyone.
+
+## [0.0.29] - 2027-01-01
+
+Profiles show the whole reporting line, from the top of the organisation down to the person's manager.
+
+### Added
+- A profile's reporting line now shows everyone the person reports to, from the top of the organisation down to them. On the web it's a trail of links at the top of the profile's Reporting line, which folds the people in between into a menu when there's no room for them all. In the mobile app it's a "Reports to" list, where a line of more than four managers shows the top, a "Show 3 more managers" row and the two nearest. The direct manager shows at once and the rest fills in; if the rest can't be loaded, the direct manager stays, with "Try again".
+
+## [0.0.28] - 2027-01-01
+
+Save posts to come back to, follow the ones you care about, and mute the ones that won't stop.
+
+### Added
+- Saving posts: every post's menu, on the web and in the mobile app, has "Save post" ("Remove from saved" once saved). Saved posts show "Saved" on the web, and are listed most recently saved first in Saved: a page on the web, linked from the account menu, the Me page and your own profile, and a screen on the mobile app's Me tab. Only you can see what you've saved. A saved post you can no longer read (deleted, or in a group you've left) drops out, and comes back if you rejoin. Up to 5,000 saved posts.
+- Following posts: you follow a post when you write it or comment on it, and can follow any post you can read from its menu. You're told when someone comments on a post you follow ("Cy commented on a post you follow in Engines"), in one notification per post until you've read it, about its newest comment, however busy the thread. "Unfollow post" stops that, but replies to your comments and mentions of you still reach you; commenting again doesn't follow it again.
+- Muting posts: "Mute post" stops every notification about a post, even mentions and replies, and hides the ones it already gave you until you unmute it; the unread counts change with it. The post stays in your feeds, marked "Muted" (only you see it), and screen readers hear that you won't be notified about it and where to unmute it. Unmuting follows it again if you wrote it or commented on it.
+- Each change shows at once, and screen readers hear it once Beacon has it ("Post saved."); if it couldn't be made, it goes back, with a message saying why. Menu items say what they'll do from the post's current state, such as "Save post" or "Remove from saved".
+
 ## [0.0.27] - 2027-01-01
 
 Chat arrives on the server: one-to-one and group conversations, live over the event stream, ready for the web and mobile apps.

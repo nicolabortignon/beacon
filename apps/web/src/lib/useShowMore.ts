@@ -11,8 +11,17 @@ interface Arrival {
   failed: boolean;
 }
 
+/** Finds the element for `key` in `list`: by default, the row React Aria marks with `data-key`. */
+export type RowFinder = (list: HTMLElement, key: string) => HTMLElement | null | undefined;
+
+const rowByKey: RowFinder = (list, key) =>
+  [...list.querySelectorAll<HTMLElement>('[role="row"]')].find(
+    element => element.dataset.key === key
+  );
+
 /**
- * "Show more", under a list shown a page at a time: Discover in Groups, and the people directory.
+ * "Show more", under a list shown a page at a time: Discover in Groups, the people directory, and
+ * Saved (whose items are posts: `findRow` finds their articles instead of rows).
  *
  * Those lists are as tall as their rows, and the window scrolls, with the version at the bottom of
  * the page. So they load more when the reader asks, not as the end of the list comes near: the
@@ -30,7 +39,8 @@ interface Arrival {
 export function useShowMore(
   query: NextPageQuery,
   items: readonly {id: string}[],
-  list: RefObject<HTMLElement | null>
+  list: RefObject<HTMLElement | null>,
+  findRow: RowFinder = rowByKey
 ) {
   const controls = useRef<HTMLDivElement>(null);
   const latestItems = useRef(items);
@@ -50,8 +60,8 @@ export function useShowMore(
       return;
     }
     const first = latestItems.current[arrival.firstNew];
-    if (first) focusRow(list, first.id, isFocusOnControls);
-  }, [arrival, list]);
+    if (first) focusRow(list, first.id, isFocusOnControls, findRow);
+  }, [arrival, list, findRow]);
 
   function showMore() {
     const firstNew = items.length;
@@ -69,13 +79,13 @@ function focusRow(
   list: RefObject<HTMLElement | null>,
   key: string,
   isStillWanted: () => boolean,
+  findRow: RowFinder,
   framesLeft = 10
 ) {
   if (!isStillWanted()) return;
-  const rows = list.current?.querySelectorAll<HTMLElement>('[role="row"]') ?? [];
-  const row = [...rows].find(element => element.dataset.key === key);
+  const row = list.current ? findRow(list.current, key) : undefined;
   if (row) row.focus();
   else if (framesLeft > 0) {
-    requestAnimationFrame(() => focusRow(list, key, isStillWanted, framesLeft - 1));
+    requestAnimationFrame(() => focusRow(list, key, isStillWanted, findRow, framesLeft - 1));
   }
 }

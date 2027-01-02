@@ -252,7 +252,9 @@ export type ApiErrorCode =
   | 'announcement_limit'
   | 'announcement_ended'
   // Enif: the admin console for people
-  | 'last_owner';
+  | 'last_owner'
+  // Alpheratz: saved posts
+  | 'saved_limit';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

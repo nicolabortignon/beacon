@@ -1235,9 +1235,10 @@ export interface paths {
         /**
          * Notifications
          * @description The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
-         *     posts and comments, comments on their posts, replies to their comments, and polls they voted
-         *     in closing. Only those they can still read show: one about a deleted post or comment, or in a
-         *     group they can no longer read, is left out (and not counted as unread).
+         *     posts and comments, comments on their posts and on posts they follow, replies to their
+         *     comments, and polls they voted in closing. Only those they can still read show: one about a
+         *     deleted post or comment, in a group they can no longer read, or about a post they've muted, is
+         *     left out (and not counted as unread).
          */
         get: operations["listNotifications"];
         put?: never;
@@ -1316,6 +1317,28 @@ export interface paths {
          *     how the apps look to the caller.
          */
         patch: operations["updateMyPreferences"];
+        trace?: never;
+    };
+    "/api/v1/me/saved-posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Saved posts
+         * @description The caller's saved posts, most recently saved first, paginated with `cursor` and `limit`.
+         *     Only those they can still read show: a post in a group they've left, or that became more
+         *     private, is left out until they can read it again.
+         */
+        get: operations["listSavedPosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/me/sessions": {
@@ -1533,7 +1556,8 @@ export interface paths {
          * Delete a post
          * @description Deletes a post for everyone. For its author while they can see the group (even after
          *     leaving a closed group), and the group's admins and moderators; deleting someone else's post
-         *     is audited. A live announcement of the post ends with it (audited as `announcement.ended`).
+         *     is audited. A live announcement of the post ends with it (audited as `announcement.ended`),
+         *     and it leaves everyone's Saved list.
          */
         delete: operations["deletePost"];
         options?: never;
@@ -1578,6 +1602,59 @@ export interface paths {
          */
         post: operations["createComment"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/follow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Follow a post
+         * @description The caller is told about the post's new comments and replies. Following a muted post unmutes
+         *     it. Writing a post or commenting on it follows it automatically.
+         */
+        put: operations["followPost"];
+        post?: never;
+        /**
+         * Unfollow a post
+         * @description The caller is no longer told about the post's new comments, but still about replies to their
+         *     comments, mentions of them and polls they voted in closing. Commenting again doesn't follow it
+         *     again. A muted post stays muted.
+         */
+        delete: operations["unfollowPost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mute a post
+         * @description The post tells the caller nothing at all, not even mentions, and the notifications it already
+         *     gave them are hidden until it's unmuted. It stays in their feeds.
+         */
+        put: operations["mutePost"];
+        post?: never;
+        /**
+         * Unmute a post
+         * @description The post may tell the caller about itself again, and the notifications it gave them show
+         *     again. They follow it again if they wrote it or have a comment on it; otherwise they don't.
+         */
+        delete: operations["unmutePost"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1722,6 +1799,33 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save a post
+         * @description Adds a post the caller can read to the top of their Saved list. Saving a saved post changes
+         *     nothing (it keeps its place). At most 5,000 saved posts (`saved_limit`). Private to the
+         *     caller. Saving, following and muting share the limit of reactions and votes: 120 a minute per
+         *     person.
+         */
+        put: operations["savePost"];
+        post?: never;
+        /**
+         * Remove a post from Saved
+         * @description Takes a post out of the caller's Saved list; one that isn't saved changes nothing.
+         */
+        delete: operations["unsavePost"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2077,8 +2181,10 @@ export interface components {
              */
             endedAt: string | null;
             /**
-             * @description The start of the post as plain text (Markdown left out, whitespace collapsed), at most
-             *     280 characters and cut at a word with "…". Empty when the post has only attachments.
+             * @description The start of the post as plain text on one line, at most 280 characters and cut at a word
+             *     with "…". Markdown is left out, whitespace collapsed, and lines that don't end in
+             *     punctuation are separated by " · ". A first heading that repeats the title is left out.
+             *     Empty when the post has no other text, as when it has only attachments.
              */
             excerpt: string;
             /** @description The post's group: the company group. */
@@ -2179,7 +2285,7 @@ export interface components {
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "last_owner";
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "last_owner" | "saved_limit";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */
@@ -3045,8 +3151,8 @@ export interface components {
             actor: components["schemas"]["UserSummary"];
             /**
              * Format: uuid
-             * @description The comment it's about (`comment_mention`, `post_comment`, `comment_reply`); `null` for
-             *     the others.
+             * @description The comment it's about (`comment_mention`, `post_comment`, `comment_reply`,
+             *     `followed_post_comment`); `null` for the others.
              */
             commentId: string | null;
             /**
@@ -3086,7 +3192,7 @@ export interface components {
          * @description What a notification is about.
          * @enum {string}
          */
-        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed";
+        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment";
         /** @description A page of the caller's notifications. */
         NotificationsPage: {
             /** @description Newest first. */
@@ -3315,6 +3421,15 @@ export interface components {
             /** @enum {string} */
             type: "post";
         };
+        /** @description The caller's own settings for a post. Private to them. */
+        PostSettings: {
+            /** @description The caller is told about new comments. Never true while muted. */
+            following: boolean;
+            /** @description The post tells the caller nothing, even mentions. */
+            muted: boolean;
+            /** @description In the caller's Saved list. */
+            saved: boolean;
+        };
         /** @description What the caller may do with a post. */
         PostViewer: {
             /** @description Comment and reply: members of the group who can read the post, not in archived groups. */
@@ -3326,6 +3441,15 @@ export interface components {
             canReact: boolean;
             /** @description See who has seen the post: its author and the group's admins and moderators. */
             canSeeSeenBy: boolean;
+            /**
+             * @description The caller is told about new comments: they wrote the post, commented on it or followed
+             *     it, and haven't unfollowed or muted it since.
+             */
+            following: boolean;
+            /** @description The post tells the caller nothing, even mentions. */
+            muted: boolean;
+            /** @description In the caller's Saved list. Private to them, like `following` and `muted`. */
+            saved: boolean;
         };
         /** @description The caller's preferences. */
         Preferences: {
@@ -3674,6 +3798,13 @@ export interface components {
          * @enum {string}
          */
         SampleDataStep: "people" | "groups" | "posts" | "engagement" | "views" | "finishing";
+        /** @description A page of the caller's saved posts. */
+        SavedPostsPage: {
+            /** @description Most recently saved first. */
+            items: components["schemas"]["Post"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
         /** @description A comment or reply, as search results show it. */
         SearchComment: {
             author: components["schemas"]["UserSummary"];
@@ -8096,6 +8227,49 @@ export interface operations {
             };
         };
     };
+    listSavedPosts: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of saved posts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedPostsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     listMySessions: {
         parameters: {
             query?: never;
@@ -8811,6 +8985,206 @@ export interface operations {
             };
         };
     };
+    followPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Following: the caller's settings for the post now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostSettings"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    unfollowPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not following: the caller's settings for the post now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostSettings"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    mutePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Muted: the caller's settings for the post now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostSettings"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    unmutePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not muted: the caller's settings for the post now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostSettings"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     pinPost: {
         parameters: {
             query?: never;
@@ -9382,6 +9756,115 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad `type`, `limit` or `cursor`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    savePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved: the caller's settings for the post now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostSettings"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `saved_limit`: 5,000 posts saved already. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    unsavePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not saved: the caller's settings for the post now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostSettings"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

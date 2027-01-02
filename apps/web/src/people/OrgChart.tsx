@@ -40,6 +40,7 @@ import {errorMessage} from '../lib/errors';
 import {plural} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {personHref} from '../lib/links';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {useMediaQuery} from '../ui/useMediaQuery';
 import {orgChartChainQuery, orgChartLevelQuery} from './orgChartApi';
 import {
@@ -173,9 +174,7 @@ const reportsButton = style({
   borderRadius: 'default',
   backgroundColor: {default: 'gray-100', isHovered: 'gray-200', isPressed: 'gray-300'},
   color: 'neutral',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   cursor: 'default'
 });
 

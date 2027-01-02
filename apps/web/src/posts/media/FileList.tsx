@@ -12,6 +12,7 @@ import VideoIcon from '@react-spectrum/s2/icons/Video';
 import {focusRing, iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {Link} from 'react-aria-components';
 import {downloadHref} from '../../lib/mediaApi';
+import {metaFont} from '../../ui/meta' with {type: 'macro'};
 import {type FileIconName, fileIconName, formatFileSize} from './media';
 
 const ICONS: Record<FileIconName, typeof FileIcon> = {
@@ -61,9 +62,7 @@ const details = style({
 const fileName = style({font: 'ui', color: 'body', truncate: true});
 
 const fileSize = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 
