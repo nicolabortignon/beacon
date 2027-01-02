@@ -21,7 +21,8 @@ import { useApi, useSession } from '@/lib/session';
  * them (people already in it aren't offered, and no more than the chat has room for), then answer
  * "Chat history" (only new messages, chosen to start with, or the chat's history shared), asked only
  * when there's a history to share. The header's Add sends it; the toast says who was added and goes
- * back to the conversation. A refusal shows at the top and keeps everything chosen. Nothing custom:
+ * back to the conversation. A refusal shows at the top and keeps everything chosen; a reader who is
+ * no longer an admin, or a chat with no room left, is told so instead of a picker. Nothing custom:
  * the kit's SearchField, Tags, ListItems, RadioGroup and InlineAlert, as New chat and a group's Add
  * people have them.
  */
@@ -66,7 +67,7 @@ export default function AddPeopleScreen() {
   const full = chosen.size >= room;
   // What the rows show besides the person: whether they're chosen, and whether they can be.
   const rowsDependOn = useMemo(() => ({ chosen, saving, full }), [chosen, saving, full]);
-  const ready = adding.status === 'loaded' && !adding.isFull;
+  const ready = adding.canAdd && !adding.isFull;
 
   const add = async () => {
     const added = await adding.add();
@@ -124,6 +125,15 @@ export default function AddPeopleScreen() {
         ) : (
           <ErrorNotice error={error} onRetry={adding.reload} />
         )}
+      </View>
+    );
+  }
+
+  if (!adding.canAdd) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.backgroundBase, padding: spacing[400] }}>
+        {header}
+        <EmptyState icon="people" title="You can’t add people to this chat" description="Only this group chat’s admins can add people to it." />
       </View>
     );
   }

@@ -203,6 +203,17 @@ describe('useAddPeople', () => {
     expect(hook.result.current.room).toBe(CHAT_LIMITS.maxMembers - 4);
   });
 
+  it('knows when the reader is no longer one of its admins', async () => {
+    const { hook, answer } = setup();
+    await answer(withLastMessage(groupConversation(), message(1)));
+    expect(hook.result.current.canAdd).toBe(false);
+    cleanup();
+
+    const admins = setup();
+    await admins.answer();
+    expect(admins.hook.result.current.canAdd).toBe(true);
+  });
+
   it('says why it couldn’t load, and loads again', async () => {
     const { hook, conversations, members, answer } = setup();
     await conversations()[0]!.answer(404, { code: 'not_found', status: 404, title: 'Not found' });

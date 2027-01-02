@@ -37,6 +37,8 @@ export interface AddPeople {
   readonly room: number;
   /** It has loaded and has no room left: nobody can be added. */
   readonly isFull: boolean;
+  /** It has loaded and the reader may add people to it (a group's admin); false before it has loaded. */
+  readonly canAdd: boolean;
   /** There's a history to share (the reader can see a message), so "Chat history" is asked. */
   readonly canShare: boolean;
   /** Whether someone is in it already (the reader included): they aren't offered. The same function until its people change. */
@@ -189,6 +191,7 @@ export function useAddPeople(api: ApiClient, id: string, myId: string, dependenc
     title,
     room,
     isFull: loaded !== null && room === 0,
+    canAdd: loaded !== null && loaded.conversation.kind === 'group' && loaded.conversation.viewer.canManageMembers,
     canShare,
     isInIt,
     chosen,
