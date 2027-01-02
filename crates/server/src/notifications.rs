@@ -958,62 +958,38 @@ mod tests {
         assert!(NotificationKind::try_from("reaction".to_owned()).is_err());
     }
 
-    #[test]
-    fn excerpts_are_the_plain_text_on_one_line() {
-        let body = "# Plan\n\nThanks @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b) \
-                    for **this** [link](https://example.com) and `code`\n\n> quoted\n\n\
-                    - one\n- two <i>raw</i>";
-        assert_eq!(
-            excerpt(body).as_deref(),
-            Some(
-                "Plan · Thanks @Ada Lovelace for this link and code · quoted · one · two <i>raw</i>"
-            )
-        );
+    /// A case of `contracts/beacon-markdown/excerpts.json`: a body and its excerpt. `chatExcerpt`
+    /// in `@beacon/core` runs the same cases, because the apps make the preview of a message that
+    /// arrives live themselves.
+    #[derive(Deserialize)]
+    struct Fixture {
+        name: String,
+        input: String,
+        excerpt: Option<String>,
     }
 
     #[test]
-    fn headings_list_items_and_line_breaks_are_kept_apart() {
-        assert_eq!(
-            excerpt("## Agenda\n\n- Budget\n- Hiring plan\n- AOB").as_deref(),
-            Some("Agenda · Budget · Hiring plan · AOB")
-        );
-        // Beacon Markdown shows a line break inside a paragraph, so it separates too.
-        assert_eq!(
-            excerpt("Office 3\nMain Street 5").as_deref(),
-            Some("Office 3 · Main Street 5")
-        );
-    }
-
-    #[test]
-    fn lines_ending_in_punctuation_are_followed_by_a_space() {
-        assert_eq!(
-            excerpt("Lunch at 12:30?\n\nBring a friend.\nDear all,\nsee below:\n\n- soup")
-                .as_deref(),
-            Some("Lunch at 12:30? Bring a friend. Dear all, see below: soup")
-        );
-        // Also inside closing quotes and brackets, and in full-width forms.
-        assert_eq!(
-            excerpt("She said \"yes.\"\n\n(See below.)\n\n締め切り。\n\n次へ").as_deref(),
-            Some("She said \"yes.\" (See below.) 締め切り。 次へ")
-        );
-    }
-
-    #[test]
-    fn hidden_characters_neither_make_nor_hide_a_line_break() {
-        // A line of nothing but an override is no line, and punctuation before one still counts.
-        assert_eq!(
-            excerpt("One\n\n\u{202E}\n\nTwo.\u{202C}\nThree").as_deref(),
-            Some("One · Two. Three")
-        );
-    }
-
-    #[test]
-    fn excerpts_drop_bidi_overrides_and_isolates() {
-        assert_eq!(
-            excerpt("a \u{202E}b\u{202C} \u{2066}c\u{2069} \u{200F}d").as_deref(),
-            Some("a b c \u{200F}d"),
-            "marks stay: right-to-left text needs them"
-        );
+    fn excerpts_match_the_shared_fixtures() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/beacon-markdown/excerpts.json");
+        let json = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("can't read {}: {error}", path.display()));
+        let fixtures: Vec<Fixture> =
+            serde_json::from_str(&json).expect("excerpts.json is an array of fixtures");
+        assert!(!fixtures.is_empty());
+        let failures: Vec<String> = fixtures
+            .iter()
+            .filter_map(|fixture| {
+                let actual = excerpt(&fixture.input);
+                (actual != fixture.excerpt).then(|| {
+                    format!(
+                        "{}: {actual:?}, expected {:?}",
+                        fixture.name, fixture.excerpt
+                    )
+                })
+            })
+            .collect();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
@@ -1057,12 +1033,5 @@ mod tests {
         // A body that's one long line is cut where the characters run out.
         let one_line = "word ".repeat(1_000);
         assert!(excerpt(&one_line).unwrap().starts_with("word word"));
-    }
-
-    #[test]
-    fn nothing_visible_is_no_excerpt() {
-        assert_eq!(excerpt(""), None);
-        assert_eq!(excerpt("  \n\t "), None);
-        assert_eq!(excerpt("\u{202E}"), None);
     }
 }

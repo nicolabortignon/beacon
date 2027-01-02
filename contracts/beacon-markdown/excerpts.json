@@ -1,0 +1,97 @@
+[
+  {
+    "name": "the plain text on one line: mentions, links, code and raw HTML as a reader sees them",
+    "input": "# Plan\n\nThanks @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b) for **this** [link](https://example.com) and `code`\n\n> quoted\n\n- one\n- two <i>raw</i>",
+    "excerpt": "Plan · Thanks @Ada Lovelace for this link and code · quoted · one · two <i>raw</i>"
+  },
+  {
+    "name": "a heading and list items are kept apart",
+    "input": "## Agenda\n\n- Budget\n- Hiring plan\n- AOB",
+    "excerpt": "Agenda · Budget · Hiring plan · AOB"
+  },
+  {
+    "name": "a line break inside a paragraph separates too, as Beacon Markdown shows it",
+    "input": "Office 3\nMain Street 5",
+    "excerpt": "Office 3 · Main Street 5"
+  },
+  {
+    "name": "a heading, list items and a paragraph",
+    "input": "## Standup moved\n\n- Tuesday 10:00\n- Room 4\n\nBring notes",
+    "excerpt": "Standup moved · Tuesday 10:00 · Room 4 · Bring notes"
+  },
+  {
+    "name": "line breaks and paragraphs, the last after punctuation-free lines",
+    "input": "Hi team\nThe build is green\n\nThanks!",
+    "excerpt": "Hi team · The build is green · Thanks!"
+  },
+  {
+    "name": "lines ending in sentence punctuation or a comma are followed by a space",
+    "input": "Lunch at 12:30?\n\nBring a friend.\nDear all,\nsee below:\n\n- soup",
+    "excerpt": "Lunch at 12:30? Bring a friend. Dear all, see below: soup"
+  },
+  {
+    "name": "punctuation inside closing quotes and brackets, and in full-width forms, counts too",
+    "input": "She said \"yes.\"\n\n(See below.)\n\n締め切り。\n\n次へ",
+    "excerpt": "She said \"yes.\" (See below.) 締め切り。 次へ"
+  },
+  {
+    "name": "Arabic and Devanagari punctuation counts too",
+    "input": "هل أنت هنا؟\nنعم\n\nठीक है।\nचलो",
+    "excerpt": "هل أنت هنا؟ نعم · ठीक है। चलो"
+  },
+  {
+    "name": "a line of nothing but an override is no line, and punctuation before one still counts",
+    "input": "One\n\n\u202e\n\nTwo.\u202c\nThree",
+    "excerpt": "One · Two. Three"
+  },
+  {
+    "name": "bidi overrides and isolates are dropped, and marks stay: right-to-left text needs them",
+    "input": "a \u202eb\u202c \u2066c\u2069 \u200fd",
+    "excerpt": "a b c \u200fd"
+  },
+  {
+    "name": "hard breaks, with two spaces or a backslash, separate",
+    "input": "a  \nb\\\nc",
+    "excerpt": "a · b · c"
+  },
+  {
+    "name": "each line of a code block is a line",
+    "input": "Run this:\n\n```sh\nnpm test\nnpm run build\n```",
+    "excerpt": "Run this: npm test · npm run build"
+  },
+  {
+    "name": "quotes, nested lists and dividers add no lines of their own",
+    "input": "> Quoted line\n\n---\n\n- a\n  - b\n- c",
+    "excerpt": "Quoted line · a · b · c"
+  },
+  {
+    "name": "an image is its description",
+    "input": "![Team photo](https://example.com/p.png)\nTaken today",
+    "excerpt": "Team photo · Taken today"
+  },
+  {
+    "name": "whitespace inside a line collapses, and hashtags show as written",
+    "input": "Ship   it  #Release\tday",
+    "excerpt": "Ship it #Release day"
+  },
+  {
+    "name": "an empty body has no excerpt",
+    "input": "",
+    "excerpt": null
+  },
+  {
+    "name": "a body of whitespace has no excerpt",
+    "input": "  \n\t ",
+    "excerpt": null
+  },
+  {
+    "name": "a body of nothing but an override has no excerpt",
+    "input": "\u202e",
+    "excerpt": null
+  },
+  {
+    "name": "a divider alone has no excerpt",
+    "input": "---",
+    "excerpt": null
+  }
+]
