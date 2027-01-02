@@ -73,9 +73,11 @@ function renderComposer() {
   return {...rendered, editor: () => screen.findByRole('textbox', {name: 'Write a post'})};
 }
 
-/** The composer's file picker, behind the attach button. */
-function filePicker(): HTMLInputElement {
-  const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+/** The composer's file picker, behind the attach button (the toolbar's takes images only). */
+function filePicker(root: ParentNode = document): HTMLInputElement {
+  const input = Array.from(root.querySelectorAll<HTMLInputElement>('input[type="file"]')).find(
+    candidate => candidate.accept === ''
+  );
   if (!input) throw new Error('No file picker');
   return input;
 }
@@ -368,21 +370,22 @@ describe('attaching files to a new post', () => {
     expect(within(tray()).getByText('dropped.png')).toBeDefined();
   });
 
-  it('takes images pasted into the text, but not text that comes with a picture of itself', async () => {
+  it('takes files pasted into the text, but not text that comes with a picture of itself', async () => {
     // Lexical tells pastes apart by their classes, which jsdom lacks.
     vi.stubGlobal('ClipboardEvent', class ClipboardEvent extends Event {});
     vi.stubGlobal('DragEvent', class DragEvent extends Event {});
     const {user, editor} = renderComposer();
     const box = await editor();
     await user.click(box);
-    const screenshot = localFile('Screenshot.png', 'image/png');
+    // (Pasted images go in the text: see images/ComposerImages.test.tsx.)
+    const minutes = localFile('minutes.pdf', 'application/pdf');
 
     fireEvent.paste(box, {
-      clipboardData: {types: ['Files'], files: [screenshot], getData: () => ''}
+      clipboardData: {types: ['Files'], files: [minutes], getData: () => ''}
     });
 
-    expect(xhr.latest().file?.name).toBe('Screenshot.png');
-    expect(within(tray()).getByText('Screenshot.png')).toBeDefined();
+    expect(xhr.latest().file?.name).toBe('minutes.pdf');
+    expect(within(tray()).getByText('minutes.pdf')).toBeDefined();
 
     fireEvent.paste(box, {
       clipboardData: {
@@ -713,7 +716,7 @@ describe('leaving while files are on their way', () => {
     await user.click(within(article!).getByRole('button', {name: /Actions/}));
     await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
     await within(article!).findByRole('textbox', {name: 'Edit post'});
-    await user.upload(article!.querySelector<HTMLInputElement>('input[type="file"]')!, [file]);
+    await user.upload(filePicker(article), [file]);
     await user.click(within(article!).getByRole('button', {name: 'Save'}));
     return article!;
   }

@@ -155,6 +155,15 @@ export interface AttachmentsSummary {
   readonly done: number;
 }
 
+/**
+ * Where screen-reader focus goes once the item at `index` has been taken out of the tray (`items` is
+ * what's left): the item now in its place, or the one before it when it was the last. Null when none
+ * is left, and focus goes back to the composer.
+ */
+export function focusAfterRemoval(items: readonly DraftAttachment[], index: number): string | null {
+  return items[Math.min(index, items.length - 1)]?.key ?? null;
+}
+
 /** The line under the composer's attachments: what failed, what's still uploading, or how many there are. */
 export function attachmentsStatus(summary: AttachmentsSummary, target: AttachmentTarget = 'post'): string {
   const verb = target === 'post' ? 'post' : 'send';

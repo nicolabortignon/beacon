@@ -142,10 +142,11 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
   }
 
   const stops = [
-    client.on('message.created', ({ conversationId, message: sent }) => {
-      // Read as a page's messages are, so one from a server without replies, reactions or edits
-      // has none of them rather than missing fields.
-      const message = parseConversationMessage(sent) ?? sent;
+    client.on('message.created', ({ conversationId, message: data }) => {
+      // The stream checks only the envelope: the message is read as a page's are, so a malformed
+      // attachment is dropped (the message kept) and a message that can't be read is ignored.
+      const message = parseConversationMessage(data);
+      if (message === undefined) return;
       signals.emit({ type: 'message', message });
       const own = message.author.id === readerId;
       // Replayed after it was deleted, it comes as its tombstone: nothing to read, and the server

@@ -116,8 +116,8 @@ export const ANNOUNCEMENT_LIMITS = {
 // The server's rules for one-line names (crates/server/src/validate.rs, `required_line`), which
 // titles follow.
 
-/** Zero-width space, direction marks, embeddings, overrides and isolates, byte order mark. */
-const INVISIBLE_FORMATTING = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u;
+/** Zero-width space, direction marks (Arabic letter mark too), embeddings, overrides and isolates, byte order mark. */
+const INVISIBLE_FORMATTING = /[\u200b\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]/u;
 /** The zero-width non-joiner and joiner, which draw nothing by themselves. */
 const JOINERS_AND_SPACES = /^[\u200c\u200d\s]*$/u;
 const CONTROL = /\p{Cc}/u;

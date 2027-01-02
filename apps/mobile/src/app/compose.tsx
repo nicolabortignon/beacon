@@ -45,6 +45,7 @@ import { useUploadWait } from '@/lib/composer/useUploadWait';
 import { checkPoll, newPollDraft, pollDraftHasContent, pollDraftReducer, pollToSend, type PollDraft, type SentPoll } from '@/lib/engagement/pollBuilder';
 import { textStyleAt, type TextStyle, type ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
+import { focusForScreenReader } from '@/lib/feedback';
 import { audienceLine, privacyLabel } from '@/lib/groups';
 import { createPost, editPost, searchHashtags } from '@/lib/groupsApi';
 import { newIdempotencyKey } from '@/lib/idempotency';
@@ -438,7 +439,7 @@ export default function ComposeScreen() {
             />
           </ScrollView>
         ) : null}
-        <ComposerAttachments attachments={media.attachments} disabled={sending} />
+        <ComposerAttachments attachments={media.attachments} disabled={sending} onEmptied={() => focusForScreenReader(input.current)} />
         <ComposerLinkPreview linkPreview={media.linkPreview} />
         {check.problem !== null || check.counter !== null ? (
           <Text variant="meta" tone={check.problem !== null ? 'negative' : 'default'} accessibilityLiveRegion="polite">

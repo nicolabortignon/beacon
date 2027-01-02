@@ -1,7 +1,7 @@
 import linkifyPackage from 'linkify-it/package.json';
 import { describe, expect, it } from 'vitest';
 import fixtures from '../../../../contracts/beacon-markdown/fixtures.json';
-import type { Block } from './ast';
+import type { Block, PlacedImage } from './ast';
 import { extractBeaconMarkdown } from './extract';
 import { parseBeaconMarkdown } from './parse';
 
@@ -13,6 +13,8 @@ interface Fixture {
   hashtags: string[];
   plainText: string;
   links: string[];
+  /** Present only for posts with image blocks: every one, in order. */
+  images?: PlacedImage[];
   /** Present, and true, only for posts whose blocks nest too deep. */
   tooDeep?: boolean;
   /** Present only for posts with an ambiguous indent: the 1-based line. */
@@ -42,12 +44,13 @@ describe('Beacon Markdown conformance fixtures', () => {
       expect(parseBeaconMarkdown(fixture.input)).toStrictEqual(fixture.ast);
     });
 
-    it('extracts the expected mentions, hashtags, links, plain text and flags', () => {
+    it('extracts the expected mentions, hashtags, links, plain text, images and flags', () => {
       expect(extractBeaconMarkdown(fixture.input)).toStrictEqual({
         mentions: fixture.mentions,
         hashtags: fixture.hashtags,
         links: fixture.links,
         plainText: fixture.plainText,
+        images: fixture.images ?? [],
         tooDeep: fixture.tooDeep ?? false,
         ambiguousIndentLine: fixture.ambiguousIndentLine ?? null,
       });

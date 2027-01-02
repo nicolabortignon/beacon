@@ -1,13 +1,14 @@
-// A post's images, laid out as on web (lib/media/grid.ts), each opening the full-screen viewer.
-// Images come from the server with the session token and show their ThumbHash while they load.
+// A post's images, laid out as on web (lib/media/grid.ts), each opening the full-screen viewer,
+// which the post card holds (one for the images in its text and the grid: usePostImages). Images
+// come from the server with the session token and show their ThumbHash while they load (MediaImage).
 // Cells use `thumb` when it's sharp enough and `large` otherwise; animated GIFs are stills here
 // (the server's `large` and `thumb` are their first frame), marked "GIF", and play in the viewer.
-// A chat message's images use it too, at the thread's width and kept in memory only; there a long
-// press opens the message's actions, and the first image can offer them to screen readers.
+// A chat message's images use it too, at the thread's width and kept in memory only; the message
+// holds their viewer (components/chat/ChatAttachments.tsx). There a long press opens the message's
+// actions, and the first image can offer them to screen readers.
 
 import type { Attachment } from '@beacon/core';
 import { MAX_CONTENT_WIDTH, Text, useTheme } from '@beacon/ui-native';
-import { Image } from 'expo-image';
 import { useState } from 'react';
 import {
   PixelRatio,
@@ -20,16 +21,17 @@ import {
 } from 'react-native';
 import { gridLayout, imageLabel, initialGridWidth, prefixedLabel, type GridCell } from '@/lib/media/grid';
 import { imageCachePolicy, type ImageCachePolicy } from '@/lib/media/imageCache';
+import { openImagesHint } from '@/lib/media/placed';
 import { imagePathFor } from '@/lib/media/urls';
-import { useMediaSource, useReduceMotion } from './hooks';
-import { MediaIcon } from './MediaIcon';
-import { MediaViewer } from './MediaViewer';
+import { MediaImage } from './MediaImage';
 
 export interface AttachmentGridProps {
   images: readonly Attachment[];
+  /** An image was pressed: open the viewer on `images[index]`. */
+  onOpen: (index: number) => void;
   /** A set width (a chat message's attachments), in place of the width it's laid out at. */
   fixedWidth?: number;
-  /** Chat images: kept in memory only, never on disk (lib/media/imageCache.ts), here and in the viewer. */
+  /** Chat images: kept in memory only, never on disk (lib/media/imageCache.ts); the caller's viewer takes `memoryOnly` too. */
   memoryOnly?: boolean;
   /** Said before the first image's label: a chat message's label, when nothing else of it shows. */
   labelPrefix?: string | null;
@@ -42,6 +44,7 @@ export interface AttachmentGridProps {
 
 export function AttachmentGrid({
   images,
+  onOpen,
   fixedWidth,
   memoryOnly = false,
   labelPrefix = null,
@@ -53,7 +56,6 @@ export function AttachmentGrid({
   const { width: windowWidth } = useWindowDimensions();
   // Measured on layout; until then, the width a post card (padding spacing-300) gives it.
   const [measuredWidth, setWidth] = useState(() => initialGridWidth(windowWidth, MAX_CONTENT_WIDTH, theme.spacing[300]));
-  const [viewing, setViewing] = useState<number | null>(null);
   const width = fixedWidth ?? measuredWidth;
   const layout = gridLayout(images, width);
   const cachePolicy = imageCachePolicy(memoryOnly);
@@ -85,14 +87,13 @@ export function AttachmentGrid({
             count={images.length}
             cachePolicy={cachePolicy}
             labelPrefix={cell.index === 0 ? labelPrefix : null}
-            onPress={() => setViewing(cell.index)}
+            onPress={() => onOpen(cell.index)}
             onLongPress={onLongPress}
             accessibilityActions={cell.index === 0 ? accessibilityActions : undefined}
             onAccessibilityAction={cell.index === 0 ? onAccessibilityAction : undefined}
           />
         ))}
       </View>
-      {viewing !== null ? <MediaViewer images={images} initialIndex={viewing} memoryOnly={memoryOnly} onClose={() => setViewing(null)} /> : null}
     </View>
   );
 }
@@ -110,10 +111,6 @@ interface GridImageProps {
 }
 
 function GridImage({ image, cell, count, cachePolicy, labelPrefix, onPress, onLongPress, accessibilityActions, onAccessibilityAction }: GridImageProps) {
-  const theme = useTheme();
-  const reduceMotion = useReduceMotion();
-  const source = useMediaSource(imagePathFor(image.urls, Math.max(cell.width, cell.height) * PixelRatio.get()));
-  const [failed, setFailed] = useState(false);
   const label = imageLabel(image, cell.index, count);
   const spoken = prefixedLabel(
     labelPrefix,
@@ -126,39 +123,20 @@ function GridImage({ image, cell, count, cachePolicy, labelPrefix, onPress, onLo
     <Pressable
       accessibilityRole="imagebutton"
       accessibilityLabel={spoken}
-      accessibilityHint={count > 1 ? 'Opens the images full screen' : 'Opens the image full screen'}
+      accessibilityHint={openImagesHint(count)}
       accessibilityActions={accessibilityActions}
       onAccessibilityAction={onAccessibilityAction}
       onPress={onPress}
       onLongPress={onLongPress}
       style={({ pressed }) => ({ position: 'absolute', left: cell.x, top: cell.y, width: cell.width, height: cell.height, opacity: pressed ? 0.85 : 1 })}
     >
-      {source !== null && !failed ? (
-        <Image
-          source={source}
-          placeholder={image.placeholder !== null ? { thumbhash: image.placeholder } : undefined}
-          placeholderContentFit="cover"
-          contentFit="cover"
-          cachePolicy={cachePolicy}
-          transition={reduceMotion ? 0 : 150}
-          autoplay={false}
-          recyclingKey={image.id}
-          accessible={false}
-          onError={() => setFailed(true)}
-          style={{ width: cell.width, height: cell.height }}
-        />
-      ) : (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <MediaIcon name="photos" color={theme.colors.neutralSubduedContent} />
-        </View>
-      )}
-      {image.animated ? (
-        <View style={{ position: 'absolute', left: theme.spacing[100], bottom: theme.spacing[100], paddingHorizontal: theme.spacing[75], borderRadius: theme.cornerRadius.small, backgroundColor: 'rgba(0, 0, 0, 0.6)' }}>
-          <Text variant="metaStrong" style={{ color: 'rgb(255, 255, 255)' }}>
-            GIF
-          </Text>
-        </View>
-      ) : null}
+      <MediaImage
+        image={image}
+        path={imagePathFor(image.urls, Math.max(cell.width, cell.height) * PixelRatio.get())}
+        width={cell.width}
+        height={cell.height}
+        cachePolicy={cachePolicy}
+      />
       {cell.more > 0 ? (
         <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0, 0, 0, 0.5)' }}>
           <Text variant="titleXl" style={{ color: 'rgb(255, 255, 255)' }}>{`+${cell.more}`}</Text>

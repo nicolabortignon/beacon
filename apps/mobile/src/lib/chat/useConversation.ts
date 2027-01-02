@@ -76,7 +76,10 @@ export interface ConversationThread {
   readonly messages: readonly ChatMessage[];
   /** Each message's Beacon Markdown by its id in the thread, for drawing its body. */
   readonly bodies: ReadonlyMap<string, string>;
-  /** The attachments of each message that has some, by its id in the thread (none once it's deleted). */
+  /**
+   * The attachments of each message that has some, by its id in the thread: none once it's deleted,
+   * and none at all once the reader is `removed`.
+   */
   readonly attachments: ReadonlyMap<string, readonly Attachment[]>;
   /**
    * The server's messages by id, as the reader sees them (with their own deletions and reactions on
@@ -509,12 +512,14 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
   }, [shown, pending]);
   const attachments = useMemo(() => {
     const map = new Map<string, readonly Attachment[]>();
+    // No longer in it: its attachments stop showing (their messages still say what they had).
+    if (removed) return map;
     for (const message of shown) {
       if (message.attachments.length > 0 && message.deletedAt === null && !message.removedByModerator) map.set(message.id, message.attachments);
     }
     for (const entry of pending) if (entry.attachments.length > 0) map.set(entry.localId, entry.attachments);
     return map;
-  }, [shown, pending]);
+  }, [shown, pending, removed]);
 
   const send = useCallback(
     (text: string, files: readonly Attachment[] = [], replyTo: PendingReply | null = null) => void outbox.send(api, id, text, files, replyTo),

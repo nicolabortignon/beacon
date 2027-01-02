@@ -127,20 +127,26 @@ const MAX_DESCRIPTION = MEDIA_LIMITS.altTextMaxLength.toLocaleString('en-GB');
  * when that could help; and "Add description" for images. With more than one, each control names
  * its file's place ("Remove image.png, 2 of 3"), as files can share a name. When a button goes
  * (Remove, Cancel, Try again), focus moves to the item's own button, or the next one (or
- * `onEmptied` when none is left).
+ * `onEmptied` when none is left). Images placed in the text (`placed`) show there instead, but
+ * count towards the limit.
  */
 export function AttachmentTray({
   attachments,
+  placed,
   limitNoteId,
   onEmptied
 }: {
   attachments: DraftAttachments;
+  /** The keys of the items placed in the text, which the tray leaves out. */
+  placed?: ReadonlySet<string>;
   /** The ID for what's said when no more files can be added, which the attach button cites. */
   limitNoteId: string;
   /** Where focus goes when the last item has been taken out. */
   onEmptied: () => void;
 }) {
-  const {items, notice} = attachments;
+  const {notice} = attachments;
+  const all = attachments.items;
+  const items = placed?.size ? all.filter(item => !placed.has(item.key)) : all;
   const [describing, setDescribing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const corners = useRef(new Map<string, {focus(): void}>());
@@ -155,7 +161,8 @@ export function AttachmentTray({
     else onEmptied();
   }, [refocusAt, items, onEmptied]);
 
-  if (items.length === 0 && !notice) return null;
+  const isFull = all.length >= MEDIA_LIMITS.maxAttachments;
+  if (items.length === 0 && !notice && !isFull) return null;
   const placeOf = (index: number) => (items.length > 1 ? `, ${index + 1} of ${items.length}` : '');
 
   const takeOut = (item: DraftAttachment, index: number) => {
@@ -164,7 +171,6 @@ export function AttachmentTray({
     setRefocusAt(index);
   };
 
-  const isFull = items.length >= MEDIA_LIMITS.maxAttachments;
   const limitNote =
     notice ??
     (isFull

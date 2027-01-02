@@ -1,7 +1,8 @@
 // Typed calls for chat (Arcturus), compiled against the server's OpenAPI contract as generated into
 // @beacon/api (../contract.ts). Every answer is parsed before screens see it: a malformed answer
 // becomes an `invalid-response` error instead of a crash while rendering, and one malformed
-// conversation or message in a list is dropped rather than hiding the rest.
+// conversation, message or attachment in a list is dropped rather than hiding the rest. Live
+// messages go through the same parser (routing.ts).
 
 import {
   CHAT_ROLES,
@@ -33,7 +34,7 @@ import { contractPath, type QueryParams, type RequestJson } from '../contract';
 import { PEOPLE_PAGE_SIZE, noReactions, parseReactionSummary, parseReactorsPage } from '../engagementApi';
 import { parseUnreadCounts } from '../notificationsApi';
 import { parseAttachment } from '../mediaApi';
-import { nullableText, parseEvery, parseList, wholeNumber } from '../parsing';
+import { nullableText, parseList, wholeNumber } from '../parsing';
 
 /** Conversations asked for at a time (the server's default; it allows up to 50). */
 export const CONVERSATIONS_PAGE_SIZE = 20;
@@ -215,14 +216,15 @@ export function parseConversationMessage(data: unknown): ConversationMessage | u
   // A tombstone's fields (Eltanin); a message without them is one that's there.
   const deletedAt = nullableText(data.deletedAt);
   const removedByModerator = data.removedByModerator ?? false;
-  // Attachments (Bellatrix): a message without them has none.
-  const attachments = data.attachments === undefined ? [] : parseEvery(data.attachments, parseAttachment);
+  // Attachments (Bellatrix): a message without them has none. Read leniently: a malformed one is
+  // dropped and the message kept, so its text and other attachments still show.
+  const attachments = parseList(data.attachments, parseAttachment) ?? [];
   // Replies, reactions and edits (Bellatrix part 4): a message without them is none of those, and
   // a malformed quote or summary reads as none rather than dropping the message.
   const replyTo = parseQuote(data.replyTo);
   const reactions = parseReactionSummary(data.reactions) ?? noReactions();
   const editedAt = nullableText(data.editedAt) ?? null;
-  if (author === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean' || attachments === undefined) return undefined;
+  if (author === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
   return {
     id: data.id,
     conversationId: data.conversationId,

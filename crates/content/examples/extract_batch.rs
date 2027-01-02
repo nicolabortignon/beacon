@@ -21,11 +21,17 @@ fn main() -> io::Result<()> {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         let extracted = beacon_content::extract(&post);
         let mentions: Vec<String> = extracted.mentions.iter().map(ToString::to_string).collect();
+        let images: Vec<_> = extracted
+            .images
+            .iter()
+            .map(|image| json!({"attachmentId": image.attachment.to_string(), "alt": image.alt}))
+            .collect();
         let result = json!({
             "mentions": mentions,
             "hashtags": extracted.hashtags,
             "links": extracted.links,
             "plainText": extracted.plain_text,
+            "images": images,
             "tooDeep": extracted.too_deep,
             "ambiguousIndentLine": extracted.ambiguous_indent_line,
         });
