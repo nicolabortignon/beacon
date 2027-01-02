@@ -84,15 +84,15 @@ describe('ProfilePageSkeleton', () => {
     expectNothingToPress();
   });
 
-  it('keeps places for Edit profile and Saved posts on the reader’s own', async () => {
+  it('keeps a place for Edit profile on the reader’s own, and none for Saved posts (in the account menu)', async () => {
     const {container} = renderComponent(<ProfilePageSkeleton personId={owner.id} />, {
       user: owner
     });
 
     await screen.findByText('Edit profile');
-    expect(buttonPlaces(container)).toEqual(['button', 'button']);
+    expect(buttonPlaces(container)).toEqual(['button']);
     expect(buttonPlace('Edit profile')).not.toBeNull();
-    expect(buttonPlace('Saved posts')).not.toBeNull();
+    expect(screen.queryByText('Saved posts')).toBeNull();
     expect(screen.queryByText('Message')).toBeNull();
     expectNothingToPress();
   });

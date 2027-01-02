@@ -1,11 +1,12 @@
 import { CHAT_LIMITS, type UserSummary } from '@beacon/core';
-import { Avatar, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, Tag, Text, TextField, useTheme } from '@beacon/ui-native';
+import { InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, Tag, Text, TextField, useTheme } from '@beacon/ui-native';
 import { Stack, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { FlatList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { HeaderButton } from '@/components/HeaderButton';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { listUsers } from '@/lib/accountsApi';
 import { conversationsStore } from '@/lib/chat/conversations';
 import { MAX_OTHERS, chosenText, nameError, startChat, startLabel, toggleChosen } from '@/lib/chat/newChat';
@@ -167,7 +168,7 @@ export default function NewChatScreen() {
               title={item.displayName}
               strong
               description={jobLine(item)}
-              leading={<Avatar name={item.displayName} id={item.id} size={44} />}
+              leading={<PersonAvatar person={item} size={44} />}
               selected={isChosen}
               disabled={full && !isChosen}
               onPress={() => setChosen((current) => toggleChosen(current, item))}

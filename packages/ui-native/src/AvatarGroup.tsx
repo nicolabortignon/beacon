@@ -20,8 +20,8 @@ import { useTheme } from './theme';
  * together: a group chat's members, and later who has seen a message.
  *
  * - S2 gap: S2's AvatarGroup is a web component around S2 `Avatar`s, which draw photos only. This
- *   one stacks the kit's `Avatar` (initials on each person's colour, until photos come with audit
- *   item 8) and adds what S2 leaves to the caller: `max`, which turns the rest into the "+N" label,
+ *   one stacks the kit's `Avatar` (each person's photo over their initials, in their own colour)
+ *   and adds what S2 leaves to the caller: `max`, which turns the rest into the "+N" label,
  *   `total`, for a group whose `people` are only its first few (a group chat lists up to 5 members),
  *   and the accessible name, built from the people unless `label` is given. S2's "+N" only goes after
  *   the avatars; `overflowPosition="below"` centres it under them instead, so a group fits a square
@@ -95,7 +95,7 @@ export function AvatarGroup({
     >
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         {visible.map((person, index) => (
-          <Avatar key={person.id} name={person.name} id={person.id} size={size} style={[avatarGroupItemOffset(index, size), ring]} />
+          <Avatar key={person.id} name={person.name} id={person.id} photo={person.photo} size={size} style={[avatarGroupItemOffset(index, size), ring]} />
         ))}
       </View>
       {count !== null ? (

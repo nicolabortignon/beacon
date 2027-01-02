@@ -1,5 +1,6 @@
 import {
   type Comment,
+  commentTombstone,
   type Group,
   type GroupSummary,
   type Page,
@@ -300,7 +301,7 @@ export function routeLiveEvents(
       if (comment) invalidateSoon(listOf(comment), LIVE_REFETCH_SPREAD_MS.content, true);
     }),
 
-    client.on('comment.deleted', ({commentId, postId, commentCount}) => {
+    client.on('comment.deleted', ({commentId, postId, commentCount, removedByModerator}) => {
       const changing = localChangeKeys.comments(postId);
       const isChangingHere = checkAfterLocalChange(
         changing,
@@ -310,6 +311,15 @@ export function routeLiveEvents(
       if (isDeletingComment(queryClient, commentId)) return;
       const comment = findCachedComment(queryClient, postId, commentId);
       if (!comment) {
+        if (!isChangingHere) setCommentCount(postId, commentCount);
+        return;
+      }
+      if (removedByModerator) {
+        // A moderator removed it (Eltanin): its tombstone takes its place, its replies stay, and
+        // the lists' counts (which count tombstones) don't move; the post's count does.
+        void tombstoneKeepingFocus(commentId, () =>
+          writeLive([listFilter(comment)], () => patchComment(queryClient, comment, commentTombstone))
+        );
         if (!isChangingHere) setCommentCount(postId, commentCount);
         return;
       }
@@ -468,6 +478,26 @@ function withVotes(poll: Poll, {options, voterCount, closedAt}: PollChangedData)
     voterCount,
     closedAt
   };
+}
+
+/**
+ * Runs `change`, which turns the comment `commentId` into its tombstone, taking its menu and
+ * buttons away. If focus was in it, the tombstone takes focus once the page has caught up, unless
+ * focus has found somewhere else to be meanwhile.
+ */
+async function tombstoneKeepingFocus(commentId: string, change: () => Promise<void>) {
+  const find = () => document.querySelector(`[data-comment-id="${CSS.escape(commentId)}"]`);
+  const hadFocus = find()?.contains(document.activeElement) ?? false;
+  await change();
+  if (!hadFocus) return;
+  // The cache tells React in a task of its own; the frame after it has the page changed.
+  setTimeout(() =>
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return;
+      find()?.querySelector<HTMLElement>('[data-comment-tombstone]')?.focus();
+    })
+  );
 }
 
 /**

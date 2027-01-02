@@ -31,7 +31,7 @@ use super::events::{
 use super::hub::{Audience, Outgoing, Prepared, Realtime};
 use crate::chat::{self, ChatRole, ConversationMessage};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
-use crate::policy::{self, Actor, GroupFacts};
+use crate::policy::{self, Actor, GroupFacts, sql_comment_listed};
 use crate::users::{OrgRole, UserSummary};
 use crate::{AppState, comments, notifications, polls, reactions, views};
 
@@ -428,11 +428,13 @@ impl Facts {
             .collect();
         }
         if !comments.is_empty() {
-            // A reply is gone once its thread's top-level comment is.
-            facts.live_comments = sqlx::query_scalar(
+            // A reply is gone once its thread's top-level comment is, unless a moderator removed
+            // that: its replies stay, under its tombstone.
+            facts.live_comments = sqlx::query_scalar(concat!(
                 "select c.id from comments c left join comments t on t.id = c.parent_id \
-                 where c.id = any($1) and c.deleted_at is null and t.deleted_at is null",
-            )
+                 where c.id = any($1) and c.deleted_at is null and ",
+                sql_comment_listed!("t")
+            ))
             .bind(&comments)
             .fetch_all(db)
             .await?
@@ -712,6 +714,7 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
             Change::CommentDeleted {
                 comment_id,
                 post_id,
+                removed_by_moderator,
             },
             Some(group_id),
         ) => RealtimeEvent::CommentDeleted(CommentDeletedData {
@@ -719,6 +722,7 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
             post_id,
             group_id,
             comment_count: facts.comment_counts.get(&post_id).copied().unwrap_or(0),
+            removed_by_moderator,
         }),
         (
             Change::ReactionsChanged {

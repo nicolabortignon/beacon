@@ -400,6 +400,14 @@ assert_eq "Beacon 0.0.3" "$(git -C "$REPO" tag -l --format='%(contents:subject)'
 assert_eq "$SUMMARY_UNDER_HEADING||### Added|- Pushed from another clone." "$(tag_notes v0.0.3)" \
   "...and opens its notes"
 
+# ---------------------------------------------------------------- before a release
+
+section "the dependency audit (security baseline F7)"
+AUDIT="$ROOT/scripts/security/audit-deps.sh"
+assert_ok "scripts/security/audit-deps.sh exists and is executable" test -x "$AUDIT"
+assert_ok "...is valid bash" bash -n "$AUDIT"
+assert_ok "...and release.sh says to run it first" grep -q 'scripts/security/audit-deps.sh' "$ROOT/scripts/release.sh"
+
 echo
 if [ "$FAIL" = 0 ]; then
   echo "release_test: all $PASS checks passed"

@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -59,8 +59,9 @@ struct LoginLookup {
 
 /// Sign in
 ///
-/// Signs in with an email address and password. Web clients get the `beacon_session` cookie,
-/// mobile clients a bearer token. A wrong email and a wrong password get the same answer.
+/// Signs in with an email address and password. Web clients get the session cookie
+/// (`__Host-beacon_session` over HTTPS, `beacon_session` otherwise), mobile clients a bearer
+/// token. A wrong email and a wrong password get the same answer.
 /// Failed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email
 /// from addresses that have failed on it, so others can't lock someone out.
 #[utoipa::path(
@@ -153,11 +154,7 @@ pub(crate) async fn logout(
         .execute(&auth.db)
         .await?;
     state.realtime().close_sessions(&[auth.session.id]);
-    Ok((
-        StatusCode::NO_CONTENT,
-        [(header::SET_COOKIE, session::clear_cookie_header())],
-    )
-        .into_response())
+    Ok((StatusCode::NO_CONTENT, session::clear_cookies()).into_response())
 }
 
 /// Current session
@@ -261,8 +258,7 @@ pub(crate) async fn revoke_session(
     state.realtime().close_sessions(&[id]);
 
     if id == auth.session.id && auth.credential == Credential::Cookie {
-        let clear = [(header::SET_COOKIE, session::clear_cookie_header())];
-        return Ok((StatusCode::NO_CONTENT, clear).into_response());
+        return Ok((StatusCode::NO_CONTENT, session::clear_cookies()).into_response());
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }

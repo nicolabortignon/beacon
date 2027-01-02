@@ -17,6 +17,7 @@ import {auditFiltersFrom} from './lib/auditLog';
 import {conversationQuery} from './lib/chat';
 import {groupQuery} from './lib/groups';
 import {groupsFiltersFrom} from './lib/groupsAdmin';
+import {moderationCaseQuery, moderationSearchFrom} from './lib/moderation';
 import {profileQuery} from './lib/people';
 import {peopleFiltersFrom} from './lib/peopleAdmin';
 import {
@@ -81,6 +82,12 @@ const pages = {
   announcements: lazyRouteComponent(() => import('./routes/announcements'), 'AnnouncementsPage'),
   announcement: lazyRouteComponent(() => import('./routes/announcement'), 'AnnouncementPage'),
   adminAudit: lazyRouteComponent(() => import('./routes/admin-audit'), 'AdminAuditPage'),
+  reports: lazyRouteComponent(() => import('./routes/admin-people'), 'ReportsLayout'),
+  moderation: lazyRouteComponent(() => import('./routes/moderation'), 'ModerationPage'),
+  moderationCase: lazyRouteComponent(
+    () => import('./routes/moderation-case'),
+    'ModerationCasePage'
+  ),
   changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
@@ -420,6 +427,42 @@ const adminAuditRoute = createRoute({
   component: pages.adminAudit
 });
 
+/** Admin's Reports tab is the moderation queue, which group moderators use too. */
+const adminReportsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'reports',
+  beforeLoad: () => {
+    throw redirect({to: '/moderation', replace: true});
+  }
+});
+
+/**
+ * The Reports pages (Eltanin), at their own addresses: inside Admin's tabs for owners and admins,
+ * on their own for group admins and moderators.
+ */
+const reportsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  id: 'reports',
+  component: pages.reports
+});
+
+/** The moderation queue (Eltanin): open or resolved cases, by what its address says. */
+const moderationRoute = createRoute({
+  getParentRoute: () => reportsRoute,
+  path: 'moderation',
+  validateSearch: moderationSearchFrom,
+  component: pages.moderation
+});
+
+/** One case. Loaded before the page shows, so its heading is there on arrival. */
+const moderationCaseRoute = createRoute({
+  getParentRoute: () => reportsRoute,
+  path: 'moderation/$caseId',
+  loader: ({context: {queryClient}, params: {caseId}}) =>
+    queryClient.prefetchQuery(moderationCaseQuery(caseId)),
+  component: pages.moderationCase
+});
+
 /** What's new: every release in CHANGELOG.md, with the running version marked. */
 const changelogRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -504,8 +547,10 @@ const routeTree = rootRoute.addChildren([
       adminAnnouncementsRoute,
       adminOrganisationRoute,
       adminAuditRoute,
+      adminReportsRoute,
       adminSampleDataRoute
     ]),
+    reportsRoute.addChildren([moderationRoute, moderationCaseRoute]),
     changelogRoute,
     unknownPageRoute
   ]),

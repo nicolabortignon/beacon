@@ -121,7 +121,7 @@ vi.mock('expo-image-manipulator', () => ({
   },
 }));
 
-const { nativeAttachmentDeps, pickFiles, pickPhotos, takePhoto, uploadTransport } = await import('./native');
+const { nativeAttachmentDeps, pickFiles, pickPhotos, pickProfilePhoto, takePhoto, uploadTransport } = await import('./native');
 
 beforeEach(() => {
   fakes.disk.clear();
@@ -173,6 +173,28 @@ describe('pickPhotos', () => {
   it('gives nothing when the person cancels', async () => {
     picker.launchImageLibraryAsync.mockResolvedValue({ canceled: true, assets: null });
     expect(await pickPhotos(10)).toBeNull();
+  });
+});
+
+describe('pickProfilePhoto', () => {
+  it('asks for one photo, cropped square in the system’s editor, in its most compatible form', async () => {
+    picker.launchImageLibraryAsync.mockResolvedValue({ canceled: false, assets: [asset({ fileName: 'IMG_0001.JPG', mimeType: 'image/jpeg', width: 1200, height: 1200 })] });
+    const photo = await pickProfilePhoto();
+    expect(picker.launchImageLibraryAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], exif: false, preferredAssetRepresentationMode: 'compatible' }),
+    );
+    expect(picker.launchImageLibraryAsync.mock.calls[0]![0]).not.toHaveProperty('allowsMultipleSelection', true);
+    expect(photo).toMatchObject({ convert: false, file: { name: 'IMG_0001.JPG', mimeType: 'image/jpeg', kind: 'image', size: 2000, width: 1200, height: 1200 } });
+  });
+
+  it('marks a HEIC for conversion, and names a photo without one', async () => {
+    picker.launchImageLibraryAsync.mockResolvedValue({ canceled: false, assets: [asset({ fileName: null, mimeType: 'image/heic' })] });
+    expect(await pickProfilePhoto()).toMatchObject({ convert: true, file: { name: 'photo.jpg' } });
+  });
+
+  it('gives nothing when the person cancels', async () => {
+    picker.launchImageLibraryAsync.mockResolvedValue({ canceled: true, assets: null });
+    expect(await pickProfilePhoto()).toBeNull();
   });
 });
 

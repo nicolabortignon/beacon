@@ -1,11 +1,11 @@
 // The body of a post's screen once the post has loaded: the post, then its comments ("View earlier
 // comments" above, replies under each comment on request), and the comment bar docked at the
 // bottom, above the keyboard. A long press on a comment opens an action sheet (React, Reply, Copy
-// text, Edit, Delete, as its viewer flags allow). People who can't comment see why instead of the bar,
-// except while editing a comment of theirs, which authors who left an open group can still do. Opened
-// from a link to a comment (a notification), it loads the thread until that comment is there, scrolls
-// to it and moves screen readers to it, unless the reader has started scrolling, typing or pressing
-// things first.
+// text, Edit, Delete, as its viewer flags allow, and Report on others' comments). People who can't
+// comment see why instead of the bar, except while editing a comment of theirs, which authors who
+// left an open group can still do. Opened from a link to a comment (a notification), it loads the
+// thread until that comment is there, scrolls to it and moves screen readers to it, unless the
+// reader has started scrolling, typing or pressing things first.
 
 import type { Comment, Post, ReactionType } from '@beacon/core';
 import { MAX_CONTENT_WIDTH, ProgressCircle, Text, useShowToast, useTheme, useToastBottomInset } from '@beacon/ui-native';
@@ -21,6 +21,7 @@ import { CommentsClosedNotice } from '@/components/engagement/CommentsClosedNoti
 import { PostScreenContext } from '@/components/engagement/PostScreenContext';
 import { ReactionPicker } from '@/components/engagement/ReactionPicker';
 import { useActionSheet } from '@/components/ActionSheetHost';
+import { useReportSheet } from '@/components/moderation/ReportSheet';
 import { PostCard } from '@/components/PostCard';
 import { serializeSegments } from '@/lib/composer/segments';
 import type { BodyRejection } from '@/lib/composer/submission';
@@ -48,6 +49,7 @@ import type { ReactionControls } from '@/lib/engagement/useReaction';
 import { useReportOpened } from '@/lib/engagement/useViewReporting';
 import { appEvents } from '@/lib/events';
 import { announce } from '@/lib/feedback';
+import { mayReport } from '@/lib/reports';
 import { useApi, useSession } from '@/lib/session';
 import { systemConfirmsCopy, useShowFailure } from '@/lib/toast';
 import { useKeyboardHeight } from '@/lib/useKeyboardVisible';
@@ -77,6 +79,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
   const { colors, spacing } = useTheme();
   const headerHeight = useHeaderHeight();
   const showSheet = useActionSheet();
+  const openReport = useReportSheet();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const list = useRef<FlatList<ThreadRow>>(null);
   const showToast = useShowToast();
@@ -202,6 +205,9 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
             dispatchBar({ type: 'edit', comment });
             focusBar();
             return;
+          case 'report':
+            openReport({ kind: 'comment', id: comment.id });
+            return;
           case 'delete':
             confirmDelete(comment);
             return;
@@ -209,7 +215,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
       };
       showSheet({
         title: `Comment by ${comment.author.displayName}`,
-        actions: commentActions(comment).map((action) => ({
+        actions: commentActions(comment, { mayReport: mayReport({ authorId: comment.author.id }, selfId) }).map((action) => ({
           key: action,
           label: COMMENT_ACTION_LABELS[action],
           destructive: action === 'delete',
@@ -218,7 +224,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
         })),
       });
     },
-    [pick, reply, copy, focusBar, confirmDelete, showSheet],
+    [pick, reply, copy, focusBar, confirmDelete, showSheet, openReport, selfId],
   );
 
   /**

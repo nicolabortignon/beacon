@@ -45,6 +45,10 @@ const CHOOSE_AN_IMAGE: &str = "Choose a JPEG, PNG, GIF or WebP image.";
 const UPLOAD_AGAIN: &str = "This upload isn't available. Upload the photo again.";
 /// `beacon_media::MediaError::TooSmall`'s words, said before the worker is asked.
 const TOO_SMALL: &str = "Choose a photo at least 128 pixels wide and tall.";
+/// An image whose short side is 128 px or more, but whose `large` variant (the photo's source,
+/// at most 1,600 px long) is under 128 px on its short side: a long side more than 12.5 times
+/// the short one. Any image up to 12 times is taken.
+const TOO_THIN: &str = "This photo is too long and thin. Choose one whose long side is at most 12 times its short side.";
 const MODERATORS: &str = "Only the organisation's owners and admins can remove someone's photo.";
 const NOT_ACTIVE: &str = "Only active people can change their photo.";
 
@@ -100,13 +104,14 @@ pub struct SetPhotoRequest {
 /// Set my profile photo
 ///
 /// Makes one of the caller's uploads their profile photo. Upload it first (`POST /uploads`:
-/// JPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there); it must be at least 128
-/// px on each side. The media worker remakes it, from the upload's `large` variant (an
-/// animation's first frame), as two JPEG squares cropped from the centre, laid over white, with
-/// no metadata but the colour profile: `large`, up to 512 px, and `thumb`, 128 px. Nothing is
-/// scaled up. The photo is media of its own; the upload is deleted. A photo it replaces stops
-/// being served at once. Audited (`user.updated` with `photo`). At most 10 new photos an hour,
-/// counted before the image is processed.
+/// JPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). It must be at least 128
+/// px on each side, both as uploaded and in its `large` variant (at most 1,600 px long), which
+/// the media worker remakes (an animation's first frame) as two JPEG squares cropped from the
+/// centre, laid over white, with no metadata but the colour profile: `large`, up to 512 px, and
+/// `thumb`, 128 px. Nothing is scaled up. The photo is media of its own; the upload stops being
+/// served, and is deleted with its files 30 days later. A photo it replaces stops being served
+/// at once. Audited (`user.updated` with `photo`). At most 10 new photos an hour, counted before
+/// the image is processed.
 #[utoipa::path(
     put,
     path = "/v1/users/me/photo",
@@ -117,7 +122,8 @@ pub struct SetPhotoRequest {
     responses(
         (status = 200, description = "The caller's account, with the new photo.", body = User),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, or an image the worker refused or couldn't process.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller was deactivated while the request waited.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`: 10 new photos an hour, or 10 images of the caller's waiting to be processed.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`busy`: the server is busy with other images, and this one waited 2 minutes for its turn. Try again after the `Retry-After` header's seconds (30).", body = Problem, content_type = "application/problem+json"),
     ),
@@ -158,19 +164,13 @@ pub(crate) async fn set_mine(
         take_back(&auth.db, &media, &row).await;
         return Err(error);
     }
-    let (user, source_key) = match make_current(&auth, row.id, source.id).await {
-        Ok(done) => done,
+    match make_current(&auth, row.id, source.id).await {
+        Ok(user) => Ok(Json(user)),
         Err(error) => {
             take_back(&auth.db, &media, &row).await;
-            return Err(error);
+            Err(error)
         }
-    };
-    if let Some(key) = source_key
-        && let Err(error) = media.store().delete_prefix(&key).await
-    {
-        tracing::warn!(%error, "can't remove the files of an upload made into a photo");
     }
-    Ok(Json(user))
 }
 
 /// Takes back a photo that didn't become the person's, as far as anyone here can tell: its row
@@ -199,7 +199,8 @@ async fn take_back(db: &sqlx::PgPool, media: &Media, row: &MediaRow) {
 }
 
 /// The upload `id` if the caller may make it their photo: theirs, on no post, an image, and at
-/// least 128 px on each side. `validation_failed` on `uploadId` otherwise.
+/// least 128 px on each side, as uploaded and in its `large` variant. `validation_failed` on
+/// `uploadId` otherwise.
 async fn usable_upload(auth: &AuthSession, id: Uuid) -> Result<MediaRow, ApiError> {
     let row = sqlx::query_as::<_, MediaRow>(concat!(
         "select ",
@@ -216,9 +217,16 @@ async fn usable_upload(auth: &AuthSession, id: Uuid) -> Result<MediaRow, ApiErro
     if row.kind != AttachmentKind::Image {
         return Err(ApiError::invalid("uploadId", CHOOSE_AN_IMAGE));
     }
-    let shortest = row.width.unwrap_or(0).min(row.height.unwrap_or(0));
-    if shortest < i32::try_from(MIN_PHOTO_SIDE).unwrap_or(i32::MAX) {
+    let side = |pixels: Option<i32>| u32::try_from(pixels.unwrap_or(0)).unwrap_or(0);
+    let (width, height) = (side(row.width), side(row.height));
+    if width.min(height) < MIN_PHOTO_SIDE {
         return Err(ApiError::invalid("uploadId", TOO_SMALL));
+    }
+    // The photo is made from the upload's `large` variant, scaled down to 1,600 px long: a long,
+    // thin image can be tall enough as uploaded and too thin there.
+    let (large_width, large_height) = VariantName::Large.size_for(width, height);
+    if large_width.min(large_height) < MIN_PHOTO_SIDE {
+        return Err(ApiError::invalid("uploadId", TOO_THIN));
     }
     Ok(row)
 }
@@ -255,13 +263,9 @@ async fn hold_own(conn: &mut PgConnection, auth: &AuthSession) -> Result<Held, A
 
 /// Makes the stored photo `photo` the caller's, holding their row: the old one detached, the new
 /// one attached, `photo_source` `upload` and any admin's block on Entra's photo lifted, the change
-/// audited, and the upload it came from deleted if no post took it meanwhile. Returns the caller
-/// as they are now and, when the upload was deleted, where its files are.
-async fn make_current(
-    auth: &AuthSession,
-    photo: Uuid,
-    source: Uuid,
-) -> Result<(User, Option<String>), ApiError> {
+/// audited, and the upload it came from detached if no post took it meanwhile. Returns the
+/// caller as they are now.
+async fn make_current(auth: &AuthSession, photo: Uuid, source: Uuid) -> Result<User, ApiError> {
     let mut tx = auth.db.begin().await?;
     let held = hold_own(&mut tx, auth).await?;
     if let Some(old) = held.photo_media_id {
@@ -291,17 +295,18 @@ async fn make_current(
         },
     )
     .await?;
-    let source_key: Option<String> = sqlx::query_scalar(
-        "delete from media \
-         where id = $1 and owner_id = $2 and attached_at is null and detached_at is null \
-         returning storage_key",
+    // Detached, not deleted, unless a post took it meanwhile: row and files go together in the
+    // clean-up, so no file outlives its row.
+    sqlx::query(
+        "update media set detached_at = now() \
+         where id = $1 and owner_id = $2 and attached_at is null and detached_at is null",
     )
     .bind(source)
     .bind(auth.user.id)
-    .fetch_optional(&mut *tx)
+    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok((user, source_key))
+    Ok(user)
 }
 
 /// Detaches a photo that's no longer anyone's: it stops being served at once, and the clean-up
@@ -328,11 +333,22 @@ async fn detach(conn: &mut PgConnection, photo: Uuid) -> Result<(), sqlx::Error>
     responses(
         (status = 200, description = "The caller's account, without a photo.", body = User),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller was deactivated while the request waited.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn remove_mine(auth: AuthSession) -> Result<Json<User>, ApiError> {
+    remove_own(&auth).await.map(Json)
+}
+
+/// Removes the caller's own photo, holding their row: detached, `photo_source` cleared, the change
+/// audited as theirs (`user.updated`). Without a photo, changes nothing and writes no entry.
+/// Returns the caller as they are now.
+async fn remove_own(auth: &AuthSession) -> Result<User, ApiError> {
+    if !policy::can_change_own_photo(auth.user.org_role) {
+        return Err(ApiError::Forbidden(NOT_ACTIVE));
+    }
     let mut tx = auth.db.begin().await?;
-    let held = hold_own(&mut tx, &auth).await?;
+    let held = hold_own(&mut tx, auth).await?;
     let Some(old) = held.photo_media_id else {
         let user = sqlx::query_as::<_, User>(concat!(
             "select ",
@@ -343,7 +359,7 @@ pub(crate) async fn remove_mine(auth: AuthSession) -> Result<Json<User>, ApiErro
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        return Ok(Json(user));
+        return Ok(user);
     };
     detach(&mut tx, old).await?;
     let user = sqlx::query_as::<_, User>(concat!(
@@ -366,7 +382,7 @@ pub(crate) async fn remove_mine(auth: AuthSession) -> Result<Json<User>, ApiErro
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(user))
+    Ok(user)
 }
 
 /// Remove someone's profile photo
@@ -375,8 +391,9 @@ pub(crate) async fn remove_mine(auth: AuthSession) -> Result<Json<User>, ApiErro
 /// for its owner), deactivated people's included. It stops being served at once, and Entra's
 /// photo (when Beacon syncs them) isn't brought back until the person uploads one of their own.
 /// Nobody sets someone else's photo. Audited (`user.photo_removed`, with where the photo came
-/// from: `upload` or `entra`). To remove their own, owners and admins use
-/// `DELETE /users/me/photo`.
+/// from: `upload` or `entra`). With the caller's own ID, anyone active removes their own photo,
+/// exactly as `DELETE /users/me/photo` does (audited as `user.updated`, no block on Entra's
+/// photo, and 204 even without a photo); that route also returns the account.
 #[utoipa::path(
     delete,
     path = "/v1/users/{id}/photo",
@@ -387,7 +404,7 @@ pub(crate) async fn remove_mine(auth: AuthSession) -> Result<Json<User>, ApiErro
     responses(
         (status = 204, description = "Removed."),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: not an owner or admin (or no longer one when the removal's turn came), or, with the caller's own ID, deactivated while the request waited.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such person, or they have no photo.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -395,10 +412,15 @@ pub(crate) async fn remove_theirs(
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    let person: Option<Uuid> = id.parse().ok();
+    if person == Some(auth.user.id) {
+        remove_own(&auth).await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     if !policy::can_remove_photo_of(auth.user.org_role) {
         return Err(ApiError::Forbidden(MODERATORS));
     }
-    let person: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
+    let person = person.ok_or(ApiError::NotFound)?;
     let mut tx = auth.db.begin().await?;
     // The console's lock first, as every owner's and admin's change to people takes it, then who
     // the caller is now: demoted or deactivated while this waited, they change nothing.

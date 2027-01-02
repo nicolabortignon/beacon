@@ -285,8 +285,9 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
         return;
       }
       case 'comment-deleted':
-        // The same deletion twice changes nothing more.
-        if (signal.postId === postId) dispatch({ type: 'comment-removed', commentId: signal.commentId });
+        // The same deletion twice changes nothing more. A moderator's removal leaves a tombstone.
+        if (signal.postId !== postId) return;
+        dispatch({ type: signal.removedByModerator ? 'comment-tombstoned' : 'comment-removed', commentId: signal.commentId });
         return;
       case 'comment-reactions': {
         if (signal.postId !== postId) return;

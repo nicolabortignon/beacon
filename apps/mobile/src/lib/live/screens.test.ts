@@ -50,7 +50,7 @@ describe('feedLiveStep', () => {
   });
 
   it('leaves comments to the post’s screen', () => {
-    expect(feedLiveStep(home, { type: 'comment-deleted', postId: 'p-1', commentId: 'c-1' })).toBeNull();
+    expect(feedLiveStep(home, { type: 'comment-deleted', postId: 'p-1', commentId: 'c-1', removedByModerator: false })).toBeNull();
   });
 });
 
@@ -84,6 +84,7 @@ describe('threadLookups', () => {
     editedAt: null,
     replyCount,
     reactions: noReactionsFixture(),
+    removedByModerator: false,
     viewer: { canEdit: false, canDelete: false, canReply: true, canReact: true },
   });
   const pending = (parentId: string | null): PendingComment => ({

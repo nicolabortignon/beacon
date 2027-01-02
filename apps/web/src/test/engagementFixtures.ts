@@ -56,6 +56,7 @@ export function commentFixture(
     editedAt: null,
     replyCount: 0,
     reactions: noReactionsFixture(),
+    removedByModerator: false,
     ...rest,
     viewer: {canEdit: false, canDelete: false, canReply: false, canReact: false, ...viewer}
   };

@@ -20,6 +20,7 @@ const comment = (id: string, overrides: Partial<Comment> = {}): Comment => ({
   editedAt: null,
   replyCount: 0,
   reactions: noReactionsFixture(),
+  removedByModerator: false,
   viewer: { canEdit: false, canDelete: false, canReply: true, canReact: true },
   ...overrides,
 });

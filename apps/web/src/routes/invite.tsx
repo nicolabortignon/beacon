@@ -22,7 +22,7 @@ import {isUnauthorized, problemOf} from '../lib/http';
 import {clearAccountData, SIGNS_OUT} from '../lib/session';
 import {toast} from '../lib/toast';
 import {dropKeptUnsentPosts} from '../lib/unsent';
-import {newPasswordError, PASSWORD_RULES, required, WEAK_PASSWORD_MESSAGE} from '../lib/validation';
+import {newPasswordError, PASSWORD_RULES, required, weakPasswordMessage} from '../lib/validation';
 
 type Unusable = 'invalid' | 'expired';
 
@@ -221,7 +221,7 @@ function AcceptInvite({
       const problem = problemOf(error);
       const errors =
         problem?.code === 'weak_password'
-          ? {password: WEAK_PASSWORD_MESSAGE}
+          ? {password: weakPasswordMessage(problem)}
           : problem?.code === 'validation_failed'
             ? problem.fieldErrorsIn(['displayName', 'password'])
             : {};

@@ -79,7 +79,7 @@ describe('group page', () => {
     expect(within(heading).getByRole('status').textContent).toBe('Loading group…');
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.queryByRole('tab')).toBeNull();
-    expect(document.title).toBe('Group · Beacon');
+    expect(document.title).toBe('Group · Northwind');
 
     arrive();
 

@@ -10,13 +10,11 @@ import {
   LinkButton,
   Text
 } from '@react-spectrum/s2';
-import BookmarkIcon from '@react-spectrum/s2/icons/Bookmark';
 import EditIcon from '@react-spectrum/s2/icons/Edit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams} from '@tanstack/react-router';
 import {DocumentTitle} from '../app/DocumentTitle';
-import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageSection} from '../app/PageLayout';
 import {MessageButton} from '../chat/MessageButton';
@@ -24,11 +22,13 @@ import {errorMessage} from '../lib/errors';
 import {formatDate, formatLocalTime} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {profileQuery, roleLine} from '../lib/people';
-import {useCurrentUser} from '../lib/session';
+import {isAdminRole, useCurrentUser} from '../lib/session';
 import {PersonLink} from '../people/PersonLink';
+import {RemovePersonPhoto} from '../people/RemovePersonPhoto';
 import {ReportingLine} from '../people/ReportingLine';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {ProfilePageSkeleton} from '../ui/PageSkeletons';
+import {PersonAvatar} from '../ui/PersonAvatar';
 
 const ROLE_LABELS = {owner: 'Owner', admin: 'Admin'} as const;
 
@@ -121,14 +121,17 @@ export function PersonPage() {
 }
 
 function Profile({person}: {person: UserProfile}) {
-  const isMe = useCurrentUser()?.id === person.id;
+  const me = useCurrentUser();
+  const isMe = me?.id === person.id;
+  // Owners and admins remove someone else's photo here; their own goes from Edit profile.
+  const canRemovePhoto = !isMe && isAdminRole(me?.orgRole) && person.photo !== null;
   const localTime = person.timeZone ? formatLocalTime(person.timeZone) : null;
   const role = person.orgRole === 'member' ? null : ROLE_LABELS[person.orgRole];
   return (
     <div className={page}>
       <DocumentTitle page={person.displayName} />
       <div className={profileHeader}>
-        <Initials name={person.displayName} id={person.id} size="L" />
+        <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} size="L" />
         <div className={style({flexGrow: 1, minWidth: 0})}>
           <PageHeading styles={heading}>{person.displayName}</PageHeading>
           {roleLine(person) && <p className={subtitle}>{roleLine(person)}</p>}
@@ -144,19 +147,18 @@ function Profile({person}: {person: UserProfile}) {
           )}
         </div>
         {isMe && (
+          // Saved posts are in the account menu, with the reader's other own pages.
+          <LinkButton href="/settings/profile" variant="secondary">
+            <EditIcon />
+            <Text>Edit profile</Text>
+          </LinkButton>
+        )}
+        {!isMe && (person.status === 'active' || canRemovePhoto) && (
           <div className={style({display: 'flex', flexWrap: 'wrap', gap: 8})}>
-            <LinkButton href="/settings/profile" variant="secondary">
-              <EditIcon />
-              <Text>Edit profile</Text>
-            </LinkButton>
-            {/* Only they see it: their saved posts are theirs alone. */}
-            <LinkButton href="/saved" variant="secondary">
-              <BookmarkIcon />
-              <Text>Saved posts</Text>
-            </LinkButton>
+            {person.status === 'active' && <MessageButton person={person} />}
+            {canRemovePhoto && <RemovePersonPhoto person={person} />}
           </div>
         )}
-        {!isMe && person.status === 'active' && <MessageButton person={person} />}
       </div>
 
       {person.bio && (
