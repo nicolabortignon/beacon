@@ -18,9 +18,10 @@ That's a month of a lively organisation, not a year. The runs add their own post
 
 Sample people have no passwords ("sample people can't sign in"), and the tool mustn't add a way in to production builds. So the tool, `beacon-devtools`' `load` binary (a development tool, never shipped or in the image), prepares credentials **directly in the scratch database**, which it refuses to touch unless the database's name starts with `beacon_load` (or is named with `--allow-database`):
 
-- **Sessions:** mobile sessions (bearer tokens) inserted into `sessions` as `sessions::create` does: 32 random bytes from the OS, only the SHA-256 stored, `user_agent` `beacon-load`. That's what a person who signed in yesterday has.
+- **Real people for the run:** the server rightly treats sample people as made up: it refuses their sessions (`not u.is_sample` in the session lookup), won't let them write (`users::current_role`), and leaves them out of announcement audiences and some notifications. A real organisation of 3,000 is what the test is about, so for the length of a run the tool turns every sample person into a real one (`is_sample = false`) and back again afterwards, finding them by their reserved `@sample.invalid` addresses.
+- **Sessions:** mobile sessions (bearer tokens) inserted into `sessions` as `sessions::create` does: 32 random bytes from the OS, only the SHA-256 stored, `user_agent` `beacon-load`, last used 12 hours ago. That's what a person who signed in yesterday has, so their first request also slides the session, as it would.
 - **Real sign-ins:** for the share of people who sign in during the morning rush, a password credential (one argon2id hash with the server's parameters, m=19,456 KiB, t=2, p=1, shared by all of them; verifying costs the same), so `POST /auth/login` runs its real path: the lookup, the argon2 verify on the blocking pool behind its semaphore, the session insert.
-- Everything the tool added (sessions, credentials) is deleted when it finishes.
+- Everything the tool changed (sessions, credentials, the sample flag) is put back when it finishes, and again by `load clean-up` after an interrupted run.
 
 Anyone who can write to the database can already do all of this, so it adds no way in.
 
