@@ -133,7 +133,7 @@ https://spectrum.adobe.com/foundations/typography/typography-system *[research]*
 | UI / component | Text inside controls | 400 fields, 500 action buttons, 700 buttons | Set by S2 components; use `ui` for custom controls |
 | Code | Code | 400 | Geist Mono (global rule) |
 
-**Emphasis.** Bold marks names and primary focus; italic for emphasis (weight in CJK); underline only for links. Sentence case everywhere; never all caps in UI (the uppercase detail style is deprecated). Left-align; never justify. Body lines 50–75 characters (`PageLayout`'s 720px feed column; descriptions cap at 640px).
+**Emphasis.** Bold marks names and primary focus; italic for emphasis (weight in CJK); underline only for links. Sentence case everywhere; never all caps in UI (the uppercase detail style is deprecated). Left-align; never justify. Body lines 50–75 characters: running text stops at the 66ch measure (§2.3).
 
 **Beacon's rule** (design doc decisions 1–3, `styles/global.css`):
 - **Switzer** for text of 14px and up, through S2's own hook `--s2-font-family-sans`. Every S2 component follows.
@@ -159,11 +159,20 @@ https://spectrum.adobe.com/foundations/typography/typography-system *[research]*
 https://spectrum.adobe.com/foundations/layout-and-structure/spacing/overview, …/containers, …/app-frame/overview *[research]*
 
 - **Spacing scale** (style macro numbers are pixels on this scale): 0, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 80, 96. Spacing is relational: closer means related. Don't use arbitrary values (`'[13px]'`).
-- **Layout vs component spacing.** Between regions: 16–32px (Beacon: page gap 24, page padding 16 → 32 from `md`). Inside components: let S2 do it.
+- **Layout vs component spacing.** Between regions: 16–32px (Beacon: page gap 24, page padding 16 → 32 from `md`, 32 between side-by-side columns). Inside components: let S2 do it.
 - **Density** moves every gap one step: compact / regular / spacious. S2 exposes `density` on `Accordion`, `Disclosure`, `ActionButtonGroup`, `Card`, `CardView`, `ColorSwatchPicker`, `TableView`, `Tabs` *[source]*. Beacon uses regular everywhere except dense admin tables (`density="compact"` allowed) and reaction tabs (`Tabs density="compact"`).
 - **Container padding:** 8 (XS cards), 12 (dense panels, small cards), 16 (medium panels and cards: Beacon's post cards), 24 (large cards, mobile dialogs), 32 (desktop dialogs; S2 does this), 40 (takeover dialogs).
-- **Breakpoints** (S2 macro, min-width): `xs` 480, `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536. Beacon switches the frame at `lg` (1024px): phones and tablets held upright keep the tab bar and give the page the whole width (layout rule 8). Spectrum publishes no column grid *[research: grid pages were placeholders]*; Beacon uses flex/grid with these breakpoints.
+- **Breakpoints** (S2 macro, min-width): `xs` 480, `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536. Beacon switches the frame at `lg` (1024px): phones and tablets held upright keep the tab bar and give the page the whole width (layout rule 8). It adds the side column and chat's split view at `xl` (1280px). Spectrum publishes no column grid *[research: grid pages were placeholders]*; Beacon uses flex/grid with these breakpoints.
 - **App frame (browsing context):** a 56px header (brand, search, global actions, the user), an optional side navigation (icons on first-level items; 160/200/240px minimum by depth), the content area. One primary call to action in the header. Skip link first. Below 768px Spectrum turns the side nav into an overlay from a hamburger; **Beacon deviates** with a bottom tab bar to match the native app (documented gap, §6), and keeps it up to 1024px, where a side nav would leave the page too narrow.
+- **Page widths: no page-wide cap** (Hadar, layout rule 9). From 1024px the content is the window minus 320 (the 240px navigation, the main panel's 16px end margin and 2 × 32 padding): 704 at 1024, 960 at 1280, 1120 at 1440, 1600 at 1920. Pages take all of it, start-aligned, and the extra width goes to layout (side columns, card grids, tables, chat's list beside its thread), not to longer lines. S2 has no page layout, so `app/PageLayout.tsx` is a documented gap (§5.2). Page widths are written only there and in `ui/layout.ts`, and a guard test (`app/pageWidth.test.ts`) refuses page caps anywhere else. A control keeps its own cap (search fields at 480, the Meter at 480). Pieces that line up with the page's edge outside `PageLayout` (the settings navigation, the Admin tab list, chat's panes) take `pageInset()`. A page picks one structure:
+  - `width="full"` (the default): the whole width. Lists, grids, Notifications, Search, Admin tables and the moderation queue.
+  - `width="reading"`: one 640px column, a post's width. Release notes.
+  - `width="form"`: one 560px column, start-aligned, with top labels (§4.1). Settings, Me, Admin › Organisation and Sample data.
+  - `aside`: a main column of up to 640px with a side column from `xl` (below). `PageColumns` does the same inside a tab panel.
+- **The measure: 66ch** (`measure()` in `ui/layout.ts`, the one place it's written). `ch` is the width of "0", wider than the average letter, so 66ch holds about 75 characters of Switzer: the top of Spectrum's 50–75 (§2.2) and under WCAG 1.4.8's 80. Being in `ch`, lines keep their length in characters at the touch scale too. It caps text blocks, not columns: Beacon Markdown paragraphs, headings, lists and quotes (not code, images or dividers), page and section descriptions, a group's description, a bio, search excerpts, moderation notes and snapshots. Chat bubbles stop at the smaller of 85% and the measure (`measure('85%')`). A post's text inside the 640 column is 608px, about 68ch, so posts rarely reach it. `InlineAlert` has no cap of its own: on a `full` page, an alert holding sentences sits in a `measure()` wrapper.
+- **The side column from `xl` (1280px)**, `SIDE_COLUMN` in `app/frame.ts`. A feed needs at least 560px (about 60ch of post text inside a card's padding). At 1024 a side column would leave it 352; the two fit from 1232, and `xl` is the first S2 breakpoint past that. The main column takes up to 640 and gives way first; the side column takes the rest, at least 320 (an S2 `Card` at size L): 608 and 320 at 1280, 640 and 448 at 1440. Its panels, `PageSection`s around quiet S2 components (`home/FeedAside.tsx`, `groups/GroupAside.tsx`), flow into as many columns of at least 320 as fit, so at 1920 there are two. It's a labelled region after the main column, and never the only place unless it stacks below 1280 (layout rule 9). Chat's split view switches at the same width, its list pane 320 to match (layout rule 1).
+- **Card grids from 1024px.** Groups and the people directory are an S2 `CardView` (`layout="grid"`, `size="L"`, with `Card` and `UserCard`, §3.3) in the wide frame, and `ListView`s below it, which suit phones. Smaller grids of like items (a group's facts, announcement cards, a profile's details) use `autoColumns(min)`, with the gap left to the caller.
+- **Tables fill the width, with weighted columns.** S2 `TableView` shares spare width among its columns, so a short column would balloon on a wide page. Give long columns `defaultWidth` fractions and short ones (role, status, privacy, counts, dates) a `maxWidth` that holds their values: in the moderation queue What is `3fr`, and Where, Reasons and the date stop at 240, 320 and 200. Keep the columns' least widths within 704 (the content at 1024) where you can, and contain the table's width so it scrolls inside its own region (layout rule 5).
 - **The page scrolls as one unit**; sections don't scroll separately (Spectrum content-area guidance, Beacon layout rule 1). S2's virtualised collections (`ListView`, `TableView`, `TreeView`, `CardView`) scroll inside themselves when you give them a height; in Beacon give them **no height** and paginate with "Show more" (`lib/useShowMore.ts`).
 - See `docs/ui/layout-rules.md` for the checked rules and screenshot widths.
 
@@ -356,7 +365,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 
 **CardView** (`CardView.tsx`)
 - For: a collection of cards with selection and bulk actions. Props: `layout` `'grid' | 'waterfall'`, `size`, `density`, `variant`, `selectionStyle` `'checkbox' | 'highlight'`, `loadingState`, `onLoadMore`, `renderActionBar`, RAC `items`, `selectionMode`, `onAction`, `renderEmptyState`.
-- A11y: React Aria `GridList` (arrow keys across the grid); virtualised. Beacon: a "Discover groups" grid, media/files tabs on groups (P1). Give it no fixed height (layout rule 1) or accept its own scroll only in a dedicated panel.
+- A11y: React Aria `GridList` (arrow keys across the grid); virtualised. Beacon: Groups (Your groups and Discover) and the people directory from 1024px (§2.3), media/files tabs on groups (P1). Give it no fixed height (layout rule 1) or accept its own scroll only in a dedicated panel.
 
 **Accordion** (`Accordion.tsx`; `AccordionItem`, `AccordionItemHeader`, `AccordionItemTitle`, `AccordionItemPanel`)
 - For: several collapsible sections. Props: `size`, `density`, `isQuiet`, `allowsMultipleExpanded`, `expandedKeys`, `defaultExpandedKeys`, `onExpandedChange`, `isDisabled`; title `level` (default 3); panel `role` `'group' | 'region'`.
@@ -505,7 +514,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 
 **TableView** (`TableView.tsx`; `TableHeader`, `TableBody`, `Row`, `Column`, `Cell`, `EditableCell`, `TableFooter`)
 - For: scanning, sorting and acting on many items with several attributes. Props: `isQuiet`, `density`, `overflowMode`, `onAction`, `onResize*`, `loadingState`, `onLoadMore`, `renderActionBar`, `selectionStyle`, RAC `sortDescriptor`, `onSortChange`, `selectionMode`; `Column`: `isRowHeader`, `allowsSorting`, `allowsResizing`, `showDivider`, `align`, `menuItems`, widths; `Cell isSticky`; `EditableCell` with `renderEditing`, `onSubmit`, `isSaving`.
-- A11y: ARIA grid with row headers; announced sorting. Beacon: audit log and pending invites (used), admin people and groups, moderation queue. Right-align numeric columns. No `maxHeight` (§6, A9).
+- A11y: ARIA grid with row headers; announced sorting. Beacon: audit log and pending invites (used), admin people and groups, moderation queue. Right-align numeric columns. Weight the columns: `defaultWidth` fractions on long ones, `maxWidth` on short ones (§2.3). No `maxHeight` (§6, A9).
 
 **TreeView** (`TreeView.tsx`; `TreeViewItem`, `TreeViewItemContent`, `TreeViewLoadMoreItem`) *[site]*
 - For: navigating nested hierarchies (folders, categories); chevrons at every level; "Show more" or a spinner for large levels. Not for: flat lists.
@@ -584,7 +593,7 @@ Also exported and useful: `pressScale` (the press-in effect for custom controls)
 Each pattern names the S2 pieces and the rules. Native screens follow the same structure with `packages/ui-native`.
 
 ### 4.1 Forms and validation
-- **Structure:** S2 `Form` (shared `size`, `labelPosition="top"`, `necessityIndicator`) around `TextField`, `TextArea`, `Picker`, `ComboBox`, `RadioGroup`, `CheckboxGroup`, `Switch`, `DatePicker`; a `ButtonGroup` at the end with the accent submit last.
+- **Structure:** S2 `Form` (shared `size`, `labelPosition="top"`, `necessityIndicator`) around `TextField`, `TextArea`, `Picker`, `ComboBox`, `RadioGroup`, `CheckboxGroup`, `Switch`, `DatePicker`; a `ButtonGroup` at the end with the accent submit last. A form page is one 560px column, start-aligned (`PageLayout width="form"`, §2.3).
 - **Labels** always visible, sentence case, no colon. Mark the minority: "(optional)" when most fields are required, or the required indicator when most are optional *[site, combo box guidance]*.
 - **Help text** (`description`) says what's expected; it shares its requirements with the error text. **Error text** (`errorMessage`, `validate`) is a hint in one or two short sentences ending with a full stop: "Enter a name of 80 characters or fewer." No exclamation marks.
 - **When to validate:** on submit, then live on fields already shown as invalid. Server errors map to fields through `Form validationErrors`; anything not field-specific goes in an `InlineAlert variant="negative" autoFocus` above the fields. After a failed submit, focus the first invalid field (`app/focusFirstInvalid.ts`).
@@ -610,7 +619,7 @@ Each pattern names the S2 pieces and the rules. Native screens follow the same s
 - Never chain alert dialogs; never confirm low-consequence actions.
 
 ### 4.4 Lists and pagination
-- **Flat lists of objects** (people, groups, notifications, conversations, search results): `ListView` with `href` items, `Text` + `Text slot="description"`, `renderEmptyState`, `loadingState`. **Tabular data with several attributes** (admin): `TableView`. **Hierarchies:** `TreeView`, or a documented gap (the org chart).
+- **Flat lists of objects** (people, groups, notifications, conversations, search results): `ListView` with `href` items, `Text` + `Text slot="description"`, `renderEmptyState`, `loadingState`. From 1024px, groups and people are a `CardView` grid instead (§2.3). **Tabular data with several attributes** (admin): `TableView`. **Hierarchies:** `TreeView`, or a documented gap (the org chart).
 - **Pagination:** no fixed height and no `onLoadMore` (layout rule 1); a secondary "Show more …" `Button` under the list (`lib/useShowMore.ts`, `useListShowMore.ts`) that keeps focus sensibly and shows `isPending`. Failed pages get an `InlineAlert` with "Try again" in place of the button.
 - **Selection and bulk actions:** `selectionMode="multiple"`, `selectionStyle="checkbox"`, and `renderActionBar` (§4.9).
 - **Feeds of posts** are a different pattern (§4.8).
@@ -618,7 +627,7 @@ Each pattern names the S2 pieces and the rules. Native screens follow the same s
 ### 4.5 Navigation
 - **App level:** `SideNav` in the side column from 1024px (icons on first-level items, one-word labels, unread counts inside the link text); below 1024px Beacon's `TabBar` (documented gap, §6 A22). Header: brand, `SearchField` (max 480px), then the bell and the account menu at the far end; skip link first.
 - **Within a page:** `Tabs` for sections of equal importance (group Posts/About/Members; people Directory/Org chart). Keep labels short; never truncate; icons on all tabs or none. Tabs whose content has its own URL use `Tab href` (routed tabs) so the back button and links work.
-- **Where am I:** `Breadcrumbs` on pages below a section root (post, announcement report, admin subpages, group settings). The page heading still names the page.
+- **Where am I:** `Breadcrumbs` on pages below a section root (post, announcement report, admin subpages, group settings). The page heading still names the page. Not where the section's list sits beside the page: from 1280px a conversation has none, as the chat list's "Chat" heading beside it is the way back up.
 - **View switches:** `SegmentedControl` (chart/list). **Filters:** `Picker`, `ComboBox`, `TagGroup`, `SearchField`, not tabs.
 - After navigation, focus goes to the page's `PageHeading` (done in `AppRoot`).
 
@@ -757,7 +766,8 @@ Scope: `apps/web/src` on `develop` at `6d298b2` (v0.0.27). Chat (Atria) wasn't o
 - Rule 5 (nothing widens the page, 320px): agrees (Spectrum supports 320px; too many tabs scroll or collapse, as S2 `Tabs` does).
 - Rule 6 (sizes): the 24×24 px minimum is WCAG AA; Spectrum publishes no minimum, and the foundations research recommends 44px hit areas on touch web. S2's large scale already gives 40px controls. Open point for the owner, not a conflict.
 - Rule 7 (themes, tokens): agrees.
-- **Not in the rules but in Spectrum:** one reading column of 50–75 characters (`PageLayout` does it), containers separated by one method, spacing from the scale only, and the side nav becoming an overlay below 768px (Beacon's tab bar replaces it on purpose, A22).
+- Rule 9 (page widths from the layout primitives; added with Hadar): Spectrum publishes no page layout or column grid, so `PageLayout` is a documented gap; the 66ch measure keeps Spectrum's 50–75 characters (§2.3).
+- **Not in the rules but in Spectrum:** containers separated by one method, spacing from the scale only, and the side nav becoming an overlay below 768px (Beacon's tab bar replaces it on purpose, A22).
 
 ---
 

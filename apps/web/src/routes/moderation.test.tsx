@@ -2,7 +2,7 @@ import type {ModerationCase} from '@beacon/core';
 // The style macro, called as a plain function, names the classes a macro call would make.
 import {style} from '@react-spectrum/s2/style';
 import {screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {formatRelativeTime} from '../lib/format';
 import {lastAnnouncement} from '../test/announcements';
 import {member} from '../test/fixtures';
@@ -15,6 +15,7 @@ import {
   resolved
 } from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const CASES = 'GET /api/v1/moderation/cases';
 
@@ -286,5 +287,85 @@ describe('moderation queue', () => {
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
     expect(await within(await table()).findByText('No open reports')).toBeDefined();
+  });
+});
+
+describe('moderation queue, across widths', () => {
+  const pageWidth = () =>
+    document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+  /** Each column's width as the table lays it out, in its header's order. */
+  const columnWidths = (grid: HTMLElement) =>
+    within(grid)
+      .getAllByRole('columnheader')
+      .map(header => Number.parseFloat(header.style.width));
+
+  const sum = (widths: number[]) => widths.reduce((total, width) => total + width, 0);
+
+  /** The element around the table that holds it to the page's width, if any. */
+  function tableRegion(grid: HTMLElement): HTMLElement | undefined {
+    const holds = classesOf(style({contain: 'inline-size', minWidth: 0, width: 'full'}));
+    for (let element = grid.parentElement; element; element = element.parentElement) {
+      const own = element.className.split(' ');
+      if (holds.every(name => own.includes(name))) return element;
+    }
+    return undefined;
+  }
+
+  it('takes the whole width, its table fitting inside the page’s padding at 1024px', async () => {
+    setScreenWidth(1024);
+    renderQueue('/moderation', {cases: [moderationCase(1)]});
+    const grid = await table();
+    await rowOf(grid, 'Reported post 1');
+
+    expect(pageWidth()).toBe('full');
+    // Without a width (jsdom has no layout), each column is at its least. At 1024px the page has
+    // 704px inside its padding (1024 less the 240 navigation, the frame's 16 and 2 × 32); a
+    // classic scrollbar takes up to 16 of them, and the table's border 2.
+    expect(sum(columnWidths(grid))).toBeLessThanOrEqual(704 - 16 - 2);
+  });
+
+  it.each([390, 1024])(
+    'holds the table to the page at %ipx, so it scrolls inside itself rather than widening it',
+    async width => {
+      setScreenWidth(width);
+      renderQueue('/moderation', {cases: [moderationCase(1)]});
+      const grid = await table();
+
+      const region = tableRegion(grid);
+      expect(region).toBeDefined();
+      expect(screen.getByRole('main').contains(region!)).toBe(true);
+    }
+  );
+
+  describe('on a wide screen', () => {
+    // The table's width, as the browser would measure it at 1920px: 1920 less the navigation
+    // (240), the frame's end margin (16), the page's padding (2 × 32) and the table's border (2).
+    const TABLE_WIDTH = 1598;
+    beforeEach(() => {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+        configurable: true,
+        get: () => TABLE_WIDTH
+      });
+    });
+    afterEach(() => {
+      delete (HTMLElement.prototype as {clientWidth?: number}).clientWidth;
+    });
+
+    it('gives the extra width to what was reported, not to the short columns', async () => {
+      setScreenWidth(1920);
+      renderQueue('/moderation', {cases: [moderationCase(1)]});
+      const grid = await table();
+      await rowOf(grid, 'Reported post 1');
+
+      const [what, where, reasons, reports, opened] = columnWidths(grid);
+      expect(sum(columnWidths(grid))).toBeCloseTo(TABLE_WIDTH, 0);
+      expect(where).toBeLessThanOrEqual(240);
+      expect(reasons).toBeLessThanOrEqual(320);
+      expect(reports).toBe(96);
+      expect(opened).toBeLessThanOrEqual(200);
+      // What was reported is wider than the other text columns together.
+      expect(what).toBeGreaterThan(where! + reasons! + opened!);
+    });
   });
 });

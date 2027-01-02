@@ -6,6 +6,8 @@ import type {
   PostResult,
   SearchResults
 } from '@beacon/core';
+// The style macro's `style()`, called as a plain function, names the classes a macro call makes.
+import {style} from '@react-spectrum/s2/style';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {
@@ -362,5 +364,77 @@ describe('search page', () => {
     await waitFor(() => expect((field as HTMLInputElement).value).toBe('plans'));
     await router.navigate({to: '/search', search: {q: 'x', type: 'chats' as never}});
     await waitFor(() => expect(router.state.location.search).toEqual({q: 'x'}));
+  });
+});
+
+describe('search page layout', () => {
+  const TWO_COLUMNS_FROM_XL = style({
+    gridTemplateColumns: {xl: ['minmax(0, 1fr)', 'minmax(0, 1fr)']}
+  });
+  const ACROSS = style({gridColumnStart: 1, gridColumnEnd: -1});
+  const MEASURE = style({maxWidth: '[66ch]'});
+
+  /** Whether `element` has every class `styles` sets, leaving out each call's own marker. */
+  function hasStyle(element: Element | null | undefined, styles: string): boolean {
+    const own = new Set(element?.className.split(' '));
+    return styles
+      .split(' ')
+      .filter(name => name !== '' && !name.startsWith('-macro-static-'))
+      .every(name => own.has(name));
+  }
+
+  const section = (name: string) => screen.getByRole('region', {name});
+
+  it('spans the page', async () => {
+    renderSearch('/search?q=launch', () => json(results({items: [postResult(1)]})));
+
+    await announced('1 result for “launch”.');
+    expect(document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth).toBe(
+      'full'
+    );
+  });
+
+  it('puts people beside groups from 1280px, then posts and comments across both', async () => {
+    renderSearch('/search?q=launch', () =>
+      json(results({topPeople: [ada], topGroups: [designResult], items: [postResult(1)]}))
+    );
+    await announced('3 results for “launch”.');
+
+    const [people, groups, content] = ['People', 'Groups', 'Posts and comments'].map(section);
+    // One grid, in the order they're read at every width.
+    const grid = people!.parentElement;
+    expect(groups!.parentElement).toBe(grid);
+    expect(content!.parentElement).toBe(grid);
+    expect(people!.nextElementSibling).toBe(groups);
+    expect(groups!.nextElementSibling).toBe(content);
+    expect(hasStyle(grid, TWO_COLUMNS_FROM_XL)).toBe(true);
+    expect(hasStyle(people, ACROSS)).toBe(false);
+    expect(hasStyle(groups, ACROSS)).toBe(false);
+    expect(hasStyle(content, ACROSS)).toBe(true);
+  });
+
+  it('gives people or groups the whole width when they come alone', async () => {
+    renderSearch('/search?q=launch', () =>
+      json(results({topGroups: [designResult], items: [postResult(1)]}))
+    );
+    await announced('2 results for “launch”.');
+
+    expect(hasStyle(section('Groups'), ACROSS)).toBe(true);
+    expect(hasStyle(section('Posts and comments'), ACROSS)).toBe(true);
+  });
+
+  it('keeps excerpts, descriptions and notes to a readable measure', async () => {
+    renderSearch('/search?q=%23launch', () =>
+      json(results({hashtags: ['launch'], topGroups: [designResult], items: [postResult(1)]}))
+    );
+    await announced('2 results for “#launch”.');
+
+    const groups = section('Groups');
+    expect(hasStyle(within(groups).getByText('critiques and research', {exact: false}), MEASURE)).toBe(
+      true
+    );
+    const snippet = within(section('Posts and comments')).getByText('plan 1', {exact: false});
+    expect(hasStyle(snippet, MEASURE)).toBe(true);
+    expect(hasStyle(screen.getByText(/that you can see, newest first/), MEASURE)).toBe(true);
   });
 });

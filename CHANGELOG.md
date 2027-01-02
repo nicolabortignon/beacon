@@ -7,6 +7,22 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+On the web, pages use the whole width beside the navigation, with side columns, card grids and full-width tables, while text keeps a comfortable line length (Hadar).
+
+### Changed
+- On screens 1024px and wider, pages use the space beside the navigation instead of stopping at a fixed width.
+- Home, saved posts and hashtags show announcements, your groups and your latest chats beside the feed from 1280px.
+- Groups and people show as card grids from 1024px.
+- Group pages, posts, profiles and moderation cases get a second column from 1280px: a group's About and members, a post's group, a person's reporting line, a case's decision and reports.
+- Chat shows your conversations beside the open one from 1280px.
+- Admin and moderation tables use the full width, with more room for names, emails and what happened, and scroll within themselves when the window is narrow.
+- Settings and admin forms keep a form's width, and text keeps a comfortable line length everywhere, notification excerpts included.
+
+### Fixed
+- Admin › People no longer leaves a large empty space under the last row, and emails no longer break mid-word.
+- Admin and moderation tables no longer run into the page's edge at 1024px.
+- The audit log's filters line up.
+
 ## [0.0.59] - 2027-01-02
 
 Owners and admins can see the current deployment: what's running, what the server uses and stores, and how that has changed over the last hour to the last 90 days (Nunki).

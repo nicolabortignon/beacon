@@ -26,7 +26,10 @@ import {useMediaQuery} from './useMediaQuery';
  *   given the scaled size too (S2's own `useScale` query). Inside S2's `AvatarGroup` it reads the
  *   group's size from `AvatarContext`, and overlaps by a quarter of it and draws the ring (`1`,
  *   border-width-100, in `--s2-container-bg`) itself, so a person without a photo sits in the row
- *   like the rest.
+ *   like the rest. Inside S2's `UserCard` (the people directory's cards) it reads the card's avatar
+ *   size the same way, 48px at card size S, 64px at M and L, 80px at XL, and draws both the photo
+ *   and the initials at it: the card's slot styles only S2's own `Avatar`. A card's avatar isn't
+ *   overlapped or ringed.
  * - Behaviour: decorative. `alt=""` and `aria-hidden`: the person's name is always next to it, or
  *   the group's label says who's in it. No focus or keyboard model of its own.
  * - Its exit: an S2 `Avatar` with a fallback (initials, or a `renderError`), and sizes that follow
@@ -49,11 +52,37 @@ export interface PersonAvatarProps {
 /** S2's own switch to its large (touch) scale, as its `useScale` and `--s2-scale` have it. */
 const LARGE_SCALE = 'not ((hover: hover) and (pointer: fine))';
 
-const PIXELS: Record<InitialsSize, number> = {S: 20, M: 32, L: 80};
+const PIXELS: Record<InitialsSize, number> = {S: 20, M: 32, 'card-S': 48, 'card-M': 64, L: 80};
 
 /** The initials' size nearest to an S2 avatar group's (16 to 40px): 20px up to 24, then 32px. */
 function initialsSizeFor(groupSize: number): InitialsSize {
   return groupSize <= 24 ? 'S' : 'M';
+}
+
+/**
+ * The largest size S2's `AvatarGroup` takes (its `size` prop stops at 40). S2 gives a bigger avatar
+ * slot only in a `UserCard`: 48, 64 or 80px (at XS, 24px, it would be taken for a group's; Beacon's
+ * cards are L).
+ */
+const LARGEST_GROUP = 40;
+
+/** The initials' size for an S2 UserCard's avatar slot: 48px, 64px, or 80px at XL. */
+function initialsSizeForCard(cardAvatar: number): InitialsSize {
+  if (cardAvatar >= PIXELS.L) return 'L';
+  return cardAvatar >= PIXELS['card-M'] ? 'card-M' : 'card-S';
+}
+
+/**
+ * Where an S2 container's avatar slot puts the person: in a stacked group (`AvatarGroup`, which
+ * says its avatars sit over a background), in a user card (a slot bigger than any group's), or
+ * neither (tags and menus size their avatars with a line height, and are left alone).
+ */
+function placeIn(slot: {size?: unknown; isOverBackground?: boolean} | null | undefined) {
+  const size = typeof slot?.size === 'number' ? slot.size : null;
+  if (size === null) return null;
+  if (size > LARGEST_GROUP) return {kind: 'card', initials: initialsSizeForCard(size)} as const;
+  if (slot?.isOverBackground === true) return {kind: 'group', initials: initialsSizeFor(size)} as const;
+  return null;
 }
 
 const frame = style<{isInGroup: boolean}>({
@@ -96,13 +125,15 @@ type PhotoState = 'loading' | 'shown' | 'failed';
  * and instead of it when it fails. Decorative: the name is always next to it.
  */
 export function PersonAvatar({name, id, photo, size = 'M'}: PersonAvatarProps) {
-  // S2's AvatarGroup tells its avatars their size, and that they sit over a background; other S2
-  // containers with avatar slots (tags, cards) size theirs without overlapping them.
-  const group = useSlottedContext(AvatarContext, 'avatar');
-  const isInGroup = group?.isOverBackground === true && typeof group.size === 'number';
-  const initialsSize = isInGroup ? initialsSizeFor(group.size as number) : size;
+  // S2's AvatarGroup tells its avatars their size, and that they sit over a background; its
+  // UserCard tells its avatar a size too, without overlapping it; other S2 containers with avatar
+  // slots (tags, menus) are left alone.
+  const place = placeIn(useSlottedContext(AvatarContext, 'avatar'));
+  const isInGroup = place?.kind === 'group';
+  const initialsSize = place?.initials ?? size;
   const scale = useMediaQuery(LARGE_SCALE, false) ? 1.25 : 1;
   // Kept unparsed (`photo` may be missing in data saved by an older version): no photo, initials.
+  // The thumbnail is 128px: enough for up to 64px on a screen of twice the density.
   const src = photo ? (initialsSize === 'L' ? photo.large : photo.thumb) : null;
   const [settled, setSettled] = useState<{src: string; state: PhotoState} | null>(null);
   const state: PhotoState = settled !== null && settled.src === src ? settled.state : 'loading';

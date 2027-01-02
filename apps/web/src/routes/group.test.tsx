@@ -1,4 +1,5 @@
 import type {Group, GroupMember, JoinRequest, Post} from '@beacon/core';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {EDITOR_LOADS} from '../test/editorLoads';
@@ -22,6 +23,8 @@ import {
 import {type FeedData, type FeedPageData, feedKey} from '../lib/posts';
 import {json, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
+import {autoColumns, measure} from '../ui/layout' with {type: 'macro'};
 
 function groupRoutes(group: Group, extra: MockRoutes = {}): MockRoutes {
   return {
@@ -647,6 +650,119 @@ describe('group page', () => {
     expect(await screen.findByText('Critiques, research and the design system.')).toBeDefined();
     expect(screen.getByText('All members')).toBeDefined();
     expect(router.state.location.search).toEqual({tab: 'about'});
+  });
+});
+
+describe('group page on wide screens', () => {
+  const MEMBERS = 'GET /api/v1/groups/:id/members';
+  // Its first member, and two posts.
+  const firstMembers: MockRoutes = {
+    [MEMBERS]: () =>
+      json({
+        items: [
+          {user: summaryOf(owner), role: 'admin', joinedAt: '2026-12-01T09:00:00Z', isRequired: null}
+        ],
+        nextCursor: null
+      }),
+    'GET /api/v1/groups/:id/posts': () =>
+      json({pinned: [], items: postsFixture(2, 2), nextCursor: null})
+  };
+
+  /** The page's structure, as it reports it for tests and screenshots. */
+  const pageWidth = () =>
+    document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+  /** The classes a macro style sets, leaving out the marker each style() call adds. */
+  const classesOf = (styles: string) =>
+    styles.split(/\s+/).filter(name => name !== '' && !name.startsWith('-macro'));
+  const MEASURE = classesOf(style({...measure()}));
+
+  /** Whether `element`, or an element around it inside the page, has every class in `classes`. */
+  function isWithin(element: HTMLElement | null, classes: string[]): boolean {
+    while (element && !element.dataset.pageWidth) {
+      if (classes.every(name => element!.classList.contains(name))) return true;
+      element = element.parentElement;
+    }
+    return false;
+  }
+
+  it('spans the page, with what the group is about beside its posts from 1280px', async () => {
+    setScreenWidth(1280);
+    renderGroup(design, firstMembers);
+
+    const feed = await screen.findByRole('feed', {name: 'Posts in Design'});
+    expect(pageWidth()).toBe('full');
+    const side = screen.getByRole('region', {name: 'About Design'});
+    expect(within(side).getByRole('heading', {level: 2, name: 'About'})).toBeDefined();
+    expect(within(side).getByRole('heading', {level: 2, name: 'Members'})).toBeDefined();
+    expect(within(side).getByText('Critiques, research and the design system.')).toBeDefined();
+    expect(
+      within(side).getByRole('link', {name: 'See all 8 members'}).getAttribute('href')
+    ).toBe(`/groups/${design.id}?tab=members`);
+    // After the posts, in reading and focus order as on screen.
+    expect(feed.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows only the posts below 1280px, without loading the side column', async () => {
+    setScreenWidth(1024);
+    const {api} = renderGroup(design, firstMembers);
+
+    await screen.findByRole('feed', {name: 'Posts in Design'});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(pageWidth()).toBe('full');
+    expect(screen.queryByRole('region', {name: 'About Design'})).toBeNull();
+    expect(screen.queryByRole('link', {name: 'More about this group'})).toBeNull();
+    expect(api.calls(MEMBERS)).toHaveLength(0);
+  });
+
+  it('keeps the side column to the Posts tab: About and Members take the whole width', async () => {
+    setScreenWidth(1280);
+    const {user} = renderGroup(design, firstMembers);
+    await screen.findByRole('region', {name: 'About Design'});
+
+    await user.click(screen.getByRole('tab', {name: 'About'}));
+
+    expect(await screen.findByText('Critiques, research and the design system.')).toBeDefined();
+    expect(screen.queryByRole('region', {name: 'About Design'})).toBeNull();
+
+    await user.click(screen.getByRole('tab', {name: 'Members'}));
+
+    expect(await screen.findByRole('list', {name: 'Members'})).toBeDefined();
+    expect(screen.queryByRole('region', {name: 'About Design'})).toBeNull();
+  });
+
+  it('keeps About’s description at a readable length, its facts as many across as fit', async () => {
+    setScreenWidth(1280);
+    renderGroup(design, firstMembers, `/groups/${design.id}?tab=about`);
+
+    const text = await screen.findByText('Critiques, research and the design system.');
+    expect(isWithin(text, MEASURE)).toBe(true);
+    const columns = classesOf(style({...autoColumns(240)}));
+    expect(isWithin(screen.getByText('Who can post'), columns)).toBe(true);
+    expect(isWithin(text, columns)).toBe(false);
+  });
+
+  it('keeps an archived group’s notice at a readable length', async () => {
+    setScreenWidth(1280);
+    renderGroup(groupFixture(9, {name: 'Ops', archivedAt: '2026-12-01T00:00:00Z'}), firstMembers);
+
+    const notice = await screen.findByRole('heading', {name: 'This group is archived'});
+    expect(isWithin(notice, MEASURE)).toBe(true);
+  });
+
+  it('opens the About tab from the side column, with focus on its tab', async () => {
+    setScreenWidth(1280);
+    const {user, router} = renderGroup(design, firstMembers);
+    const side = await screen.findByRole('region', {name: 'About Design'});
+
+    await user.click(within(side).getByRole('link', {name: 'More about this group'}));
+
+    await waitFor(() => expect(router.state.location.search).toEqual({tab: 'about'}));
+    const about = screen.getByRole('tab', {name: 'About'});
+    expect(about.getAttribute('aria-selected')).toBe('true');
+    // The link went with the Posts tab; focus goes to the tab now showing, not to the page.
+    await waitFor(() => expect(document.activeElement).toBe(about));
+    expect(screen.queryByRole('region', {name: 'About Design'})).toBeNull();
   });
 });
 

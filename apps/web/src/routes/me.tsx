@@ -86,7 +86,7 @@ export function MePage() {
   }
 
   return (
-    <PageLayout title="Me">
+    <PageLayout title="Me" width="form">
       {user && (
         <div className={who}>
           {/* Their photo, or their initials on their own Spectrum colour. */}

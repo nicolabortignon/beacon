@@ -1,6 +1,6 @@
 import type {Group, GroupSummary} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {
   design,
   everyone,
@@ -8,9 +8,11 @@ import {
   groupSummaryOf,
   leadership
 } from '../test/fixtures';
+import {giveElementsASize, removeElementSizes} from '../test/elementSize';
 import {watchIntersections} from '../test/intersection';
 import {json, type MockApi, type MockHandler, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 function page(items: GroupSummary[], nextCursor: string | null = null) {
   return json({items, nextCursor});
@@ -66,6 +68,11 @@ function groupsRoutes({
 }
 
 describe('groups', () => {
+  // Phones and tablets held upright: the groups are lists. From 1024px they're cards (below).
+  beforeEach(() => {
+    setScreenWidth(390);
+  });
+
   it('lists your groups, each linking to its page with its privacy and size', async () => {
     const {api} = renderApp('/groups', {routes: groupsRoutes({mine: [everyone, design]})});
 
@@ -335,5 +342,164 @@ describe('groups', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(within(dialog).getByRole('textbox', {name: 'Name'}))
     );
+  });
+});
+
+describe('groups on wide screens', () => {
+  beforeEach(() => {
+    setScreenWidth(1024);
+    // S2's CardView lays its cards out from its own width, which jsdom doesn't have.
+    giveElementsASize();
+  });
+  afterEach(removeElementSizes);
+
+  /** The cards in S2's CardView named `name`, once `first` is among them. */
+  async function cards(name: string, first: RegExp) {
+    const grid = await screen.findByRole('grid', {name});
+    await within(grid).findByRole('row', {name: first});
+    // A grid of cards (React Aria's grid layout, with arrow keys both ways), not a list.
+    expect(grid.dataset.layout).toBe('grid');
+    return {grid, rows: within(grid).getAllByRole('row')};
+  }
+
+  it('shows your groups as cards, each a link with its privacy, size, last post and role', async () => {
+    const led = groupFixture(8, {name: 'Book club', viewerRole: 'admin', lastPostAt: null});
+    renderApp('/groups', {routes: groupsRoutes({mine: [design, led]})});
+
+    const {rows} = await cards('Your groups', /Book club/);
+    expect(rows.map(row => row.getAttribute('aria-label'))).toEqual(['Design', 'Book club']);
+    expect(rows.map(row => row.getAttribute('data-href'))).toEqual([
+      `/groups/${design.id}`,
+      `/groups/${led.id}`
+    ]);
+    expect(within(rows[0]!).getByText('Open · 8 members')).toBeDefined();
+    expect(rows[0]!.textContent).toContain('Last post ');
+    expect(rows[0]!.querySelector('time')?.getAttribute('dateTime')).toBe(design.lastPostAt);
+    expect(within(rows[0]!).queryByText('Admin')).toBeNull();
+    expect(within(rows[1]!).getByText('No posts yet')).toBeDefined();
+    // The reader's role, where it's more than a member's.
+    expect(within(rows[1]!).getByText('Admin')).toBeDefined();
+  });
+
+  it('moves between cards with the arrow keys, and opens one with Enter', async () => {
+    const {user, router} = renderApp('/groups', {
+      routes: {
+        ...groupsRoutes({mine: [everyone, design]}),
+        'GET /api/v1/groups/:id': () => json(design),
+        'GET /api/v1/groups/:id/posts': () => json({pinned: [], items: [], nextCursor: null})
+      }
+    });
+    const {rows} = await cards('Your groups', /Design/);
+    screen.getByRole('tab', {name: 'Your groups'}).focus();
+
+    // From the tabs, past the selected tab's panel, into the grid: one stop for all its cards.
+    await user.tab();
+    if (document.activeElement !== rows[0]) await user.tab();
+    expect(document.activeElement).toBe(rows[0]);
+    await user.keyboard('{ArrowRight}');
+    expect(document.activeElement).toBe(rows[1]);
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/groups/${design.id}`));
+  });
+
+  it('shows more groups to discover under the cards, with focus on the first new one', async () => {
+    const {user, api} = renderApp('/groups?tab=discover&q=group', {routes: discoverInPages()});
+    const {grid} = await cards('Groups to discover matching “group”', /Group 124/);
+
+    await user.click(screen.getByRole('button', {name: 'Show more groups'}));
+
+    const first = await within(grid).findByRole('row', {name: /Group 125/});
+    expect(within(grid).getAllByRole('row').map(row => row.getAttribute('data-key'))).toEqual(
+      someGroups(28, 100).map(group => group.id)
+    );
+    expect(discoverRequests(api)[1]?.url.searchParams.get('cursor')).toBe('page-2');
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    expect(screen.queryByRole('button', {name: 'Show more groups'})).toBeNull();
+  });
+
+  it('never loads more cards on its own; more come from a button under them', async () => {
+    const intersections = watchIntersections();
+    const {api} = renderApp('/groups?tab=discover', {routes: discoverInPages()});
+    const {grid} = await cards('Groups to discover', /Group 124/);
+
+    act(() => intersections.scrollEverywhere());
+    await settle();
+
+    expect(discoverRequests(api)).toHaveLength(1);
+    const more = screen.getByRole('button', {name: 'Show more groups'});
+    expect(grid.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('says so when you’re in no groups yet, not while they load', async () => {
+    let answer = () => {};
+    const answered = new Promise<void>(resolve => (answer = resolve));
+    renderApp('/groups', {
+      routes: {
+        'GET /api/v1/groups': async () => {
+          await answered;
+          return page([]);
+        }
+      }
+    });
+
+    expect(await screen.findByRole('grid', {name: 'Your groups'})).toBeDefined();
+    await settle();
+    expect(screen.queryByRole('heading', {name: 'You’re not in any groups yet'})).toBeNull();
+
+    answer();
+
+    expect(
+      await screen.findByRole('heading', {name: 'You’re not in any groups yet'})
+    ).toBeDefined();
+    expect(screen.getByRole('button', {name: 'Discover groups'})).toBeDefined();
+  });
+
+  it('offers to try again when groups to discover cannot be loaded', async () => {
+    let attempts = 0;
+    const {user} = renderApp('/groups?tab=discover', {
+      routes: {
+        'GET /api/v1/groups': ({url}) => {
+          if (url.searchParams.get('scope') === 'mine') return page([]);
+          return ++attempts === 1
+            ? new Response('Bad gateway', {status: 502})
+            : page([groupSummaryOf(leadership)]);
+        }
+      }
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'Try again'}));
+
+    expect((await cards('Groups to discover', /Leadership/)).rows).toHaveLength(1);
+  });
+
+  it('turns the cards into a list below 1024px, and back', async () => {
+    const display = setScreenWidth(1024);
+    renderApp('/groups', {routes: groupsRoutes({mine: [everyone, design]})});
+    await cards('Your groups', /Design/);
+
+    display.resize(390);
+
+    const list = await screen.findByRole('grid', {name: 'Your groups'});
+    await waitFor(() => expect(list.dataset.layout).not.toBe('grid'));
+    expect(within(list).getByRole('row', {name: /Design/}).textContent).toBe(
+      'DesignOpen · 8 members'
+    );
+
+    display.resize(1024);
+
+    await waitFor(() =>
+      expect(screen.getByRole('grid', {name: 'Your groups'}).dataset.layout).toBe('grid')
+    );
+  });
+
+  it('spans the page', async () => {
+    renderApp('/groups', {routes: groupsRoutes({mine: [design]})});
+    await cards('Your groups', /Design/);
+
+    expect(document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth).toBe(
+      'full'
+    );
+    expect(screen.getByRole('heading', {level: 1, name: 'Groups'})).toBeDefined();
   });
 });

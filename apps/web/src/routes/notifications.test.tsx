@@ -87,6 +87,18 @@ describe('the notifications page', () => {
     await waitFor(() => expect(document.title).toBe('Notifications · Northwind'));
   });
 
+  it('spans the page, with Mark all as read at the end of its heading', async () => {
+    renderNotifications([notificationFixture(1)]);
+
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Notifications'});
+    const markAll = await screen.findByRole('button', {name: 'Mark all as read'});
+    const page = document.querySelector<HTMLElement>('[data-page-width]');
+    expect(page?.dataset.pageWidth).toBe('full');
+    // The heading block runs across the page, the button after the heading in it.
+    expect(heading.parentElement?.parentElement).toBe(markAll.parentElement);
+    expect(heading.parentElement?.parentElement?.parentElement).toBe(page);
+  });
+
   it('says so when there are none', async () => {
     renderNotifications([]);
 

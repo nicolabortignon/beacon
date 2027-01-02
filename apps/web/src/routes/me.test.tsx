@@ -119,3 +119,16 @@ describe('Me page', () => {
     }
   });
 });
+
+/** What the page element says about its width. */
+const pageWidth = () =>
+  document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+describe('Me page’s width', () => {
+  it('keeps to a form’s width', async () => {
+    renderApp('/me');
+
+    await screen.findByRole('heading', {level: 1, name: 'Me'});
+    expect(pageWidth()).toBe('form');
+  });
+});

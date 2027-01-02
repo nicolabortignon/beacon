@@ -2,6 +2,7 @@ import type {Block, Inline} from '@beacon/core';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {render, screen, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {BeaconMarkdown} from './BeaconMarkdown';
 
 // These tests build ASTs by hand to pin details of the rendering. BeaconMarkdown.fixtures.test.tsx
@@ -10,10 +11,12 @@ import {BeaconMarkdown} from './BeaconMarkdown';
 const text = (value: string): Inline => ({type: 'text', text: value});
 const paragraph = (...children: Inline[]): Block => ({type: 'paragraph', children});
 
-// The atomic class the style macro gives `display: flex` (leaving out its per-style marker class).
-const FLEX = style({display: 'flex'})
-  .split(/\s+/)
-  .find(name => name !== '' && !name.startsWith('-macro'))!;
+// The atomic class the style macro gives a style of one property (leaving out its per-style marker
+// class): `display: flex`, and the readable measure (`measure()` in ui/layout.ts, 66ch).
+const classOf = (styles: string) =>
+  styles.split(/\s+/).find(name => name !== '' && !name.startsWith('-macro'))!;
+const FLEX = classOf(style({display: 'flex'}));
+const MEASURE = classOf(style({...measure()}));
 
 function renderBlocks(...blocks: Block[]) {
   return render(<BeaconMarkdown blocks={blocks} />).container;
@@ -115,6 +118,27 @@ describe('BeaconMarkdown', () => {
     expect(code?.textContent).toBe('const a = 1;\n<b>not markup</b>');
     expect(container.querySelector('pre b')).toBeNull();
     expect(container.querySelector('hr')).not.toBeNull();
+  });
+
+  it('keeps text blocks to a readable line length, and lets code and dividers run wide', () => {
+    const container = renderBlocks(
+      paragraph(text('A paragraph')),
+      {type: 'heading', level: 1, children: [text('A heading')]},
+      {type: 'quote', children: [paragraph(text('Quoted'))]},
+      {type: 'list', ordered: true, start: null, items: [[paragraph(text('First'))]]},
+      {type: 'list', ordered: false, start: null, items: [[paragraph(text('Point'))]]},
+      {type: 'code', lang: null, text: 'const measure = 66;'},
+      {type: 'divider'}
+    );
+    const hasMeasure = (selector: string) =>
+      container.querySelector(selector)!.className.split(/\s+/).includes(MEASURE);
+
+    for (const selector of ['p', 'h3', 'blockquote', 'ol', 'ul']) {
+      expect(hasMeasure(selector), selector).toBe(true);
+    }
+    for (const selector of ['pre', 'hr']) {
+      expect(hasMeasure(selector), selector).toBe(false);
+    }
   });
 
   it('sets dir="auto" on every block, so right-to-left text reads correctly', () => {
