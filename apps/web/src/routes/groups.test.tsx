@@ -8,6 +8,7 @@ import {
   groupSummaryOf,
   leadership
 } from '../test/fixtures';
+import {giveElementsASize, removeElementSizes} from '../test/elementSize';
 import {watchIntersections} from '../test/intersection';
 import {json, type MockApi, type MockHandler, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
@@ -344,24 +345,10 @@ describe('groups', () => {
   });
 });
 
-/**
- * S2's CardView lays its cards out from its own width, which jsdom doesn't have: give elements a
- * size, as the page's content has beside the navigation at 1024px (704 by 800px of window).
- * React Aria's virtualizer reads these only when they're set on `HTMLElement.prototype` itself.
- */
-function giveElementsASize() {
-  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {configurable: true, get: () => 704});
-  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {configurable: true, get: () => 800});
-}
-
-function removeElementSizes() {
-  Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
-  Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
-}
-
 describe('groups on wide screens', () => {
   beforeEach(() => {
     setScreenWidth(1024);
+    // S2's CardView lays its cards out from its own width, which jsdom doesn't have.
     giveElementsASize();
   });
   afterEach(removeElementSizes);
