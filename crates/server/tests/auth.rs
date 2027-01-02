@@ -470,14 +470,19 @@ async fn over_https_the_session_cookie_is_host_prefixed(db: PgPool) {
     assert!(!cookie.contains("Domain"), "{cookie}");
     assert_eq!(app.send(host_cookie(token)).await.status(), StatusCode::OK);
     // A cookie without the prefix could have been planted by another page of the domain, or over
-    // plain HTTP: over HTTPS it doesn't count.
-    let (status, problem) = problem_code(
-        app.send(Call::get("/api/v1/auth/session").raw_cookie(token))
-            .await,
-    )
-    .await;
+    // plain HTTP: over HTTPS it doesn't count, and it's cleared so it doesn't linger.
+    let leftover = app
+        .send(Call::get("/api/v1/auth/session").raw_cookie(token))
+        .await;
+    let cleared = set_cookies(&leftover);
+    assert!(
+        cleared
+            .iter()
+            .any(|cookie| cookie.starts_with("beacon_session=;") && cookie.contains("Max-Age=0")),
+        "{cleared:?}"
+    );
     assert_eq!(
-        (status, problem),
+        problem_code(leftover).await,
         (StatusCode::UNAUTHORIZED, json!("unauthorized"))
     );
 

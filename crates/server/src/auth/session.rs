@@ -273,11 +273,15 @@ fn presented_token(headers: &HeaderMap, https: bool) -> Result<(&str, Credential
             })?;
         return Ok((token, Credential::Bearer));
     }
-    session_cookie_value(headers, cookie_name(https))
-        .map(|token| (token, Credential::Cookie))
-        .ok_or(ApiError::Unauthorized {
-            clear_cookie: false,
-        })
+    if let Some(token) = session_cookie_value(headers, cookie_name(https)) {
+        return Ok((token, Credential::Cookie));
+    }
+    // Over HTTPS, a plain `beacon_session` is left from before, or was planted: it doesn't
+    // count, and it's cleared so it doesn't linger.
+    let leftover = https && session_cookie_value(headers, COOKIE_NAME).is_some();
+    Err(ApiError::Unauthorized {
+        clear_cookie: leftover,
+    })
 }
 
 /// The session cookie's name: `__Host-` prefixed over HTTPS, plain otherwise.
@@ -484,7 +488,19 @@ mod tests {
             "beacon_session=planted; __Host-beacon_session=real",
         )]);
 
-        assert!(presented_token(&plain, true).is_err());
+        assert!(matches!(
+            presented_token(&plain, true),
+            Err(ApiError::Unauthorized { clear_cookie: true })
+        ));
+        assert!(
+            matches!(
+                presented_token(&HeaderMap::new(), true),
+                Err(ApiError::Unauthorized {
+                    clear_cookie: false
+                })
+            ),
+            "nothing to clear"
+        );
         assert_eq!(
             presented_token(&both, true).unwrap(),
             ("real", Credential::Cookie)
