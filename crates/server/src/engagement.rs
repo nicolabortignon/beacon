@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::ApiError;
 use crate::policy::{self, Actor, GroupFacts};
-use crate::users::User;
+use crate::users::{User, UserSummary};
 
 /// Beacon's reaction set, in display order. Each person has at most one reaction on a post or
 /// comment.
@@ -55,6 +55,20 @@ pub struct ReactionSummary {
     /// The caller's reaction, or `null`.
     #[schema(required = true)]
     pub viewer_reaction: Option<ReactionType>,
+}
+
+/// The most people a post's faces list, in `reactions.recent` and `recentlySeenBy`.
+pub const RECENT_PEOPLE: i64 = 3;
+
+/// A post's reactions: the counts, and the last people to react.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PostReactionSummary {
+    #[serde(flatten)]
+    pub summary: ReactionSummary,
+    /// The last people to react: at most 3, newest first, whatever their reaction, as "Who
+    /// reacted" lists them (changing one's reaction counts as reacting again).
+    pub recent: Vec<UserSummary>,
 }
 
 /// One of a poll's options.
@@ -404,9 +418,11 @@ pub(crate) async fn lock_comment(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct PostEngagement {
     pub poll: Option<Poll>,
-    pub reactions: ReactionSummary,
+    pub reactions: PostReactionSummary,
     pub comment_count: i64,
     pub seen_count: i64,
+    /// The last people to see it, for those who may see who; otherwise nobody.
+    pub recently_seen_by: Vec<UserSummary>,
     pub can_comment: bool,
     pub can_react: bool,
     pub can_see_seen_by: bool,
@@ -414,7 +430,8 @@ pub(crate) struct PostEngagement {
 
 /// The engagement of each of `posts` (all readable by `viewer`), as `viewer` sees it, in a
 /// fixed number of queries however many posts there are: one each for reactions, comments and
-/// views, and two for polls.
+/// views, two for polls, one for the last people to react (when anyone has), and one for the
+/// last people to see the posts whose viewers `viewer` may see (when anyone has).
 pub(crate) async fn for_posts(
     conn: &mut PgConnection,
     posts: &[PostTarget],
@@ -428,20 +445,64 @@ pub(crate) async fn for_posts(
     let comments = crate::comments::counts(&mut *conn, &ids).await?;
     let views = crate::views::counts(&mut *conn, &ids).await?;
     let mut polls = crate::polls::for_posts(&mut *conn, posts, viewer).await?;
+    let may_see_who =
+        |post: &PostTarget| policy::see_seen_by(&post.facts, &post.actor, post.by(viewer)).is_ok();
+    // Only posts someone reacted to, or has seen, have faces to look for.
+    let reacted: Vec<Uuid> = reactions.keys().copied().collect();
+    let mut reactors = crate::reactions::recent_for_posts(&mut *conn, &reacted).await?;
+    let seen: Vec<Uuid> = posts
+        .iter()
+        .filter(|post| views.contains_key(&post.id) && may_see_who(post))
+        .map(|post| post.id)
+        .collect();
+    let mut viewers = crate::views::recent_for_posts(&mut *conn, &seen).await?;
     Ok(posts
         .iter()
         .map(|post| {
             let engagement = PostEngagement {
                 poll: polls.remove(&post.id),
-                reactions: reactions.remove(&post.id).unwrap_or_default(),
+                reactions: PostReactionSummary {
+                    summary: reactions.remove(&post.id).unwrap_or_default(),
+                    recent: reactors.remove(&post.id).unwrap_or_default(),
+                },
                 comment_count: comments.get(&post.id).copied().unwrap_or(0),
                 seen_count: views.get(&post.id).copied().unwrap_or(0),
+                recently_seen_by: viewers.remove(&post.id).unwrap_or_default(),
                 can_comment: policy::comment(&post.facts, &post.actor).is_ok(),
                 can_react: policy::react(&post.facts, &post.actor).is_ok(),
-                can_see_seen_by: policy::see_seen_by(&post.facts, &post.actor, post.by(viewer))
-                    .is_ok(),
+                can_see_seen_by: may_see_who(post),
             };
             (post.id, engagement)
         })
         .collect())
+}
+
+/// The people on each of `posts`' faces, in one query however many posts there are: `sql`
+/// selects a post's ID and a person (a [`UserSummary`]) for the posts `$1`, at most `$2` a
+/// post, in order. Posts with nobody are left out; no posts, no query.
+pub(crate) async fn faces<'e>(
+    db: impl PgExecutor<'e>,
+    sql: &'static str,
+    posts: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<UserSummary>>, sqlx::Error> {
+    #[derive(sqlx::FromRow)]
+    struct Face {
+        post_id: Uuid,
+        #[sqlx(flatten)]
+        person: UserSummary,
+    }
+
+    if posts.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<Face> = sqlx::query_as(sql)
+        .bind(posts)
+        .bind(RECENT_PEOPLE)
+        .fetch_all(db)
+        .await?;
+    let mut faces: HashMap<Uuid, Vec<UserSummary>> = HashMap::new();
+    for row in rows {
+        faces.entry(row.post_id).or_default().push(row.person);
+    }
+    Ok(faces)
 }
