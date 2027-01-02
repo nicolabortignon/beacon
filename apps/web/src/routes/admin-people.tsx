@@ -19,6 +19,7 @@ import {
   Tab,
   TabList,
   TabPanel,
+  TabsContext,
   TableBody,
   TableHeader,
   TableView,
@@ -50,6 +51,7 @@ const ADMIN_PAGES = [
   {href: '/admin/people', label: 'People', isOwnerOnly: false},
   {href: '/admin/groups', label: 'Groups', isOwnerOnly: false},
   {href: '/admin/announcements', label: 'Announcements', isOwnerOnly: false},
+  {href: '/moderation', label: 'Reports', isOwnerOnly: false},
   {href: '/admin/organisation', label: 'Organisation', isOwnerOnly: false},
   {href: '/admin/audit', label: 'Audit log', isOwnerOnly: false},
   {href: '/admin/sample-data', label: 'Sample data', isOwnerOnly: true}
@@ -66,15 +68,16 @@ const adminTabList = style({
   paddingTop: 16
 });
 
+// A page with tabs of its own (Reports' Open and Resolved) sits under Admin's: compact ones, as
+// Spectrum nests tabs only when the two levels look different.
+const NESTED_TABS = {density: 'compact'} as const;
+
 /**
- * Admin is for owners and admins; anyone else is told so, rather than shown a broken page. Both
- * get S2 tabs between the Admin pages they may use; each tab opens its page's address, and the
- * page is the tab panel.
+ * Admin is for owners and admins, who get its tabs; anyone else is told so, rather than shown a
+ * broken page.
  */
 export function AdminLayout() {
   const user = useCurrentUser();
-  const pathname = useLocation({select: location => location.pathname});
-  const navigate = useNavigate();
   if (!user) return null;
   if (!isAdminRole(user.orgRole)) {
     return (
@@ -101,8 +104,27 @@ export function AdminLayout() {
       </div>
     );
   }
-  const pages = ADMIN_PAGES.filter(page => user.orgRole === 'owner' || !page.isOwnerOnly);
-  // A page's own sub-pages (People › Import people) keep its tab.
+  return <AdminTabs isOwner={user.orgRole === 'owner'} />;
+}
+
+/**
+ * The Reports pages (the moderation queue and its cases, at `/moderation`): one of Admin's tabs
+ * for owners and admins, and on their own for group admins and moderators, who have no Admin.
+ */
+export function ReportsLayout() {
+  const orgRole = useCurrentUser()?.orgRole;
+  return isAdminRole(orgRole) ? <AdminTabs isOwner={orgRole === 'owner'} /> : <Outlet />;
+}
+
+/**
+ * S2 tabs between the Admin pages an owner or admin may use (owners have them all; admins all but
+ * those for owners only); each tab opens its page's address, and the page is the tab panel.
+ */
+function AdminTabs({isOwner}: {isOwner: boolean}) {
+  const pathname = useLocation({select: location => location.pathname});
+  const navigate = useNavigate();
+  const pages = ADMIN_PAGES.filter(page => isOwner || !page.isOwnerOnly);
+  // A page's own sub-pages (People › Import people, a report's case) keep its tab.
   const current = pages.find(
     page => pathname === page.href || pathname.startsWith(`${page.href}/`)
   )?.href;
@@ -128,7 +150,9 @@ export function AdminLayout() {
         </TabList>
       </div>
       <TabPanel id={current}>
-        <Outlet />
+        <TabsContext value={NESTED_TABS}>
+          <Outlet />
+        </TabsContext>
       </TabPanel>
     </Tabs>
   );

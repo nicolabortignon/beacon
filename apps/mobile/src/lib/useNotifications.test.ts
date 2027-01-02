@@ -21,6 +21,7 @@ const notification = (n: number, overrides: Partial<Notification> = {}): Notific
   commentParentId: null,
   excerpt: null,
   createdAt: '2027-01-01T09:00:00Z',
+  moderation: null,
   readAt: null,
   ...overrides,
 });

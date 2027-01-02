@@ -29,7 +29,7 @@ use crate::chat::{self, ConversationKind};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::media::attach;
-use crate::policy::{self, Actor, GroupFacts};
+use crate::policy::{self, Actor, GroupFacts, sql_comment_listed};
 use crate::users::User;
 
 /// Report something to its moderators.
@@ -157,7 +157,8 @@ struct CommentRow {
     created_at: OffsetDateTime,
     edited_at: Option<OffsetDateTime>,
     author_id: Uuid,
-    /// The comment, its thread's top-level comment or its post is deleted.
+    /// The comment or its post is deleted, or its thread (its top-level comment deleted, not
+    /// removed by a moderator, which leaves its replies).
     hidden: bool,
     #[sqlx(flatten)]
     group: InGroup,
@@ -170,8 +171,9 @@ async fn load_comment(
 ) -> Result<Option<CommentRow>, sqlx::Error> {
     sqlx::query_as(concat!(
         "select c.id, c.post_id, c.body, c.created_at, c.edited_at, c.author_id, \
-                (c.deleted_at is not null or pc.deleted_at is not null \
-                 or p.deleted_at is not null) as hidden, ",
+                (c.deleted_at is not null or not ",
+        sql_comment_listed!("pc"),
+        " or p.deleted_at is not null) as hidden, ",
         in_group_columns!(),
         " from comments c left join comments pc on pc.id = c.parent_id \
          join posts p on p.id = c.post_id join groups g on g.id = p.group_id \

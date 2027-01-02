@@ -1201,7 +1201,7 @@
           "admin"
         ],
         "summary": "Set the organisation's logo",
-        "description": "Makes one of the caller's uploads the organisation's logo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). Its longest side must be\nat least 96 px. The media worker remakes it, from the upload's `large` variant, as two\nlossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,\ncentred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The\nlogo is media of its own; the upload is deleted. A logo it replaces stops being served at\nonce. For owners and admins; audited (`instance.updated`); counted against the limit of 20\nchanges a minute before the image is processed.",
+        "description": "Makes one of the caller's uploads the organisation's logo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). Its longest side must be\nat least 96 px. The media worker remakes it, from the upload's `large` variant, as two\nlossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,\ncentred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The\nlogo is media of its own; the upload stops being served, and is deleted with its files 30\ndays later. A logo it replaces stops being served at once. For owners and admins; audited (`instance.updated`); counted against the limit of 20\nchanges a minute before the image is processed.",
         "operationId": "setOrganisationLogo",
         "requestBody": {
           "content": {
@@ -2605,6 +2605,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2881,6 +2891,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2899,7 +2919,7 @@
           "auth"
         ],
         "summary": "Sign in",
-        "description": "Signs in with an email address and password. Web clients get the `beacon_session` cookie,\nmobile clients a bearer token. A wrong email and a wrong password get the same answer.\nFailed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email\nfrom addresses that have failed on it, so others can't lock someone out.",
+        "description": "Signs in with an email address and password. Web clients get the session cookie\n(`__Host-beacon_session` over HTTPS, `beacon_session` otherwise), mobile clients a bearer\ntoken. A wrong email and a wrong password get the same answer.\nFailed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email\nfrom addresses that have failed on it, so others can't lock someone out.",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -3101,6 +3121,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3194,6 +3224,16 @@
           },
           "422": {
             "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3533,7 +3573,7 @@
           "comments"
         ],
         "summary": "A comment's replies",
-        "description": "The replies to a comment the caller can read, oldest first. Replies have no replies of\ntheir own, so for a reply the list is empty.",
+        "description": "The replies to a comment the caller can read, oldest first, tombstones included in their\nplace. A comment a moderator removed still lists its replies. Replies have no replies of\ntheir own, so for a reply the list is empty.",
         "operationId": "listReplies",
         "parameters": [
           {
@@ -5045,6 +5085,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5372,6 +5422,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5454,6 +5514,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5526,6 +5596,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5574,6 +5654,16 @@
           },
           "404": {
             "description": "`not_found`: no such group, or no pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5738,6 +5828,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5806,6 +5906,16 @@
           },
           "404": {
             "description": "`not_found`: no such group or pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6006,6 +6116,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -6084,6 +6204,16 @@
           },
           "409": {
             "description": "`last_admin`, `company_group` or `required_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6194,6 +6324,16 @@
           },
           "422": {
             "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6501,6 +6641,16 @@
           },
           "404": {
             "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7041,6 +7191,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -7409,6 +7569,16 @@
           },
           "422": {
             "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7967,7 +8137,7 @@
           "moderation"
         ],
         "summary": "Dismiss a case",
-        "description": "Decides that a case's reports need no action: the content stays, and the case is resolved\nwith who decided, when and the note. For the case's moderators; audited (for a chat message,\nthe answer shows it, so it's audited as a look too). A case decided already is\n`case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.",
+        "description": "Decides that a case's reports need no action: the content stays, and the case is resolved\nwith who decided, when and the note. Each reporter is told their report was reviewed\n(`report_resolved`), naming nobody. For the case's moderators; audited (for a chat message,\nthe answer shows it, so it's audited as a look too). A case decided already is\n`case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.",
         "operationId": "dismissModerationCase",
         "parameters": [
           {
@@ -8069,7 +8239,7 @@
           "moderation"
         ],
         "summary": "Remove reported content",
-        "description": "Removes a case's post, comment or chat message for everyone and resolves the case. It's a\nsoft delete marked as a moderator's: posts and comments leave every feed, list, count and\nsearch (the post's address answers `410 content_removed`), a live announcement of the post\nends, and a chat message stays in its place as a tombstone (\"Removed by a moderator\").\nRealtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or\ngone is left as it is, and the case still resolves as removed. For the case's moderators;\naudited (for a chat message, the answer shows it, so it's audited as a look too). A case\ndecided already is `case_resolved`.",
+        "description": "Removes a case's post, comment or chat message for everyone and resolves the case. It's a\nsoft delete marked as a moderator's: a post leaves every feed, list, count and search (its\naddress answers `410 content_removed`) and a live announcement of it ends; a comment stays in\nits thread as a tombstone (\"Removed by a moderator\", `removedByModerator`) with its replies,\nand leaves counts and search; a chat message stays in its place as a tombstone. Realtime:\n`post.deleted`, `comment.deleted` or `message.deleted`. Each reporter is told their report was\nreviewed (`report_resolved`) and the author that a moderator removed it (`content_removed`),\nnaming nobody and without the note. Content already deleted or gone is left as it is, the case\nstill resolves as removed, and only the reporters are told, that it's no longer there\n(`moderation.contentGone`). For the case's moderators; audited (for a chat message, the answer\nshows it, so it's audited as a look too). A case decided already is `case_resolved`.",
         "operationId": "removeModerationCaseContent",
         "parameters": [
           {
@@ -8690,6 +8860,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -8818,7 +8998,7 @@
           "comments"
         ],
         "summary": "A post's comments",
-        "description": "The top-level comments of a post the caller can read: the newest page first, oldest first\nwithin each page. `olderCursor` loads the page before. Replies are loaded per comment with\n`GET /comments/{id}/replies`.",
+        "description": "The top-level comments of a post the caller can read: the newest page first, oldest first\nwithin each page. `olderCursor` loads the page before. Replies are loaded per comment with\n`GET /comments/{id}/replies`. A comment a moderator removed is listed in its place as a\ntombstone (`removedByModerator`), with its replies still under it.",
         "operationId": "listComments",
         "parameters": [
           {
@@ -9391,6 +9571,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -9454,6 +9644,16 @@
           },
           "404": {
             "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9536,6 +9736,16 @@
           },
           "409": {
             "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11220,6 +11430,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -11280,6 +11500,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -11298,7 +11528,7 @@
           "people"
         ],
         "summary": "Set my profile photo",
-        "description": "Makes one of the caller's uploads their profile photo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there); it must be at least 128\npx on each side. The media worker remakes it, from the upload's `large` variant (an\nanimation's first frame), as two JPEG squares cropped from the centre, laid over white, with\nno metadata but the colour profile: `large`, up to 512 px, and `thumb`, 128 px. Nothing is\nscaled up. The photo is media of its own; the upload is deleted. A photo it replaces stops\nbeing served at once. Audited (`user.updated` with `photo`). At most 10 new photos an hour,\ncounted before the image is processed.",
+        "description": "Makes one of the caller's uploads their profile photo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). It must be at least 128\npx on each side, both as uploaded and in its `large` variant (at most 1,600 px long), which\nthe media worker remakes (an animation's first frame) as two JPEG squares cropped from the\ncentre, laid over white, with no metadata but the colour profile: `large`, up to 512 px, and\n`thumb`, 128 px. Nothing is scaled up. The photo is media of its own; the upload stops being\nserved, and is deleted with its files 30 days later. A photo it replaces stops being served\nat once. Audited (`user.updated` with `photo`). At most 10 new photos an hour, counted before\nthe image is processed.",
         "operationId": "setMyPhoto",
         "requestBody": {
           "content": {
@@ -11331,8 +11561,18 @@
               }
             }
           },
+          "403": {
+            "description": "`forbidden`: the caller was deactivated while the request waited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
           "422": {
-            "description": "`validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, or an image the worker refused or couldn't process.",
+            "description": "`validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11391,6 +11631,16 @@
           },
           "401": {
             "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller was deactivated while the request waited.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11478,7 +11728,7 @@
           "people"
         ],
         "summary": "Remove someone's profile photo",
-        "description": "For moderation: an owner or admin removes anyone's photo (an offensive photo shouldn't wait\nfor its owner), deactivated people's included. It stops being served at once, and Entra's\nphoto (when Beacon syncs them) isn't brought back until the person uploads one of their own.\nNobody sets someone else's photo. Audited (`user.photo_removed`, with where the photo came\nfrom: `upload` or `entra`). To remove their own, owners and admins use\n`DELETE /users/me/photo`.",
+        "description": "For moderation: an owner or admin removes anyone's photo (an offensive photo shouldn't wait\nfor its owner), deactivated people's included. It stops being served at once, and Entra's\nphoto (when Beacon syncs them) isn't brought back until the person uploads one of their own.\nNobody sets someone else's photo. Audited (`user.photo_removed`, with where the photo came\nfrom: `upload` or `entra`). With the caller's own ID, anyone active removes their own photo,\nexactly as `DELETE /users/me/photo` does (audited as `user.updated`, no block on Entra's\nphoto, and 204 even without a photo); that route also returns the account.",
         "operationId": "removePhoto",
         "parameters": [
           {
@@ -11507,7 +11757,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`: not an owner or admin.",
+            "description": "`forbidden`: not an owner or admin (or no longer one when the removal's turn came), or, with the caller's own ID, deactivated while the request waited.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12638,7 +12888,7 @@
       },
       "AuthResponse": {
         "type": "object",
-        "description": "Signed in: the account and, for mobile clients, the session token. Web clients get an\nHttpOnly `beacon_session` cookie instead.",
+        "description": "Signed in: the account and, for mobile clients, the session token. Web clients get the\nHttpOnly session cookie instead.",
         "required": [
           "user"
         ],
@@ -12818,7 +13068,8 @@
           "editedAt",
           "replyCount",
           "reactions",
-          "viewer"
+          "viewer",
+          "removedByModerator"
         ],
         "properties": {
           "author": {
@@ -12860,10 +13111,14 @@
           "reactions": {
             "$ref": "#/components/schemas/ReactionSummary"
           },
+          "removedByModerator": {
+            "type": "boolean",
+            "description": "A moderator removed it after reports: it's a tombstone, listed in its place with its\nauthor and time (\"Removed by a moderator\"), with `body` empty, `editedAt` null, no\nreactions and every `viewer` action false. Its replies stay listed under it."
+          },
           "replyCount": {
             "type": "integer",
             "format": "int64",
-            "description": "Visible replies; 0 for replies."
+            "description": "Replies listed under it, tombstones included; 0 for replies."
           },
           "viewer": {
             "$ref": "#/components/schemas/CommentViewer"
@@ -12943,7 +13198,8 @@
           "commentId",
           "postId",
           "groupId",
-          "commentCount"
+          "commentCount",
+          "removedByModerator"
         ],
         "properties": {
           "commentCount": {
@@ -12962,6 +13218,10 @@
           "postId": {
             "type": "string",
             "format": "uuid"
+          },
+          "removedByModerator": {
+            "type": "boolean",
+            "description": "A moderator removed it (Eltanin): it stays in its place as a tombstone (\"Removed by a\nmoderator\", as the comment lists now show it) and its replies stay under it. Otherwise it\nwas deleted: it goes, and a top-level comment takes its replies with it."
           }
         }
       },
@@ -13040,7 +13300,7 @@
           "total": {
             "type": "integer",
             "format": "int64",
-            "description": "Visible top-level comments on the post."
+            "description": "Top-level comments listed on the post, tombstones included."
           }
         }
       },
@@ -15209,7 +15469,7 @@
       },
       "Notification": {
         "type": "object",
-        "description": "Something someone did that the caller is told about.",
+        "description": "Something someone did that the caller is told about, or a moderation decision about their\nreport or their content.",
         "required": [
           "id",
           "kind",
@@ -15219,13 +15479,21 @@
           "commentId",
           "commentParentId",
           "excerpt",
+          "moderation",
           "createdAt",
           "readAt"
         ],
         "properties": {
           "actor": {
-            "$ref": "#/components/schemas/UserSummary",
-            "description": "Who did it: the author of the post or comment, whoever closed the poll (its author when it\nclosed by itself), whoever appointed the recipient, or whoever required the group."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserSummary",
+                "description": "Who did it: the author of the post or comment, whoever closed the poll (its author when it\nclosed by itself), whoever appointed the recipient, or whoever required the group. `null`\nfor the moderation kinds (`report_resolved`, `content_removed`), which name nobody."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "commentId": {
             "type": [
@@ -15233,7 +15501,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The comment it's about (`comment_mention`, `post_comment`, `comment_reply`,\n`followed_post_comment`); `null` for the others."
+            "description": "The comment it's about (`comment_mention`, `post_comment`, `comment_reply`,\n`followed_post_comment`, and a dismissed report of a comment the caller can still read);\n`null` for the others."
           },
           "commentParentId": {
             "type": [
@@ -15252,12 +15520,19 @@
               "string",
               "null"
             ],
-            "description": "Plain text from the comment (comment kinds) or the post (a poll's is its question), as it\nis now: at most 140 characters, never Markdown or HTML. `null` when there's no text, and\nfor a notification about the group itself.",
+            "description": "Plain text from the comment (comment kinds) or the post (a poll's is its question), as it\nis now: at most 140 characters, never Markdown or HTML. `null` when there's no text, for\na notification about the group itself, and for the moderation kinds unless it links to\nthe content.",
             "example": "Thanks @Ada Lovelace for the notes!"
           },
           "group": {
-            "$ref": "#/components/schemas/GroupRef",
-            "description": "The group of the post it's about, or the group it's about (`group_admin_appointed`,\n`required_group_added`)."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupRef",
+                "description": "The group of the post it's about, or the group it's about (`group_admin_appointed`,\n`required_group_added`). For the moderation kinds, the reported content's group while the\ncaller can see it: `null` for a chat message, and for a group they can't see now (a\nsecret group they left, a deleted group)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "type": "string",
@@ -15266,13 +15541,24 @@
           "kind": {
             "$ref": "#/components/schemas/NotificationKind"
           },
+          "moderation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationModeration",
+                "description": "For `report_resolved` and `content_removed`, what was reported and what was decided;\n`null` for the other kinds."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "postId": {
             "type": [
               "string",
               "null"
             ],
             "format": "uuid",
-            "description": "The post it's about; `null` for a notification about the group itself\n(`group_admin_appointed`, `required_group_added`), which leads to the group."
+            "description": "The post it's about; `null` for a notification about the group itself\n(`group_admin_appointed`, `required_group_added`), which leads to the group. For\n`report_resolved`, set only when the report was dismissed and the caller can still read\nwhat they reported; `null` for `content_removed`, which leads nowhere."
           },
           "readAt": {
             "type": [
@@ -15312,8 +15598,33 @@
           "poll_closed",
           "followed_post_comment",
           "group_admin_appointed",
-          "required_group_added"
+          "required_group_added",
+          "report_resolved",
+          "content_removed"
         ]
+      },
+      "NotificationModeration": {
+        "type": "object",
+        "description": "What a moderation notification (`report_resolved`, `content_removed`) is about.",
+        "required": [
+          "contentKind",
+          "outcome",
+          "contentGone"
+        ],
+        "properties": {
+          "contentGone": {
+            "type": "boolean",
+            "description": "The content was gone already when the moderator decided (its author had deleted it, or it\nwent with its post, thread or conversation), so the removal removed nothing. Only ever\n`true` on a `report_resolved` whose outcome is `removed`."
+          },
+          "contentKind": {
+            "$ref": "#/components/schemas/ReportedContentKind",
+            "description": "What was reported: a post, a comment or a chat message."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/CaseOutcome",
+            "description": "What the moderator decided; always `removed` for `content_removed`."
+          }
+        }
       },
       "NotificationsPage": {
         "type": "object",
@@ -18203,7 +18514,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "beacon_session",
-        "description": "The web app's HttpOnly session cookie. Unsafe requests (POST, PUT, PATCH, DELETE) must also send `X-Beacon-Client: web`."
+        "description": "The web app's HttpOnly session cookie: `beacon_session` over plain HTTP, `__Host-beacon_session` over HTTPS (only that name counts there). Unsafe requests (POST, PUT, PATCH, DELETE) must also send `X-Beacon-Client: web`."
       }
     }
   },

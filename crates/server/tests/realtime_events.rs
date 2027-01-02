@@ -195,7 +195,7 @@ async fn comments_send_their_events_with_the_posts_comment_count(db: PgPool) {
         deleted,
         json!({
             "commentId": comment["id"], "postId": post_id, "groupId": group_id,
-            "commentCount": 0,
+            "commentCount": 0, "removedByModerator": false,
         })
     );
 }

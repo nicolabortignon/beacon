@@ -2,13 +2,18 @@ import {
   type ApiErrorCode,
   type ApiProblem,
   CLIENT_HEADER,
+  type CreateReportRequest,
   type OrgLogo,
+  type PersonPhoto,
   type PreferencesUpdate,
+  type Report,
+  type ReportedContentKind,
   type Theme,
   type User
 } from '@beacon/core';
 import {vi} from 'vitest';
 import {health, ORG_NAME, owner, sessionFor} from './fixtures';
+import {reportFixture} from './reportFixtures';
 
 /** A request the app made, as seen by the mock server. */
 export interface MockRequest {
@@ -100,9 +105,59 @@ function defaultRoutes(
     'GET /api/v1/feed': () => json({items: [], nextCursor: null, seenPostId: null}),
     'GET /api/v1/groups': () => json({items: [], nextCursor: null}),
     // Nothing announced, and (whoever is signed in) nothing to offer publishing on.
-    'GET /api/v1/announcements/pending': () => json({items: [], viewerCanPublish: false})
+    'GET /api/v1/announcements/pending': () => json({items: [], viewerCanPublish: false}),
+    // The moderation queue (Eltanin): whoever is signed in moderates nothing, so the queue is
+    // refused and no case is theirs. Tests that moderate replace these, e.g. with
+    // `moderationQueue()` from test/moderationQueueFixtures.ts.
+    'GET /api/v1/moderation/overview': () =>
+      state.user ? json({scope: 'none', openCases: 0}) : problem(401, 'unauthorized'),
+    'GET /api/v1/moderation/cases': () => problem(403, 'forbidden'),
+    'GET /api/v1/moderation/cases/:id': () => problem(404, 'not_found'),
+    'POST /api/v1/moderation/cases/:id/dismiss': () => problem(404, 'not_found'),
+    'POST /api/v1/moderation/cases/:id/remove': () => problem(404, 'not_found')
   };
 }
+
+// Profile photos (Canopus): fixtures that carry one, and the photo endpoints. -----------------
+
+/** Photo number `n`, as the server names a photo's two squares. */
+export function personPhoto(n = 1): PersonPhoto {
+  const mediaId = `0192f1e4-7c3a-7d2e-9b10-${String(n).padStart(12, '0')}`;
+  return {thumb: `/api/v1/media/${mediaId}/thumb`, large: `/api/v1/media/${mediaId}/large`};
+}
+
+/** The photo `PUT /users/me/photo` gives the signed-in person. */
+export const NEXT_PHOTO = personPhoto(99);
+
+/** `person` (a User, a UserSummary, a profile…) with photo number `n`. */
+export function withPhoto<P extends {photo: PersonPhoto | null}>(person: P, n = 1): P {
+  return {...person, photo: personPhoto(n)};
+}
+
+/**
+ * The photo endpoints, as the server answers them when all goes well: setting the signed-in
+ * person's photo gives them `NEXT_PHOTO` (and the session follows), removing it leaves them
+ * without, and owners' and admins' removal of anyone's answers 204. Tests replace them for
+ * refusals.
+ */
+function photoRoutes(state: MockState): MockRoutes {
+  return {
+    'PUT /api/v1/users/me/photo': () => {
+      if (!state.user) return problem(401, 'unauthorized');
+      state.user = {...state.user, photo: NEXT_PHOTO};
+      return json(state.user);
+    },
+    'DELETE /api/v1/users/me/photo': () => {
+      if (!state.user) return problem(401, 'unauthorized');
+      state.user = {...state.user, photo: null};
+      return json(state.user);
+    },
+    // After `me`, which this pattern matches too.
+    'DELETE /api/v1/users/:id/photo': () => noContent()
+  };
+}
+
+// ----------------------------------------------------------------------------------------------
 
 function matchPath(pattern: string, path: string): Record<string, string> | undefined {
   const expected = pattern.split('/');
@@ -132,7 +187,9 @@ export function mockApi(options: MockApiOptions = {}) {
     user: options.user === undefined ? owner : options.user,
     theme: options.theme ?? 'system'
   };
-  const routes = new Map(Object.entries({...defaultRoutes(state, options), ...options.routes}));
+  const routes = new Map(
+    Object.entries({...defaultRoutes(state, options), ...photoRoutes(state), ...options.routes})
+  );
   const requests: MockRequest[] = [];
 
   vi.stubGlobal(
@@ -184,3 +241,32 @@ export function mockApi(options: MockApiOptions = {}) {
 }
 
 export type MockApi = ReturnType<typeof mockApi>;
+
+// Reporting (Eltanin, part 2). Spread `reportRoutes()` into a test's `routes`: reporting a post, a
+// comment or a chat message answers 201 with a new report, and reporting the same one again (while
+// the report is open) answers 200 with the report already made, unchanged, as the server does.
+
+/** The three report endpoints, remembering what was reported. */
+export function reportRoutes(): MockRoutes {
+  const made = new Map<string, Report>();
+  const report =
+    (contentKind: ReportedContentKind): MockHandler =>
+    ({path, body}) => {
+      const existing = made.get(path);
+      if (existing) return json(existing);
+      const {reason, note} = body as CreateReportRequest;
+      const created = reportFixture(made.size + 1, {contentKind, reason, note: note ?? null});
+      made.set(path, created);
+      return json(created, {status: 201});
+    };
+  return {
+    'POST /api/v1/posts/:id/report': report('post'),
+    'POST /api/v1/comments/:id/report': report('comment'),
+    'POST /api/v1/conversations/:id/messages/:messageId/report': report('message')
+  };
+}
+
+/** `GET /posts/{id}` of a post a moderator removed, for someone who could read it. */
+export function removedByModerator(): Response {
+  return problem(410, 'content_removed', {detail: 'A moderator removed this post.'});
+}

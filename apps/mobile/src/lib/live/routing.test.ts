@@ -292,10 +292,19 @@ describe('comments', () => {
 
   it('takes away a comment someone else deleted, and sets the count', () => {
     const live = setup();
-    live.socket().send('comment.deleted', { commentId: 'c-1', postId: 'p-1', groupId: 'g-1', commentCount: 3 });
+    live.socket().send('comment.deleted', { commentId: 'c-1', postId: 'p-1', groupId: 'g-1', commentCount: 3, removedByModerator: false });
     expect(live.received).toEqual([
       { type: 'post-counts', postId: 'p-1', counts: { commentCount: 3 } },
-      { type: 'comment-deleted', postId: 'p-1', commentId: 'c-1' },
+      { type: 'comment-deleted', postId: 'p-1', commentId: 'c-1', removedByModerator: false },
+    ]);
+  });
+
+  it('says when a moderator removed a comment, so it stays as its tombstone', () => {
+    const live = setup();
+    live.socket().send('comment.deleted', { commentId: 'c-1', postId: 'p-1', groupId: 'g-1', commentCount: 2, removedByModerator: true });
+    expect(live.received).toEqual([
+      { type: 'post-counts', postId: 'p-1', counts: { commentCount: 2 } },
+      { type: 'comment-deleted', postId: 'p-1', commentId: 'c-1', removedByModerator: true },
     ]);
   });
 
@@ -303,7 +312,7 @@ describe('comments', () => {
     const live = setup();
     const endDeleting = live.changes.begin(localChangeKeys.deletingComment('c-1'));
     const endCount = live.changes.begin(localChangeKeys.comments('p-1'));
-    live.socket().send('comment.deleted', { commentId: 'c-1', postId: 'p-1', groupId: 'g-1', commentCount: 3 });
+    live.socket().send('comment.deleted', { commentId: 'c-1', postId: 'p-1', groupId: 'g-1', commentCount: 3, removedByModerator: false });
     expect(live.received).toEqual([]);
     endDeleting();
     endCount();

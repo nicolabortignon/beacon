@@ -1413,7 +1413,7 @@ async fn removing_a_post_takes_it_out_of_search_and_ends_its_announcement(db: Pg
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn removing_a_comment_hides_it_and_its_replies(db: PgPool) {
+async fn removing_a_comment_leaves_its_tombstone_and_its_replies(db: PgPool) {
     let (app, owner) = org(db).await;
     let ana = app.person("Ana", "member").await;
     let ben = app.person("Ben", "member").await;
@@ -1431,14 +1431,20 @@ async fn removing_a_comment_hides_it_and_its_replies(db: PgPool) {
     let removed = decided(&app, remove(&cy, case, json!({}))).await;
 
     assert_eq!(removed["resolution"]["resolvedBy"]["id"], json!(cy.id));
+    // In its place as a tombstone (Eltanin part 3; see tests/moderation_outcomes.rs), its words
+    // gone; its reply and the fine comment are what people can read.
     let comments = app.read(&ana, &post_uri(&post, "/comments")).await;
     assert_eq!(
         common::groups::ids(&comments["items"]),
-        [kept["id"].as_str().unwrap()]
+        [
+            comment["id"].as_str().unwrap(),
+            kept["id"].as_str().unwrap()
+        ]
     );
+    assert_eq!(comments["items"][0]["body"], "");
     assert_eq!(
         app.read(&ana, &post_uri(&post, "")).await["commentCount"],
-        1
+        2
     );
     let removed_flag: bool =
         sqlx::query_scalar("select removed_by_moderator from comments where id = $1")
@@ -1615,7 +1621,10 @@ async fn owners_and_admins_decide_cases_in_secret_groups_they_arent_in(db: PgPoo
 
     assert_eq!(removed["place"]["kind"], "secret_group");
     let comments = app.read(&ana, &post_uri(&post, "/comments")).await;
-    assert!(common::groups::ids(&comments["items"]).is_empty());
+    let items = comments["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "its tombstone (Eltanin part 3)");
+    assert_eq!(items[0]["removedByModerator"], true);
+    assert_eq!(items[0]["body"], "");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -1784,6 +1793,11 @@ async fn removing_a_post_or_comment_tells_its_readers_as_a_deletion_does(db: PgP
         anas.event("post.deleted").await,
         json!({"postId": post["id"], "groupId": company["id"]})
     );
+    // Then what came of her report (Eltanin part 3).
+    assert_eq!(
+        anas.event("notification.created").await["kind"],
+        "report_resolved"
+    );
     decided(
         &app,
         remove(&admin, case_about(&app, &comment).await, json!({})),
@@ -1796,6 +1810,7 @@ async fn removing_a_post_or_comment_tells_its_readers_as_a_deletion_does(db: PgP
             "postId": other["id"],
             "groupId": company["id"],
             "commentCount": 0,
+            "removedByModerator": true,
         })
     );
 }

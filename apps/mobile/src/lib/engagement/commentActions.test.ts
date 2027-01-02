@@ -27,6 +27,7 @@ const comment = (flags: Partial<CommentViewer> = {}, body = 'Hello'): Comment =>
   editedAt: null,
   replyCount: 0,
   reactions: noReactionsFixture(),
+  removedByModerator: false,
   viewer: viewer(flags),
 });
 
@@ -54,6 +55,12 @@ describe('commentActions', () => {
     expect(commentActions(comment({ canEdit: true, canDelete: true, canReply: true, canReact: true }))).toEqual(['react', 'reply', 'copy', 'edit', 'delete']);
     expect(commentActions(comment({ canReply: true, canDelete: true }))).toEqual(['reply', 'copy', 'delete']);
     expect(commentActions(comment({ canReact: true, canEdit: true }))).toEqual(['react', 'copy', 'edit']);
+  });
+
+  it('offers reporting it, before deleting, when the reader may report it', () => {
+    expect(commentActions(comment({ canReply: true, canDelete: true }), { mayReport: true })).toEqual(['reply', 'copy', 'report', 'delete']);
+    expect(commentActions(comment({ canReply: true, canDelete: true }), { mayReport: false })).toEqual(['reply', 'copy', 'delete']);
+    expect(commentActions(comment(), { mayReport: true })).toEqual(['copy', 'report']);
   });
 });
 

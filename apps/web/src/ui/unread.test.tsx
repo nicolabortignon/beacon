@@ -38,6 +38,11 @@ describe('unreadLabel', () => {
     expect(unreadLabel('Notifications', 120)).toBe('Notifications, 99+ unread');
   });
 
+  it('says what else the count counts when it is not unread things', () => {
+    expect(unreadLabel('Reports', 3, 'open')).toBe('Reports, 3 open');
+    expect(unreadLabel('Reports', 100, 'open')).toBe('Reports, 99+ open');
+  });
+
   it('is just the label when nothing is unread', () => {
     expect(unreadLabel('Chat', 0)).toBe('Chat');
     expect(unreadLabel('Chat', -1)).toBe('Chat');

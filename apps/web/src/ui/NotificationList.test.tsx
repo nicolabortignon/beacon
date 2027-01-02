@@ -115,6 +115,17 @@ describe('NotificationList', () => {
     expect(initials.closest('[aria-hidden="true"]')).not.toBeNull();
   });
 
+  it('shows the photo of who did it, when they have one', () => {
+    const actorPhoto = {thumb: '/api/v1/media/ada/thumb', large: '/api/v1/media/ada/large'};
+    renderList([{...mention, actorPhoto}, reply]);
+
+    const image = rows()[0]!.querySelector('img');
+    expect(image?.getAttribute('src')).toBe(actorPhoto.thumb);
+    expect(image?.getAttribute('alt')).toBe('');
+    expect(image?.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(rows()[1]!.querySelector('img')).toBeNull();
+  });
+
   it('is one tab stop: arrow keys move between rows and Enter opens one', async () => {
     const {user, navigate} = renderList([mention, reply, announcement]);
 
