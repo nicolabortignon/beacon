@@ -31,7 +31,7 @@ import {personHref} from '../lib/links';
 import {notificationKeys} from '../lib/notifications';
 import {roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {forgetConversation} from './chatCache';
 import {conversationSubtitle, otherPerson} from './conversationItem';
 
@@ -201,7 +201,12 @@ function LeaveDialog({conversation}: {conversation: Conversation}) {
       void queryClient.invalidateQueries({queryKey: notificationKeys.unreadCounts()});
       toast('positive', `You left ${title}.`);
     },
-    onError: error => toast('negative', `You couldn’t leave ${title}. ${errorMessage(error)}`)
+    onError: error =>
+      toast(
+        'negative',
+        `You couldn’t leave ${title}. ${errorMessage(error)}`,
+        tryAgain(error, () => leave.mutate())
+      )
   });
   return (
     <AlertDialog

@@ -4,7 +4,7 @@ import ChatIcon from '@react-spectrum/s2/icons/Chat';
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {useNavigate} from '@tanstack/react-router';
 import {chatApi, chatKeys} from '../lib/chat';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {startRefusal} from './NewChatDialog';
 
 /**
@@ -23,7 +23,8 @@ export function MessageButton({person}: {person: Pick<UserSummary, 'id' | 'displ
     onError: error =>
       toast(
         'negative',
-        `A chat with ${person.displayName} couldn’t be started. ${startRefusal(error)}`
+        `A chat with ${person.displayName} couldn’t be started. ${startRefusal(error)}`,
+        tryAgain(error, () => start.mutate())
       )
   });
   return (
