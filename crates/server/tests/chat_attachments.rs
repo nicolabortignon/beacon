@@ -957,9 +957,9 @@ async fn a_moderators_removal_hides_them_from_everyone_at_once(db: PgPool) {
         fetch(&app, &owner, &photo, "thumb").await,
         StatusCode::NOT_FOUND
     );
-    // A moderator's removal keeps what was removed, as it keeps the body (never served): the
-    // upload stays attached, and nobody can take it for another message.
-    assert_eq!(media_state(&app, &photo).await, (true, false, false));
+    // Nobody can fetch it any more, so it's due for purging, as after its author's deletion, and
+    // nobody can take it for another message.
+    assert_eq!(media_state(&app, &photo).await, (true, true, true));
     let (status, problem) = answer(
         app.send(send_message(
             &ada,
@@ -1032,6 +1032,72 @@ async fn reports_keep_what_the_attachments_were_never_the_files(db: PgPool) {
 }
 
 // Clean-up.
+
+/// A moderator's removal deletes the message's attachment rows, as its author's deletion does, so
+/// the clean-up purges the files nobody could fetch any more; the report's snapshot keeps what
+/// they were.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_moderators_removal_purges_the_files_and_the_report_keeps_what_they_were(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
+    let chat = app.group_chat(&ada, &[&bo], None).await;
+    let photo = app.upload(&ada, "photo.jpg", &phone_photo(64, 48, 1)).await;
+    let notes = app.upload(&ada, "notes.pdf", PDF).await;
+    let kept = app.upload(&ada, "kept.pdf", PDF).await;
+    let message = sent(
+        &app,
+        &ada,
+        &chat,
+        "Rude",
+        json!([{"id": photo["id"], "altText": "A rude drawing"}, {"id": notes["id"]}]),
+    )
+    .await;
+    sent(&app, &ada, &chat, "Fine", listing(&[&kept])).await;
+
+    removed_by_a_moderator(&app, &bo, &owner, &chat, &message).await;
+
+    let rows: i64 =
+        sqlx::query_scalar("select count(*) from chat_message_attachments where message_id = $1")
+            .bind(id_of(&message))
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(rows, 0);
+    for gone in [&photo, &notes] {
+        assert_eq!(media_state(&app, gone).await, (true, true, true));
+    }
+    let media = app.state.media().unwrap().clone();
+    let report = cleanup::run(&app.db, &media).await.unwrap().unwrap();
+    assert_eq!(report.purged_chat_attachments, 2);
+    for gone in [&photo, &notes] {
+        assert_eq!(exists(&app, gone).await, (false, false));
+    }
+    assert_eq!(exists(&app, &kept).await, (true, true));
+    assert_eq!(fetch(&app, &bo, &kept, "full").await, StatusCode::OK);
+    let case: Uuid = sqlx::query_scalar("select id from moderation_cases where content_id = $1")
+        .bind(id_of(&message))
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    let (status, case) = answer(
+        app.send(owner.get(&format!("/api/v1/moderation/cases/{case}")))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{case}");
+    assert_eq!(
+        case["snapshots"][0]["attachments"],
+        json!([
+            {"kind": "image", "name": "photo.jpg", "contentType": "image/jpeg",
+             "size": photo["size"], "width": 64, "height": 48, "altText": "A rude drawing"},
+            {"kind": "file", "name": "notes.pdf", "contentType": "application/pdf",
+             "size": notes["size"], "width": null, "height": null, "altText": ""},
+        ])
+    );
+}
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]

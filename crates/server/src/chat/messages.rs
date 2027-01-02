@@ -728,9 +728,11 @@ async fn quotable(
 }
 
 /// Removes message `id` of `conversation` for everyone, as the moderator `by` (Eltanin): it stays
-/// in its place as a tombstone (its body kept but never served), and the members whose history
-/// includes it hear `message.deleted`. A message already deleted stays as it is, and nobody hears
-/// anything. Call it holding the message's row.
+/// in its place as a tombstone (its body kept but never served), its attachment rows are deleted
+/// (nobody may fetch them any more, so a trigger marks the media for the clean-up to purge; the
+/// report's snapshot keeps what they were), and the members whose history includes it hear
+/// `message.deleted`. A message already deleted stays as it is, and nobody hears anything. Call
+/// it holding the message's row.
 pub(crate) async fn remove_by_moderator(
     conn: &mut PgConnection,
     id: Uuid,
@@ -750,6 +752,10 @@ pub(crate) async fn remove_by_moderator(
     let Some((seq, deleted_at)) = removed else {
         return Ok(());
     };
+    sqlx::query("delete from chat_message_attachments where message_id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
     realtime::emit(
         conn,
         [(
