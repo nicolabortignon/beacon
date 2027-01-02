@@ -38,8 +38,15 @@ import {
   problem,
   withPhoto
 } from '../test/mockApi';
+import {loadLightbox} from '../posts/media/loadLightbox';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+
+// The image viewer loads in a chunk of its own the first time an image is opened. On a busy
+// machine that first load can take longer than a test's one-second wait for the viewer (over ten
+// seconds once, in PostMedia's tests), so it loads here, before any test. Lightbox.load.test.tsx
+// tests the loading itself.
+await loadLightbox();
 
 const CONVERSATION = 'GET /api/v1/conversations/:id';
 const MESSAGES = 'GET /api/v1/conversations/:id/messages';
