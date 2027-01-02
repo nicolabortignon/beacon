@@ -19,7 +19,7 @@ F28 is server, web and mobile, with a new kind of notification and tombstones in
 | Part | What | Visible change |
 |---|---|---|
 | **Eltanin, part 1 of 2: reports and moderation (server, dark)** | Everything below under "Contracts (part 1)": the tables, reporting endpoints, the queue API, dismiss and remove, removal's effects (soft delete, a removed post's `410`, chat tombstones, realtime), audit entries, rate limits, `packages/core` types and helpers, the contract, mobile's `KNOWN_CODES` | None: no client calls the new endpoints yet. A removed post answers `410` instead of `404`; chat messages gain two fields no client reads yet |
-| **Eltanin, part 2 of 2: report and moderate on web and mobile** | "Report" in post and comment menus (web and mobile) with the report dialog and sheet; the moderation queue page (web only); comment tombstones in threads; reporter and author notifications (Alnilam); the removed-post page. Plus what it asks Aston for (below) | The whole feature |
+| **Eltanin, part 2 (of 3; see "Part 2 of 3" below): report and moderate on web and mobile** | "Report" in post and comment menus (web and mobile) with the report dialog and sheet; the moderation queue page (web only); comment tombstones in threads; reporter and author notifications (Alnilam); the removed-post page. Plus what it asks Aston for (below) | The whole feature |
 
 **Why this cut:** part 1 changes no existing contract in a way clients would notice, so it can ship dark and be reviewed on its own (security review: who sees what). Part 2 carries the two contract changes that clients must render in the same release: `Notification` loses its always-present actor, group and post (a report's outcome has no actor to name and a chat message has no post), and `Comment` gains a tombstone form. Shipping those with their renderers avoids a window where the apps show blank notifications or empty comments.
 
@@ -248,21 +248,57 @@ Pure functions, exhaustively unit-tested:
 
 ---
 
-## Part 2 (sketch, planned in full when part 1 is reviewed)
+## Part 2 of 3: report and moderate on web and mobile (Aston, client only)
 
-- **Web:** "Report…" in the post menu and comment menu (`posts/…`) for content you didn't write, opening an S2 `Dialog` with a `RadioGroup` of reasons (with short descriptions) and a `TextArea` ("Add details (optional)", 500 characters), "Report" (accent) and "Cancel"; a positive `Toast` "Report sent"; a repeat says "You've already reported this". **Moderation queue** at `/moderation` (and Admin › Reports for owners and admins): S2 `Tabs` Open / Resolved over an S2 `TableView` (what, where, reasons as S2 `Badge`s, reports count right-aligned, opened) with "Show more"; a case page with `Breadcrumbs`, the snapshot rendered through the Beacon Markdown renderer (never HTML), reasons and counts, reporters with their notes, the live state as a `StatusLight` with a label, and "Dismiss" / "Remove…" (an `AlertDialog variant="destructive"`: "Remove this post?" / "It's removed for everyone and shows as removed by a moderator. You can't undo this.") with an optional note `TextArea`. The removed-post page shows `IllustratedMessage` "Removed by a moderator".
-- **Mobile:** "Report" in the post and comment action sheets, opening a report sheet: Aston's ui-native `RadioGroup` (`feature/ui-native-radio-group-fields`, label "Why are you reporting this?", `options={REPORT_REASON_OPTIONS}`, `errorMessage` "Choose a reason") and a multiline `TextField` ("Add details (optional)", with the 500-character rule from `checkReportNote`). If that branch isn't on develop when part 2 starts, the sheet is built against the same props so moving onto it is a one-line import change. The queue stays web-only.
-- **Server:** comment tombstones in threads (`Comment.removedByModerator`, body `''`); the `Notification` change (`actor`, `group`, `postId` nullable; `moderation: {contentKind, outcome}`) and the two kinds `report_resolved` (to each reporter) and `content_removed` (to the author). Old phone builds drop notifications without an actor (they already do), so they don't break.
-- **Asks of Aston:**
-  - **Removed chat messages** (needed as soon as part 1 ships, so Aston's `feature/eltanin-chat-client` does it now and merges after part 1): "Removed by a moderator" tombstones in both chat threads (web `ChatThread`, ui-native `ChatThread`), with the author and time kept and no menu to report or react; the conversation list's preview says "Removed by a moderator" when `lastMessage.removedByModerator` (web and mobile); and `message.deleted` handled on both platforms: the thread's message becomes its tombstone in place, the list's preview too when it's the last message, and the unread counts drop when the message was unread for the reader (the server no longer counts deleted messages, so refetch `/me/unread-counts` or take one off), and a `message.created` that arrives already deleted (replayed after a removal) adds no unread.
-  - A system row in `NotificationList` and native `NotificationListItem` (an icon instead of initials, for notifications with no person); the "Reports" link in the app shell for people who moderate (and in `AdminLayout` for owners and admins); the reserved "Report" item in the chat message menu (Atria/Avior), using `reportPath({kind: 'message', …})` and `canReport`.
-- **Notes in the UI:** the "Remove…" and "Dismiss" dialogs' note field says who reads it, because notes can reach the author through the audit log when the author is an owner or admin: "Moderators and admins can read this note, in the audit log too." Nothing in the UI promises an author won't see it.
+> **For Claude:** Aston leads it (Martin's handoff on the board, 2027-01-02 05:35 UTC), on `feature/eltanin-moderation-ui` from develop 0.0.44. Client only: part 1's API is live since 0.0.42 and nothing here changes a contract. Test-first with Vitest (`--maxWorkers=2`); no Rust. Built as three sub-branches by subagents in worktrees (below), merged into `feature/eltanin-moderation-ui`, which reaches Martin as one branch and ships as **Eltanin, part 2 of 3**.
+
+**The re-split** (Martin, 2027-01-02): what the sketch put in part 2 that needs a server change moves to **part 3**: the `Notification` change with `report_resolved` and `content_removed` rows (and the system row with an icon, web `NotificationList` and native `NotificationListItem`), and comment tombstones (`Comment.removedByModerator`). Part 3 builds on Fomalhaut part 2's notification change: Martin does its server and posts the contract; Aston does the renderers. The "Report" item in the chat message menu waits for Bellatrix's message menu.
+
+### What people see
+
+| Who | Web | Mobile |
+|---|---|---|
+| Anyone, on a post or comment they didn't write (`canReport`) | "Report…" in the post's and the comment's menu opens the report dialog: "Why are you reporting this?" (`REPORT_REASON_OPTIONS`, each with its line), "Add details (optional)" (500 characters, `checkReportNote`), "Report" (accent) and "Cancel". Sent: a positive toast "Report sent". A repeat while open (`200`): a neutral toast "You've already reported this" | "Report" in the post's and the comment's action sheet opens the report sheet with the same fields and outcomes, as toasts |
+| Anyone opening a removed post (`410 content_removed`) | The post page shows "Removed by a moderator" (S2 `IllustratedMessage`, no Adobe illustration) with a way back | The post screen shows the same state |
+| People who moderate (`GET /moderation/overview` scope isn't `none`) | "Reports" in the main navigation (side nav; the Me page on narrow screens) with the open count as a badge ("99+" past 99), and for owners and admins a "Reports" tab in Admin that links to the same page | Nothing new (the queue stays web-only) |
+| Moderators, at `/moderation` | Open and Resolved tabs over a table: what (kind and excerpt, or "A chat message"), where (the group, "A secret group", or the conversation's kind), reasons as badges, the report count (right-aligned), opened or resolved; "Show more" | — |
+| Moderators, at `/moderation/$caseId` | Breadcrumbs (Reports › the case); the latest snapshot through the Beacon Markdown renderer (never HTML) with attachments listed by name and a poll's options; earlier snapshots on request; reasons with counts; reporters with their reasons, notes and times; the live state as a `StatusLight` with a label ("Still visible", "Edited since reported", "Deleted by its author", "Removed by a moderator", "No longer exists") and "Open the post" when `live.postId` is set. Open cases: "Dismiss" and "Remove…", each an `AlertDialog` with an optional note ("Moderators and admins can read this note, in the audit log too."); resolved cases: the outcome, who and when, and the note | — |
+
+### Contracts (client side; the API and core types are part 1's)
+
+| Piece | Where | Shape |
+|---|---|---|
+| Report request | `apps/web/src/lib/reports.ts` | `useReport(target: ReportTarget)`: a mutation posting `CreateReportRequest` to `reportPath(target)`; resolves `{report, alreadyReported}` (`alreadyReported` when the answer is `200`) |
+| Report dialog | `apps/web/src/moderation/ReportDialog.tsx` | `ReportDialog({target, contentLabel, onClose})`, `contentLabel` `'post'` or `'comment'` for the title "Report this post?"; validation inline (`checkReportNote`, "Choose a reason"); errors in an `InlineAlert` (`404`: "This is no longer available."; `429`: the rate limit's wording; otherwise the shared error text) |
+| Queue data | `apps/web/src/lib/moderation.ts` | `useModerationOverview()` (refetch on window focus, `staleTime` 30 s), `useModerationCases(status)` (infinite, cursor pages), `useModerationCase(id)`, `useResolveCase(id, action)` with `action` `'dismiss'` or `'remove'` (updates the case in the cache, invalidates the list and the overview; `409 case_resolved` refetches the case and says "Someone else already resolved this") |
+| Routes | `apps/web/src/router.tsx` | `/moderation` and `/moderation/$caseId` under the shell; `/admin/reports` redirects to `/moderation` for owners and admins |
+| Shell | `apps/web/src/app/AppShell.tsx` | a "Reports" section shown when the overview's scope isn't `none`, with `openCases` as its badge |
+| Admin tab | `apps/web/src/routes/admin-people.tsx` (`AdminLayout`'s tab list) | "Reports" → `/moderation` (**Martin's file**, and Fomalhaut part 3 edits the same list: one line, whoever merges second adapts) |
+| Removed post | `apps/web/src/routes/post.tsx` | `410` with code `content_removed` renders `moderation/RemovedPost.tsx` instead of the error page |
+| Mobile report | `apps/mobile/src/components/moderation/ReportSheet.tsx`, `apps/mobile/src/lib/reports.ts` | the sheet (ui-native `RadioGroup` with `options={REPORT_REASON_OPTIONS}`, label "Why are you reporting this?", `errorMessage` "Choose a reason"; multiline `TextField` "Add details (optional)"); `useReport(target)` as on the web; toasts through the kit's `Toast` |
+| Mobile removed post | `apps/mobile/src/app/posts/[id]` | `content_removed` shows the removed state |
+| Mock API | `apps/web/src/test/mockApi.ts` | handlers for the report endpoints and the moderation endpoints |
 
 ### Spectrum (part 2)
 
-S2 components: `Dialog` + `RadioGroup`/`Radio` + `TextArea` + `ButtonGroup` (report dialog); `Toast`; `Tabs`, `TableView`, `Badge`, `StatusLight`, `Breadcrumbs`, `AlertDialog`, `InlineAlert`, `IllustratedMessage`, `Link`, `ActionMenu` items. No custom component is planned. The snapshot reuses the post body renderer.
+S2 components: `Dialog` + `RadioGroup`/`Radio` + `TextArea` + `ButtonGroup` (report dialog); `Toast`; `Tabs`, `TableView`, `Badge`, `StatusLight`, `Breadcrumbs`, `AlertDialog`, `InlineAlert`, `IllustratedMessage` (text only: no Adobe illustrations), `Link`, `ActionMenu` items. No custom component is planned; anything custom gets its S2-gap comment (playbook §5.2). Mobile: ui-native `RadioGroup`, `TextField`, `Button`, `Toast`, the app's action sheet.
 
----
+### Tests (Vitest)
+
+- `lib/reports.ts`: the path per target, `201` vs `200`, errors passed through.
+- `ReportDialog`: reasons listed with their lines; "Report" without a reason says "Choose a reason" and focuses the group; a note over 500 characters or with bidi controls is refused with `checkReportNote`'s message; sending shows "Report sent"; a repeat shows "You've already reported this"; `404` and `429` show their text; Cancel and Escape close without sending; keyboard only.
+- Menus: "Report…" shows on others' posts and comments and never on your own (`canReport`), next to the existing items.
+- Queue: the overview gates the nav item (scope `none` hides it; the badge caps at "99+"); the table's columns and labels for posts, comments, chat messages and secret groups; Open and Resolved; "Show more" loads the next cursor; empty states ("No open reports").
+- Case page: the snapshot renders Beacon Markdown as text (an HTML-looking body stays text); live states' labels; dismiss and remove send the note, close the dialog and show the resolution; `409` refetches and says so; a resolved case has no actions; "Open the post" only with `live.postId`.
+- Removed post: `410 content_removed` shows "Removed by a moderator"; other errors unchanged.
+- Mobile: the sheet's validation and outcomes; "Report" only where `canReport`; the removed post state.
+
+### Tasks, as three sub-branches (subagents) merged into `feature/eltanin-moderation-ui`
+
+1. **Web reporting** (`feature/eltanin-moderation-ui-report`): `lib/reports.ts`, `moderation/ReportDialog.tsx`, the post and comment menu items, `moderation/RemovedPost.tsx` and its use in `routes/post.tsx`, mock handlers.
+2. **Web queue** (`feature/eltanin-moderation-ui-queue`): `lib/moderation.ts`, `routes/moderation.tsx`, `routes/moderation-case.tsx`, `moderation/` pieces, the routes, the shell section and badge, the Admin tab, mock handlers.
+3. **Mobile reporting** (`feature/eltanin-moderation-ui-mobile`): `lib/reports.ts`, `components/moderation/ReportSheet.tsx`, the post and comment action sheet items, the removed post state.
+4. **Aston:** merge the three, the changelog ("Eltanin, part 2 of 3"), the full gate (typecheck, web, mobile, ui-native, core, `build:web`), review, then "Ready for review" on the board.
 
 ## Follow-ups
 
