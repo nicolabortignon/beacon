@@ -17,6 +17,7 @@ import {auditFiltersFrom} from './lib/auditLog';
 import {conversationQuery} from './lib/chat';
 import {groupQuery} from './lib/groups';
 import {profileQuery} from './lib/people';
+import {peopleFiltersFrom} from './lib/peopleAdmin';
 import {
   loadSession,
   safeReturnPath,
@@ -352,9 +353,11 @@ const adminIndexRoute = createRoute({
   }
 });
 
+/** Everyone in the organisation, filtered by what its address says (see peopleFiltersFrom). */
 const adminPeopleRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'people',
+  validateSearch: peopleFiltersFrom,
   component: pages.adminPeople
 });
 

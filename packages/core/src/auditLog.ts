@@ -17,6 +17,9 @@ export type AuditAction =
   | 'invite.accepted'
   | 'session.revoked'
   | 'user.updated'
+  | 'user.role_changed'
+  | 'user.deactivated'
+  | 'user.reactivated'
   | 'group.created'
   | 'group.updated'
   | 'group.archived'
@@ -46,6 +49,9 @@ export const AUDIT_ACTIONS = [
   'invite.accepted',
   'session.revoked',
   'user.updated',
+  'user.role_changed',
+  'user.deactivated',
+  'user.reactivated',
   'group.created',
   'group.updated',
   'group.archived',
