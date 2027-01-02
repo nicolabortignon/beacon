@@ -38,6 +38,8 @@ export const stubTheme: unknown = new Proxy(() => undefined, {
   apply: () => stubTheme,
 });
 
+const ignore = () => undefined;
+
 export const reactNative = {
   View: stub('View'),
   Text: stub('Text', 'span'),
@@ -45,10 +47,21 @@ export const reactNative = {
   Pressable: stub('Pressable'),
   PixelRatio: { get: () => 2 },
   useWindowDimensions: () => ({ width: 390, height: 844, scale: 2, fontScale: 1 }),
+  AccessibilityInfo: { sendAccessibilityEvent: ignore, announceForAccessibility: ignore, announceForAccessibilityWithOptions: ignore },
+  Alert: { alert: ignore },
+  Linking: { openURL: async () => undefined },
 };
+
+/** The kit's icon-only button: named by `label`, like the real one. */
+function ActionButton({ label, onPress, children }: { label: string; onPress?: () => void; children?: ReactNode }) {
+  return createElement('div', { 'data-native': 'ActionButton', 'data-role': 'button', 'aria-label': label, onClick: onPress }, children);
+}
 
 export const uiNative = {
   Text: stub('Text', 'span'),
+  ActionButton,
+  Avatar: () => null,
   useTheme: () => stubTheme,
+  useShowToast: () => ignore,
   MAX_CONTENT_WIDTH: 720,
 };
