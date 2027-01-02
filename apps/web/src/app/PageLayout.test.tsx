@@ -36,6 +36,10 @@ const ONE_ABOVE_THE_OTHER = style({display: 'flex', flexDirection: 'column'});
 const GRID = style({display: 'grid'});
 const A_QUARTER = style({flexBasis: {default: 'auto', xl: '25%'}, minWidth: {default: 0, xl: 320}});
 const LINED_UP = style({maxWidth: {default: 800, xl: 'none'}, marginX: 0});
+// Side by side, the main column gives way first: it alone shrinks (down to nothing, its content
+// permitting), and neither grows, so the spare width stays empty between them.
+const GIVES_WAY = style({flexGrow: 0, flexShrink: 1, minWidth: 0});
+const HOLDS_ITS_WIDTH = style({flexGrow: 0, flexShrink: 0});
 
 /** The element `data-page-width` is on: the page. */
 function thePage(): HTMLElement {
@@ -173,7 +177,7 @@ describe('PageLayout with a side column', () => {
         title="Home"
         width="form"
         aside={<p>Your groups</p>}
-        asideLabel="Announcements, groups and chats"
+        asideLabel="Side panels"
         narrowAside="hide">
         <p>Feed</p>
       </PageLayout>
@@ -182,7 +186,7 @@ describe('PageLayout with a side column', () => {
     const page = thePage();
     // The side column overrides the width.
     expect(page.dataset.pageWidth).toBe('columns');
-    const region = screen.getByRole('region', {name: 'Announcements, groups and chats'});
+    const region = screen.getByRole('region', {name: 'Side panels'});
     const main = screen.getByText('Feed').parentElement!;
     // The main column is a feed's width, up to 800, but at the start rather than centred.
     expect(hasStyle(main, READING)).toBe(true);
@@ -227,6 +231,21 @@ describe('PageLayout with a side column', () => {
       [...region.children].map(panel => panel.getAttribute('aria-label'))
     ).toEqual(['About', 'Members']);
     // A quarter of the page's width, at least 320px: a smaller share than the posts'.
+    expect(hasStyle(region, A_QUARTER)).toBe(true);
+  });
+
+  it('lets the main column give way first: the side column neither shrinks nor grows', () => {
+    setScreenWidth(1280);
+    renderComponent(
+      <PageLayout title="Design" aside={<p>About</p>} asideLabel="About Design" narrowAside="hide">
+        <p>Posts</p>
+      </PageLayout>
+    );
+
+    // At 1280 that leaves the posts 608 beside 320; from 1472 they have their 800.
+    expect(hasStyle(screen.getByText('Posts').parentElement, GIVES_WAY)).toBe(true);
+    const region = screen.getByRole('region', {name: 'About Design'});
+    expect(hasStyle(region, HOLDS_ITS_WIDTH)).toBe(true);
     expect(hasStyle(region, A_QUARTER)).toBe(true);
   });
 
