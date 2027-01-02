@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+On the web, feeds show posts in one wide column again, without the side column beside them (Hadar).
+
+### Changed
+- Home, saved posts and hashtags show posts in one centred column up to 800px wide, with nothing beside them: announcements waiting for you stay pinned at the top of Home, and your groups and chats are in the Groups and Chat tabs. What's new uses the same column.
+- Lines of text can be a little longer, up to about 80 characters.
+- A group's posts, a post, a profile and a moderation case keep their side column from 1280px, narrower (a quarter of the page, at least 320px) and with its panels one above the other, never side by side. The posts or details beside it are up to 800px wide, like the feeds, and line up with the page's header.
+
 ## [0.0.73] - 2027-01-02
 
 Removing sample data right after adding it no longer sometimes takes minutes, editing or pinning a post answers with faces that match its counts, and the pages of invite and reset links keep their address out of `Referer`.

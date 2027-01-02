@@ -108,11 +108,17 @@ export function variantHeight(
   return Math.round(size.height * variantScale(size, variant));
 }
 
-/** The widest a post's media shows: the feed's 720 pixels, less the card's padding and border. */
-export const MEDIA_MAX_WIDTH = 686;
+/**
+ * The widest a post's media shows: the reading column's 800 pixels (`PageLayout`), less the card's
+ * padding (16 a side) and border (1 a side).
+ */
+export const MEDIA_MAX_WIDTH = 766;
 
-/** From this window width, the feed is at its widest, beside the navigation. */
-const MEDIA_WIDEST_FROM = 1008;
+/**
+ * From this window width, the feed's 800px column is at its widest beside the navigation: the
+ * window less 320 (the 240px navigation, its 16px margin and the page's 32px padding each side).
+ */
+const MEDIA_WIDEST_FROM = 1120;
 
 /**
  * The variants of an image the browser may choose from (`srcset`): the thumbnail and the large

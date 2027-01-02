@@ -309,7 +309,7 @@ describe('ChatThread', () => {
     // The classes a style sets, without the marker each style() call adds for itself.
     const classesOf = (styles: string) =>
       styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
-    const capped = classesOf(style({maxWidth: '[min(85%, 66ch)]'}));
+    const capped = classesOf(style({maxWidth: '[min(85%, 72ch)]'}));
     const bubbles = [screen.getByText('Lunch?'), screen.getByText('Yes')].map(
       text => text.closest('[id]') as HTMLElement
     );

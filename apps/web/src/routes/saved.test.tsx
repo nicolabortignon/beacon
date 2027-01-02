@@ -109,8 +109,7 @@ describe('Saved page', () => {
     expect(within(feed).getAllByRole('article')).toHaveLength(1);
   });
 
-  describe('beside the saved posts', () => {
-    const SIDE = 'Announcements, groups and chats';
+  describe('on a wide screen', () => {
     const routes: MockRoutes = {
       [SAVED]: pages([saved(1)]),
       'GET /api/v1/groups': () => json({items: [groupSummaryOf(design)], nextCursor: null}),
@@ -119,29 +118,18 @@ describe('Saved page', () => {
       'GET /api/v1/conversations': () => json(conversationsPageFixture([directFixture()]))
     };
 
-    it('shows the feeds’ side column from 1280px, after the posts', async () => {
-      setScreenWidth(1280);
-      renderApp('/saved', {routes});
-
-      const feed = await screen.findByRole('feed', {name: 'Saved posts'});
-      const side = await screen.findByRole('region', {name: SIDE});
-      expect(feed.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(await within(side).findByRole('row', {name: /^Design /})).toBeDefined();
-      expect(
-        within(side)
-          .getAllByRole('heading', {level: 2})
-          .map(heading => heading.textContent)
-      ).toEqual(['Announcements', 'Your groups', 'Chats']);
-      expect(document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth).toBe(
-        'columns'
-      );
-    });
-
-    it('leaves it out below 1280px, asking for none of it', async () => {
+    it('keeps the page to one reading column, with nothing beside the posts', async () => {
+      setScreenWidth(1920);
       const {api} = renderApp('/saved', {routes});
 
-      await screen.findByRole('feed', {name: 'Saved posts'});
-      expect(screen.queryByRole('region', {name: SIDE})).toBeNull();
+      const feed = await screen.findByRole('feed', {name: 'Saved posts'});
+      const page = document.querySelector<HTMLElement>('[data-page-width]')!;
+      expect(page.dataset.pageWidth).toBe('reading');
+      // The heading, its description and the posts share the one column.
+      const heading = screen.getByRole('heading', {level: 1, name: 'Saved'});
+      const column = [...page.children].find(child => child.contains(heading));
+      expect(column?.contains(feed)).toBe(true);
+      expect(screen.queryByRole('region', {name: 'Announcements, groups and chats'})).toBeNull();
       expect(api.calls('GET /api/v1/announcements')).toHaveLength(0);
       expect(api.calls('GET /api/v1/conversations')).toHaveLength(0);
     });

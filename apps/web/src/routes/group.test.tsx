@@ -703,6 +703,22 @@ describe('group page on wide screens', () => {
     expect(feed.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('takes Control+End from the posts to the first link beside them, from 1280px', async () => {
+    setScreenWidth(1280);
+    const {user} = renderGroup(design, firstMembers);
+    const feed = await screen.findByRole('feed', {name: 'Posts in Design'});
+    const [first] = within(feed).getAllByRole('article');
+    const side = screen.getByRole('region', {name: 'About Design'});
+
+    act(() => first!.focus());
+    await user.keyboard('{Control>}{End}{/Control}');
+
+    // The feed's way out past the posts still to come: the first thing to focus after it.
+    expect(document.activeElement).toBe(
+      within(side).getByRole('link', {name: 'More about this group'})
+    );
+  });
+
   it('shows only the posts below 1280px, without loading the side column', async () => {
     setScreenWidth(1024);
     const {api} = renderGroup(design, firstMembers);
