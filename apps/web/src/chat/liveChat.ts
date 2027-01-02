@@ -6,6 +6,7 @@ import {LIVE_REFETCH_SPREAD_MS} from '../live/routing';
 import {writeOverFetches} from '../posts/engagement/cacheWrites';
 import {
   addMessage,
+  applyRemoval,
   forgetConversation,
   isConversationShown,
   loadExcerpt,
@@ -20,13 +21,14 @@ export interface ChatRoutingOptions {
 }
 
 /**
- * Keeps the chat caches in step with the realtime stream (Arcturus's three events), alongside
- * live/routing.ts. A new message, which the event carries whole, joins its conversation's cached
- * messages and moves it to the top of the cached list with its unread count: one more for someone
- * else's message while the conversation isn't on screen. The Chat badge's counts are asked for
- * again only when that can change them. Changes to a group, and being added, have what they're
- * about loaded again; leaving or being removed drops the conversation. After a `resync`, all of
- * chat is loaded again.
+ * Keeps the chat caches in step with the realtime stream (Arcturus's three events, and Eltanin's
+ * `message.updated`), alongside live/routing.ts. A new message, which the event carries whole,
+ * joins its conversation's cached messages and moves it to the top of the cached list with its
+ * unread count: one more for someone else's message while the conversation isn't on screen. The
+ * Chat badge's counts are asked for again only when that can change them. A message a moderator
+ * removed becomes a tombstone in its place (`applyRemoval`). Changes to a group, and being added,
+ * have what they're about loaded again; leaving or being removed drops the conversation. After a
+ * `resync`, all of chat is loaded again.
  *
  * Returns a function that stops routing.
  */
@@ -81,6 +83,23 @@ export function routeChatEvents(
           });
           if (badgeMayChange) checkBadge();
         },
+        {redoRefetches: true}
+      );
+    }),
+
+    client.on('message.updated', ({conversationId, message}) => {
+      // A message changes only when a moderator removes it (Eltanin): it comes as its tombstone.
+      const {id, deletedAt, removedByModerator} = message;
+      if (deletedAt === null) return;
+      const filters = [
+        {queryKey: chatKeys.messages(conversationId), exact: true},
+        {queryKey: chatKeys.list(), exact: true},
+        {queryKey: chatKeys.conversation(conversationId), exact: true}
+      ];
+      void writeOverFetches(
+        queryClient,
+        filters,
+        () => applyRemoval(queryClient, conversationId, id, {deletedAt, removedByModerator}),
         {redoRefetches: true}
       );
     }),

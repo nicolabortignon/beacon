@@ -26,6 +26,7 @@ import {
   messageFixture,
   messageId,
   messagesPageFixture,
+  messageTime,
   owner
 } from '../test/chatFixtures';
 import {latestSocket} from '../test/fakeWebSocket';
@@ -97,6 +98,8 @@ const listed = (queryClient: QueryClient) =>
   listedConversations(queryClient.getQueryData<ConversationsData>(chatKeys.list()));
 const messageIds = (queryClient: QueryClient, id: string) =>
   messagesInOrder(queryClient.getQueryData<MessagesData>(chatKeys.messages(id))).map(m => m.id);
+const cachedMessages = (queryClient: QueryClient, id: string) =>
+  queryClient.getQueryData<MessagesData>(chatKeys.messages(id));
 const isInvalidated = (queryClient: QueryClient, key: QueryKey) =>
   queryClient.getQueryState(key)?.isInvalidated ?? false;
 
@@ -205,6 +208,71 @@ describe('message.created', () => {
     });
 
     await vi.waitFor(() => expect(isInvalidated(queryClient, chatKeys.list())).toBe(true));
+  });
+});
+
+describe('message.updated', () => {
+  const removed = (n: number) =>
+    messageFixture(n, {body: '', deletedAt: messageTime(30), removedByModerator: true});
+
+  it('puts a removed message in its place as a tombstone, and blanks the preview', async () => {
+    const {queryClient, socket, countsAsked} = await setUp([directFixture(1, {unreadCount: 1})]);
+    await showConversation(queryClient, direct);
+
+    socket.send('message.updated', {conversationId: direct, message: removed(1)});
+
+    await vi.waitFor(() =>
+      expect(messagesInOrder(cachedMessages(queryClient, direct))).toEqual([removed(1)])
+    );
+    expect(listed(queryClient)[0]).toMatchObject({
+      unreadCount: 1,
+      lastActivityAt: messageTime(1),
+      lastMessage: {id: messageId(1), excerpt: null}
+    });
+    expect(countsAsked()).toBe(0);
+  });
+
+  it('ignores a change that isn’t a removal', async () => {
+    const {queryClient, socket} = await setUp();
+    await showConversation(queryClient, direct);
+
+    const edited = messageFixture(1, {body: 'Edited'});
+    socket.send('message.updated', {conversationId: direct, message: edited});
+    // Events are handled in order: once the next message is in, the change would have been too.
+    const next = messageFixture(5, {conversationId: direct});
+    socket.send('message.created', {conversationId: direct, message: next});
+
+    await vi.waitFor(() =>
+      expect(messageIds(queryClient, direct)).toEqual([messageId(1), messageId(5)])
+    );
+    expect(messagesInOrder(cachedMessages(queryClient, direct))[0]).toEqual(messageFixture(1));
+  });
+
+  it('isn’t undone by a check of the messages that was on its way', async () => {
+    let answer: (response: Response) => void = () => {};
+    const {api, queryClient, socket} = await setUp();
+    await showConversation(queryClient, direct);
+    api.on(
+      'GET /api/v1/conversations/:id/messages',
+      () => new Promise<Response>(resolve => (answer = resolve))
+    );
+    void queryClient.refetchQueries({queryKey: chatKeys.messages(direct)});
+    await vi.waitFor(() =>
+      expect(api.calls('GET /api/v1/conversations/:id/messages')).toHaveLength(2)
+    );
+
+    socket.send('message.updated', {conversationId: direct, message: removed(1)});
+    // The check started before the removal: it would bring the message back. It's asked again.
+    api.on('GET /api/v1/conversations/:id/messages', () => json(messagesPageFixture([removed(1)])));
+    answer(json(messagesPageFixture([messageFixture(1)])));
+
+    await vi.waitFor(() =>
+      expect(api.calls('GET /api/v1/conversations/:id/messages')).toHaveLength(3)
+    );
+    await vi.waitFor(() =>
+      expect(queryClient.getQueryState(chatKeys.messages(direct))?.fetchStatus).toBe('idle')
+    );
+    expect(messagesInOrder(cachedMessages(queryClient, direct))).toEqual([removed(1)]);
   });
 });
 
