@@ -40,7 +40,7 @@ Made by the coordinator for Enif (2027-01-01), plus what building it needed; the
 11. **Concurrency.** Every change to a person's role or status takes one transaction-level advisory lock (`people_admin`), then locks the person's row (`for no key update`, which doesn't block chat's `for key share` reads of people). So two owners demoting each other at the same moment can't leave nobody: the second sees the first's change and gets `last_owner`. Changes to invites lock the invite rows before the person, in the order accepting an invite does.
    - **The caller's role is read again once the locks are held** (`users::current_role`: active and not a sample person), never taken from the session loaded when the request arrived: an owner demoted, or an admin deactivated, while their request waited would otherwise act with the role they just lost. Every rule is checked against that role, `can_manage_people` included, and `403` if there's none. The console reads it after its advisory lock, which every role change and deactivation holds too. `POST /invites` reads it after the address's lock, and `DELETE /invites/{id}` first thing; both hold the caller's row `for share` until they commit (`users::current_role_held`), so demoting or deactivating them (`for no key update`) waits until the invite is sent or revoked. Both take it before any invite rows, in the order role changes lock the person and then the invites they sent, so the two can't deadlock.
    - **`POST /invites` for an invited person** looks at the person again once their invites and row are locked: still invited, it goes on; removed meanwhile (their invite revoked from the console), the address is free and it invites them afresh; accepted meanwhile, `409 email_taken`. When it takes over from links that no longer work, it revokes them (`via: "new_link"`) and lists them as `replaces`, as Get a new link does.
-12. **Part 2's import** (summary; its own contracts come with its branch): CSV with `email` (required), `name`, `title`, `department`, `location`, `manager email`, `role` (`member` or `admin`, never `owner`); at most 1 MiB and 3,000 rows. **Preview** checks every row (errors with their line numbers; what would be created, updated or left unchanged; unknown managers and reporting loops flagged) and changes nothing; **apply** runs the same checks in one transaction, idempotent by email: new people are created as invited people with invites, existing people are updated, managers are linked once every row exists. The result is a CSV with each new person's invite link, guarded against formula injection (cells starting `=`, `+`, `-` or `@` are prefixed with `'`). Audited as one `people.imported` entry with the counts, plus each invite's `invite.created`. Admins importing `admin` rows for new people follow decision 2 (owners only).
+12. **Part 2's import** (summary; its contracts and decisions 14 to 19 are under "Contracts (part 2)"): CSV with `email` (required), `name`, `title`, `department`, `location`, `manager email`, `role` (`member` or `admin`, never `owner`); at most 1 MiB and 3,000 rows. **Preview** checks every row (errors with their line numbers; what would be created, updated or left unchanged; unknown managers and reporting loops flagged) and changes nothing; **apply** runs the same checks in one transaction, idempotent by email: new people are created as invited people with invites, existing people are updated, managers are linked once every row exists. The result is a CSV with each new person's invite link, guarded against formula injection (cells starting `=`, `+`, `-` or `@` are prefixed with `'`). Audited as one `people.imported` entry with the counts, plus each invite's `invite.created`. Admins importing `admin` rows for new people follow decision 2 (owners only).
 13. **Groups whose only admin is deactivated** keep no admin until someone acts. **Decided by the coordinator (2027-01-02):** left to Fomalhaut's groups oversight (transfer, archive); Enif hands on group *chat* admin roles only (decision 6).
 
 ---
@@ -213,6 +213,111 @@ Before `sessions_user_idx` held every session, "last active" scanned `sessions` 
 - **Elsewhere:** invited people never appear in the directory, search, typeahead, org chart or profiles (`404`); sample data removal's foreign-key list gains `invites (user_id)`; `Action::ALL` and the audit log's filters know the new actions; policy unit tests for every rule above; OpenAPI drift.
 
 **TypeScript:** contract checks under `npm run typecheck` (new types, `UserStatus`, `ApiErrorCode`, `AUDIT_ACTIONS`); Vitest for `lib/peopleAdmin.ts` (filters from the address, query keys, API calls) and the page: the list, filters in the address, Show more, empty states, each action's menu item appearing only for those who may use it, each dialog (role radios by reader, the only-owner explanation, the own-role warning, confirmations), outcomes and failures (`last_owner`, `forbidden`), the invite dialog (name, role for owners, copy link), get a new link and revoke, focus after a row goes away.
+
+---
+
+## Contracts (part 2: CSV import)
+
+Part 2 builds on part 1's invited people: an import is many invites and profile changes at once, checked as a whole before anything changes. Server first, then the web, on `feature/enif-csv-import`.
+
+### Decisions (part 2)
+
+14. **What an import may change** (`policy::import_scope`), by the person's status:
+    - **New addresses** become invited people with an invite from the importer, as `POST /invites` makes them: the row's name (optional), title, department, location, manager and role (`member` when blank).
+    - **Invited people** (not joined yet): all of the above. Changing the role, or an invite whose link no longer works (expired, revoked, its sender deactivated or demoted), gives them a new link, revoking the old one (`via: "new_link"`), as Get a new link does; an invite carries its role, so a new role needs a new link.
+    - **Active people:** title, department, location and manager: the organisation's facts, which HR keeps. Their **name stays theirs** (they chose it when they joined) and their **role and status never change**: roles change one at a time from the list (`user.role_changed`, with its checks), and an import never deactivates or reactivates anyone. A different name or role in the file is reported as a note on the row, not an error. So an import can't touch an owner's role or status, nor demote anyone.
+    - **Deactivated and sample people** are left as they are, with a note ("Reactivate them first", "A sample person").
+    - **Blank cells and missing columns leave a field as it is**; an import never clears anything (so a partial export can't wipe data). Clearing is for the profile editor (follow-up).
+15. **Admins and admin rows** follow decision 2: only owners import someone new as an admin, change an invited person's role to or from admin, or give an invited admin a new link. Admins may update an invited admin's title, department, location and manager, as those grant nothing.
+16. **Managers** are given by email: someone else in the file, or someone already in Beacon who is active or invited. Unknown, deactivated and sample managers, yourself as your own manager, and **reporting loops** are problems on the row. Loops are found on the reporting lines as they'd be after the import (the file's managers, and everyone else's current ones), so a file can't close a loop through people it doesn't list: the org chart and profiles can keep assuming there are none. Managers are linked once every row's person exists, so rows can name managers on later rows or new in the same file.
+17. **All or nothing.** Preview and apply run the same checks. Apply refuses a file with any problem (`422`), so it never half-imports; it runs in one transaction under the console's lock, with the caller's role read again under it (part 1, decision 11). It's idempotent by email: applying the same file again changes nothing and sends no new links. Emails match case-insensitively (`citext`).
+18. **Links are shown once**, in the result CSV that apply returns (Beacon stores only each token's hash). The web offers it for download and says it can't be shown again; anyone who missed it can use Get a new link per person. Cells that a spreadsheet would run as a formula (starting `=`, `+`, `-`, `@`, tab or carriage return) are prefixed with `'`.
+19. **Locks.** `POST /invites` and `DELETE /invites/{id}` now take the console's lock first, as the console's own actions do: an import holds many invited people's invites and rows, and an invite sent or revoked by someone whose row the import updates could otherwise deadlock with it. Accepting an invite needs no change: it locks the invite, then the person, in the order the import does.
+
+### The file
+
+- **UTF-8 CSV**, at most **1 MiB** and **3,000 people** (rows after the header; blank lines are skipped). A byte order mark is ignored; lines end in LF or CRLF; cells may be quoted (`""` for a quote inside). Comma, semicolon or tab separated: the first line decides (spreadsheets in some languages export semicolons). The web reads the file as strict UTF-8 and says so when it isn't ("Save it as CSV UTF-8").
+- **The header row** names the columns, in any order, case and spacing ignored (`_` and `-` count as spaces): `email` (required; also `email address`), `name` (`display name`), `title` (`job title`), `department`, `location`, `manager email`, `role`. Unknown, repeated or unnamed columns are refused, naming them. A row with more cells than the header has columns is a problem; fewer cells are blank.
+- **Row checks:** the email is required and valid (as invites check it), and on one row only ("Also on line 7" on each); names follow the name rules (no invisible formatting), other cells the profile's one-line rules (100 characters, no line breaks); `role` is `member` or `admin`, any case ("Owners can't be imported: make someone an owner from People once they've joined."); the manager's email is valid and not the row's own.
+
+### API (`/api/v1`, tag `admin`)
+
+| Method and path | Who | Request | Response |
+|---|---|---|---|
+| `POST /admin/people/import/preview` | owners, admins | `ImportPeopleRequest {csv}` | `200 ImportPreview`: every row with what would happen; changes nothing |
+| `POST /admin/people/import` | owners, admins | `ImportPeopleRequest {csv}` | `200 ImportResult`: what happened, and `resultCsv` with the new links |
+
+- `422 validation_failed` on `csv` for a file that can't be read as a whole: over 1 MiB, empty, no header, unknown or missing columns, over 3,000 rows. Row problems are data in a preview (`200`), and refuse an apply (`422` on `csv`: "2 rows have problems. Preview the file to see them.").
+- `409 email_taken`: someone was added with one of the file's new addresses while the import ran (say by sample data); nothing changed. Preview again.
+- `403` for members; `429`: previews 30 a minute, imports 10 an hour per person (`Limit::ImportPreview`, `Limit::ImportPeople`); the JSON body may be up to 4 MiB on these two routes (a 1 MiB file, escaped).
+
+### Types (`packages/core/src/accounts.ts`)
+
+```ts
+export type ImportColumn = 'email' | 'name' | 'title' | 'department' | 'location' | 'managerEmail' | 'role';
+export type ImportOutcome = 'create' | 'update' | 'unchanged' | 'problem';
+export interface ImportProblem { column: ImportColumn | null; message: string }
+export interface ImportRow {
+  /** The file's line where the row starts (the header is line 1). */
+  line: number;
+  email: string;
+  /** The name it gives, or the person's own. */
+  name: string | null;
+  outcome: ImportOutcome;
+  /** What it sets on someone new, or changes on someone who exists. */
+  changes: ImportColumn[];
+  /** Whether they get a new invite link: everyone new, and invited people whose link changes. */
+  newLink: boolean;
+  problems: ImportProblem[];
+  /** What the file says that's left as it is, and why. */
+  notes: string[];
+}
+export interface ImportCounts { create: number; update: number; unchanged: number; problem: number }
+export interface ImportPreview { rows: ImportRow[]; counts: ImportCounts }
+export interface ImportResult extends ImportPreview {
+  /** Links sent: one per new person and per invited person given a new link. */
+  invitesSent: number;
+  /** email, name, result, invite link, link expires: the links exist nowhere else. */
+  resultCsv: string;
+}
+```
+
+### Audit
+
+| Action | Target | Details |
+|---|---|---|
+| `people.imported` (new, kind "People and devices") | the organisation (`instance`) | `{rows, created, updated, unchanged, invitesSent}` |
+| `invite.created` / `invite.revoked` | each invite | as part 1, plus `via: "import"` |
+| `user.updated` | each person changed | `{fields, via: "import"}` (field names, never values, as for profile edits). Its label becomes "Updated a profile", as an admin may now be the one |
+
+Entries are written in batches (one statement each), in the import's transaction.
+
+### Web: Admin › People › Import (`routes/admin-people-import.tsx`, `people-admin/Import*.tsx`, `lib/peopleImport.ts`)
+
+- **"Import people"** (secondary button) beside "Invite people" opens `/admin/people/import`, a page under the People tab, with S2 `Breadcrumbs` (People › Import people).
+- **Choose a file:** an S2 `DropZone` holding an `IllustratedMessage` ("Drag and drop a CSV file", with the limits) and a `FileTrigger` button ("Choose file", `.csv`); under it, the columns and what each does, and "Download template" (a CSV with just the header row). The file is checked in the browser (size, strict UTF-8) before it's sent.
+- **Preview:** a summary ("12 new, 3 to update, 40 unchanged, 2 with problems"); with problems, an `InlineAlert` ("Fix these rows in your file, then choose it again"), and nothing can be applied. A `Picker` shows all rows or one outcome. A `TableView` (no height, "Show more") with Line (Geist Mono), Email, Name, Result (`StatusLight`: New informative, Update notice, Unchanged neutral, Problem negative) and Details (problems, what changes, a new link, notes). "Import" (accent: "Import 15 people") asks first (`AlertDialog`), and "Choose another file".
+- **Result:** an `InlineAlert` (positive) with the counts and "Download results" (the links are in it and nowhere else: "Download it now: the links can't be shown again"), "Import another file" and a link back to People. Failures (`email_taken`, rate limits, Beacon unreachable) are toasts, with `tryAgain` where asking again could help; a `422` on apply (the data changed since the preview) previews again.
+
+### Spectrum
+
+- **S2 components:** `DropZone`, `FileTrigger`, `IllustratedMessage`, `Breadcrumbs`/`Breadcrumb`, `Button`, `LinkButton`, `ButtonGroup`, `InlineAlert`, `Picker`, `TableView` (with `Column`, `Row`, `Cell`), `StatusLight`, `AlertDialog`, `ProgressCircle` (while reading the file), `Link`, toasts through `lib/toast`.
+- **Considered:** a `FullscreenDialog` for the whole flow (the playbook's home for takeover workflows): a page keeps the browser's Back button and the admin tabs, and its table can grow with the page (layout rule 1) where a dialog's would scroll inside it. `Badge` for the result (a `StatusLight` reads as a status, with text, in tables, as the People list does). `Meter`/`ProgressBar` for the apply: it's one request, a second or two.
+- **Custom pieces:** none.
+
+### Accessibility
+
+- `DropZone` works from the keyboard (paste a file) and `FileTrigger` is a button; the chosen file's name and the preview's summary are announced once (`announce`). The table has a row header (Email) per row; problems are text, not colour only. The result's download is a button; the alert that holds it takes focus when the import is done.
+
+### Performance
+
+Measured with 3,000 rows on the Mac (debug build; see Tests): preview and apply are a few statements each (people by email, their invites, the reporting lines above them; batch inserts and updates through `unnest`), never one per row.
+
+## Tests (part 2)
+
+**Rust:** unit tests for the CSV reader (BOM, CRLF, quotes with commas, quotes and line breaks, separators, header aliases and case, unknown, repeated and unnamed columns, blank lines, extra and missing cells, line numbers, 3,000 rows and 1 MiB) and writer (quoting, the formula guard on each trigger character); the plan of changes as a pure function (each status and field, notes, admin rows, duplicates, managers in the file and out, unknown, deactivated and sample managers, self, loops through the file and through people it doesn't list); `policy::import_scope`. Over HTTP (`tests/people_import.rs`): owners and admins preview, members `403`; a preview changes nothing; apply creates invited people with invites and links that work (accepting one keeps the imported title and manager), updates active people without touching names or roles, gives invited people new links when their role changes or their link died; managers across the file; refuses files with problems (`422`) and changes nothing; idempotent (a second apply: all unchanged, no new invites); admins can't import admins; the caller's role is read under the lock (demoted while waiting: `403`); an address taken meanwhile `409` with nothing changed; rate limits; audit entries; the result CSV's links and guard.
+
+**TypeScript:** contract checks for the new types; `lib/peopleImport.ts` (reading a file: size, strict UTF-8; the template; the summary; downloads); the page: choosing and dropping a file, the preview table and its filter, problems blocking Import, the confirmation, the result and its download, failures with Try again, and going back to People.
 
 ---
 
