@@ -69,7 +69,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     currentServer.current = serverUrl;
   }, [serverUrl]);
-  // The current token, likewise, for a password change in flight.
+  // The current token, likewise, for a password change in flight. Replacing the token updates it
+  // at once (see replaceSessionToken); this keeps it in step with signing in and out.
   const currentToken = useRef(token);
   useEffect(() => {
     currentToken.current = token;
@@ -170,7 +171,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     async (next: string): Promise<boolean> => {
       if (serverUrl === null || token === null) return false;
       return replaceSessionToken(token, next, {
-        currentToken: () => currentToken.current,
+        currentToken,
         swapToken: (previous, replacement) => dispatch({ type: 'token-replaced', previous, token: replacement }),
         saveToken: (replacement) => enqueue(() => saveSessionToken(secureStore, installMarker, serverUrl, replacement)),
       });

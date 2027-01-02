@@ -5,7 +5,7 @@ function deps(overrides: Partial<TokenReplacementDependencies> = {}) {
   const steps: string[] = [];
   return {
     steps,
-    currentToken: vi.fn(() => 'old'),
+    currentToken: { current: 'old' as string | null },
     swapToken: vi.fn((previous: string, next: string) => {
       steps.push(`swap ${previous} → ${next}`);
     }),
@@ -43,14 +43,35 @@ describe('replaceSessionToken', () => {
   });
 
   it('neither uses nor stores the token when the session ended while the request was on its way', async () => {
-    const d = deps({ currentToken: vi.fn(() => null) });
+    const d = deps({ currentToken: { current: null } });
     expect(await replaceSessionToken('old', 'new', d)).toBe(false);
     expect(d.swapToken).not.toHaveBeenCalled();
     expect(d.saveToken).not.toHaveBeenCalled();
   });
 
+  it('makes the new token current at once, with the swap, not on the next render', async () => {
+    let currentWhileSaving: string | null = null;
+    const d = deps();
+    d.saveToken = vi.fn(async () => {
+      currentWhileSaving = d.currentToken.current;
+    });
+    await replaceSessionToken('old', 'new', d);
+    expect(currentWhileSaving).toBe('new');
+    expect(d.currentToken.current).toBe('new');
+  });
+
+  it('lets a second change right after the first replace the token the first gave', async () => {
+    const d = deps();
+    const first = replaceSessionToken('old', 'new', d);
+    const second = replaceSessionToken('new', 'newer', d);
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(d.steps).toEqual(['swap old → new', 'save new', 'swap new → newer', 'save newer']);
+    expect(d.currentToken.current).toBe('newer');
+  });
+
   it('leaves a session that moved on to another token alone', async () => {
-    const d = deps({ currentToken: vi.fn(() => 'other') });
+    const d = deps({ currentToken: { current: 'other' } });
     expect(await replaceSessionToken('old', 'new', d)).toBe(false);
     expect(d.steps).toEqual([]);
   });

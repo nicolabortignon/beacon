@@ -10,8 +10,12 @@
 // closed before the write, or the Keychain refuses it: the next launch asks to sign in.
 
 export interface TokenReplacementDependencies {
-  /** The token the session uses now, null when signed out: it may have changed during the request. */
-  readonly currentToken: () => string | null;
+  /**
+   * The token the session uses now, null when signed out: it may have changed during the request.
+   * Updated here as the new token is put to use, not on the next render, so whatever asks next (a
+   * second change finishing at once) sees the new one.
+   */
+  readonly currentToken: { current: string | null };
   /** Puts the new token to use (the session reducer's `token-replaced`). */
   readonly swapToken: (previous: string, next: string) => void;
   /** Stores the token for the connected server, in the Keychain's queue. */
@@ -24,7 +28,8 @@ export interface TokenReplacementDependencies {
  * was on its way): a signed-out app keeps no token.
  */
 export async function replaceSessionToken(previous: string, next: string, deps: TokenReplacementDependencies): Promise<boolean> {
-  if (deps.currentToken() !== previous) return false;
+  if (deps.currentToken.current !== previous) return false;
+  deps.currentToken.current = next;
   deps.swapToken(previous, next);
   try {
     await deps.saveToken(next);
