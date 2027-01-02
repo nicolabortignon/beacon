@@ -20,6 +20,7 @@ import {
   snapshot
 } from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const CASE = 'GET /api/v1/moderation/cases/:id';
 const DISMISS = 'POST /api/v1/moderation/cases/:id/dismiss';
@@ -465,4 +466,53 @@ describe('moderation case', () => {
       '/moderation'
     );
   });
+});
+
+describe('moderation case, across widths', () => {
+  const SIDE = 'Decision and reports';
+  const pageWidth = () =>
+    document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+  /** Whether `first` comes before `second` in the document, as reading and focus order go. */
+  const comesBefore = (first: Node, second: Node) =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  const headingsIn = (element: HTMLElement) =>
+    within(element)
+      .getAllByRole('heading', {level: 2})
+      .map(heading => heading.textContent);
+
+  it('puts the decision, the reasons and who reported it beside what was reported from 1280px', async () => {
+    setScreenWidth(1280);
+    renderCase(resolved(moderationCase(1), 'dismissed', 'Fine as it is.'));
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+
+    expect(pageWidth()).toBe('columns');
+    const reported = within(main()).getByRole('region', {name: 'What was reported'});
+    const side = within(main()).getByRole('region', {name: SIDE});
+    expect(side.contains(reported)).toBe(false);
+    expect(comesBefore(reported, side)).toBe(true);
+    expect(headingsIn(side)).toEqual(['Decision', 'Reasons', 'Who reported it']);
+    // The breadcrumbs, then the page's one h1.
+    const breadcrumbs = within(main()).getByRole('navigation', {name: 'Breadcrumbs'});
+    const heading = screen.getByRole('heading', {level: 1, name: 'Report about a post'});
+    expect(comesBefore(breadcrumbs, heading)).toBe(true);
+    expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
+  });
+
+  it.each([390, 1024])(
+    'stacks them after what was reported at %ipx, as they are nowhere else',
+    async width => {
+      setScreenWidth(width);
+      renderCase(moderationCase(1));
+      await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+
+      const reported = within(main()).getByRole('region', {name: 'What was reported'});
+      const side = within(main()).getByRole('region', {name: SIDE});
+      expect(comesBefore(reported, side)).toBe(true);
+      // An open case: no decision yet, and its buttons by the heading.
+      expect(headingsIn(side)).toEqual(['Reasons', 'Who reported it']);
+      expect(within(main()).getByRole('button', {name: 'Dismiss…'})).toBeDefined();
+    }
+  );
 });

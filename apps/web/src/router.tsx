@@ -19,7 +19,7 @@ import {conversationQuery} from './lib/chat';
 import {groupQuery} from './lib/groups';
 import {groupsFiltersFrom} from './lib/groupsAdmin';
 import {moderationCaseQuery, moderationSearchFrom} from './lib/moderation';
-import {profileQuery} from './lib/people';
+import {directoryFiltersFrom, profileQuery} from './lib/people';
 import {peopleFiltersFrom} from './lib/peopleAdmin';
 import {
   loadSession,
@@ -45,6 +45,7 @@ const pages = {
   search: lazyRouteComponent(() => import('./routes/search'), 'SearchPage'),
   groups: lazyRouteComponent(() => import('./routes/groups'), 'GroupsPage'),
   group: lazyRouteComponent(() => import('./routes/group'), 'GroupPage'),
+  chatLayout: lazyRouteComponent(() => import('./chat/ChatLayout'), 'ChatLayout'),
   chat: lazyRouteComponent(() => import('./routes/chat'), 'ChatPage'),
   conversation: lazyRouteComponent(() => import('./routes/chat-conversation'), 'ConversationPage'),
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
@@ -245,20 +246,32 @@ const groupRoute = createRoute({
   pendingComponent: GroupPageSkeleton
 });
 
-/** The reader's conversations (Atria). */
+/**
+ * Chat (Atria): from 1280px the reader's conversations beside its pages, in a split view that
+ * fills the window, the list staying put between conversations (see ChatLayout). Below 1280px,
+ * just the page.
+ */
 const chatRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'chat',
+  staticData: {fillsWindow: 'wide'},
+  component: pages.chatLayout
+});
+
+/** The reader's conversations; from 1280px, a pane to choose one beside them. */
+const chatIndexRoute = createRoute({
+  getParentRoute: () => chatRoute,
+  path: '/',
   component: pages.chat
 });
 
 /**
- * One conversation: the one page that fills the window (see AppShell), its messages scrolling
+ * One conversation: it fills the window at every width (see AppShell), its messages scrolling
  * inside it. An address that isn't a conversation's ID has no page.
  */
 const conversationRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: 'chat/$id',
+  getParentRoute: () => chatRoute,
+  path: '$id',
   staticData: {fillsWindow: true},
   beforeLoad: ({params}) => {
     if (!UUID.test(params.id)) throw notFound();
@@ -307,13 +320,21 @@ const peopleRoute = createRoute({
   path: 'people',
   // The router merges what this returns over the raw parameters, so every key is set explicitly.
   // (A search for "123" arrives as a number, since parameters are parsed as JSON.) `focus` is the
-  // person the org chart opens at: a UUID, or nothing.
+  // person the org chart opens at: a UUID, or nothing. The directory's filters (Canopus) drop
+  // what the server would refuse, so a hand-edited address lists everyone rather than failing.
   validateSearch: (
     search: Record<string, unknown>
-  ): {q?: string; tab?: 'org-chart'; focus?: string} => ({
+  ): {
+    q?: string;
+    tab?: 'org-chart';
+    focus?: string;
+    department?: string;
+    location?: string;
+  } => ({
     q: searchText(search.q),
     tab: search.tab === 'org-chart' ? 'org-chart' : undefined,
-    focus: typeof search.focus === 'string' && UUID.test(search.focus) ? search.focus : undefined
+    focus: typeof search.focus === 'string' && UUID.test(search.focus) ? search.focus : undefined,
+    ...directoryFiltersFrom(search)
   }),
   component: pages.people
 });
@@ -538,8 +559,7 @@ const routeTree = rootRoute.addChildren([
     searchRoute,
     groupsRoute,
     groupRoute,
-    chatRoute,
-    conversationRoute,
+    chatRoute.addChildren([chatIndexRoute, conversationRoute]),
     notificationsRoute,
     announcementRoute,
     meRoute,

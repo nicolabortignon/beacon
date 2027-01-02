@@ -5,6 +5,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {LIVE_FALLBACK_POLL_MS} from '../live';
 import {FEED_POLL_MS} from '../lib/posts';
 import {lastAnnouncement} from '../test/announcements';
+import {announcementFixture} from '../test/announcementFixtures';
+import {conversationsPageFixture, directFixture} from '../test/chatFixtures';
 import {EDITOR_LOADS} from '../test/editorLoads';
 import {latestSocket} from '../test/fakeWebSocket';
 import {
@@ -22,6 +24,7 @@ import {
 import {watchIntersections} from '../test/intersection';
 import {json, type MockRoutes, noContent} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 function feedPage(
   items: Post[],
@@ -370,6 +373,74 @@ describe('home feed', () => {
       expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(postId(3))
     );
     expect(within(feed).getAllByRole('article')).toHaveLength(3);
+  });
+});
+
+describe('home feed, beside it', () => {
+  const SIDE = 'Announcements, groups and chats';
+
+  /** The reader's groups, an announcement they've acknowledged and a conversation. */
+  const sideRoutes: MockRoutes = {
+    'GET /api/v1/feed': () => feedPage(postsFixture(2, 2)),
+    'GET /api/v1/groups': () =>
+      json({items: [groupSummaryOf(everyone), groupSummaryOf(design)], nextCursor: null}),
+    'GET /api/v1/announcements': () =>
+      json({items: [announcementFixture(1)], nextCursor: null, viewerCanPublish: false}),
+    'GET /api/v1/conversations': () => json(conversationsPageFixture([directFixture()]))
+  };
+
+  /** Whether `first` comes before `second` in the document, as reading and focus order go. */
+  const comesBefore = (first: Node, second: Node) =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('shows announcements, the reader’s groups and chats after the feed from 1280px', async () => {
+    setScreenWidth(1280);
+    renderHome(sideRoutes);
+
+    const feed = await homeFeed();
+    const side = await screen.findByRole('region', {name: SIDE});
+    expect(document.querySelector('[data-page-width]')?.getAttribute('data-page-width')).toBe(
+      'columns'
+    );
+    expect(comesBefore(feed, side)).toBe(true);
+    expect(await within(side).findByRole('row', {name: /^Announcement number 1 /})).toBeDefined();
+    expect(await within(side).findByRole('row', {name: /^Design /})).toBeDefined();
+    expect(await within(side).findByRole('row', {name: /^Theo Mensah, /})).toBeDefined();
+    expect(
+      within(side)
+        .getAllByRole('heading', {level: 2})
+        .map(heading => heading.textContent)
+    ).toEqual(['Announcements', 'Your groups', 'Chats']);
+    // One h1, the page's, and the composer still above the feed.
+    expect(screen.getAllByRole('heading', {level: 1}).map(heading => heading.textContent)).toEqual(
+      ['Home']
+    );
+  });
+
+  it('leaves the side column out below 1280px, asking for none of it', async () => {
+    const {api} = renderHome(sideRoutes);
+
+    await homeFeed();
+    await waitFor(() => expect(api.calls('GET /api/v1/groups')).toHaveLength(1));
+    expect(document.querySelector('[data-page-width]')?.getAttribute('data-page-width')).toBe(
+      'columns'
+    );
+    expect(screen.queryByRole('region', {name: SIDE})).toBeNull();
+    expect(api.calls('GET /api/v1/announcements')).toHaveLength(0);
+    expect(api.calls('GET /api/v1/conversations')).toHaveLength(0);
+  });
+
+  it('takes Control+End from the feed into the side column', async () => {
+    setScreenWidth(1280);
+    const {user} = renderHome(sideRoutes);
+    const [first] = within(await homeFeed()).getAllByRole('article');
+    const side = await screen.findByRole('region', {name: SIDE});
+    await within(side).findByRole('row', {name: /^Announcement number 1 /});
+
+    act(() => first!.focus());
+    await user.keyboard('{Control>}{End}{/Control}');
+
+    expect(side.contains(document.activeElement)).toBe(true);
   });
 });
 

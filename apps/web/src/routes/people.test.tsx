@@ -1,9 +1,19 @@
 import type {UserSummary} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it, vi} from 'vitest';
-import {colleagues, member, owner, profileOf, summaryOf} from '../test/fixtures';
-import {json, type MockRoutes} from '../test/mockApi';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {giveElementsASize, removeElementSizes} from '../test/elementSize';
+import {lastAnnouncement} from '../test/announcements';
+import {admin, colleagues, member, owner, profileOf, summaryOf} from '../test/fixtures';
+import {
+  directoryFacets,
+  json,
+  type MockRequest,
+  type MockRoutes,
+  personPhoto,
+  withPhoto
+} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 function page(items: UserSummary[], nextCursor: string | null = null) {
   return json({items, nextCursor});
@@ -68,6 +78,11 @@ function watchScrolling() {
 const directory = () => screen.findByRole('grid', {name: 'People'});
 
 describe('people directory', () => {
+  // Phones and tablets held upright: the directory is a list. From 1024px it's cards (below).
+  beforeEach(() => {
+    setScreenWidth(390);
+  });
+
   it('lists people with their job and department, each linking to their profile', async () => {
     const {api} = renderPeople('/people', {
       'GET /api/v1/users': () => page([summaryOf(owner), summaryOf(member)])
@@ -268,5 +283,478 @@ describe('people directory', () => {
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
     expect(await screen.findByRole('row', {name: /Maya Lindqvist/})).toBeDefined();
+  });
+});
+
+describe('people directory on wide screens', () => {
+  beforeEach(() => {
+    setScreenWidth(1024);
+    // S2's CardView lays its cards out from its own width, which jsdom doesn't have.
+    giveElementsASize();
+  });
+  afterEach(removeElementSizes);
+
+  /** The cards in S2's CardView named `name`, once `first` is among them. */
+  async function cards(name: string, first: RegExp) {
+    const grid = await screen.findByRole('grid', {name});
+    await within(grid).findByRole('row', {name: first});
+    // A grid of cards (React Aria's grid layout, with arrow keys both ways), not a list.
+    expect(grid.dataset.layout).toBe('grid');
+    return {grid, rows: within(grid).getAllByRole('row')};
+  }
+
+  it('shows people as cards, each a link with their face, name and role', async () => {
+    renderPeople('/people', {
+      'GET /api/v1/users': () => page([withPhoto(summaryOf(owner)), summaryOf(member)])
+    });
+
+    const {rows} = await cards('People', /Theo Mensah/);
+    expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
+      'Maya Lindqvist',
+      'Theo Mensah'
+    ]);
+    expect(rows.map(row => row.getAttribute('data-href'))).toEqual([
+      `/people/${owner.id}`,
+      `/people/${member.id}`
+    ]);
+    expect(within(rows[0]!).getByText('Maya Lindqvist')).toBeDefined();
+    expect(within(rows[0]!).getByText('Chief Operating Officer · Operations')).toBeDefined();
+    expect(within(rows[1]!).getByText('Software Engineer · Engineering')).toBeDefined();
+    // Their photo, or their initials in their colour: decorative, as the name is beside it.
+    expect(rows[0]!.querySelector('img')?.getAttribute('src')).toBe(personPhoto().thumb);
+    expect(rows[1]!.querySelector('[data-hue]')?.textContent).toBe('TM');
+    expect(rows[1]!.querySelector('[data-hue]')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('moves between cards with the arrow keys, and opens one with Enter', async () => {
+    const {user, router} = renderPeople('/people', {
+      'GET /api/v1/users': () => page([summaryOf(owner), summaryOf(member)]),
+      'GET /api/v1/users/:id': () => json(profileOf(member, {manager: owner}))
+    });
+    const {rows} = await cards('People', /Theo Mensah/);
+    screen.getByRole('searchbox', {name: 'Search people'}).focus();
+
+    // From the search field past the two filters into the grid: one stop for all its cards.
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', {name: /Department$/}));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', {name: /Location$/}));
+    await user.tab();
+    expect(document.activeElement).toBe(rows[0]);
+    await user.keyboard('{ArrowRight}');
+    expect(document.activeElement).toBe(rows[1]);
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
+    expect(router.state.location.pathname).toBe(`/people/${member.id}`);
+  });
+
+  it('shows more people under the cards, with focus on the first new one', async () => {
+    const {user, api} = renderPeople('/people', {'GET /api/v1/users': threePages});
+    const {grid} = await cards('People', /Colleague 124/);
+
+    await user.click(screen.getByRole('button', {name: 'Show more people'}));
+
+    const first = await within(grid).findByRole('row', {name: /Colleague 125/});
+    expect(within(grid).getAllByRole('row').map(row => row.getAttribute('data-key'))).toEqual(
+      colleagues(50, 100).map(person => person.id)
+    );
+    expect(api.calls('GET /api/v1/users')[1]?.url.searchParams.get('cursor')).toBe('page-2');
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    const more = screen.getByRole('button', {name: 'Show more people'});
+    expect(grid.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('says so when nobody is in the directory, not while it loads', async () => {
+    let answer = () => {};
+    const answered = new Promise<void>(resolve => (answer = resolve));
+    renderPeople('/people', {
+      'GET /api/v1/users': async () => {
+        await answered;
+        return page([]);
+      }
+    });
+
+    expect(await screen.findByRole('grid', {name: 'People'})).toBeDefined();
+    await settle();
+    expect(screen.queryByRole('heading', {name: 'No one’s here yet'})).toBeNull();
+
+    answer();
+
+    expect(await screen.findByRole('heading', {name: 'No one’s here yet'})).toBeDefined();
+  });
+
+  it('says when nobody matches the search', async () => {
+    renderPeople('/people?q=zebra', {'GET /api/v1/users': () => page([])});
+
+    expect(await screen.findByRole('heading', {name: 'No one matches “zebra”'})).toBeDefined();
+  });
+
+  it('turns the cards into a list below 1024px, and back', async () => {
+    const display = setScreenWidth(1024);
+    renderPeople('/people', {'GET /api/v1/users': () => page([summaryOf(member)])});
+    await cards('People', /Theo Mensah/);
+
+    display.resize(390);
+
+    const list = await screen.findByRole('grid', {name: 'People'});
+    await waitFor(() => expect(list.dataset.layout).not.toBe('grid'));
+    expect(within(list).getByRole('row', {name: /Theo Mensah/}).textContent).toBe(
+      'Theo MensahSoftware Engineer · Engineering'
+    );
+
+    display.resize(1024);
+
+    await waitFor(() =>
+      expect(screen.getByRole('grid', {name: 'People'}).dataset.layout).toBe('grid')
+    );
+  });
+
+  it('spans the page, with one heading, on both tabs', async () => {
+    const {user} = renderPeople('/people', {
+      'GET /api/v1/users': () => page([summaryOf(member)]),
+      'GET /api/v1/org-chart': () => page([])
+    });
+    await cards('People', /Theo Mensah/);
+
+    const pageWidth = () =>
+      document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+    expect(pageWidth()).toBe('full');
+    expect(screen.getAllByRole('heading', {level: 1}).map(heading => heading.textContent)).toEqual(
+      ['People']
+    );
+
+    await user.click(screen.getByRole('tab', {name: 'Org chart'}));
+
+    await waitFor(() => expect(document.title).toBe('Org chart · People · Northwind'));
+    expect(pageWidth()).toBe('full');
+    expect(screen.getAllByRole('heading', {level: 1}).map(heading => heading.textContent)).toEqual(
+      ['People']
+    );
+  });
+});
+
+describe('directory filters', () => {
+  beforeEach(() => {
+    setScreenWidth(390);
+  });
+
+  const FACETS = directoryFacets(
+    [
+      ['Engines', 42],
+      ['Finance', 1]
+    ],
+    [
+      ['Leeds', 3],
+      ['London', 12]
+    ]
+  );
+
+  /** The directory as the server filters it: everyone, two in Engines, one of them in London. */
+  function filtered({url}: MockRequest) {
+    const department = url.searchParams.get('department');
+    const location = url.searchParams.get('location');
+    if (department === 'Engines' && location === 'London') return page([summaryOf(member)]);
+    if (department === 'Engines') return page([summaryOf(admin), summaryOf(member)]);
+    return page([summaryOf(owner), summaryOf(admin), summaryOf(member)]);
+  }
+
+  function renderFiltered(path: string, routes: MockRoutes = {}) {
+    return renderPeople(path, {
+      'GET /api/v1/users': filtered,
+      'GET /api/v1/users/facets': () => json(FACETS),
+      ...routes
+    });
+  }
+
+  /** A filter picker's button, read with its label and the value chosen. */
+  const picker = (label: string) => screen.getByRole('button', {name: new RegExp(`${label}$`)});
+  const filtersInUse = () => screen.queryByRole('grid', {name: 'Filters in use'});
+  const tags = () =>
+    within(filtersInUse()!)
+      .getAllByRole('row')
+      .map(row => row.getAttribute('aria-label') ?? row.textContent);
+  const searchField = () => screen.getByRole('searchbox', {name: 'Search people'});
+
+  async function choose(
+    user: ReturnType<typeof renderPeople>['user'],
+    label: string,
+    value: string
+  ) {
+    await user.click(picker(label));
+    await user.click(await screen.findByRole('option', {name: value}));
+  }
+
+  it('offers each department and location, with how many people have it', async () => {
+    const {user} = renderFiltered('/people');
+    await screen.findByRole('row', {name: /Maya Lindqvist/});
+
+    await user.click(picker('Department'));
+    const options = await screen.findAllByRole('option');
+    expect(options.map(option => option.textContent)).toEqual([
+      'All departments',
+      'Engines42 people',
+      'Finance1 person'
+    ]);
+    const all = screen.getByRole('option', {name: 'All departments'});
+    expect(all.getAttribute('aria-selected')).toBe('true');
+    await user.keyboard('{Escape}');
+
+    await user.click(picker('Location'));
+    expect((await screen.findAllByRole('option')).map(option => option.textContent)).toEqual([
+      'All locations',
+      'Leeds3 people',
+      'London12 people'
+    ]);
+    // Nothing chosen, so nothing to clear.
+    expect(filtersInUse()).toBeNull();
+  });
+
+  it('filters by what’s chosen, in the address, without adding to the history', async () => {
+    const {user, api, router} = renderFiltered('/people');
+    await screen.findByRole('row', {name: /Maya Lindqvist/});
+    const entries = router.history.length;
+
+    await choose(user, 'Department', 'Engines');
+
+    const engines = await screen.findByRole('grid', {name: 'People in Engines'});
+    await within(engines).findByRole('row', {name: /Priya Raman/});
+    expect(within(engines).queryByRole('row', {name: /Maya Lindqvist/})).toBeNull();
+    expect(router.state.location.search).toEqual({department: 'Engines'});
+    expect(picker('Department').textContent).toContain('Engines');
+    expect(api.calls('GET /api/v1/users').at(-1)?.url.searchParams.get('department')).toBe(
+      'Engines'
+    );
+    // The locations of people in Engines.
+    expect(api.calls('GET /api/v1/users/facets').at(-1)?.url.searchParams.get('department')).toBe(
+      'Engines'
+    );
+
+    await choose(user, 'Location', 'London');
+
+    const both = await screen.findByRole('grid', {name: 'People in Engines, London'});
+    expect(within(both).getAllByRole('row').map(row => row.getAttribute('data-key'))).toEqual([
+      member.id
+    ]);
+    expect(router.state.location.search).toEqual({department: 'Engines', location: 'London'});
+    expect(router.history.length).toBe(entries);
+    expect(tags()).toEqual(['Department: Engines', 'Location: London']);
+
+    await choose(user, 'Department', 'All departments');
+
+    expect(await screen.findByRole('grid', {name: 'People in London'})).toBeDefined();
+    expect(router.state.location.search).toEqual({location: 'London'});
+  });
+
+  it('filters straight away by the address, with its search', async () => {
+    const {api} = renderFiltered('/people?q=theo&department=Engines&location=London');
+
+    const grid = await screen.findByRole('grid', {
+      name: 'People in Engines, London, matching “theo”'
+    });
+    await within(grid).findByRole('row', {name: /Theo Mensah/});
+    const requests = api.calls('GET /api/v1/users');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url.searchParams.get('q')).toBe('theo');
+    expect(requests[0]?.url.searchParams.get('department')).toBe('Engines');
+    expect(requests[0]?.url.searchParams.get('location')).toBe('London');
+    expect(tags()).toEqual(['Department: Engines', 'Location: London']);
+    await waitFor(() => expect(picker('Department').textContent).toContain('Engines'));
+    expect(picker('Location').textContent).toContain('London');
+  });
+
+  it('shows a filter in use even when its spelling differs, or nobody has it', async () => {
+    renderFiltered('/people?department=engines&location=Atlantis', {
+      'GET /api/v1/users': () => page([])
+    });
+
+    expect(
+      await screen.findByRole('heading', {name: 'No one matches these filters'})
+    ).toBeDefined();
+    await waitFor(() => expect(picker('Department').textContent).toContain('Engines'));
+    expect(picker('Location').textContent).toContain('Atlantis');
+    expect(tags()).toEqual(['Department: engines', 'Location: Atlantis']);
+  });
+
+  it('leaves out filters the server would refuse, rather than failing', async () => {
+    const {api, router} = renderFiltered(`/people?department=${'x'.repeat(101)}&location=%20`);
+
+    await screen.findByRole('row', {name: /Maya Lindqvist/});
+    const [request] = api.calls('GET /api/v1/users');
+    expect(request?.url.searchParams.has('department')).toBe(false);
+    expect(request?.url.searchParams.has('location')).toBe(false);
+    expect(router.state.location.search).toEqual({});
+    expect(filtersInUse()).toBeNull();
+  });
+
+  it('keeps the filters while searching, and the search while filtering', async () => {
+    const {user, router, api} = renderFiltered('/people?department=Engines');
+    await screen.findByRole('grid', {name: 'People in Engines'});
+
+    await user.type(searchField(), 'theo');
+
+    expect(
+      await screen.findByRole(
+        'grid',
+        {name: 'People in Engines, matching “theo”'},
+        {timeout: 2000}
+      )
+    ).toBeDefined();
+    expect(router.state.location.search).toEqual({department: 'Engines', q: 'theo'});
+    expect(api.calls('GET /api/v1/users').at(-1)?.url.searchParams.get('department')).toBe(
+      'Engines'
+    );
+
+    await choose(user, 'Location', 'London');
+
+    expect(
+      await screen.findByRole('grid', {name: 'People in Engines, London, matching “theo”'})
+    ).toBeDefined();
+    expect(router.state.location.search).toEqual({
+      department: 'Engines',
+      location: 'London',
+      q: 'theo'
+    });
+  });
+
+  it('removes a filter from its tag, and moves focus to the search with the last', async () => {
+    const {user, router} = renderFiltered('/people?department=Engines&location=London');
+    await screen.findByRole('grid', {name: 'People in Engines, London'});
+
+    const department = within(filtersInUse()!).getByRole('row', {name: 'Department: Engines'});
+    act(() => department.focus());
+    await user.keyboard('{Delete}');
+
+    expect(await screen.findByRole('grid', {name: 'People in London'})).toBeDefined();
+    expect(router.state.location.search).toEqual({location: 'London'});
+    expect(tags()).toEqual(['Location: London']);
+
+    const location = within(filtersInUse()!).getByRole('row', {name: 'Location: London'});
+    await user.click(within(location).getByRole('button'));
+
+    expect(await screen.findByRole('grid', {name: 'People'})).toBeDefined();
+    expect(router.state.location.search).toEqual({});
+    expect(filtersInUse()).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(searchField()));
+  });
+
+  it('clears the filters, keeping the search, and moves focus to the search field', async () => {
+    const {user, router, api} = renderFiltered('/people?q=a&department=Engines&location=London');
+    await screen.findByRole('grid', {name: 'People in Engines, London, matching “a”'});
+
+    await user.click(screen.getByRole('button', {name: 'Clear filters'}));
+
+    expect(await screen.findByRole('grid', {name: 'People matching “a”'})).toBeDefined();
+    expect(router.state.location.search).toEqual({q: 'a'});
+    expect(filtersInUse()).toBeNull();
+    expect(document.activeElement).toBe(searchField());
+    const last = api.calls('GET /api/v1/users').at(-1)?.url.searchParams;
+    expect(last?.has('department')).toBe(false);
+    expect(last?.get('q')).toBe('a');
+  });
+
+  it('says when nobody matches the filters, and clears them from there', async () => {
+    const {user, router} = renderFiltered('/people?department=Finance&location=London', {
+      'GET /api/v1/users': ({url}) =>
+        url.searchParams.has('department') ? page([]) : page([summaryOf(owner)])
+    });
+
+    const heading = await screen.findByRole('heading', {name: 'No one matches these filters'});
+    const message = heading.parentElement as HTMLElement;
+    await user.click(within(message).getByRole('button', {name: 'Clear filters'}));
+
+    expect(await screen.findByRole('row', {name: /Maya Lindqvist/})).toBeDefined();
+    expect(router.state.location.search).toEqual({});
+    expect(document.activeElement).toBe(searchField());
+  });
+
+  it('says how many people a new filter finds', async () => {
+    const {user} = renderFiltered('/people');
+    await screen.findByRole('row', {name: /Maya Lindqvist/});
+
+    await choose(user, 'Department', 'Engines');
+
+    await waitFor(() => expect(lastAnnouncement()).toBe('2 people in Engines.'));
+
+    await choose(user, 'Location', 'London');
+
+    await waitFor(() => expect(lastAnnouncement()).toBe('1 person in Engines, London.'));
+  });
+
+  it('shows more of a filtered list, still filtered', async () => {
+    const {user, api} = renderFiltered('/people?department=Finance', {
+      'GET /api/v1/users': threePages
+    });
+    const grid = await screen.findByRole('grid', {name: 'People in Finance'});
+    await within(grid).findByRole('row', {name: /Colleague 124/});
+
+    await user.click(screen.getByRole('button', {name: 'Show more people'}));
+
+    expect(await within(grid).findByRole('row', {name: /Colleague 149/})).toBeDefined();
+    const next = api.calls('GET /api/v1/users')[1]?.url.searchParams;
+    expect(next?.get('department')).toBe('Finance');
+    expect(next?.get('cursor')).toBe('page-2');
+  });
+
+  it('keeps the list while the choices load, and when they can’t be loaded', async () => {
+    let answer = () => {};
+    const answered = new Promise<void>(resolve => (answer = resolve));
+    let attempts = 0;
+    const {user} = renderFiltered('/people?department=Engines', {
+      'GET /api/v1/users/facets': async () => {
+        await answered;
+        return ++attempts === 1 ? new Response('Bad gateway', {status: 502}) : json(FACETS);
+      }
+    });
+
+    // While loading: the people, and the pickers saying they're loading, the filter in use shown.
+    const grid = await screen.findByRole('grid', {name: 'People in Engines'});
+    await within(grid).findByRole('row', {name: /Theo Mensah/});
+    expect(within(picker('Department')).getByRole('progressbar')).toBeDefined();
+    expect(picker('Department').textContent).toContain('Engines');
+
+    answer();
+
+    const alert = await screen.findByRole('alert');
+    expect(
+      within(alert).getByRole('heading', {name: 'Filters couldn’t be loaded'})
+    ).toBeDefined();
+    expect((picker('Department') as HTMLButtonElement).disabled).toBe(true);
+    expect((picker('Location') as HTMLButtonElement).disabled).toBe(true);
+    // The people stay, and the filter in use can still be removed.
+    expect(within(grid).getByRole('row', {name: /Theo Mensah/})).toBeDefined();
+    expect(tags()).toEqual(['Department: Engines']);
+
+    await user.click(within(alert).getByRole('button', {name: 'Try again'}));
+
+    await waitFor(() => expect((picker('Department') as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The alert took the button that had focus: focus moves to the first filter.
+    await waitFor(() => expect(document.activeElement).toBe(picker('Department')));
+  });
+
+  it('filters the cards from 1024px too', async () => {
+    setScreenWidth(1024);
+    giveElementsASize();
+    try {
+      const {user, router} = renderFiltered('/people');
+      const grid = await screen.findByRole('grid', {name: 'People'});
+      await within(grid).findByRole('row', {name: /Maya Lindqvist/});
+      expect(grid.dataset.layout).toBe('grid');
+
+      await choose(user, 'Department', 'Engines');
+
+      const cards = await screen.findByRole('grid', {name: 'People in Engines'});
+      expect(cards.dataset.layout).toBe('grid');
+      await within(cards).findByRole('row', {name: /Theo Mensah/});
+      expect(router.state.location.search).toEqual({department: 'Engines'});
+
+      await user.click(screen.getByRole('button', {name: 'Clear filters'}));
+
+      expect(await screen.findByRole('grid', {name: 'People'})).toBeDefined();
+      expect(document.activeElement).toBe(searchField());
+    } finally {
+      removeElementSizes();
+    }
   });
 });

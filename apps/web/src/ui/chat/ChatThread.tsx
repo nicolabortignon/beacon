@@ -1,6 +1,7 @@
 import {ActionButton, Button, ProgressCircle, Text} from '@react-spectrum/s2';
 import ChevronDownIcon from '@react-spectrum/s2/icons/ChevronDown';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {measure} from '../layout' with {type: 'macro'};
 import {metaFont} from '../meta' with {type: 'macro'};
 import {
   Fragment,
@@ -198,8 +199,9 @@ const metadata = style({
 // 10:1, light or dark. Not the accent, which the Send button has to itself. In forced colours,
 // where backgrounds go, a border keeps each bubble's shape. A deleted message keeps the bubble's
 // shape as a quiet dashed gray-400 outline with no fill, so it reads as something that was there.
+// At most 85% of the thread, and the readable measure on a wide one.
 const bubble = style<{isOwn: boolean; isRemoved: boolean}>({
-  maxWidth: '[85%]',
+  ...measure('85%'),
   minWidth: 0,
   boxSizing: 'border-box',
   paddingX: 12,

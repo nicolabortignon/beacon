@@ -1,6 +1,6 @@
 import type {AdminGroup, GroupMember, User, UserSummary} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {formatDateTime} from '../lib/format';
 import {admin, member, owner, summaryOf} from '../test/fixtures';
 import {
@@ -12,6 +12,8 @@ import {
 } from '../test/groupsAdminFixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {giveElementsASize, removeElementSizes} from '../test/elementSize';
+import {setScreenWidth} from '../test/screenWidth';
 
 const company = adminGroup(1, {
   name: 'Everyone',
@@ -766,5 +768,52 @@ describe('admin: groups', () => {
       await waitFor(() => expect(router.state.location.search).toMatchObject({state: 'deleted'}));
       expect(await screen.findByText('No deleted groups')).toBeDefined();
     });
+  });
+});
+
+describe('admin: groups, across the page', () => {
+  afterEach(removeElementSizes);
+
+  /** The groups table on a screen `screenWidth` pixels wide, its content `content` pixels wide. */
+  async function tableAt(screenWidth: number, content: number) {
+    setScreenWidth(screenWidth);
+    // S2's table shares its width among its columns, and jsdom has none to share. It draws only
+    // the columns inside the window, which jsdom makes 1024px wide.
+    giveElementsASize({width: content});
+    vi.stubGlobal('innerWidth', screenWidth);
+    renderGroups();
+    await rowOf('Design');
+    return grid();
+  }
+
+  /** Each column's width in pixels, by its header. */
+  function columnWidths(table: HTMLElement): Record<string, number> {
+    return Object.fromEntries(
+      within(table)
+        .getAllByRole('columnheader')
+        .map(header => [header.textContent, parseFloat(header.style.width)])
+    );
+  }
+
+  const total = (widths: Record<string, number>) =>
+    Object.values(widths).reduce((sum, width) => sum + width, 0);
+
+  it('spans the page, giving the extra width to names and admins, not the short columns', async () => {
+    const widths = columnWidths(await tableAt(1440, 1120));
+
+    expect(document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth).toBe(
+      'full'
+    );
+    expect(widths.Name).toBeGreaterThan(1.5 * widths.Admins!);
+    expect(widths.Privacy).toBeLessThanOrEqual(140);
+    expect(widths.Members).toBeLessThanOrEqual(120);
+    expect(widths['Last post']).toBeLessThanOrEqual(160);
+    expect(widths.Created).toBeLessThanOrEqual(160);
+    expect(widths.Actions).toBe(84);
+    expect(total(widths)).toBe(1120);
+  });
+
+  it('fits every column from 1280px, and scrolls inside itself at 1024px', async () => {
+    expect(total(columnWidths(await tableAt(1280, 960)))).toBe(960);
   });
 });

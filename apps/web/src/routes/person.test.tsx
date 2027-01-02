@@ -3,9 +3,10 @@ import {describe, expect, it} from 'vitest';
 import type {User} from '@beacon/core';
 import {reportingTrail} from '../people/ReportingLine';
 import {directFixture, messagesPageFixture} from '../test/chatFixtures';
-import {admin, member, owner, profileOf} from '../test/fixtures';
+import {admin, member, owner, profileOf, summaryOf} from '../test/fixtures';
 import {json, type MockHandler, personPhoto, problem, withPhoto} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const profiles = {
   [owner.id]: profileOf(owner, {reports: [admin, member]}),
@@ -23,6 +24,15 @@ function renderPerson(id: string, user = owner) {
   });
 }
 
+/** The line under the profile's name: their job and department. */
+function roleLine(): HTMLElement {
+  return screen.getByRole('heading', {level: 1}).nextElementSibling as HTMLElement;
+}
+
+function roleLineText(): string | null {
+  return roleLine().textContent;
+}
+
 /** The profile's "Manager" entry: its heading and the card under it. */
 function managerBlock(): HTMLElement {
   return screen.getByRole('heading', {level: 3, name: 'Manager'}).parentElement as HTMLElement;
@@ -33,7 +43,7 @@ describe('person page', () => {
     renderPerson(member.id);
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
-    expect(screen.getByText('Software Engineer · Engineering')).toBeDefined();
+    expect(roleLineText()).toBe('Software Engineer · Engineering');
     expect(screen.getByRole('link', {name: 'theo@northwind.example'}).getAttribute('href')).toBe(
       'mailto:theo@northwind.example'
     );
@@ -66,8 +76,54 @@ describe('person page', () => {
     arrive();
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
-    expect(screen.getByText('Software Engineer · Engineering')).toBeDefined();
+    expect(roleLineText()).toBe('Software Engineer · Engineering');
     expect(screen.queryByText('Loading profile…')).toBeNull();
+  });
+
+  it('links their department and location to the directory filtered by them', async () => {
+    // A phone, where the directory is a list.
+    setScreenWidth(390);
+    const {user, router} = renderApp(`/people/${owner.id}`, {
+      routes: {
+        'GET /api/v1/users/:id': () => json(profiles[owner.id]),
+        'GET /api/v1/users': ({url}) =>
+          json({
+            items: url.searchParams.get('department') === 'Operations' ? [summaryOf(owner)] : [],
+            nextCursor: null
+          })
+      }
+    });
+    await screen.findByRole('heading', {level: 1, name: 'Maya Lindqvist'});
+
+    expect(roleLineText()).toBe('Chief Operating Officer · Operations');
+    const department = screen.getByRole('link', {name: 'Operations'});
+    expect(department.getAttribute('href')).toBe('/people?department=Operations');
+    expect(screen.getByRole('link', {name: 'Leeds'}).getAttribute('href')).toBe(
+      '/people?location=Leeds'
+    );
+
+    await user.click(department);
+
+    const directory = await screen.findByRole('grid', {name: 'People in Operations'});
+    expect(await within(directory).findByRole('row', {name: /Maya Lindqvist/})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/people');
+    expect(router.state.location.search).toEqual({department: 'Operations'});
+  });
+
+  it('links the department on its own when there’s no job title', async () => {
+    const noJob = {...admin, jobTitle: null};
+    renderApp(`/people/${noJob.id}`, {
+      routes: {'GET /api/v1/users/:id': () => json(profileOf(noJob))}
+    });
+    await screen.findByRole('heading', {level: 1, name: 'Priya Raman'});
+
+    expect(roleLineText()).toBe('People');
+    // (The navigation's People link is another.)
+    expect(within(roleLine()).getByRole('link', {name: 'People'}).getAttribute('href')).toBe(
+      '/people?department=People'
+    );
+    // No location, so no Location entry.
+    expect(screen.queryByText('Location')).toBeNull();
   });
 
   it('shows their bio as plain text, line breaks kept', async () => {
@@ -165,6 +221,74 @@ describe('person page', () => {
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
+  });
+});
+
+describe('the profile’s layout', () => {
+  /** What the page element says about its structure: `columns`, with a side column. */
+  const pageWidth = () =>
+    document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+  /** Whether `later` comes after `earlier` in the page. */
+  const follows = (earlier: Node, later: Node) =>
+    Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('puts the reporting line in a column beside the details from 1280px', async () => {
+    setScreenWidth(1280);
+    renderPerson(owner.id);
+
+    const side = await screen.findByRole('region', {name: 'Reporting line'});
+    expect(pageWidth()).toBe('columns');
+    // Its panel: the manager, the direct reports, and the way into the org chart.
+    expect(within(side).getByRole('heading', {level: 2, name: 'Reporting line'})).toBeDefined();
+    expect(within(side).getByRole('heading', {level: 3, name: 'Manager'})).toBeDefined();
+    expect(within(side).getByRole('heading', {level: 3, name: 'Direct reports (2)'})).toBeDefined();
+    expect(within(side).getByRole('button', {name: 'Show in org chart'})).toBeDefined();
+    // About and the contact details are the main column, before it in reading order.
+    const details = screen.getByRole('heading', {level: 2, name: 'Contact and details'});
+    expect(within(side).queryByRole('heading', {name: 'Contact and details'})).toBeNull();
+    expect(follows(details, side)).toBe(true);
+    expect(follows(screen.getByRole('heading', {level: 2, name: 'About'}), details)).toBe(true);
+    // The header spans the page, above both columns, with the page's one h1.
+    const heading = screen.getByRole('heading', {level: 1, name: 'Maya Lindqvist'});
+    expect(follows(heading, details)).toBe(true);
+    expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
+  });
+
+  it('puts the reporting line after the details below 1280px, as it’s nowhere else', async () => {
+    for (const width of [1024, 390]) {
+      setScreenWidth(width);
+      const {unmount} = renderPerson(member.id);
+
+      const side = await screen.findByRole('region', {name: 'Reporting line'});
+      expect(within(side).getByRole('heading', {level: 3, name: 'Manager'})).toBeDefined();
+      expect(
+        follows(screen.getByRole('heading', {level: 2, name: 'Contact and details'}), side)
+      ).toBe(true);
+      unmount();
+    }
+  });
+
+  it('keeps the same columns while it loads', async () => {
+    setScreenWidth(1280);
+    let arrive = () => {};
+    const arrived = new Promise<void>(resolve => (arrive = resolve));
+    renderApp(`/people/${member.id}`, {
+      routes: {
+        'GET /api/v1/users/:id': async () => {
+          await arrived;
+          return json(profiles[member.id]);
+        }
+      }
+    });
+
+    await screen.findByRole('heading', {level: 1, name: 'Loading profile…'}, {timeout: 3000});
+    expect(pageWidth()).toBe('columns');
+
+    arrive();
+
+    expect(await screen.findByRole('region', {name: 'Reporting line'})).toBeDefined();
+    expect(pageWidth()).toBe('columns');
   });
 });
 

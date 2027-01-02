@@ -1,6 +1,6 @@
 import type {AuditEntry, User, UserSummary} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
   DESIGN_GROUP_ID,
   memberAdded,
@@ -16,6 +16,8 @@ import {admin, member, owner, profileOf, summaryOf} from '../test/fixtures';
 import {formatDateTime, formatFullDateTime} from '../lib/format';
 import {json, type MockRequest, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {giveElementsASize, removeElementSizes} from '../test/elementSize';
+import {setScreenWidth} from '../test/screenWidth';
 
 const AUDIT = 'GET /api/v1/admin/audit';
 
@@ -377,5 +379,84 @@ describe('admin: audit log', () => {
     ).toBeDefined();
     expect(screen.queryByRole('tab', {name: 'Audit log'})).toBeNull();
     expect(api.calls(AUDIT)).toHaveLength(0);
+  });
+});
+
+describe('admin: audit log, across the page', () => {
+  afterEach(removeElementSizes);
+
+  /** Each column's width in pixels, by its header. */
+  function columnWidths(table: HTMLElement): Record<string, number> {
+    return Object.fromEntries(
+      within(table)
+        .getAllByRole('columnheader')
+        .map(header => [header.textContent, parseFloat(header.style.width)])
+    );
+  }
+
+  it('spans the page, giving the extra width to what happened', async () => {
+    setScreenWidth(1440);
+    // S2's table shares its width among its columns, and jsdom has none to share; it draws only
+    // the columns inside the window.
+    giveElementsASize({width: 1120});
+    vi.stubGlobal('innerWidth', 1440);
+    renderAudit();
+    const table = await auditTable();
+    await rowOf(table, someEntries[0]!);
+
+    expect(document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth).toBe(
+      'full'
+    );
+    const widths = columnWidths(table);
+    // When keeps a time's width; the action takes twice the share of who and what it was about.
+    expect(widths.Time).toBeGreaterThanOrEqual(150);
+    expect(widths.Time).toBeLessThanOrEqual(170);
+    expect(widths.Action).toBeGreaterThan(1.5 * widths.Target!);
+    expect(widths.Person).toBeLessThanOrEqual(280);
+    expect(Object.values(widths).reduce((sum, width) => sum + width, 0)).toBe(1120);
+  });
+
+  it('fits every column at 1024px, beside a classic scrollbar too', async () => {
+    setScreenWidth(1024);
+    giveElementsASize({width: 688});
+    renderAudit();
+    const table = await auditTable();
+    await rowOf(table, someEntries[0]!);
+
+    const widths = columnWidths(table);
+    expect(Object.values(widths).reduce((sum, width) => sum + width, 0)).toBe(688);
+  });
+
+  it('lines its filters up in one row: a label over each field, and no help text under any', async () => {
+    renderAudit();
+    await auditTable();
+
+    const fields = [
+      screen.getByRole('button', {name: /Action/}),
+      screen.getByRole('combobox', {name: 'Person'}),
+      // The range's label: its fields are named after it ("Start date", "End date").
+      screen.getByText('Dates')
+    ];
+    // jsdom doesn't know the `search` element's role yet.
+    const filters = fields[0]!.closest<HTMLElement>('search[aria-label="Audit log"]');
+    expect(filters).not.toBeNull();
+    // Each field sits directly in the row, side by side. Help text under one of them (Person had
+    // "Whose changes to show.") pushed its label above the others, as the row lines up the
+    // fields' bottoms, where Clear filters sits too.
+    const inRow = fields.map(field => {
+      let element: HTMLElement = field;
+      while (element.parentElement && element.parentElement !== filters) {
+        element = element.parentElement;
+      }
+      return element;
+    });
+    expect(inRow.every(element => element.parentElement === filters)).toBe(true);
+    expect(new Set(inRow).size).toBe(3);
+    for (const field of fields) {
+      const described = field.getAttribute('aria-describedby') ?? '';
+      expect(described.split(' ').filter(id => id && document.getElementById(id)?.textContent)).toEqual(
+        []
+      );
+    }
   });
 });

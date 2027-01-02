@@ -1,6 +1,7 @@
 import type {Conversation} from '@beacon/core';
-import {screen, waitFor, within} from '@testing-library/react';
+import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {conversationsQuery} from '../lib/chat';
 import {
   admin,
   conversationId,
@@ -14,6 +15,7 @@ import {
 import {colleagues, summaryOf} from '../test/fixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const LIST = 'GET /api/v1/conversations';
 const DIRECTORY = 'GET /api/v1/users';
@@ -99,6 +101,133 @@ describe('the chat page', () => {
 
     const nav = await screen.findByRole('navigation', {name: 'Main'});
     await waitFor(() => expect(within(nav).getByRole('link', {name: 'Chat, 1 unread'})).toBeDefined());
+  });
+});
+
+/** Whether `first` comes before `second` in the document, as reading and focus order go. */
+const comesBefore = (first: Node, second: Node) =>
+  Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+const pageWidth = () => document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+describe('the chat page below 1280px', () => {
+  it.each([390, 1024])('is a page of its own at %ipx, growing with the list', async width => {
+    setScreenWidth(width);
+    const {container} = renderChat([directFixture()]);
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Chat'})).toBeDefined();
+    expect(within(await list()).getAllByRole('row')).toHaveLength(1);
+    expect(screen.getByRole('button', {name: 'New chat'})).toBeDefined();
+    expect(screen.queryByRole('navigation', {name: 'Conversations'})).toBeNull();
+    expect(screen.queryByText('Choose a conversation')).toBeNull();
+    expect(pageWidth()).toBe('full');
+    expect(container.querySelector('[data-fills-window]')).toBeNull();
+  });
+});
+
+describe('the chat split view, from 1280px', () => {
+  it('lists the conversations beside a pane to choose one, filling the window', async () => {
+    setScreenWidth(1280);
+    const {container} = renderChat([groupChatFixture(2), directFixture(1)]);
+
+    const nav = await screen.findByRole('navigation', {name: 'Conversations'});
+    expect(within(nav).getByRole('heading', {level: 1, name: 'Chat'})).toBeDefined();
+    expect(within(nav).getByRole('button', {name: 'New chat'})).toBeDefined();
+    const grid = await within(nav).findByRole('grid', {name: 'Conversations'});
+    expect(await within(grid).findAllByRole('row')).toHaveLength(2);
+    const choose = await screen.findByRole('heading', {level: 2, name: 'Choose a conversation'});
+    expect(nav.contains(choose)).toBe(false);
+    expect(comesBefore(nav, choose)).toBe(true);
+    expect(screen.getByText('Or start a new one with New chat')).toBeDefined();
+    // One h1, the pane's, the focus target after navigating; one accent, New chat.
+    expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
+    expect(screen.getAllByRole('button', {name: 'New chat'})).toHaveLength(1);
+    expect(container.querySelector('[data-fills-window]')).not.toBeNull();
+    await waitFor(() => expect(document.title).toBe('Chat · Northwind'));
+  });
+
+  it('keeps asking to choose after a background refresh fails, as the list keeps its rows', async () => {
+    setScreenWidth(1280);
+    let isDown = false;
+    const conversations = [groupChatFixture(2), directFixture(1)];
+    const {queryClient} = renderChat([], {
+      [LIST]: () => (isDown ? problem(503, 'busy') : json(conversationsPageFixture(conversations)))
+    });
+    await screen.findByRole('heading', {level: 2, name: 'Choose a conversation'});
+
+    isDown = true;
+    await act(() => queryClient.refetchQueries({queryKey: conversationsQuery.queryKey}));
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(conversationsQuery.queryKey)?.status).toBe('error')
+    );
+    expect(screen.getByRole('heading', {level: 2, name: 'Choose a conversation'})).toBeDefined();
+  });
+
+  it('says there are none yet in the open pane, and not again in the list', async () => {
+    setScreenWidth(1280);
+    renderChat([]);
+
+    expect(
+      await screen.findByRole('heading', {level: 2, name: 'No conversations yet'})
+    ).toBeDefined();
+    expect(screen.getAllByText('No conversations yet')).toHaveLength(1);
+    const nav = screen.getByRole('navigation', {name: 'Conversations'});
+    expect(within(nav).queryByRole('grid')).toBeNull();
+    expect(screen.queryByText('Choose a conversation')).toBeNull();
+  });
+
+  it('opens a conversation beside the list, which stays put and marks it', async () => {
+    setScreenWidth(1280);
+    const {user, router} = renderChat(
+      [groupChatFixture(2), directFixture(1)],
+      conversationRoutes(directFixture(1))
+    );
+    const nav = await screen.findByRole('navigation', {name: 'Conversations'});
+    const grid = await within(nav).findByRole('grid', {name: 'Conversations'});
+
+    const row = await within(grid).findByRole('row', {name: /^Theo Mensah, /});
+    await user.click(within(row).getByText('Theo Mensah'));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/chat/${conversationId(1)}`));
+    expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
+    expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
+    expect(within(nav).getByRole('heading', {level: 2, name: 'Chat'})).toBeDefined();
+    // The same list, not drawn afresh: it keeps its place between conversations.
+    expect(screen.getByRole('navigation', {name: 'Conversations'})).toBe(nav);
+    expect(within(nav).getByRole('grid', {name: 'Conversations'})).toBe(grid);
+    await waitFor(() =>
+      expect(
+        within(grid).getByRole('row', {name: /^Theo Mensah, current conversation, /})
+      ).toBeDefined()
+    );
+    expect(
+      within(grid).getByRole('row', {name: /^Design team, /}).getAttribute('aria-label')
+    ).not.toContain('current conversation');
+    expect(screen.queryByText('Choose a conversation')).toBeNull();
+  });
+
+  it('moves focus to the new page’s h1: the conversation’s title, then the pane’s "Chat"', async () => {
+    setScreenWidth(1280);
+    const {user, router} = renderChat([directFixture(1)], conversationRoutes(directFixture(1)));
+    const nav = await screen.findByRole('navigation', {name: 'Conversations'});
+    const grid = await within(nav).findByRole('grid', {name: 'Conversations'});
+
+    await user.click(within(await within(grid).findByRole('row')).getByText('Theo Mensah'));
+    const title = await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
+    await waitFor(() => expect(document.activeElement).toBe(title));
+
+    // Beside the list there are no breadcrumbs; the app's own Chat link goes back to /chat.
+    expect(screen.queryByRole('navigation', {name: 'Breadcrumbs'})).toBeNull();
+    const [chat] = within(screen.getByRole('navigation', {name: 'Main'})).getAllByRole('link', {
+      name: /^Chat/
+    });
+    await user.click(chat!);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/chat'));
+    const heading = await within(nav).findByRole('heading', {level: 1, name: 'Chat'});
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(await screen.findByText('Choose a conversation')).toBeDefined();
   });
 });
 

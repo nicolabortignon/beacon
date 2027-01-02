@@ -1,14 +1,20 @@
 import type {GroupSummary} from '@beacon/core';
 import {
+  Badge,
   Button,
   ButtonGroup,
+  Card,
+  CardView,
+  Collection,
   Content,
+  Footer,
   Heading,
   IllustratedMessage,
   InlineAlert,
   ListView,
   ListViewItem,
   SearchField,
+  SkeletonCollection,
   Tab,
   TabList,
   TabPanel,
@@ -19,15 +25,19 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
-import {DocumentTitle} from '../app/DocumentTitle';
-import {PageHeading} from '../app/PageHeading';
+import {WIDE_FRAME} from '../app/frame';
+import {PageLayout} from '../app/PageLayout';
 import {CreateGroupButton} from '../groups/GroupDialogs';
 import {PRIVACY_LABELS, PrivacyIcon} from '../groups/privacy';
 import {errorMessage} from '../lib/errors';
-import {plural} from '../lib/format';
-import {discoverGroupsQuery, myGroupsQuery} from '../lib/groups';
+import {formatRelativeTime, plural} from '../lib/format';
+import {discoverGroupsQuery, GROUP_ROLE_LABELS, myGroupsQuery} from '../lib/groups';
 import {groupHref} from '../lib/links';
 import {useShowMore} from '../lib/useShowMore';
+import {metadata} from '../posts/RelativeTime';
+import {measure} from '../ui/layout' with {type: 'macro'};
+import {useMediaQuery} from '../ui/useMediaQuery';
+import {useNow} from '../ui/useNow';
 
 /** Typing pauses this long before Discover is searched. */
 export const GROUP_SEARCH_DELAY_MS = 300;
@@ -36,26 +46,6 @@ export type GroupsTab = 'mine' | 'discover';
 
 // The page is as tall as its lists and scrolls with the window, so the version stays at the
 // bottom, after them. Discover shows more groups from a button under its list (see useShowMore).
-const page = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 16,
-  width: 'full',
-  maxWidth: 960,
-  padding: {default: 16, md: 32},
-  boxSizing: 'border-box'
-});
-
-const header = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'end',
-  justifyContent: 'space-between',
-  gap: 16
-});
-
-const heading = style({font: 'heading-xl', color: 'heading', margin: 0});
-
 const panel = style({display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 16});
 
 /** "Open · 12 members", or with "Archived" for an archived group. */
@@ -74,7 +64,11 @@ function searchable(text: string): string {
   return text.normalize('NFC').toLowerCase();
 }
 
-/** Your groups and the groups you could join, with search, and creating a group. */
+/**
+ * Your groups and the groups you could join, with search, and creating a group. The page takes
+ * the whole width: from 1024px (the wide frame) the groups are a grid of S2 cards, as many across
+ * as fit; below it, a list, as on phones.
+ */
 export function GroupsPage() {
   const {tab = 'mine', q = ''} = useSearch({from: '/shell/groups'});
   const navigate = useNavigate({from: '/groups'});
@@ -99,12 +93,7 @@ export function GroupsPage() {
   });
 
   return (
-    <div className={page}>
-      <DocumentTitle page="Groups" />
-      <div className={header}>
-        <PageHeading styles={heading}>Groups</PageHeading>
-        <CreateGroupButton />
-      </div>
+    <PageLayout title="Groups" actions={<CreateGroupButton />}>
       <search aria-label="Groups">
         <SearchField
           label="Search groups"
@@ -136,7 +125,7 @@ export function GroupsPage() {
           <DiscoverGroups q={q} />
         </TabPanel>
       </Tabs>
-    </div>
+    </PageLayout>
   );
 }
 
@@ -223,7 +212,8 @@ function DiscoverGroups({q}: {q: string}) {
         />
       )}
       {discover.hasNextPage && (
-        <div ref={controls}>
+        // Its sentence keeps a readable length on a wide page.
+        <div ref={controls} className={style({...measure()})}>
           {discover.isFetchNextPageError ? (
             <InlineAlert variant="negative">
               <Heading>More groups couldn’t be loaded</Heading>
@@ -248,18 +238,88 @@ function DiscoverGroups({q}: {q: string}) {
   );
 }
 
-/** A list of groups, as tall as its rows. No `onLoadMore`: Discover shows more below it. */
-function GroupList({
-  label,
-  items,
-  loadingState,
-  emptyState
-}: {
+interface GroupListProps {
   label: string;
   items: GroupSummary[];
   loadingState: 'loading' | 'idle';
   emptyState: ReactNode;
-}) {
+}
+
+/**
+ * Groups, each a link to its page: from 1024px a grid of cards, below it a list. Either is as
+ * tall as its items, with no `onLoadMore`: Discover shows more below it.
+ */
+function GroupList(props: GroupListProps) {
+  const isWide = useMediaQuery(WIDE_FRAME, true);
+  return isWide ? <GroupCards {...props} /> : <GroupRows {...props} />;
+}
+
+/** "Last post 3 hours ago", or "No posts yet". */
+function lastPost(group: GroupSummary, now: number): ReactNode {
+  if (!group.lastPostAt) return 'No posts yet';
+  return (
+    <>
+      {'Last post '}
+      <time dateTime={group.lastPostAt}>{formatRelativeTime(group.lastPostAt, now)}</time>
+    </>
+  );
+}
+
+/**
+ * Groups as S2 cards (`CardView`, a React Aria grid: one tab stop, arrow keys across and down,
+ * Enter opens a card), as many across as fit, no selection. Each card is a text tile, as groups
+ * have no cover: the name, privacy and size, when it last had a post, and the reader's role where
+ * it's more than a member's. While loading, S2's placeholder cards.
+ */
+function GroupCards({label, items, loadingState, emptyState}: GroupListProps) {
+  const now = useNow();
+  return (
+    <CardView
+      aria-label={label}
+      layout="grid"
+      size="L"
+      loadingState={loadingState}
+      renderEmptyState={() => emptyState}>
+      {/* Rendered again as time passes, so "Last post" stays true. */}
+      <Collection items={items} dependencies={[now]}>
+        {group => (
+          <Card id={group.id} textValue={group.name} href={groupHref(group.id)}>
+            <Content>
+              <Text slot="title">{group.name}</Text>
+              <Text slot="description">{groupLine(group)}</Text>
+            </Content>
+            <Footer>
+              <span className={metadata}>{lastPost(group, now)}</span>
+              {(group.viewerRole === 'admin' || group.viewerRole === 'moderator') && (
+                <Badge variant="neutral" size="S">
+                  {GROUP_ROLE_LABELS[group.viewerRole]}
+                </Badge>
+              )}
+            </Footer>
+          </Card>
+        )}
+      </Collection>
+      {loadingState === 'loading' && (
+        <SkeletonCollection>
+          {() => (
+            <Card>
+              <Content>
+                <Text slot="title">The group’s name</Text>
+                <Text slot="description">Open · 24 members</Text>
+              </Content>
+              <Footer>
+                <Text>Last post 3 hours ago</Text>
+              </Footer>
+            </Card>
+          )}
+        </SkeletonCollection>
+      )}
+    </CardView>
+  );
+}
+
+/** Groups as a list, as tall as its rows. */
+function GroupRows({label, items, loadingState, emptyState}: GroupListProps) {
   return (
     <ListView
       aria-label={label}
