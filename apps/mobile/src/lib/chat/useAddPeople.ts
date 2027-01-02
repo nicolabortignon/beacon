@@ -6,11 +6,11 @@
 // is worded from what was sent and the server's answer, and the conversation is fetched again for
 // the thread, the list and People.
 
-import { conversationTitle, type Conversation, type UserSummary } from '@beacon/core';
+import { addedPeopleMessage, conversationTitle, peopleAdded, type AddConversationMembersRequest, type Conversation, type UserSummary } from '@beacon/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { endsSession, isProblem, type ApiClient, type ApiError } from '../api';
 import type { ErrorMessage } from '../messages';
-import { addedCount, addedText, addRefusal, roomToAdd, sharedHistory, toggleToAdd, type HistoryChoice } from './addPeople';
+import { addRefusal, roomToAdd, sharedHistory, toggleToAdd, type HistoryChoice } from './addPeople';
 import { addConversationMembers, getConversation, listConversationMembers } from './chatApi';
 import { conversationsStore, type ConversationsStore } from './conversations';
 import { chatSignals, type ChatSignals } from './signals';
@@ -164,6 +164,7 @@ export function useAddPeople(api: ApiClient, id: string, myId: string, dependenc
     // What's sent, kept as sent: the toast says this, whatever the screen shows afterwards.
     const userIds = [...chosen.keys()];
     const shareHistory = sharedHistory(canShare, history);
+    const request: AddConversationMembersRequest = shareHistory === undefined ? { userIds } : { userIds, shareHistory };
     const before = loaded.memberIds;
     savingNow.current = true;
     setSaving(true);
@@ -182,7 +183,10 @@ export function useAddPeople(api: ApiClient, id: string, myId: string, dependenc
     setLoad((current) => (current.status === 'loaded' ? { ...current, memberIds: new Set([myId, ...everyone.map((person) => person.user.id)]) } : current));
     setChosen(new Map());
     void refreshConversation(api, id, store, signals);
-    return addedText(addedCount(userIds, everyone, before, myId), title, shareHistory);
+    // The server skips people already in it, whom this screen may not have known of: its answer
+    // says whom this added. Worded by @beacon/core, as the web app's toast is.
+    const added = peopleAdded(everyone, request, { adderId: myId, knownIn: [...before] });
+    return addedPeopleMessage(title, request, added.length);
   };
 
   return {

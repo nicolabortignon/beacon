@@ -1,6 +1,6 @@
 import { CHAT_LIMITS, type ApiErrorCode, type UserSummary } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
-import { ada, bo, cy, me, member } from '../../test/chatFixtures';
+import { ada, bo } from '../../test/chatFixtures';
 import type { ApiError } from '../api';
 import {
   HISTORY_HELP,
@@ -8,8 +8,6 @@ import {
   HISTORY_OPTIONS,
   addLabel,
   addRefusal,
-  addedCount,
-  addedText,
   chosenText,
   roomToAdd,
   sharedHistory,
@@ -74,36 +72,6 @@ describe('addLabel', () => {
     expect(addLabel(0)).toBe('Add');
     expect(addLabel(1)).toBe('Add 1 person');
     expect(addLabel(3)).toBe('Add 3 people');
-  });
-});
-
-describe('addedCount', () => {
-  const before = new Set([me.id, ada.id]);
-
-  it('counts the people this addition added, from the server’s answer', () => {
-    const answer = [member(me), member(ada), member(bo, { history: 'shared', addedBy: me }), member(cy, { history: 'shared', addedBy: me })];
-    expect(addedCount([bo.id, cy.id], answer, before, me.id)).toBe(2);
-  });
-
-  it('leaves out people already in it, or added by someone else meanwhile', () => {
-    const answer = [member(me), member(ada), member(bo, { history: 'since_joining', addedBy: ada }), member(cy, { history: 'since_joining', addedBy: me })];
-    expect(addedCount([ada.id, bo.id, cy.id], answer, before, me.id)).toBe(1);
-  });
-
-  it('counts someone the answer doesn’t say who added as added', () => {
-    expect(addedCount([bo.id], [member(me), member(bo, { history: 'since_joining', addedBy: null })], before, me.id)).toBe(1);
-  });
-});
-
-describe('addedText', () => {
-  it('says who was added, and that they can read the history when it was shared', () => {
-    expect(addedText(3, 'Launch crew', false)).toBe('Added 3 people to Launch crew.');
-    expect(addedText(1, 'Launch crew', undefined)).toBe('Added 1 person to Launch crew.');
-    expect(addedText(3, 'Launch crew', true)).toBe('Added 3 people to Launch crew. They can read the chat’s history.');
-  });
-
-  it('says so when nobody needed adding', () => {
-    expect(addedText(0, 'Launch crew', true)).toBe('Everyone you chose is already in Launch crew.');
   });
 });
 

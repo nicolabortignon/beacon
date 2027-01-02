@@ -1,10 +1,10 @@
 // Adding people to a group chat (Bellatrix, "Sharing a group chat's history"), without React: the
 // "Chat history" question and its options, how many people there's room for, choosing them, what the
-// screen and its Add button say, how many the server's answer says were added, the toast, and why it
-// was refused. The web app's Add people dialog uses the same words. Pure, so it can be unit-tested in
-// Node.
+// screen and its Add button say, and why it was refused. The web app's Add people dialog uses the
+// same words; the toast comes from @beacon/core (`peopleAdded`, `addedPeopleMessage`), which both
+// apps share. Pure, so it can be unit-tested in Node.
 
-import { CHAT_LIMITS, type ConversationMember, type UserSummary } from '@beacon/core';
+import { CHAT_LIMITS, type UserSummary } from '@beacon/core';
 import type { RadioGroupOption } from '@beacon/ui-native';
 import type { ApiError } from '../api';
 import { apiErrorMessage, type ErrorMessage } from '../messages';
@@ -56,27 +56,6 @@ export function chosenText(count: number, room: number): string {
 export function addLabel(count: number): string {
   if (count === 0) return 'Add';
   return count === 1 ? 'Add 1 person' : `Add ${count} people`;
-}
-
-/**
- * How many people the request added, from the server's answer (everyone in it now): those sent who
- * are in it, weren't before, and were added by the reader. People already in it are skipped by the
- * server, and someone another admin added meanwhile isn't this addition's. A newcomer whose adder
- * the answer doesn't name counts as added.
- */
-export function addedCount(sent: readonly string[], answer: readonly ConversationMember[], before: ReadonlySet<string>, myId: string): number {
-  const asked = new Set(sent);
-  return answer.filter((person) => asked.has(person.user.id) && !before.has(person.user.id) && (person.addedBy?.id ?? myId) === myId).length;
-}
-
-/**
- * The toast once added: "Added 3 people to Launch crew.", with "They can read the chat's history."
- * when it was shared (as sent, not as the screen shows it afterwards).
- */
-export function addedText(added: number, title: string, shared: boolean | undefined): string {
-  if (added === 0) return `Everyone you chose is already in ${title}.`;
-  const people = added === 1 ? '1 person' : `${added} people`;
-  return shared === true ? `Added ${people} to ${title}. They can read the chat’s history.` : `Added ${people} to ${title}.`;
 }
 
 /** Why nobody was added, for the alert at the top: the server's reason about the people when it gave one. */

@@ -119,14 +119,24 @@ describe('useAddPeople', () => {
     expect(await done).toBe('Added 1 person to Design team. They can read the chat’s history.');
   });
 
-  it('counts only the people added: someone already in it is skipped', async () => {
+  it('counts only the people added, and says how many were in it already, as the web does', async () => {
     const { hook, adds, answer, add } = setup();
     await answer();
     act(() => hook.result.current.toggle(cy));
     act(() => hook.result.current.toggle({ ...ada, displayName: 'Ada Lovelace' }));
     const done = add();
     await adds()[0]!.answer(200, { items: [...people, member(cy, { history: 'since_joining', addedBy: me })] });
-    expect(await done).toBe('Added 1 person to Design team.');
+    expect(await done).toBe('Added 1 person to Design team. 1 was already in it.');
+  });
+
+  it('says so when another admin added everyone chosen meanwhile', async () => {
+    const { hook, adds, answer, add } = setup();
+    await answer();
+    act(() => hook.result.current.toggle(cy));
+    const done = add();
+    // Ada added Cy a moment before: the server skips them, and they keep Ada's choice.
+    await adds()[0]!.answer(200, { items: [...people, member(cy, { history: 'shared', addedBy: ada })] });
+    expect(await done).toBe('Everyone you chose was already in Design team.');
   });
 
   it('holds the choices still while the request is on its way', async () => {
