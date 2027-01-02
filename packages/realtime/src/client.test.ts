@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backoffDelay } from './backoff';
 import { createRealtimeClient, type RealtimeClientOptions, type RealtimeStatus, type WebSocketLike } from './client';
+import { PRESENCE_WATCH_MAX } from './events';
 
 /** A socket the tests drive by hand. */
 class FakeSocket implements WebSocketLike {
@@ -26,7 +27,20 @@ class FakeSocket implements WebSocketLike {
     this.onopen?.({});
   }
 
-  send(type: string, data: unknown = {}, id = `cursor-${type}`): void {
+  /** What the client sent, parsed, oldest first. */
+  readonly sent: unknown[] = [];
+
+  /**
+   * The client sends a message, as browsers' `WebSocket.send` does: it throws while connecting,
+   * and discards it silently once closing or closed.
+   */
+  send(data: string): void {
+    if (this.readyState === 0) throw new Error('InvalidStateError: still connecting');
+    if (this.readyState === 1) this.sent.push(JSON.parse(data));
+  }
+
+  /** The server says a message of `type`. */
+  say(type: string, data: unknown = {}, id = `cursor-${type}`): void {
     this.onmessage?.({ data: JSON.stringify({ id, type, data, at: '2027-01-01T00:00:00Z' }) });
   }
 
@@ -68,7 +82,7 @@ async function latest(): Promise<FakeSocket> {
 async function ready(heartbeatSeconds = 25, id = 'cursor-ready'): Promise<FakeSocket> {
   const socket = await latest();
   socket.open();
-  socket.send('ready', { heartbeatSeconds }, id);
+  socket.say('ready', { heartbeatSeconds }, id);
   return socket;
 }
 
@@ -150,9 +164,9 @@ describe('events', () => {
     realtime.start();
     const socket = await ready();
 
-    socket.send('post.created', { postId: 'p1', groupId: 'g1', authorId: 'u1' }, 'c1');
+    socket.say('post.created', { postId: 'p1', groupId: 'g1', authorId: 'u1' }, 'c1');
     unsubscribe();
-    socket.send('post.created', { postId: 'p2', groupId: 'g1', authorId: 'u1' }, 'c2');
+    socket.say('post.created', { postId: 'p2', groupId: 'g1', authorId: 'u1' }, 'c2');
 
     expect(created).toHaveBeenCalledTimes(1);
     expect(created.mock.calls[0]?.[0]).toEqual({ postId: 'p1', groupId: 'g1', authorId: 'u1' });
@@ -168,8 +182,8 @@ describe('events', () => {
     const socket = await latest();
     socket.open();
 
-    socket.send('resync');
-    socket.send('ready', { heartbeatSeconds: 25 });
+    socket.say('resync');
+    socket.say('ready', { heartbeatSeconds: 25 });
 
     expect(resync).toHaveBeenCalledTimes(1);
   });
@@ -184,7 +198,7 @@ describe('events', () => {
     socket.raw('not json');
     socket.raw(JSON.stringify({ type: 'seen.changed', data: {} }));
     socket.raw(new Uint8Array([1, 2]));
-    socket.send('chat.message', { text: 'from a newer server' }, 'c-newer');
+    socket.say('chat.message', { text: 'from a newer server' }, 'c-newer');
 
     expect(seen).not.toHaveBeenCalled();
     expect(realtime.cursor).toBe('c-newer');
@@ -200,7 +214,7 @@ describe('events', () => {
     realtime.on('post.updated', after);
     realtime.start();
 
-    (await ready()).send('post.updated', { postId: 'p', groupId: 'g' });
+    (await ready()).say('post.updated', { postId: 'p', groupId: 'g' });
 
     expect(after).toHaveBeenCalledTimes(1);
     expect(errors).toHaveLength(1);
@@ -214,9 +228,9 @@ describe('resuming', () => {
     realtime.start();
     const first = await latest();
     first.open();
-    first.send('ready', { heartbeatSeconds: 25 }, 'c0');
-    first.send('heartbeat', {}, 'c1');
-    first.send('post.deleted', { postId: 'p', groupId: 'g' }, 'c/2+');
+    first.say('ready', { heartbeatSeconds: 25 }, 'c0');
+    first.say('heartbeat', {}, 'c1');
+    first.say('post.deleted', { postId: 'p', groupId: 'g' }, 'c/2+');
 
     first.serverCloses(1006);
     await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
@@ -257,6 +271,31 @@ describe('reconnecting', () => {
     expect(statuses).toEqual(['connecting', 'reconnecting', 'open', 'reconnecting']);
   });
 
+  it('keeps backing off after being closed for sending too much, even once ready', async () => {
+    const realtime = client();
+    realtime.start();
+    await ready();
+    const delay = (attempt: number) => backoffDelay(attempt, {}, () => 0.5);
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      (await latest()).serverCloses(1008);
+      const before = sockets.length;
+      await vi.advanceTimersByTimeAsync(delay(attempt) - 1);
+      expect(sockets, `attempt ${attempt}`).toHaveLength(before);
+      await vi.advanceTimersByTimeAsync(1);
+      await ready();
+    }
+
+    // A connection that ends some other way waits out the grown delay once, then starts over.
+    (await latest()).serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(delay(4));
+    await ready();
+    (await latest()).serverCloses(1006);
+    const before = sockets.length;
+    await vi.advanceTimersByTimeAsync(delay(0));
+    expect(sockets).toHaveLength(before + 1);
+  });
+
   it('stops for good when the session has ended', async () => {
     const realtime = client();
     realtime.start();
@@ -274,7 +313,7 @@ describe('reconnecting', () => {
     const socket = await ready(25);
 
     await vi.advanceTimersByTimeAsync(50_000);
-    socket.send('heartbeat');
+    socket.say('heartbeat');
     await vi.advanceTimersByTimeAsync(59_000);
     expect(sockets).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1_000 + backoffDelay(0, {}, () => 0.5));
@@ -328,10 +367,147 @@ describe('reconnecting', () => {
     await vi.advanceTimersByTimeAsync(60_000 + backoffDelay(0, {}, () => 0.5));
     await ready(25);
 
-    old.send('post.created', { postId: 'p', groupId: 'g', authorId: 'u' });
+    old.say('post.created', { postId: 'p', groupId: 'g', authorId: 'u' });
     old.serverCloses(1006);
 
     expect(created).not.toHaveBeenCalled();
     expect(realtime.status).toBe('open');
+  });
+});
+
+describe('client messages', () => {
+  const typing = { type: 'typing.start', data: { conversationId: 'k' } } as const;
+  /** A person's ID: a UUID, as the server takes them. */
+  const person = (n: number) => `0190a0b0-0000-7000-8000-${String(n).padStart(12, '0')}`;
+
+  it('sends while open, and drops messages before ready or once closed', async () => {
+    const realtime = client();
+    expect(realtime.send(typing)).toBe(false);
+    realtime.start();
+    const socket = await latest();
+    socket.open();
+    expect(realtime.send(typing)).toBe(false);
+    socket.say('ready', { heartbeatSeconds: 25 });
+
+    expect(realtime.send(typing)).toBe(true);
+    expect(realtime.send({ type: 'typing.stop', data: { conversationId: 'k' } })).toBe(true);
+    expect(socket.sent).toEqual([typing, { type: 'typing.stop', data: { conversationId: 'k' } }]);
+
+    socket.serverCloses(1006);
+    expect(realtime.send(typing)).toBe(false);
+    expect(socket.sent).toHaveLength(2);
+  });
+
+  it('reports a socket that fails to send, and says it was not sent', async () => {
+    const onError = vi.fn();
+    const realtime = client({ onError });
+    realtime.start();
+    const socket = await ready();
+    socket.readyState = 0;
+
+    expect(realtime.send(typing)).toBe(false);
+    expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it('lets a closing socket discard what it is given, as browsers do', async () => {
+    const onError = vi.fn();
+    const realtime = client({ onError });
+    realtime.start();
+    const socket = await ready();
+    socket.readyState = 2;
+
+    realtime.send(typing);
+
+    expect(socket.sent).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('sends only typing itself; presence goes through the calls that remember it', async () => {
+    const realtime = client();
+    realtime.start();
+    const socket = await ready();
+
+    // @ts-expect-error presence.set would leave setPresence out of step with the server
+    realtime.send({ type: 'presence.set', data: { active: true } });
+    // @ts-expect-error presence.watch would leave watchPresence out of step with the server
+    realtime.send({ type: 'presence.watch', data: { userIds: [] } });
+
+    expect(socket.sent).toHaveLength(2);
+  });
+
+  it('remembers presence and says it again after every ready, only when it changes', async () => {
+    const realtime = client();
+    realtime.setPresence(true);
+    realtime.start();
+    const first = await ready();
+    expect(first.sent).toEqual([{ type: 'presence.set', data: { active: true } }]);
+
+    realtime.setPresence(true);
+    realtime.setPresence(false);
+    realtime.setPresence(false);
+    expect(first.sent).toHaveLength(2);
+    expect(first.sent[1]).toEqual({ type: 'presence.set', data: { active: false } });
+
+    // Not in use is where every socket starts: a new connection hears nothing of it.
+    first.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
+    const second = await ready();
+    expect(second.sent).toEqual([]);
+    realtime.setPresence(true);
+    second.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
+    const third = await ready();
+    expect(third.sent).toEqual([{ type: 'presence.set', data: { active: true } }]);
+  });
+
+  it('watches at most fifty people, each once, and watches them again after every ready', async () => {
+    const realtime = client();
+    const many = Array.from({ length: 60 }, (_, n) => person(n));
+    realtime.watchPresence([person(0), ...many]);
+    realtime.start();
+    const first = await ready();
+
+    expect(PRESENCE_WATCH_MAX).toBe(50);
+    expect(first.sent).toEqual([{ type: 'presence.watch', data: { userIds: many.slice(0, 50) } }]);
+    realtime.watchPresence(many.slice(0, 50));
+    expect(first.sent).toHaveLength(1);
+    realtime.watchPresence([person(7)]);
+    expect(first.sent[1]).toEqual({ type: 'presence.watch', data: { userIds: [person(7)] } });
+
+    first.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
+    const second = await ready();
+    expect(second.sent).toEqual([{ type: 'presence.watch', data: { userIds: [person(7)] } }]);
+
+    // Watching nobody is sent only to undo a watch on this connection.
+    realtime.watchPresence([]);
+    expect(second.sent[1]).toEqual({ type: 'presence.watch', data: { userIds: [] } });
+    second.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
+    const third = await ready();
+    expect(third.sent).toEqual([]);
+  });
+
+  it('leaves out ids that are not UUIDs, which would make the server ignore the whole list', async () => {
+    const realtime = client();
+    realtime.start();
+    const socket = await ready();
+
+    realtime.watchPresence(['nope', person(1), '', `${person(2)} `, person(3).toUpperCase()]);
+
+    expect(socket.sent).toEqual([
+      { type: 'presence.watch', data: { userIds: [person(1), person(3).toUpperCase()] } },
+    ]);
+  });
+
+  it('says presence before watching after a reconnect', async () => {
+    const realtime = client();
+    realtime.watchPresence([person(1)]);
+    realtime.setPresence(true);
+    realtime.start();
+
+    const socket = await ready();
+
+    expect(socket.sent.map(message => (message as { type: string }).type)).toEqual(['presence.set', 'presence.watch']);
   });
 });

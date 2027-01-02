@@ -44,9 +44,19 @@ export class FakeWebSocket implements WebSocketLike {
     this.onmessage?.({ data: envelope('ready', { heartbeatSeconds: 25 }, id) });
   }
 
+  /** What the app sent on it (typing and presence), oldest first. */
+  readonly clientMessages: string[] = [];
+
+  /** The app sends a client message, as `WebSocket.send`. */
+  send(data: string): void;
   /** The server sends a message of `type`. */
-  send<K extends RealtimeMessageType>(type: K, data: RealtimeMessageMap[K], id = `cursor-${++sent}`): void {
-    this.onmessage?.({ data: envelope(type, data, id) });
+  send<K extends RealtimeMessageType>(type: K, data: RealtimeMessageMap[K], id?: string): void;
+  send(typeOrData: string, data?: unknown, id?: string): void {
+    if (data === undefined) {
+      this.clientMessages.push(typeOrData);
+      return;
+    }
+    this.onmessage?.({ data: envelope(typeOrData, data, id ?? `cursor-${++sent}`) });
   }
 
   /** The server (or the network) closes it with `code`. */

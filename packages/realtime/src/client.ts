@@ -1,8 +1,10 @@
 /**
  * A client for Beacon's realtime stream, for the web and mobile apps: it connects, resumes from
  * the last message's `id` after a disconnect, backs off with jitter, watches for a silent server,
- * and delivers typed events. It never renders anything and knows nothing of the apps' caches:
- * subscribers decide what to refetch.
+ * and delivers typed events. It also sends the client's few messages (typing and presence,
+ * Betelgeuse), remembering presence and the watch set to say again after every reconnect. It
+ * never renders anything and knows nothing of the apps' caches: subscribers decide what to
+ * refetch.
  */
 
 import { backoffDelay, type BackoffOptions } from './backoff';
@@ -10,8 +12,11 @@ import {
   CLOSE_CODES,
   isKnownType,
   parseEnvelope,
+  PRESENCE_WATCH_MAX,
   type Envelope,
+  type RealtimeClientMessage,
   type RealtimeEventMap,
+  type TypingClientMessage,
   type RealtimeEventType,
   type RealtimeMessage,
 } from './events';
@@ -22,6 +27,9 @@ export const REALTIME_PATH = '/api/v1/realtime';
 export const DEFAULT_HEARTBEAT_SECONDS = 25;
 /** The close code the client uses when it gives up on a silent socket. */
 export const SILENT_CLOSE_CODE = 4000;
+
+/** A UUID, as the server reads people's IDs. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * - `idle`: not started; `connecting`: the first attempt; `open`: `ready` received, live;
@@ -46,6 +54,7 @@ export interface WebSocketLike {
   onclose: ((event: { code: number; reason?: string }) => void) | null;
   onerror: ((event: unknown) => void) | null;
   close(code?: number, reason?: string): void;
+  send(data: string): void;
 }
 
 /** Makes a socket for `url`, with `headers` (bearer auth) when there are any. */
@@ -90,6 +99,24 @@ export interface RealtimeClient {
   onResync(handler: () => void): () => void;
   /** Calls `handler` whenever the status changes. */
   onStatus(handler: (status: RealtimeStatus) => void): () => void;
+  /**
+   * Sends `typing.start` or `typing.stop` while the stream is open, after `ready`; otherwise drops
+   * it. Returns whether it was sent.
+   */
+  send(message: TypingClientMessage): boolean;
+  /**
+   * Says whether this app is in use: in front and being used (`true`), or hidden, in the
+   * background or idle (`false`). Remembered, and said again after every reconnect; sent only
+   * when it changes.
+   */
+  setPresence(active: boolean): void;
+  /**
+   * Watches these people's presence (those on screen), each once and at most `PRESENCE_WATCH_MAX`;
+   * ids that aren't UUIDs are left out, since the server ignores a list with any. `presence`
+   * answers, then `presence.changed` follows. Remembered, and sent again after every reconnect;
+   * sent only when the set changes.
+   */
+  watchPresence(userIds: readonly string[]): void;
 }
 
 /** The stream's WebSocket URL on the server at `baseUrl`, resuming after `cursor`. */
@@ -134,6 +161,18 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
   let heartbeatSeconds = DEFAULT_HEARTBEAT_SECONDS;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * The last connection was closed for sending too much (`1008`, a client bug): the backoff keeps
+   * growing through `ready` until a connection ends some other way, so a flooding client doesn't
+   * come straight back.
+   */
+  let flooded = false;
+  /** What the app last asked for, said again after every `ready`. */
+  let presence = false;
+  let watching: readonly string[] = [];
+  /** What this connection's server has heard: every socket starts not in use, watching nobody. */
+  let saidPresence = false;
+  let saidWatching: readonly string[] = [];
 
   const setStatus = (next: RealtimeStatus): void => {
     if (next === status) return;
@@ -231,11 +270,40 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
     next.onclose = event => {
       if (mine !== generation) return;
       socket = null;
-      if (event.code === CLOSE_CODES.sessionEnded) signOut();
-      else scheduleReconnect();
+      if (event.code === CLOSE_CODES.sessionEnded) {
+        signOut();
+      } else {
+        flooded = event.code === CLOSE_CODES.tooManyMessages;
+        scheduleReconnect();
+      }
     };
     // A failed handshake or a broken connection is followed by `close`.
     next.onerror = () => {};
+  };
+
+  /** Sends `message` on the open stream; `false` when it isn't open, or the socket refused it. */
+  const transmit = (message: RealtimeClientMessage): boolean => {
+    if (status !== 'open' || socket === null) return false;
+    try {
+      socket.send(JSON.stringify(message));
+      return true;
+    } catch (error) {
+      onError(error);
+      return false;
+    }
+  };
+
+  const sayPresence = (): void => {
+    if (saidPresence !== presence && transmit({ type: 'presence.set', data: { active: presence } })) {
+      saidPresence = presence;
+    }
+  };
+
+  const sayWatching = (): void => {
+    const same = saidWatching.length === watching.length && saidWatching.every((id, n) => id === watching[n]);
+    if (!same && transmit({ type: 'presence.watch', data: { userIds: [...watching] } })) {
+      saidWatching = watching;
+    }
   };
 
   const receive = (data: unknown): void => {
@@ -257,8 +325,13 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
         const seconds = envelope.data.heartbeatSeconds;
         heartbeatSeconds = typeof seconds === 'number' && seconds > 0 ? seconds : DEFAULT_HEARTBEAT_SECONDS;
         armWatchdog();
-        attempt = 0;
+        if (!flooded) attempt = 0;
         setStatus('open');
+        // A new connection: its server has heard nothing yet.
+        saidPresence = false;
+        saidWatching = [];
+        sayPresence();
+        sayWatching();
         return;
       }
       case 'heartbeat':
@@ -321,6 +394,17 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
       return () => {
         statusHandlers.delete(handler);
       };
+    },
+    send(message) {
+      return transmit(message);
+    },
+    setPresence(active) {
+      presence = active;
+      sayPresence();
+    },
+    watchPresence(userIds) {
+      watching = [...new Set(userIds.filter(id => UUID.test(id)))].slice(0, PRESENCE_WATCH_MAX);
+      sayWatching();
     },
   };
 }
