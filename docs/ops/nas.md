@@ -128,7 +128,7 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -p "${NAS_PORT:-2
 | `beaconctl verify-backup <name>` | Check a full backup against its checksums |
 | `beaconctl restore-backup <name>` | Replace the database and the media with a full backup; asks you to type its name (see [Restoring a full backup](#restoring-a-full-backup)) |
 | `beaconctl undo-restore <stamp> --yes` | Put back the database and media from before that restore |
-| `beaconctl discard-restore-leftovers [--yes]` | List (with `--yes`, delete) the data restores kept |
+| `beaconctl discard-restore-leftovers [--stamp <stamp>] [--yes]` | List (with `--yes`, delete) the data a restore kept. With more than one restore's data kept, `--stamp` says which; it refuses while `RESTORING` exists or `NEEDS_ATTENTION` is about a restore |
 | `beaconctl deploy beacon-staging:<tag>` | Deploy an image that's already on the NAS |
 | `beaconctl resolve` | Clear `NEEDS_ATTENTION` once you've fixed what it describes, so deploys run again |
 | `beaconctl compose <args>` | Docker Compose for this stack, e.g. `compose ps` or `compose --profile updater restart updater` |
@@ -238,7 +238,7 @@ What it does:
 3. Swaps the databases in one transaction (`beacon` becomes `beacon_before_restore_<stamp>`, `beacon_restore` becomes `beacon`), then the media folders (`objects` becomes `objects.before-restore-<stamp>`, `objects.restoring` becomes `objects`). If the media can't be moved, the database swap is undone and the old version starts again on the old data.
 4. Removes `RESTORING`, starts the version `.env` names and waits until it's healthy.
 
-The data from before is **kept**: `beaconctl undo-restore <stamp> --yes` puts it back (keeping the restored copy), and `beaconctl discard-restore-leftovers --yes` deletes what restores kept once you're happy (`beaconctl discard-restore-leftovers` alone lists it). Only one restore's data from before is kept at a time: another restore is refused until it's discarded or undone, so it can never end up renamed out of reach. So a restore needs room for a second copy of the database and of the media, each with a tenth to spare, plus 1 GiB; it checks before it stages anything (against the media volume's free space: both Docker volumes live on the same file system). It refuses to discard anything while `RESTORING` exists. A backup from a newer version than the one running restores, but Beacon won't be healthy on it: `NEEDS_ATTENTION` then says to deploy that version or undo the restore.
+The data from before is **kept**: `beaconctl undo-restore <stamp> --yes` puts it back (keeping the restored copy), and `beaconctl discard-restore-leftovers --stamp <stamp> --yes` deletes what that restore kept once you're happy (without `--yes` it lists it). Only one restore's data from before is kept at a time: another restore is refused until it's discarded or undone, so it can never end up renamed out of reach. So a restore needs room for a second copy of the database and of the media, each with a tenth to spare, plus 1 GiB; it checks before it stages anything (against the media volume's free space: both Docker volumes live on the same file system). It refuses to discard anything while `RESTORING` exists. A backup from a newer version than the one running restores, but Beacon won't be healthy on it: `NEEDS_ATTENTION` then says to deploy that version or undo the restore.
 
 ## Restoring a database dump
 

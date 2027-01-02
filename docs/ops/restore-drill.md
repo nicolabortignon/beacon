@@ -71,8 +71,8 @@ If it fails, the output says what happened. Before the switch, nothing was chang
 
 - **Keep the restored data** (the usual end of a drill, once everything above passed): free the space the data from before takes.
   ```sh
-  beaconctl discard-restore-leftovers          # lists what it would delete
-  beaconctl discard-restore-leftovers --yes    # deletes it
+  beaconctl discard-restore-leftovers --stamp <stamp>          # lists what it would delete
+  beaconctl discard-restore-leftovers --stamp <stamp> --yes    # deletes it
   ```
 - **Go back to the data from before the restore** (say the drill ran on data people need):
   ```sh
@@ -97,7 +97,7 @@ Also note anything the steps above got wrong or left out, and fix this page.
 
 ## If it goes wrong
 
-- **It refused, or failed before "Stopping Beacon".** Nothing was changed, and Beacon keeps running. The output says why (a damaged backup, row counts that don't match, not enough room…). `beaconctl discard-restore-leftovers --yes` removes anything it staged.
+- **It refused, or failed before "Stopping Beacon".** Nothing was changed, and Beacon keeps running. The output says why (a damaged backup, row counts that don't match, not enough room…). The restore removes what it had staged by itself; there's nothing to clean up.
 - **The switch failed and nothing was switched.** Beacon starts again on the data as it was; the output says so.
 - **It stopped halfway through the switch** (status 2, `NEEDS_ATTENTION`), or the NAS went down during it (`RESTORING` is left). Beacon stays stopped, and nothing was deleted. Fix what `NEEDS_ATTENTION` describes, put back the data from before with `beaconctl undo-restore <stamp> --yes` (the stamp is in `NEEDS_ATTENTION` and `RESTORING`), then `beaconctl resolve`, and restore again if you like. Running the restore again straight away is refused, because it would hide the data from before.
 - **Restored, but Beacon isn't healthy** (status 2). Usually the backup comes from a newer version than the one running: deploy that version, or go back with `beaconctl undo-restore <stamp> --yes`. Then `beaconctl resolve`.

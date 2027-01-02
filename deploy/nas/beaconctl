@@ -18,8 +18,8 @@
 #                           type its name); the data from before is kept until you discard it
 #   undo-restore <stamp> --yes
 #                           put back the database and media from before that restore
-#   discard-restore-leftovers [--yes]
-#                           list (or, with --yes, delete) the data restores kept
+#   discard-restore-leftovers [--stamp <stamp>] [--yes]
+#                           list (or, with --yes, delete) the data a restore kept
 #   start                   start the version .env names again, after a failure left Beacon stopped
 #                           (PostgreSQL as it is, never recreated; refuses an empty database)
 #   setup-token             print the one-time token for the first-run /setup page
@@ -1347,7 +1347,7 @@ cmd_restore_backup() {
   if [ -n "$kept" ]; then
     err "Not restoring: the data from before an earlier restore is still kept, and it must stay findable. For each:"
     for s in $kept; do
-      err "  restore $s: keep the data in use now and delete that: beaconctl discard-restore-leftovers --yes"
+      err "  restore $s: keep the data in use now and delete that: beaconctl discard-restore-leftovers --stamp $s --yes"
       err "  or go back to it: beaconctl undo-restore $s --yes"
     done
     exit 1
@@ -1417,7 +1417,7 @@ cmd_restore_backup() {
     ensure_backup_service
     if [ -e "$ATTENTION_FILE" ]; then log "NEEDS_ATTENTION is still there: once everything works, clear it with beaconctl resolve"; fi
     log "== Restored backup $name in $(($(date +%s) - started))s; $IMAGE_REPO:$tag is running"
-    log "Once you've checked it, free the space the data from before takes: beaconctl discard-restore-leftovers --yes"
+    log "Once you've checked it, free the space the data from before takes: beaconctl discard-restore-leftovers --stamp $stamp --yes"
     log "To go back to the data from before instead: beaconctl undo-restore $stamp --yes"
     return 0
   fi
@@ -1491,7 +1491,7 @@ cmd_undo_restore() {
     record undo-restore "$tag" "$stamp" "ok"
     record_volume
     ensure_backup_service
-    log "The data from before restore $stamp is back, and $IMAGE_REPO:$tag is running. The restored data is kept until: beaconctl discard-restore-leftovers --yes"
+    log "The data from before restore $stamp is back, and $IMAGE_REPO:$tag is running. The restored data is kept until: beaconctl discard-restore-leftovers --stamp $stamp --yes"
     return 0
   fi
   record undo-restore "$tag" "$stamp" "undone, but $tag is unhealthy"
@@ -1501,27 +1501,41 @@ cmd_undo_restore() {
 }
 
 cmd_discard_restore_leftovers() {
-  local yes=0
-  case "${1:-}" in --yes) yes=1 ;; "") ;; *) usage_error "discard-restore-leftovers takes only --yes" ;; esac
+  local yes=0 stamp=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes) yes=1 ;;
+      --stamp) [[ "${2:-}" =~ ^[0-9]{14}$ ]] || usage_error "--stamp needs a restore's stamp (14 digits)"; stamp="$2"; shift ;;
+      *) usage_error "discard-restore-leftovers takes --stamp <stamp> and --yes" ;;
+    esac
+    shift
+  done
   require_stack
-  # What a restore that didn't finish kept may be the only copy of the data from before.
+  # What a restore that didn't finish kept may be the only copy of the data from before, and so
+  # may what a restore NEEDS_ATTENTION is about: those come first.
   if [ -e "$RESTORING_FILE" ]; then
     err "Not discarding anything: a restore didn't finish (RESTORING), and what it kept may be the only copy of the data from before. It says:"
     sed 's/^/  /' "$RESTORING_FILE" >&2
     exit 3
   fi
+  if [ -e "$ATTENTION_FILE" ] && grep -qi 'restore' "$ATTENTION_FILE"; then
+    err "Not discarding anything: NEEDS_ATTENTION is about a restore, and what it kept may be needed. It says:"
+    sed 's/^/  /' "$ATTENTION_FILE" >&2
+    err "Deal with that first, then: beaconctl resolve"
+    exit 3
+  fi
   if [ "$yes" = 0 ]; then
     start_postgres --no-recreate || die "PostgreSQL isn't running and healthy. See: beaconctl logs postgres"
-    backup_tool restore discard-leftovers --list
-    log "To delete these: beaconctl discard-restore-leftovers --yes"
+    backup_tool restore discard-leftovers --list ${stamp:+--stamp "$stamp"}
+    log "To delete these: beaconctl discard-restore-leftovers ${stamp:+--stamp $stamp }--yes"
     return 0
   fi
   acquire_lock
   ensure_dirs
   acquire_backup_lock
   start_postgres --no-recreate || die "PostgreSQL isn't running and healthy. See: beaconctl logs postgres"
-  backup_tool restore discard-leftovers
-  record discard-restore-leftovers "$(env_get BEACON_IMAGE_TAG)" "$(env_get BEACON_IMAGE_TAG)" "ok"
+  backup_tool restore discard-leftovers ${stamp:+--stamp "$stamp"}
+  record discard-restore-leftovers "$(env_get BEACON_IMAGE_TAG)" "${stamp:-all}" "ok"
 }
 
 # The token comes from the running server (beacon-server setup-token, since 0.0.2). Distroless

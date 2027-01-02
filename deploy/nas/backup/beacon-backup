@@ -24,8 +24,9 @@
 #                            objects.restored-<stamp>
 #   restore-abort            remove what restore-prepare staged
 #   restore-kept             the stamps of restores whose data from before is still kept
-#   discard-leftovers [--list]
-#                            remove (or list) what restores staged or kept
+#   discard-leftovers [--list] [--stamp <stamp>]
+#                            remove (or list) what restores staged, and what one restore kept;
+#                            with several restores' data kept, --stamp says which
 #
 # A backup is a folder in backups/full/ named after its UTC time (20270102T023000Z):
 #   database.pgdump   the database (pg_dump --format=custom)
@@ -857,14 +858,31 @@ cmd_restore_abort() {
 }
 
 cmd_discard_leftovers() {
-  local list=0 dbs dirs d
-  case "${1:-}" in --list) list=1 ;; "") ;; *) usage_error "Unknown option $1" ;; esac
+  local list=0 stamp="" dbs dirs d stamps
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --list) list=1 ;;
+      --stamp) [[ "${2:-}" =~ $STAMP_RE ]] || usage_error "--stamp needs a restore's stamp (14 digits)"; stamp="$2"; shift ;;
+      *) usage_error "Unknown option $1" ;;
+    esac
+    shift
+  done
   dbs="$(pg_admin --command "SELECT datname FROM pg_database WHERE datname ~ '^beacon_(restore|before_restore_[0-9]{14}|restored_[0-9]{14})\$' ORDER BY 1")" ||
     die "Couldn't list the databases"
   dirs="$(cd "$MEDIA_DIR" && for d in objects.restoring objects.before-restore-* objects.restored-*; do
     [[ "$d" =~ ^objects\.(restoring|before-restore-[0-9]{14}|restored-[0-9]{14})$ ]] && [ -d "$d" ] && echo "$d"; done; true)"
+  # Which restores kept something. What's staged (beacon_restore, objects.restoring) has no stamp
+  # and is always removed: it's no one's data.
+  stamps="$(printf '%s\n' $dbs $dirs | sed -n 's/.*[_-]\([0-9]\{14\}\)$/\1/p' | sort -u)"
+  if [ -n "$stamp" ]; then
+    dbs="$(printf '%s\n' $dbs | grep -E "^beacon_restore\$|_$stamp\$" || true)"
+    dirs="$(printf '%s\n' $dirs | grep -E "^objects\.restoring\$|-$stamp\$" || true)"
+  elif [ "$list" = 0 ] && [ "$(printf '%s' "$stamps" | grep -c .)" -gt 1 ]; then
+    log "ERROR: several restores' data is kept (stamps $(echo $stamps)): say which to discard, with --stamp <stamp>"
+    exit 1
+  fi
   if [ -z "$dbs$dirs" ]; then
-    log "No restore leftovers"
+    log "No restore leftovers${stamp:+ for restore $stamp}"
     return 0
   fi
   for d in $dbs; do

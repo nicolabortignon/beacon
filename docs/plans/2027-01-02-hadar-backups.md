@@ -70,7 +70,7 @@
 |---|---|
 | The backup and restore script: `schedule`, `run`, `verify <name>`, `prune`, `list`, `restore-prepare <name>`, `restore-switch <stamp>`, `restore-unswitch <stamp>`, `restore-abort`, `discard-leftovers` | `deploy/nas/backup/beacon-backup` → `$STACK/backup/beacon-backup` |
 | The `backup` and `restore` services, `x-postgres-image` | `deploy/nas/compose.yaml` |
-| `beaconctl full-backup`, `verify-backup <name>`, `restore-backup <name> [--confirm <name>]`, `undo-restore <stamp>`, `discard-restore-leftovers [--yes]`; status lines; the backup lock in deploy, rollback and restore; the backup service started after a deploy | `deploy/nas/beaconctl` |
+| `beaconctl full-backup`, `verify-backup <name>`, `restore-backup <name> [--confirm <name>]`, `undo-restore <stamp>`, `discard-restore-leftovers [--stamp <stamp>] [--yes]`; status lines; the backup lock in deploy, rollback and restore; the backup service started after a deploy | `deploy/nas/beaconctl` |
 | The Mac's restore wrapper | `scripts/restore-nas.sh <name>` |
 | Settings: `BEACON_BACKUP_TIME`, `BEACON_BACKUP_KEEP_DAILY`, `_WEEKLY`, `_MONTHLY` | `.env` |
 | Stack version 4; `deploy-nas.sh` installs `backup/beacon-backup` | `deploy/nas/stack-version`, `scripts/deploy-nas.sh` |

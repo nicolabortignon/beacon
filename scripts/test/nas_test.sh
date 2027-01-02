@@ -1639,7 +1639,7 @@ assert_ok "...printing its stamp" test -n "$stamp2"
 sleep 1
 : > "$FAKE/steps"
 assert_eq 1 "$(rc restore-backup "$b" --confirm "$b")" "another restore is refused while the first one's data from before is kept"
-assert_ok "...saying how to discard it" grep -q "discard-restore-leftovers" "$OUT"
+assert_ok "...saying how to discard it" grep -q "discard-restore-leftovers --stamp $stamp2 --yes" "$OUT"
 assert_ok "...or to go back to it" grep -q "undo-restore $stamp2 --yes" "$OUT"
 assert_ok "...touching nothing" no_step "run restore restore-prepare"
 if ctl undo-restore "$stamp2" --yes; then pass; else fail "undo-restore with that stamp"; show_output; fi
@@ -1675,6 +1675,34 @@ assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects/0a/item-9/full
 assert_eq "data+$R1+later" "$(db)" "...with its database"
 assert_ok "...RESTORING is gone" test ! -e "$STACK/RESTORING"
 ctl discard-restore-leftovers --yes > /dev/null 2>&1
+
+section "beaconctl discard-restore-leftovers: one restore's data at a time"
+# What two restores kept: the restored copy an undo kept (stamp 1), and the data from before a
+# second restore (stamp 2).
+S1=20270102140000
+S2=20270102150000
+echo "data+$R1" > "$FAKE/dbs/beacon_restored_$S1"
+cp -pR "$STACK/backups/full/$b/media/objects" "$FAKE/media/objects.restored-$S1"
+echo "data+$R1+older" > "$FAKE/dbs/beacon_before_restore_$S2"
+cp -pR "$FAKE/media/objects" "$FAKE/media/objects.before-restore-$S2"
+assert_eq 1 "$(rc discard-restore-leftovers --yes)" "with two restores' data kept, discarding needs --stamp"
+assert_ok "...naming both" grep -q "$S1" "$OUT"
+assert_ok "...both of them" grep -q "$S2" "$OUT"
+assert_ok "...deleting nothing" test -f "$FAKE/dbs/beacon_before_restore_$S2" -a -f "$FAKE/dbs/beacon_restored_$S1"
+if ctl discard-restore-leftovers --stamp "$S1" --yes; then pass; else fail "--stamp discards one restore's data"; show_output; fi
+assert_fails "...its database" test -e "$FAKE/dbs/beacon_restored_$S1"
+assert_fails "...and its media" test -e "$FAKE/media/objects.restored-$S1"
+assert_ok "...and only that: the other restore's data from before stays" test -f "$FAKE/dbs/beacon_before_restore_$S2"
+assert_ok "...with its media" test -d "$FAKE/media/objects.before-restore-$S2"
+assert_eq 64 "$(rc discard-restore-leftovers --stamp nonsense --yes)" "a stamp that isn't one is refused"
+printf '%s\n' "2027-01-02T15:00:00Z Restoring backup $b failed partway through the switch (the log above says where), and Beacon is stopped." \
+  "  Fix the cause, then put back the data from before the restore: beaconctl undo-restore $S2 --yes" > "$STACK/NEEDS_ATTENTION"
+assert_eq 3 "$(rc discard-restore-leftovers --stamp "$S2" --yes)" "while NEEDS_ATTENTION is about a restore, nothing is discarded"
+assert_ok "...saying why" grep -q "NEEDS_ATTENTION" "$OUT"
+assert_ok "...keeping the data from before" test -f "$FAKE/dbs/beacon_before_restore_$S2"
+rm -f "$STACK/NEEDS_ATTENTION"
+if ctl discard-restore-leftovers --yes; then pass; else fail "with one restore's data left, --yes alone discards it"; show_output; fi
+assert_eq "" "$(dbs)" "...removing it"
 
 section "beaconctl restore-backup: a rename that went through, though psql failed"
 echo "data+$R1+later" > "$FAKE/db"

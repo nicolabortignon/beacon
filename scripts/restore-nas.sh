@@ -11,9 +11,9 @@
 # checksums, restores its database into a new database and its media into a staging folder while
 # Beacon keeps running, compares every table's row count, and only then stops Beacon, swaps the
 # database and the media in, and starts Beacon again. The data from before is kept on the NAS
-# until you discard it (beaconctl discard-restore-leftovers --yes) or go back to it (beaconctl
-# undo-restore <stamp> --yes). The restore carries on on the NAS if this script or the connection
-# is interrupted. Last, it checks /api/health from here.
+# until you discard it (beaconctl discard-restore-leftovers --stamp <stamp> --yes) or go back to
+# it (beaconctl undo-restore <stamp> --yes). The restore carries on on the NAS if this script or
+# the connection is interrupted. Last, it checks /api/health from here.
 #
 # Without a backup's name it refuses: there's no default backup to restore.
 #
@@ -136,4 +136,4 @@ else
   err "The restore finished, but http://$NAS_HOST:$port/api/health doesn't answer from here: check beaconctl status on the NAS"
   exit 1
 fi
-say "Now check it (docs/ops/restore-drill.md), then on the NAS: beaconctl discard-restore-leftovers --yes"
+say "Now check it (docs/ops/restore-drill.md), then on the NAS: beaconctl discard-restore-leftovers --stamp <the stamp above> --yes"
