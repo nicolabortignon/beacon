@@ -2,7 +2,17 @@
 // be unit-tested in Node).
 
 import { initialsColors, initialsHueFor, type ColorPalette, type ColorScheme, type InitialsColor } from '@beacon/tokens';
+import type { ReactNode } from 'react';
 import type { GlyphName } from './Glyph';
+
+/**
+ * An icon for a kit slot (an action sheet row, a picker option), drawn in the colour and at the size
+ * the slot asks for, as S2's icon slots take `currentColor` and the line height: neutral, negative,
+ * or disabled, and greyed with the row. Returns the app's icon or a kit glyph, e.g.
+ * `({ color, size }) => <Icon name="globe" color={color} size={size} />`. Icons are decorative: the
+ * label names the row.
+ */
+export type IconRenderer = (props: { readonly color: string; readonly size: number }) => ReactNode;
 
 /** Spectrum's semantic variants. `neutral` stays grey, so it never competes with the accent. */
 export type StatusVariant = 'neutral' | 'informative' | 'positive' | 'notice' | 'negative';
@@ -139,6 +149,29 @@ export function personInitials(name: string): string | null {
 /** The generic person fills about 60% of the avatar, as the web's does. */
 export function avatarGlyphSize(size: number): number {
   return Math.round(size * 0.6);
+}
+
+/**
+ * Avatars smaller than this show one initial: two letters at Switzer's 14px minimum overflow a
+ * circle below about 28px, and AvatarGroup's sizes go down to 16, as S2's do.
+ */
+export const TWO_INITIALS_MIN_SIZE = 28;
+
+/** The initials an avatar `size` across shows: both, or only the first below `TWO_INITIALS_MIN_SIZE`. */
+export function initialsForSize(letters: string, size: number): string {
+  if (size >= TWO_INITIALS_MIN_SIZE) return letters;
+  // Array.from splits by code point, so a letter outside the BMP stays whole.
+  return Array.from(letters)[0] ?? letters;
+}
+
+/**
+ * What a person's avatar `size` across shows: their initials (`personInitials`), only the first below
+ * `TWO_INITIALS_MIN_SIZE` (`initialsForSize`). Null for a name without Latin letters, at every size,
+ * and the avatar shows the generic person instead.
+ */
+export function avatarInitials(name: string, size: number): string | null {
+  const letters = personInitials(name);
+  return letters === null ? null : initialsForSize(letters, size);
 }
 
 /**

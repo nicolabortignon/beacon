@@ -1,4 +1,4 @@
-// Pure logic shared by the kit's fields (TextField, SearchField, RadioGroup): border colours,
+// Pure logic shared by the kit's fields (TextField, SearchField, RadioGroup, Picker): border colours,
 // padding and help text, following S2's `Field.tsx` (no React Native runtime imports, so it can be
 // unit-tested in Node).
 

@@ -11,13 +11,16 @@ use crate::auth::{password, session};
 use crate::config::Config;
 use crate::link_previews::LinkPreviews;
 use crate::media::Media;
+use crate::media::sandbox::{Worker, WorkerError};
 use crate::media::store::LocalStore;
 use crate::{AppState, VERSION, app, cleanup, db, jobs, realtime, setup};
 
 /// Runs the server until SIGINT or SIGTERM: connects to the database in the background, serves
 /// HTTP, then lets in-flight requests finish before returning.
 pub async fn run(config: Config) -> anyhow::Result<()> {
+    // `main` has already put this process out of its workers' reach (`shield_server`).
     let media = open_media(&config)?;
+    check_media_worker(&media).await?;
     let link_previews = LinkPreviews::from_config(config.link_previews, &config.link_preview_deny)
         .context("can't set up link previews")?;
     if !link_previews.enabled() {
@@ -122,7 +125,62 @@ fn open_media(config: &Config) -> anyhow::Result<Media> {
         )
     })?;
     tracing::info!(path = %dir.display(), "media directory ready");
-    Ok(Media::new(store, config.upload_max_bytes()))
+    let worker = match &config.media_worker {
+        Some(path) => Worker::new(path).with_context(|| {
+            format!(
+                "BEACON_MEDIA_WORKER ({}) can't be made absolute",
+                path.display()
+            )
+        })?,
+        None => Worker::next_to_server()
+            .context("can't find the media worker: the server's own path is unknown")?,
+    }
+    .with_memory(config.media_worker_memory_bytes());
+    Ok(Media::new(store, config.upload_max_bytes()).with_worker(worker))
+}
+
+/// Runs the media worker once: it must start and be contained (a file only its owner can
+/// change, an empty environment, descriptors 0 to 2 only, `/` as its directory, its limits set,
+/// PID 1's environment out of its reach), or no image could be processed safely, so the server
+/// refuses to start. Other processes whose environment it can read are logged as an error: on a
+/// developer's Linux machine they're the developer's own shell and editor, and a health check
+/// caught in the instant before it shields itself is one of them, so refusing for them would
+/// stop servers that are fine.
+async fn check_media_worker(media: &Media) -> anyhow::Result<()> {
+    let worker = media.worker().context("the server has no media worker")?;
+    let check = worker.check().await.map_err(|error| {
+        let hint = match error {
+            WorkerError::Spawn { .. } => {
+                "; it should be next to the server's executable, or at BEACON_MEDIA_WORKER"
+            }
+            _ => "",
+        };
+        anyhow::anyhow!(
+            "the media worker ({}) failed its check: {error}{hint}",
+            worker.path().display()
+        )
+    })?;
+    tracing::info!(
+        path = %worker.path().display(),
+        took_ms = check.took.as_millis(),
+        memory_mb = worker.memory() / (1024 * 1024),
+        address_space_enforced = check.report.address_space_enforced,
+        shielded = beacon_media::worker::shielded(),
+        readable_environments = check.report.readable_environments,
+        "media worker ready"
+    );
+    if cfg!(target_os = "linux") && !check.report.address_space_enforced {
+        tracing::warn!("the media worker's address-space limit isn't enforced");
+    }
+    if check.report.readable_environments > 0 {
+        tracing::error!(
+            count = check.report.readable_environments,
+            processes = %check.report.readable_processes,
+            "a media worker can read other processes' environments, where secrets may be; \
+             is Beacon running as root, or beside processes of its own user?"
+        );
+    }
+    Ok(())
 }
 
 /// Serves the application on `listener` until `shutdown` completes, then waits for in-flight

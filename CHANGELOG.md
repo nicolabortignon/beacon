@@ -20,6 +20,37 @@ Admin › People: owners and admins see everyone, invite colleagues, change role
 - The Admin pages' navigation no longer widens the page on narrow screens: it's now Spectrum 2 tabs, which fold into a menu when they don't fit, instead of links that ran off the edge below about 400px. It no longer shifts as the current page's name turns bold.
 - Admin › People no longer shows invites in a table of fixed height that scrolled inside the page, with email addresses cut short beside an empty Actions column: the new list grows with the page, and its actions sit in a narrow column aligned with their header.
 
+## [0.0.37] - 2027-01-02
+
+Photos and link-preview images are now read in a separate, limited process, so a decoder bug set off by a hostile image meets that process's limits instead of running inside the server.
+
+### Changed
+- Every image is now read and decoded by `beacon-media-worker`, a small program the server starts for each image: uploaded photos, GIFs and link-preview images alike, their headers included. It starts with nothing in its environment (no settings, no database password) and no open files but its input and output, with limits on memory, CPU time and how long it runs, and no core dumps. On Linux it also can't grow files or start processes, and can't look into the server or other workers. If an image makes it crash, hang or go over a limit, the upload is refused with "This image couldn't be processed. Try another file." (or "This image takes too long to process. Try a smaller one."), the preview goes without its image, and the server carries on. It isn't a full sandbox yet: it runs as the same user as the server, so a worker taken over by a decoder bug could still read, delete or empty media files, signal the server, run another program and reach the network.
+- The server checks the worker before it starts listening, and refuses to start if it's missing, if others can change its file, or if it could read the environment of the container's first process. The worker lives next to the server (`/app/beacon-media-worker` in the image); `BEACON_MEDIA_WORKER` points elsewhere and `BEACON_MEDIA_WORKER_MEMORY_MB` (passed on by both Docker stacks) caps its memory, 1024 MiB by default.
+- Every `beacon-server` command, the health check included, now keeps its process out of reach of other processes of its user on Linux, so its environment can't be read through `/proc`. A passing health check says so in Docker's health log.
+- Both Docker stacks now run Beacon without `init: true`, so the server is its container's first process. If you run Beacon from a compose file of your own, remove `init: true` from its service, or Beacon refuses to start. The NAS stack files are now version 3: run `scripts/deploy-nas.sh` to install them, and the auto-updater waits until you do.
+- Uploaded photos are no longer read into the server's memory: the worker reads the file itself.
+
+## [0.0.36] - 2027-01-02
+
+The mobile app's building blocks take more after Spectrum 2: a blue progress circle and bar, toasts that confirm or offer Try again, a picker for choosing from a list, switches you can turn on from anywhere on their row, and overlapping avatars.
+
+### Added
+- A picker among the mobile app's building blocks, as in Spectrum 2: a field showing its label, the chosen option (or a placeholder) and a chevron, with help or an error message underneath, and an asterisk when it's required. Tapping it opens a tray listing the options, each with an optional icon and a line of explanation, and a checkmark on the chosen one. Screen readers hear the field's name and value together, then "Opens a list of options"; in the tray, each option is a radio button, selected or not; and focus goes back to the field when the tray closes. The directory's department and location filters in the mobile app will use it.
+- Action sheets in the mobile app can show an icon and a line of explanation on each row, and, when they offer a choice, a checkmark on the chosen option.
+- An avatar group among the mobile app's building blocks, as in Spectrum 2: a few people's avatars in an overlapping row, each outlined in the colour behind it, with "+3" after them when there are more people than avatars shown. Screen readers hear the group once, as "Ada, Ben and 3 others", rather than each avatar. It flips for right-to-left languages. Group conversations, and later who has seen a message, will use it. Avatars smaller than 28 points, as in the smallest groups, show one initial so it fits.
+- A progress bar among the mobile app's building blocks, as in Spectrum 2, for the photo and attachment uploads to come: a label and the value ("Uploading photo", "40%") above a rounded bar like the acknowledgement meter's, filled in blue. While progress isn't known yet, a segment slides along it. Screen readers hear its name and how far along it is.
+- The mobile progress circle can show how far along something is, not only that it's busy, and comes in Spectrum 2's three sizes, with a white or black version for use over photos.
+- A toast among the mobile app's building blocks, as in Spectrum 2, ready for screens to use in place of alerts: a short message at the bottom of the screen, above the tab bar and the keyboard, in grey, blue, green or red with an icon, a Dismiss button and at most one action such as "Undo" or "Try again". Confirmations close themselves after 5 seconds, or longer if Android's "Time to take action" setting asks for it; errors and toasts with an action stay until dismissed, as on the web. One shows at a time, the newest first, and a toast that's touched or left behind when the app goes to the background waits. Screen readers hear each toast as it appears, with where to find its action ("Post deleted. Undo at the bottom of the screen."). With Reduce Motion toasts fade in and out instead of rising.
+
+### Changed
+- Privacy and "Who can post" on the mobile app's group form use Spectrum 2's radio group: the same options and explanations, now as plain rows rather than on a card. An option that can't be chosen, such as Closed or Secret for the company-wide group, still says why.
+- Every loading spinner in the mobile app is now Spectrum 2's progress circle: a blue arc on a grey track that turns and grows, where it was the platform's grey spinner. Loaders in a page are a little larger and those inside a row or a button stay small. With Reduce Motion (Remove animations on Android) the arc stays still and fades gently in and out instead of turning.
+- A mobile button that's been busy for more than a second now greys out under its progress circle, as in Spectrum 2, instead of keeping its colour.
+
+### Fixed
+- Switches in the mobile app, "Ask everyone to acknowledge" on a new announcement and "Allow multiple answers" on a poll, now turn on and off when you tap anywhere on their row, label included, not just the small switch. They look like Spectrum 2's switch, with an outlined track when off that's easy to see in light and dark. Screen readers hear each as one switch, with its label, its explanation and whether it's on, and keyboard users reach it in one step and see the focus ring around it.
+
 ## [0.0.35] - 2027-01-02
 
 Closer to Spectrum 2 on the web: failed actions can be tried again from their message, pages show their shape while they load, names not in Latin script get a generic avatar, and announcements carry a badge.
@@ -32,6 +63,7 @@ Closer to Spectrum 2 on the web: failed actions can be tried again from their me
 - Avatars without a photo show initials only for names in Latin script, accented letters included ("Élodie Durand" is "ÉD"). A name with no Latin letters, such as one in Chinese, Greek or Cyrillic, or only emoji, gets a generic person on a grey circle instead of its first character, on the web and in the mobile app. In a name that mixes them, words that start with another script or with an emoji are skipped. Group tiles in the mobile app are unchanged.
 - A pinned announcement's "Announcement" label is now a neutral grey badge instead of plain grey text, on the web and in the mobile app. Screen readers still hear it first, before the title.
 - Adding people to a group now works like starting a chat: the same list of matches, with each person's job title and department, and choosing someone clears the search, ready for the next person. In both, a spinner shows while Beacon searches, a search that fails says so instead of finding no one, and screen readers hear how many people were found and who was added or removed.
+
 
 ## [0.0.34] - 2027-01-02
 

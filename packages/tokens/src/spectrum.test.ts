@@ -13,6 +13,7 @@ import {
   radioSelectionIndicator,
   shadows,
   spacing,
+  switchControlWidth,
 } from './generated/spectrum';
 
 const CSS_COLOR = /^rgba?\(\d{1,3}, \d{1,3}, \d{1,3}(, (0|1|0?\.\d+))?\)$/;
@@ -41,6 +42,12 @@ describe('generated Spectrum tokens', () => {
     expect(controlSize.desktop).toEqual({ extraSmall: 12, small: 14, medium: 16, large: 18, extraLarge: 20 });
     expect(controlSize.mobile).toEqual({ extraSmall: 12, small: 18, medium: 20, large: 23, extraLarge: 25 });
     expect(radioSelectionIndicator).toBe(4);
+  });
+
+  it('has the switch track widths for both scales, wider than the track is tall', () => {
+    expect(switchControlWidth.desktop).toEqual({ small: 22, medium: 26, large: 30, extraLarge: 34 });
+    expect(switchControlWidth.mobile).toEqual({ small: 30, medium: 34, large: 38, extraLarge: 46 });
+    expect(switchControlWidth.mobile.medium).toBeGreaterThan(controlSize.mobile.medium);
   });
 
   it('has the opacity for disabled content that isn’t text', () => {
@@ -79,6 +86,25 @@ describe('generated Spectrum tokens', () => {
       expect(colors[scheme].border).toBe(colors[scheme].gray[300]);
       expect(colors[scheme].borderStrong).toBe(colors[scheme].gray[800]);
     }
+  });
+
+  it('has S2’s ProgressCircle arc: blue-900 in both schemes, not the accent background', () => {
+    expect(colors.light.progressCircleFill).toBe(colors.light.accentBackground);
+    expect(colors.dark.progressCircleFill).toBe('rgb(86, 129, 255)');
+    expect(colors.dark.progressCircleFill).not.toBe(colors.dark.accentBackground);
+  });
+
+  it('has the transparent overlays for static colours: the same in both schemes, more opaque at each step', () => {
+    const alpha = (value: string) => Number(/, ([\d.]+)\)$/.exec(value)?.[1]);
+    for (const tone of ['White', 'Black'] as const) {
+      const steps = ([100, 300, 400, 900] as const).map((step) => `transparent${tone}${step}` as const);
+      expect(steps.map((role) => colors.dark[role])).toEqual(steps.map((role) => colors.light[role]));
+      const alphas = steps.map((role) => alpha(colors.light[role]));
+      expect(alphas).toEqual([...alphas].sort((a, b) => a - b));
+      expect(alphas[3]).toBe(0.8);
+    }
+    expect(colors.light.transparentWhite300).toBe('rgba(255, 255, 255, 0.16)');
+    expect(colors.light.transparentBlack300).toBe('rgba(0, 0, 0, 0.16)');
   });
 
   it('reads weights, radii, borders, the focus ring and control heights as numbers', () => {

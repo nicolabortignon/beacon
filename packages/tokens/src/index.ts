@@ -16,6 +16,7 @@ export {
   shadows,
   spacing,
   spectrumTokensVersion,
+  switchControlWidth,
   type ColorPalette,
   type GrayStep,
   type InitialsColor,

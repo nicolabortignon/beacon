@@ -8,6 +8,7 @@ pub(crate) mod attach;
 pub(crate) mod multipart;
 pub mod pipeline;
 pub(crate) mod processing;
+pub mod sandbox;
 pub(crate) mod serve;
 pub mod store;
 pub(crate) mod upload;
@@ -32,6 +33,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::http::ApiError;
 use pipeline::{ProcessedImage, VariantName};
+use sandbox::Worker;
 use store::MediaStore;
 
 /// Uploads are refused (`storage_full`) when the media volume would have less than this free,
@@ -48,8 +50,12 @@ pub const UPLOAD_STEP: u64 = 8 * 1024 * 1024;
 /// fit (a 250-megapixel GIF peaks at about 670 MiB, a 64-megapixel progressive JPEG at about
 /// 584 MiB), but the largest WebPs with transparency or animation don't.
 pub const PROCESSING_BUDGET: u64 = 768 * 1024 * 1024;
-/// Images processed at once, whatever their size.
+/// Images processed at once, whatever their size: media workers decoding, or reading a whole
+/// file's header.
 pub const IMAGES_AT_ONCE: usize = 2;
+/// Media workers reading an image's header from its first MiB at once. With
+/// [`IMAGES_AT_ONCE`], at most four workers run at a time.
+pub const PROBES_AT_ONCE: usize = 2;
 /// Uploaded images of one person processed at once. Their others wait their turn, behind their
 /// own, so a post's worth of photos sent together doesn't hold everyone else up.
 pub const IMAGES_PER_PERSON: usize = 2;
@@ -102,6 +108,11 @@ struct Inner {
     budget: Arc<Semaphore>,
     /// [`IMAGES_AT_ONCE`].
     image_slots: Arc<Semaphore>,
+    /// [`PROBES_AT_ONCE`].
+    probe_slots: Arc<Semaphore>,
+    /// The media worker, which reads and decodes every image: none when the server's own path,
+    /// next to which it's looked for, can't be found and none was given.
+    worker: Option<Worker>,
     /// Uploads in progress, by the account sending them.
     uploads_by_person: Mutex<HashMap<Uuid, usize>>,
     /// Images waiting or processing, by the account that uploaded them.
@@ -126,6 +137,8 @@ impl Media {
                     usize::try_from(PROCESSING_BUDGET).expect("the budget fits in memory"),
                 )),
                 image_slots: Arc::new(Semaphore::new(IMAGES_AT_ONCE)),
+                probe_slots: Arc::new(Semaphore::new(PROBES_AT_ONCE)),
+                worker: Worker::next_to_server().ok(),
                 uploads_by_person: Mutex::new(HashMap::new()),
                 queued_images: Mutex::new(HashMap::new()),
                 image_wait: UPLOAD_IMAGE_WAIT,
@@ -156,6 +169,14 @@ impl Media {
     /// sharing.
     pub fn with_image_deadline(mut self, deadline: Duration) -> Self {
         self.inner_mut().image_deadline = deadline;
+        self
+    }
+
+    /// Replaces the media worker, `beacon-media-worker` next to the server's executable with the
+    /// default limits: `BEACON_MEDIA_WORKER` and `BEACON_MEDIA_WORKER_MEMORY_MB`, and tests. Call
+    /// before sharing.
+    pub fn with_worker(mut self, worker: Worker) -> Self {
+        self.inner_mut().worker = Some(worker);
         self
     }
 
@@ -315,6 +336,16 @@ impl Media {
         &self.inner.image_slots
     }
 
+    /// The headers being read: [`PROBES_AT_ONCE`].
+    pub(crate) fn probe_slots(&self) -> &Arc<Semaphore> {
+        &self.inner.probe_slots
+    }
+
+    /// The media worker, which reads and decodes every image.
+    pub fn worker(&self) -> Option<&Worker> {
+        self.inner.worker.as_ref()
+    }
+
     /// How long an uploaded image may wait for its turn: [`UPLOAD_IMAGE_WAIT`].
     pub(crate) fn image_wait(&self) -> Duration {
         self.inner.image_wait
@@ -451,6 +482,7 @@ impl fmt::Debug for Media {
         f.debug_struct("Media")
             .field("store", &self.inner.store)
             .field("upload_max_bytes", &self.inner.upload_max_bytes)
+            .field("worker", &self.inner.worker)
             .finish_non_exhaustive()
     }
 }
