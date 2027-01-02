@@ -10,11 +10,13 @@ export interface HeaderButtonProps {
   disabled?: boolean;
   /** Shows a progress circle and ignores presses. */
   busy?: boolean;
+  /** What screen readers hear when it says more than fits on screen ("Add 3 people" for "Add"); the label otherwise. */
+  accessibilityLabel?: string;
   accessibilityHint?: string;
 }
 
 /** A text button for a native header, with a platform-sized hit area. */
-export function HeaderButton({ label, onPress, primary = false, disabled = false, busy = false, accessibilityHint }: HeaderButtonProps) {
+export function HeaderButton({ label, onPress, primary = false, disabled = false, busy = false, accessibilityLabel, accessibilityHint }: HeaderButtonProps) {
   const theme = useTheme();
   const { colors } = theme;
   const color = (pressed: boolean) =>
@@ -22,7 +24,7 @@ export function HeaderButton({ label, onPress, primary = false, disabled = false
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled, busy }}
       disabled={disabled || busy}
