@@ -25,7 +25,7 @@ pub use events::{
     AnnouncementAcknowledgedData, AnnouncementEndReason, AnnouncementEndedData,
     AnnouncementPublishedData, CommentChangedData, CommentCreatedData, CommentDeletedData,
     ConversationMembershipChangedData, ConversationUpdatedData, EmptyData, MembershipChangedData,
-    MessageCreatedData, MessageUpdatedData, NotificationCreatedData, PollChangedData,
+    MessageCreatedData, MessageDeletedData, NotificationCreatedData, PollChangedData,
     PollOptionCount, PostChangedData, PostCreatedData, ReactionsChangedData, ReadyData,
     RealtimeEvent, RealtimeMessage, SeenChangedData,
 };

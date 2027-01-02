@@ -1520,7 +1520,7 @@ async fn removing_a_post_or_comment_tells_its_readers_as_a_deletion_does(db: PgP
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn removing_a_chat_message_sends_its_tombstone_to_the_members_who_saw_it(db: PgPool) {
+async fn removing_a_chat_message_tells_the_members_who_saw_it_that_it_was_deleted(db: PgPool) {
     use common::realtime::{TestServer, app_with, test_limits};
     let app = app_with(db, test_limits());
     let owner = app.organisation().await;
@@ -1544,6 +1544,12 @@ async fn removing_a_chat_message_sends_its_tombstone_to_the_members_who_saw_it(d
     let mut bens = server.ready(&ben).await;
     let mut cys = server.ready(&cy).await;
     let mut owners = server.ready(&owner).await;
+    let mut later = server.connect(&ana).await;
+    let cursor = later.expect("ready").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    later.close().await;
 
     decided(
         &app,
@@ -1552,11 +1558,20 @@ async fn removing_a_chat_message_sends_its_tombstone_to_the_members_who_saw_it(d
     .await;
 
     let tombstone = &app.read(&ana, &conversation_uri(&chat, "/messages")).await["items"][0];
-    let expected = json!({"conversationId": chat["id"], "message": tombstone});
-    assert_eq!(anas.event("message.updated").await, expected);
-    assert_eq!(bens.event("message.updated").await, expected);
-    assert_eq!(expected["message"]["removedByModerator"], true);
-    assert_eq!(expected["message"]["body"], "");
+    let expected = json!({
+        "conversationId": chat["id"],
+        "messageId": rude["id"],
+        "deletedAt": tombstone["deletedAt"],
+        "removedByModerator": true,
+    });
+    assert!(tombstone["deletedAt"].is_string());
+    assert_eq!(anas.event("message.deleted").await, expected);
+    assert_eq!(bens.event("message.deleted").await, expected);
+    // Cy joined after it was sent, and the owner isn't in the conversation.
     cys.assert_quiet(QUIET).await;
     owners.assert_quiet(QUIET).await;
+    // Replayed, the same.
+    server.caught_up().await;
+    let mut replayed = server.connect_after(&ana, Some(&cursor)).await;
+    assert_eq!(replayed.event("message.deleted").await, expected);
 }

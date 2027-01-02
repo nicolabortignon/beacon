@@ -1458,7 +1458,7 @@ export interface paths {
          *     soft delete marked as a moderator's: posts and comments leave every feed, list, count and
          *     search (the post's address answers `410 content_removed`), a live announcement of the post
          *     ends, and a chat message stays in its place as a tombstone ("Removed by a moderator").
-         *     Realtime: `post.deleted`, `comment.deleted` or `message.updated`. Content already deleted or
+         *     Realtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or
          *     gone is left as it is, and the case still resolves as removed. For the case's moderators;
          *     audited. A case decided already is `case_resolved`.
          */
@@ -3242,11 +3242,18 @@ export interface components {
             conversationId: string;
             message: components["schemas"]["ConversationMessage"];
         };
-        /** @description `message.updated`: the message as it is now, read when it's delivered. */
-        MessageUpdatedData: {
+        /**
+         * @description `message.deleted`: which message, when, and whether a moderator removed it. It stays in its
+         *     place as a tombstone, as `GET /conversations/{id}/messages` now shows it.
+         */
+        MessageDeletedData: {
             /** Format: uuid */
             conversationId: string;
-            message: components["schemas"]["ConversationMessage"];
+            /** Format: date-time */
+            deletedAt: string;
+            /** Format: uuid */
+            messageId: string;
+            removedByModerator: boolean;
         };
         /** @description A case in full. */
         ModerationCase: {
@@ -3771,7 +3778,7 @@ export interface components {
         /**
          * @description What a message says, by `type`, with its `data`. Events about a group's content reach
          *     whoever can read that group's posts when the event is delivered; `message.created`,
-         *     `message.updated` and `conversation.updated` reach whoever is in the conversation then (a
+         *     `message.deleted` and `conversation.updated` reach whoever is in the conversation then (a
          *     message only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,
          *     `notification.created` and `conversation.membership.changed` reach only the person they're
          *     about; `resync`, `ready` and `heartbeat` belong to the socket.
@@ -3859,12 +3866,12 @@ export interface components {
             type: "message.created";
         } | {
             /**
-             * @description A chat message changed: here it is as it is now. So far, a moderator removed it, so it's
-             *     a tombstone (`removedByModerator`, `body` empty) to show in its place.
+             * @description A chat message was deleted for everyone: show a tombstone in its place ("Removed by a
+             *     moderator" when `removedByModerator`). The same for every reader.
              */
-            data: components["schemas"]["MessageUpdatedData"];
+            data: components["schemas"]["MessageDeletedData"];
             /** @enum {string} */
-            type: "message.updated";
+            type: "message.deleted";
         } | {
             /** @description A group conversation was renamed, or its people or their roles changed: refetch it. */
             data: components["schemas"]["ConversationUpdatedData"];

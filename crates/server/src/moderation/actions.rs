@@ -251,7 +251,7 @@ pub(crate) async fn dismiss(
 /// soft delete marked as a moderator's: posts and comments leave every feed, list, count and
 /// search (the post's address answers `410 content_removed`), a live announcement of the post
 /// ends, and a chat message stays in its place as a tombstone ("Removed by a moderator").
-/// Realtime: `post.deleted`, `comment.deleted` or `message.updated`. Content already deleted or
+/// Realtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or
 /// gone is left as it is, and the case still resolves as removed. For the case's moderators;
 /// audited. A case decided already is `case_resolved`.
 #[utoipa::path(

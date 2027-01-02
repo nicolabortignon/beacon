@@ -49,7 +49,7 @@ Made by the coordinator (2027-01-01) unless marked *(plan)*, which are this plan
     - **Posts and comments:** they leave every feed, list, count, search and notification, exactly as deleted ones do (the same code: a live announcement ends, hashtags stop counting). `GET /posts/{id}` answers `410 content_removed` ("A moderator removed this post.") to anyone who could read it (still `404` to everyone else), which part 2 shows as the tombstone. Comment tombstones in threads come in part 2 (a `Comment` contract change).
     - **Chat messages** (which have no deletion yet): the message stays where it was as a tombstone, with its author and time, `body: ""`, `deletedAt` set and `removedByModerator: true`, so the thread keeps its shape and everyone sees it was removed. *(plan)* The author stays on it, as on Bellatrix's deleted messages, because the members saw who wrote it and the bubbles group by author. The stored body stays (a soft delete, restorable later) but is never served.
     - **Already deleted or gone:** removal changes nothing on the item, and the case still resolves as `removed` (it's gone for everyone either way).
-12. **Realtime:** removal reuses `post.deleted` and `comment.deleted` (clients drop the item, as for any deletion). For chat, **`message.updated`** `{conversationId, message}`, the message as it is at delivery, i.e. the tombstone, delivered like `message.created` (members whose history includes it). It's the event Bellatrix planned for edits, with the same shape, so Bellatrix reuses it. No event tells moderators about new cases yet (part 2 refetches on focus).
+12. **Realtime:** removal reuses `post.deleted` and `comment.deleted` (clients drop the item, as for any deletion). For chat, **`message.deleted`** `{conversationId, messageId, deletedAt, removedByModerator}` (the coordinator, with Aston, 2027-01-02): clients turn the message into its tombstone in place. It carries everything it says, so it's the same for every reader and prepared once (the dispatcher reads no message for it), and it reaches whoever `message.created` reaches (members whose history includes the message; the message's number travels in the outbox row, so the audience needs no read either). Bellatrix sends the same event when an author deletes their message (`removedByModerator: false`) and keeps `message.updated` for edits only. No event tells moderators about new cases yet (part 2 refetches on focus).
 13. **Reporter feedback and the author** (part 2): the reporter is notified when their report is resolved ("reviewed, the content was removed" / "reviewed, no action"), never naming the moderator. *(plan)* The author is told too when their content is removed ("A moderator removed your post in Engines"), without reporters or moderator: F28 asks for it, and the research's safeguard 6 ("the author is notified"). Both need the `Notification` change, hence part 2.
 14. **Audit** (Elnath): three actions about the new target type `moderation_case`:
     - `moderation.removed`: details `{contentKind, postId?, commentId?, messageId?, groupId?, authorId, reportCount, alreadyGone, note}`;
@@ -185,7 +185,7 @@ export function checkReportNote(note: string): { ok: true; note: string | null }
 Also:
 - `ConversationMessage` (`packages/core/src/chat.ts`) gains `deletedAt: string | null` and `removedByModerator: boolean`; `body` is `''` when deleted.
 - `AuditAction` gains `moderation.removed`, `moderation.dismissed`, `moderation.message_viewed`; `AuditTargetType` gains `moderation_case` (web labels in `lib/auditLog.ts`: "Removed reported content", "Dismissed a report", "Viewed a reported chat message", target "Report").
-- `packages/realtime`: `message.updated` `{conversationId, message: ConversationMessage}`.
+- `packages/realtime`: `message.deleted` `{conversationId, messageId, deletedAt, removedByModerator}` (`MessageDeletedData`).
 
 ### Data model: migration `0017_moderation.sql` (provisional; the coordinator renumbers)
 
@@ -224,7 +224,7 @@ Pure functions, exhaustively unit-tested:
 - **Snapshots:** body, attachments, poll options, times; an edit between reports takes a new snapshot; the author's later edit or deletion doesn't change it.
 - **Cases:** reports on one item gather in one case with counts per reason; after a decision, a new report opens a new case.
 - **The queue:** owners and admins see every case; group admins and moderators only their groups' post and comment cases; members `403`; `overview`'s scope and count (capped at 100); nobody sees cases about their own content; secret groups outside membership read `secret_group` with no IDs; chat message cases list no author or excerpt, and each opening is audited; the live state in each case; order and paging; `status=resolved`.
-- **Decisions:** dismiss and remove, with resolver and note, audited; `409` the second time; group moderators only in their groups; removal hides a post everywhere (feeds, the post's own address `410` to readers and `404` to others, search), ends its live announcement, sends `post.deleted`; removes a comment with `comment.deleted`; leaves a chat tombstone sent as `message.updated` to members whose history includes it, and not to others; already-deleted content resolves without change; the decisions' rate limit.
+- **Decisions:** dismiss and remove, with resolver and note, audited; `409` the second time; group moderators only in their groups; removal hides a post everywhere (feeds, the post's own address `410` to readers and `404` to others, search), ends its live announcement, sends `post.deleted`; removes a comment with `comment.deleted`; leaves a chat tombstone, with `message.deleted` to members whose history includes it, and not to others, live and replayed; already-deleted content resolves without change; the decisions' rate limit.
 - **Sample data:** every new foreign key is in `KNOWN_KEYS`.
 - **Policy:** the rules above over every role.
 
@@ -239,7 +239,7 @@ Pure functions, exhaustively unit-tested:
 5. **Overview and list:** scope, counts, the two orders, paging, reasons, excerpts; group moderators' scope; own content hidden; secret groups and chat messages as decided.
 6. **Case detail:** snapshots, reports (200 newest), the live state and its IDs; the audit entry for chat messages.
 7. **Dismiss**, audited, with `case_resolved`.
-8. **Remove:** posts (shared with `posts::delete`: announcement, hashtags, `post.deleted`) and the `410`; comments (shared with `comments::delete`); chat messages (tombstone, `message.updated` through the dispatcher); content already deleted or gone.
+8. **Remove:** posts (shared with `posts::delete`: announcement, hashtags, `post.deleted`) and the `410`; comments (shared with `comments::delete`); chat messages (tombstone, `message.deleted` through the dispatcher); content already deleted or gone.
 9. **Contract:** `openapi_drift`, `packages/api`, `packages/core` (moderation types and helpers, chat fields, audit actions), `packages/realtime`, web audit labels, mobile `KNOWN_CODES`.
 10. **Changelog**, then the full gate.
 
