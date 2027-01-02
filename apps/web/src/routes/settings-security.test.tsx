@@ -92,7 +92,7 @@ describe('security settings', () => {
 
     await user.click(screen.getByRole('button', {name: 'Sign out of Firefox on Windows'}));
 
-    expect(await screen.findByText('Signed out of Firefox on Windows.')).toBeDefined();
+    expect(await screen.findByText('Signed out of Firefox on Windows')).toBeDefined();
     const [revoke] = api.calls('DELETE /api/v1/me/sessions/:id');
     expect(revoke?.path).toBe(`/api/v1/me/sessions/${otherSessions[0]!.id}`);
     expect(revoke?.headers.get('X-Beacon-Client')).toBe('web');
@@ -114,7 +114,7 @@ describe('security settings', () => {
     ).toBeDefined();
     await user.click(within(dialog).getByRole('button', {name: 'Sign out'}));
 
-    expect(await screen.findByText('Signed out of 2 other devices.')).toBeDefined();
+    expect(await screen.findByText('Signed out of 2 other devices')).toBeDefined();
     const [revokeOthers] = api.calls('POST /api/v1/me/sessions/revoke-others');
     expect(revokeOthers?.headers.get('X-Beacon-Client')).toBe('web');
     await waitFor(() =>
@@ -173,7 +173,7 @@ describe('security settings', () => {
     failing = false;
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
-    expect(await screen.findByText('Signed out of Beacon app on iOS.')).toBeDefined();
+    expect(await screen.findByText('Signed out of Beacon app on iOS')).toBeDefined();
     expect(api.calls('DELETE /api/v1/me/sessions/:id').map(call => call.path)).toEqual([
       `/api/v1/me/sessions/${otherSessions[1]!.id}`,
       `/api/v1/me/sessions/${otherSessions[1]!.id}`
@@ -354,7 +354,7 @@ describe('security settings: password', () => {
 
     await changePassword(user);
 
-    expect(await screen.findByText('Password changed.')).toBeDefined();
+    expect(await screen.findByText('Password changed')).toBeDefined();
     expect(screen.queryByText(/Other devices were signed out/)).toBeNull();
   });
 

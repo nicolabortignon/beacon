@@ -13,6 +13,9 @@ import {
   SAMPLE_DATA_FAILURE
 } from '../test/sampleDataFixtures';
 
+/** Text inside a toast (S2's toasts are alert dialogs). */
+const TOAST = '[role="alertdialog"] *';
+
 const STATUS = 'GET /api/v1/admin/sample-data';
 const ADD = 'POST /api/v1/admin/sample-data';
 const REMOVE = 'DELETE /api/v1/admin/sample-data';
@@ -187,7 +190,8 @@ describe('admin: sample data', () => {
       expect(announced('Adding comments, reactions and polls')).not.toBeNull();
 
       await act(() => vi.advanceTimersByTimeAsync(1000));
-      expect(await screen.findByText('Sample data added.')).toBeDefined();
+      // The toast, a short phrase without a full stop (playbook A3), beside the heading.
+      expect(await screen.findByText('Sample data added', {selector: TOAST})).toBeDefined();
       expect(screen.getByRole('heading', {level: 2, name: 'Sample data added'})).toBeDefined();
       expect(screen.queryByRole('progressbar')).toBeNull();
       expect(api.calls(STATUS)).toHaveLength(3);
@@ -232,7 +236,7 @@ describe('admin: sample data', () => {
     ]);
     expect(screen.getByRole('button', {name: 'Remove sample data'})).toBeDefined();
     expect(screen.queryByRole('button', {name: 'Add sample data'})).toBeNull();
-    expect(screen.queryByText('Sample data added.')).toBeNull();
+    expect(screen.queryByText('Sample data added', {selector: TOAST})).toBeNull();
   });
 
   it('removes sample data after a warning, follows it, and says when it’s gone', async () => {
@@ -283,7 +287,7 @@ describe('admin: sample data', () => {
       );
 
       await act(() => vi.advanceTimersByTimeAsync(1000));
-      expect(await screen.findByText('Sample data removed.')).toBeDefined();
+      expect(await screen.findByText('Sample data removed', {selector: TOAST})).toBeDefined();
       expect(screen.getByRole('heading', {level: 2, name: 'Add sample data'})).toBeDefined();
       expect(screen.getByRole('button', {name: 'Add sample data'})).toBeDefined();
       expect(screen.queryByRole('button', {name: 'Remove sample data'})).toBeNull();

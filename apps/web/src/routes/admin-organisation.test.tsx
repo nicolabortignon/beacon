@@ -1,5 +1,6 @@
 import {type Organisation, type OrgLogo, type Upload, orgLogo} from '@beacon/core';
-import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {Button} from '@react-spectrum/s2';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {closeAllToasts} from '../lib/toast';
 import {ORG_NAME, admin, owner} from '../test/fixtures';
@@ -67,6 +68,18 @@ function renderOrganisation({
   return {...rendered, server};
 }
 
+/** The classes an S2 accent button has and a secondary one hasn't: what makes it accent. */
+function accentOnlyClasses(): string[] {
+  const classesOf = (variant: 'accent' | 'secondary') => {
+    const {getByRole, unmount} = render(<Button variant={variant}>Reference</Button>);
+    const classes = [...getByRole('button', {name: 'Reference'}).classList];
+    unmount();
+    return classes;
+  };
+  const secondary = new Set(classesOf('secondary'));
+  return classesOf('accent').filter(name => !secondary.has(name));
+}
+
 /** The page's file picker, once the page is there. */
 async function filePicker(): Promise<HTMLInputElement> {
   await screen.findByRole('button', {name: 'Choose image'});
@@ -94,6 +107,13 @@ describe('admin: organisation', () => {
     expect(screen.getByRole('tab', {name: 'Organisation'}).getAttribute('aria-selected')).toBe(
       'true'
     );
+    // One accent button per view (playbook rule 2): Save, not Choose image.
+    const accent = accentOnlyClasses();
+    const save = screen.getByRole('button', {name: 'Save'});
+    const choose = await screen.findByRole('button', {name: 'Choose image'});
+    expect(accent.length).toBeGreaterThan(0);
+    expect(accent.every(name => save.classList.contains(name))).toBe(true);
+    expect(accent.some(name => choose.classList.contains(name))).toBe(false);
   });
 
   it('renames the organisation and shows the new name everywhere at once', async () => {

@@ -141,7 +141,7 @@ function PasswordForm() {
       setConfirmation('');
       toast(
         'positive',
-        sessionsEnded > 0 ? 'Password changed. Other devices were signed out.' : 'Password changed.'
+        sessionsEnded > 0 ? 'Password changed. Other devices were signed out.' : 'Password changed'
       );
       void queryClient.invalidateQueries({queryKey: sessionsQuery.queryKey});
     },
@@ -257,7 +257,7 @@ function SessionList({onSignedOut}: {onSignedOut: () => void}) {
     mutationFn: accountsApi.revokeOtherSessions,
     onSuccess: ({revoked}) => {
       onSignedOut();
-      toast('positive', `Signed out of ${plural(revoked, 'other device', 'other devices')}.`);
+      toast('positive', `Signed out of ${plural(revoked, 'other device', 'other devices')}`);
     },
     onError: error =>
       toast(
@@ -319,7 +319,7 @@ function SessionRow({session, onSignedOut}: {session: Session; onSignedOut: () =
     mutationFn: () => accountsApi.revokeSession(session.id),
     onSuccess: () => {
       onSignedOut();
-      toast('positive', `Signed out of ${device}.`);
+      toast('positive', `Signed out of ${device}`);
     },
     onError: error =>
       toast(

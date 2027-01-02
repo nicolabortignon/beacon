@@ -90,7 +90,7 @@ describe('PostComposer', () => {
     expect(request?.body).toEqual({body: 'Launch day!'});
     expect(request?.headers.get(IDEMPOTENCY_KEY_HEADER)).toMatch(/^[0-9a-f]{32}$/);
     expect(box.textContent).toBe('');
-    expect(await screen.findByText('Posted in Design.')).toBeDefined();
+    expect(await screen.findByText('Posted in Design')).toBeDefined();
   });
 
   it('explains when the server asks to slow down', async () => {
