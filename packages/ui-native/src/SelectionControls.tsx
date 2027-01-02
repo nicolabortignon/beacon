@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Animated, Easing, I18nManager, Pressable, Switch as NativeSwitch, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, I18nManager, Pressable, Switch as NativeSwitch, View, type StyleProp, type ViewStyle } from 'react-native';
 import { focusRingStyle, useFocusRing } from './focusRing';
 import { Glyph } from './Glyph';
+import { EASE_IN_OUT } from './motion';
 import {
   SWITCH_GEOMETRY,
   checkboxColors,
@@ -259,7 +260,7 @@ export function SwitchRow({ label, description, isSelected, onChange, isDisabled
 }
 
 /** S2's `transition: 'default'`: 150ms on its ease-in-out curve. */
-const SWITCH_MOTION = { duration: 150, easing: Easing.bezier(0.45, 0, 0.4, 1) };
+const SWITCH_MOTION = { duration: 150, easing: EASE_IN_OUT };
 
 /**
  * S2's switch, drawn: the handle slides and grows from off to on. Like the platform switches, it

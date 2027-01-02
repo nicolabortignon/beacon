@@ -88,6 +88,25 @@ describe('generated Spectrum tokens', () => {
     }
   });
 
+  it('has S2’s ProgressCircle arc: blue-900 in both schemes, not the accent background', () => {
+    expect(colors.light.progressCircleFill).toBe(colors.light.accentBackground);
+    expect(colors.dark.progressCircleFill).toBe('rgb(86, 129, 255)');
+    expect(colors.dark.progressCircleFill).not.toBe(colors.dark.accentBackground);
+  });
+
+  it('has the transparent overlays for static colours: the same in both schemes, more opaque at each step', () => {
+    const alpha = (value: string) => Number(/, ([\d.]+)\)$/.exec(value)?.[1]);
+    for (const tone of ['White', 'Black'] as const) {
+      const steps = ([100, 300, 400, 900] as const).map((step) => `transparent${tone}${step}` as const);
+      expect(steps.map((role) => colors.dark[role])).toEqual(steps.map((role) => colors.light[role]));
+      const alphas = steps.map((role) => alpha(colors.light[role]));
+      expect(alphas).toEqual([...alphas].sort((a, b) => a - b));
+      expect(alphas[3]).toBe(0.8);
+    }
+    expect(colors.light.transparentWhite300).toBe('rgba(255, 255, 255, 0.16)');
+    expect(colors.light.transparentBlack300).toBe('rgba(0, 0, 0, 0.16)');
+  });
+
   it('reads weights, radii, borders, the focus ring and control heights as numbers', () => {
     expect(fontWeight).toEqual({ light: 300, regular: 400, medium: 500, bold: 700, extraBold: 800, black: 900 });
     expect(cornerRadius).toEqual({ none: 0, small: 4, medium: 8, large: 10, extraLarge: 16 });

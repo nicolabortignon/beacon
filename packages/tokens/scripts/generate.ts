@@ -91,6 +91,22 @@ export const COLOR_ROLES = {
 
   staticWhite: 'transparent-static-white-1000',
   staticBlack: 'transparent-static-black-1000',
+
+  // Spectrum 2's ProgressCircle arc is blue-900 in both schemes, a step darker in dark than the
+  // accent background (blue-800 there).
+  progressCircleFill: 'accent-color-900',
+
+  // Spectrum 2's transparent overlays, for controls with a static colour: over a photo or a coloured
+  // surface such as a toast. S2 uses step 100 for pressed fills, 300 for tracks and outlines, 400 for
+  // pressed outlines and 900 for progress fills.
+  transparentWhite100: 'transparent-static-white-100',
+  transparentWhite300: 'transparent-static-white-300',
+  transparentWhite400: 'transparent-static-white-400',
+  transparentWhite900: 'transparent-static-white-900',
+  transparentBlack100: 'transparent-static-black-100',
+  transparentBlack300: 'transparent-static-black-300',
+  transparentBlack400: 'transparent-static-black-400',
+  transparentBlack900: 'transparent-static-black-900',
 } as const satisfies Record<string, string>;
 
 const GRAY_STEPS = [25, 50, 75, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] as const;
