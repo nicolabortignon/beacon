@@ -42,6 +42,7 @@ import {
   openingStep,
   shouldLoadOlder,
   showsNewMessages,
+  startLine,
   threadColors,
   threadRows,
   tombstoneColors,
@@ -84,6 +85,12 @@ export interface ChatThreadProps {
    * when it's left out, isn't among the loaded messages, or nobody else has written since.
    */
   lastReadMessageId?: string;
+  /**
+   * A first line above the oldest message, once no older ones remain (`hasOlder` false): where the
+   * reader's history starts, as `@beacon/core`'s `threadStartNote` says it. Subdued `meta` text,
+   * centred; it scrolls with the messages but isn't one of them.
+   */
+  startNote?: string;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -117,6 +124,9 @@ const UnreadLineLayout = createContext<((y: number) => void) | null>(null);
  * unread messages start, and the thread opens with it 12 points below the top of the view, or at the
  * latest message when everything from the line down fits. After that it follows the latest message
  * as usual.
+ *
+ * With `startNote`, a first line sits above the oldest message once there are no older ones: text
+ * in the list's header rather than a row, so screen readers reach it before the first message.
  */
 export function ChatThread({
   messages,
@@ -128,6 +138,7 @@ export function ChatThread({
   isLoadingOlder = false,
   renderBody,
   lastReadMessageId,
+  startNote,
   style,
 }: ChatThreadProps) {
   const theme = useTheme();
@@ -140,6 +151,7 @@ export function ChatThread({
   const rows = useMemo(() => threadRows(messages, today, firstUnreadId), [messages, today, firstUnreadId]);
   const unreadIndex = useMemo(() => rows.findIndex((row) => row.kind === 'unread'), [rows]);
   const typing = typingText(typingNames);
+  const firstLine = startLine(startNote, hasOlder);
 
   const list = useRef<FlatList<ChatThreadRow>>(null);
   // Whether the thread keeps the latest message in view as messages arrive or the keyboard opens.
@@ -287,6 +299,13 @@ export function ChatThread({
           initialNumToRender={initialRows}
           // A short conversation sits at the bottom, next to the composer.
           contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingBottom: spacing[200] }}
+          ListHeaderComponent={
+            firstLine !== null ? (
+              <Text variant="meta" tone="subdued" style={{ textAlign: 'center', paddingHorizontal: spacing[300], paddingTop: spacing[400] }}>
+                {firstLine}
+              </Text>
+            ) : undefined
+          }
           ListFooterComponent={
             typing !== null ? (
               // Visible, and readable when someone moves to it, but not announced: it changes too often.
