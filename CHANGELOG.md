@@ -7,6 +7,12 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Small controls are easier to press, and group, post and profile pages jump less as they load (Hadar, accessibility part 1).
+
+### Fixed
+- Small things you press are easier to hit, with nothing moving on screen: the reactions under a post or a comment, a post's time, an announcement's title, and the notifications bell and your account button in the header. Each can now be pressed anywhere in an area at least 24 pixels square, and on touch screens the reactions under a post, the title, the bell and the account button take a fingertip-sized 44 pixels. A post's time stays at 24 pixels, as a larger area would catch taps meant for the author's name just above it, and the reactions under a comment at 40, so they don't reach the Reply button beside them.
+- Group, post and profile pages keep room for their buttons while they load, so they jump less when they arrive: each post's menu, Like and Comment, the post page's "More from" button, and Message on someone's profile, or Edit profile and Saved posts on your own. A group's Join or Ask to join button isn't drawn ahead, as which one you get depends on whether you're in the group.
+
 ## [0.0.44] - 2027-01-02
 
 Notification and chat previews keep their lines apart.
