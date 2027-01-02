@@ -7,6 +7,15 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.66] - 2027-01-02
+
+Send photos and files in chat on the web (Bellatrix, part 2 of 9).
+
+### Added
+- Attach up to 10 photos and files to a chat message on the web, with Attach or by dropping or pasting them into the message box, each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
+- Chat messages show their images in a grid that opens the image viewer, and their files as rows to download, above the message's text.
+- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" when the thread announces it, and "Attachment" or "3 attachments" in the conversation list.
+
 ## [0.0.65] - 2027-01-02
 
 Send photos and files in chat in the mobile app (Bellatrix, part 3 of 9).

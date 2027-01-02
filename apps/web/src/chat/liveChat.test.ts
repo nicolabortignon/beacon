@@ -32,7 +32,9 @@ import {
 } from '../test/chatFixtures';
 import {latestSocket} from '../test/fakeWebSocket';
 import {summaryOf} from '../test/fixtures';
+import {fileFixture, imageFixture} from '../test/mediaFixtures';
 import {json, mockApi} from '../test/mockApi';
+import {conversationItem} from './conversationItem';
 import {routeChatEvents} from './liveChat';
 
 const direct = conversationId(1);
@@ -120,6 +122,21 @@ describe('message.created', () => {
     expect(listed(queryClient)[1]?.id).toBe(group);
     // Nothing was unread there: the badge may have changed.
     await vi.waitFor(() => expect(countsAsked()).toBe(1));
+  });
+
+  it('previews a message with only attachments by counting them', async () => {
+    const {queryClient, socket} = await setUp();
+
+    const message = messageFixture(5, {
+      conversationId: direct,
+      body: '',
+      attachments: [imageFixture(1), fileFixture(2)]
+    });
+    socket.send('message.created', {conversationId: direct, message});
+
+    await vi.waitFor(() => expect(listed(queryClient)[0]?.id).toBe(direct));
+    expect(listed(queryClient)[0]?.lastMessage).toMatchObject({excerpt: null, attachmentCount: 2});
+    expect(conversationItem(listed(queryClient)[0]!, owner.id).excerpt).toBe('2 attachments');
   });
 
   it('counts up to 100 from 99', async () => {

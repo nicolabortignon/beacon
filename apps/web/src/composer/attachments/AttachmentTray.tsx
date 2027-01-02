@@ -128,13 +128,14 @@ const MAX_DESCRIPTION = MEDIA_LIMITS.altTextMaxLength.toLocaleString('en-GB');
  * its file's place ("Remove image.png, 2 of 3"), as files can share a name. When a button goes
  * (Remove, Cancel, Try again), focus moves to the item's own button, or the next one (or
  * `onEmptied` when none is left). Images placed in the text (`placed`) show there instead, but
- * count towards the limit.
+ * count towards the limit. A post's, or a chat message's (`what`).
  */
 export function AttachmentTray({
   attachments,
   placed,
   limitNoteId,
-  onEmptied
+  onEmptied,
+  what = 'post'
 }: {
   attachments: DraftAttachments;
   /** The keys of the items placed in the text, which the tray leaves out. */
@@ -143,6 +144,8 @@ export function AttachmentTray({
   limitNoteId: string;
   /** Where focus goes when the last item has been taken out. */
   onEmptied: () => void;
+  /** What the files go on, for the words once it's full ("the most a message can have"). */
+  what?: 'post' | 'message';
 }) {
   const {notice} = attachments;
   const all = attachments.items;
@@ -161,7 +164,7 @@ export function AttachmentTray({
     else onEmptied();
   }, [refocusAt, items, onEmptied]);
 
-  const isFull = all.length >= MEDIA_LIMITS.maxAttachments;
+  const isFull = all.length >= attachments.limit;
   if (items.length === 0 && !notice && !isFull) return null;
   const placeOf = (index: number) => (items.length > 1 ? `, ${index + 1} of ${items.length}` : '');
 
@@ -173,9 +176,7 @@ export function AttachmentTray({
 
   const limitNote =
     notice ??
-    (isFull
-      ? `You’ve attached ${MEDIA_LIMITS.maxAttachments} files, the most a post can have.`
-      : null);
+    (isFull ? `You’ve attached ${attachments.limit} files, the most a ${what} can have.` : null);
   const describedItem = items.find(item => item.key === describing) ?? null;
   const tooLong = [...cleanAltText(draft).trim()].length > MEDIA_LIMITS.altTextMaxLength;
 
