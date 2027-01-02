@@ -268,9 +268,7 @@ function ProfilePhoto({ user }: { user: User }) {
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing[200] }}>
         <Button
-          // The kit's Button doesn't declare `ref` yet (its TextField does): React 19 passes it as a
-          // prop, and Button hands the props it doesn't use to its Pressable, so it lands there.
-          {...{ ref: chooseButton }}
+          ref={chooseButton}
           variant="secondary"
           fillStyle="outline"
           isPending={uploading}
