@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installFakeWebSocket, latestSocket, openedSockets } from '../../test/fakeRealtime';
 import { fakeServer } from '../../test/fakeServer';
 import { createApiClient, type ApiClient } from '../api';
+import { chatSignals, type ChatSignal } from '../chat/signals';
 import { liveSignals, type LiveSignal } from './signals';
 import { sessionToken, useLiveConnection } from './useLiveConnection';
 
@@ -107,6 +108,17 @@ describe('useLiveConnection', () => {
     act(() => latestSocket().send('post.deleted', { postId: 'p-1', groupId: 'g-1' }));
     stop();
     expect(received).toEqual([{ type: 'post-deleted', postId: 'p-1' }]);
+  });
+
+  it('routes chat events to an open conversation', async () => {
+    const { api } = fakeServer();
+    await render({ api, readerId: 'u-1' });
+    const received: ChatSignal[] = [];
+    const stop = chatSignals.subscribe((signal) => received.push(signal));
+    act(() => latestSocket().ready());
+    act(() => latestSocket().send('conversation.membership.changed', { conversationId: 'k-1', role: null }));
+    stop();
+    expect(received).toEqual([{ type: 'removed', conversationId: 'k-1' }]);
   });
 
   it('starts once more after 4001 when the session turns out to be fine, once while in the foreground', async () => {

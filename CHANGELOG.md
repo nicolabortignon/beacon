@@ -12,6 +12,48 @@ Adding people to a group works just like starting a chat.
 ### Changed
 - Adding people to a group now works like starting a chat: the same list of matches, with each person's job title and department, and choosing someone clears the search, ready for the next person. In both, a spinner shows while Beacon searches, a search that fails says so instead of finding no one, and screen readers hear how many people were found and who was added or removed.
 
+## [0.0.34] - 2027-01-02
+
+Times, counts and other small print on the web now share one style, and the counts and times you can press are easier to hit.
+
+### Changed
+- The web app's small print (times, counts, file sizes, hints and other details) comes from one shared definition: Geist Mono at a fixed 12px on a 16px line. It already looked that way; now it can't drift apart. That alone changes nothing on screen.
+- Counts and times you can press, such as "4 comments", "Seen by 3", a poll answer's votes and an audit entry's time, are now one shared kind of button, and easier to hit: the area you can press is at least 24 pixels square, and 44 on touch screens (in the audit log, where the whole row opens the entry too, it stays 24), though the text stays just as small and where it was. Their names, keyboard use and focus ring are as before, and they no longer flash grey when tapped on a touch screen, like Beacon's other buttons.
+- The version at the foot of the page ("Beacon 0.0.30 · abc1234") is small print throughout: signed in, its link to What's new was bold text at 14px beside a smaller commit; now it reads in the same small grey type as when you're signed out, underlined when you point at it, with the same larger pressable area as those buttons.
+- Text that only screen readers hear, such as "your vote" in a poll or why a muted post stays quiet, is hidden in React Aria's standard way. The words are the same.
+
+## [0.0.33] - 2027-01-02
+
+Chat in the mobile app: your conversations in the Chat tab, live, with unread counts.
+
+### Added
+- Chat in the mobile app: the Chat tab lists your one-to-one and group conversations, latest first, with how many messages are unread in each ("99+" from 100) and a badge on the tab counting the conversations with unread messages. A conversation opens at its first unread message, under an "Unread messages" line; new messages arrive as they're sent (and screen readers hear them), older ones load as you scroll up, and messages render Beacon Markdown, links, mentions and hashtags included. Reading a conversation marks it read, at most once a second. Messages you send show at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" with "Try again", and is never sent twice, even if the first try did arrive. Start a one-to-one with "Message" on a colleague's profile, or a one-to-one or group (with a name, if you like) from "New chat"; see a group's people and leave it. A one-to-one with someone whose account is deactivated says why you can't write to it.
+- The mobile app's building blocks for this: list rows you can select, with a checkbox (Spectrum 2's list view with multiple selection), and removable tags.
+
+## [0.0.32] - 2027-01-02
+
+Fixes from a visual check of the web app at every screen width, in light and dark: readable post headings and lists, clearer comments and search, nothing pushed off a phone's screen, and the whole width for pages on tablets.
+
+### Changed
+- On tablets held upright, and other screens narrower than 1024 pixels, the web app now keeps its navigation in the tab bar along the bottom, as on phones, so pages get the whole width. The side navigation used to take a third of the screen there, which cut off columns of the audit log.
+
+### Fixed
+- The "Skip to content" link, which appears when you press Tab at the top of any page, can be read again: it showed as an empty dark pill, its text the same colour as its background, in light and dark.
+- Initials show in each person's own colour, a dark shade of the circle's hue, as designed, instead of always in grey.
+- Headings in posts have their own sizes again: "###" was showing at 13px, smaller than the text around it. Bulleted and numbered lists in posts have their bullets and numbers back.
+- The "+2" over a post's last image, when it has more than four, is white on the dark overlay again; in light mode it was almost black.
+- Names and mentions in comments are easier to read: the comment background is lighter, so blue links reach 4.5:1 in light and dark.
+- Mention and hashtag suggestions stay on screen on phones, instead of running off the right edge and making the page scroll sideways.
+- On phones the composer's buttons wrap onto a second line rather than cutting off Post, and keyboard shortcut hints ("Ctrl+Enter to post") are hidden on touch screens.
+- A post focused in a feed (Page Down, Page Up) shows Spectrum's blue focus ring, not the browser's black outline.
+- Search matches stand out in dark mode.
+- On the Security page, the button for signing out of the device you're using says "Sign out of this device", so it can't be mistaken for signing out a device you don't recognise.
+- The sample data page counts chats and chat messages, says chats are included, and says what removing sample data does to them.
+- Why you can't write in a chat uses curly apostrophes, like the rest of Beacon.
+- The preview text in announcement banners is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line. A heading at the top of the post that repeats the announcement's title no longer shows again right under it.
+- The navigation on your settings pages now lines up with the page below it on phones and tablets, where it used to sit further out than the page's own edge.
+
+
 ## [0.0.31] - 2027-01-01
 
 Chat on the web: your conversations, live, with unread counts on the Chat tab.

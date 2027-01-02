@@ -26,6 +26,7 @@ import {
   required,
   WEAK_PASSWORD_MESSAGE
 } from '../lib/validation';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 type Field = 'setupToken' | 'orgName' | 'displayName' | 'email' | 'password';
 
@@ -67,9 +68,7 @@ function stepOf(field: Field): number {
 }
 
 const stepCounter = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0
 });

@@ -3,6 +3,7 @@ import {Badge, Disclosure, DisclosurePanel, DisclosureTitle} from '@react-spectr
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMemo} from 'react';
 import {BeaconMarkdown} from '../posts/BeaconMarkdown';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {changelogBlocks, formatReleaseDate} from './format';
 
 const releaseList = style({display: 'flex', flexDirection: 'column', gap: 40});
@@ -24,16 +25,12 @@ const versionHeading = style({
 const releaseDate = style({
   margin: 0,
   marginTop: 4,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 
 const build = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   fontWeight: 'normal',
   color: 'gray-700'
 });

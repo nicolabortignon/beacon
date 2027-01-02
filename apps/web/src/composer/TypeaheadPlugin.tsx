@@ -12,14 +12,17 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {keepPreviousData, useQuery} from '@tanstack/react-query';
 import {$createTextNode, type TextNode} from 'lexical';
-import {type ReactNode, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
+import {VisuallyHidden} from 'react-aria-components';
 import {Initials} from '../app/Initials';
 import {accountsApi} from '../lib/accounts';
 import {plural} from '../lib/format';
 import {roleLine} from '../lib/people';
 import {postsApi} from '../lib/posts';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {$createMentionNode} from './MentionNode';
+import {horizontalShift} from './typeaheadPlacement';
 
 /** Suggestions asked for at a time. */
 const SUGGESTIONS = 8;
@@ -88,19 +91,8 @@ const option = style<{isSelected: boolean}>({
 const optionText = style({display: 'flex', flexDirection: 'column', minWidth: 0});
 
 const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
-});
-
-const visuallyHidden = style({
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap'
 });
 
 /** The value `value` had `delay` ms ago, once it stops changing. */
@@ -217,9 +209,7 @@ export function TypeaheadPlugin() {
 
   return (
     <>
-      <div role="status" className={visuallyHidden}>
-        {announcement}
-      </div>
+      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
       <LexicalTypeaheadMenuPlugin<SuggestionOption>
         options={options}
         triggerFn={triggerFn}
@@ -291,8 +281,20 @@ function SuggestionList({
     }
     if (selectedIndex !== null) onHighlight(selectedIndex);
   }, [selectedIndex, onHighlight]);
+  // Kept on screen after every render: the caret, and so the container, can move.
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (!element) return;
+    element.style.translate = '';
+    const shift = horizontalShift(
+      element.getBoundingClientRect(),
+      document.documentElement.clientWidth
+    );
+    if (shift !== 0) element.style.translate = `${shift}px 0`;
+  });
   return createPortal(
-    <ul className={menu} role="presentation">
+    <ul ref={list} className={menu} role="presentation">
       {children}
     </ul>,
     container

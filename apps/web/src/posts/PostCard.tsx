@@ -17,6 +17,7 @@ import VolumeOffIcon from '@react-spectrum/s2/icons/VolumeOff';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {memo, type Ref, useId, useMemo, useRef, useState} from 'react';
+import {VisuallyHidden} from 'react-aria-components';
 import {useAnnouncementMenu} from '../announcements/useAnnouncementMenu';
 import {Initials} from '../app/Initials';
 import {PostEditor} from '../composer';
@@ -24,11 +25,11 @@ import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast} from '../lib/toast';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {BeaconMarkdown} from './BeaconMarkdown';
 import type {CommentTarget} from './engagement/comments/Comments';
 import {PostEngagement} from './engagement/PostEngagement';
 import {usePollMenu} from './engagement/poll/usePollMenu';
-import {visuallyHidden} from './engagement/styles';
 import {useViewReport} from './engagement/useViewReport';
 import {PostMedia} from './media/PostMedia';
 import {metadata, RelativeTime} from './RelativeTime';
@@ -43,7 +44,16 @@ export const card = style({
   borderWidth: 1,
   borderStyle: 'solid',
   borderColor: 'gray-200',
-  backgroundColor: 'layer-2',
+  backgroundColor: 'layer-2'
+});
+
+// The post is the article, which a feed moves focus to (Page Down, Page Up), so Spectrum's focus
+// ring goes on it; without one the browser drew its own black outline.
+const article = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 8,
+  borderRadius: 'lg',
   outlineStyle: {default: 'none', ':focus-visible': 'solid'},
   outlineWidth: 2,
   outlineOffset: 2,
@@ -72,9 +82,7 @@ const unreadDivider = style({
   gap: 8,
   marginTop: 8,
   color: 'accent',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   '--line': {type: 'backgroundColor', value: 'accent'}
 });
 
@@ -138,7 +146,7 @@ export const PostCard = memo(function PostCard({
       aria-posinset={posInSet}
       aria-setsize={setSize}
       data-post-id={post.id}
-      className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
+      className={article}>
       {isFirstNew && (
         <div id={dividerId} className={unreadDivider}>
           <span className={dividerLine} />
@@ -202,9 +210,9 @@ export const PostCard = memo(function PostCard({
                       aria-hidden="true"
                     />
                     <span>Muted</span>
-                    <span className={visuallyHidden}>
+                    <VisuallyHidden elementType="span">
                       : you won’t be notified about this post. Unmute it from the post’s actions.
-                    </span>
+                    </VisuallyHidden>
                   </span>
                 </>
               )}
