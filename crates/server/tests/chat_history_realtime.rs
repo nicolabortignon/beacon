@@ -186,6 +186,53 @@ async fn a_message_numbered_before_someone_joined_is_never_delivered_to_them(db:
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_message_numbered_after_someone_joined_reaches_them_whenever_its_send_began(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let cy = app.person("Cy Twombly", "member").await;
+    let group = app.group_chat(&ada, &[&bo], None).await;
+    app.say(&ada, &group, "Before Cy").await;
+    let server = TestServer::start(&app).await;
+    let cursor = position(&server, &cy).await;
+
+    add(&app, &ada, &group, &cy, false).await;
+    let raced = app.say(&bo, &group, "In the instant").await;
+    // The race the other way: the send began before Cy's addition, but took the conversation's
+    // lock after it, so it's numbered after Cy joined, and its event is older than their joining.
+    sqlx::query(
+        "update conversation_members \
+         set joined_at = (select created_at + interval '1 second' from chat_messages \
+                          where id = $3) \
+         where conversation_id = $1 and user_id = $2",
+    )
+    .bind(id_of(&group))
+    .bind(cy.id)
+    .bind(id_of(&raced))
+    .execute(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        bodies(&app.messages(&cy, &group).await),
+        ["In the instant"],
+        "theirs to read, and unread"
+    );
+    server.caught_up().await;
+
+    // Its number decides: it's delivered, replayed as live.
+    let mut socket = server.connect_after(&cy, Some(&cursor)).await;
+    let replayed = replayed(&mut socket).await;
+    let created: Vec<&Value> = replayed
+        .iter()
+        .filter(|message| message["type"] == "message.created")
+        .collect();
+    assert_eq!(created.len(), 1, "{replayed:?}");
+    assert_eq!(created[0]["data"]["message"]["id"], raced["id"]);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_shared_message_removed_after_they_joined_reaches_them_as_deleted(db: PgPool) {
     let app = app_with(db, test_limits());
     let owner = app.organisation().await;
