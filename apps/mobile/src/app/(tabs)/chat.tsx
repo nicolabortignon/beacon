@@ -43,7 +43,9 @@ export default function ChatScreen() {
   // Presence (Betelgeuse): the other people of the one-to-ones on screen, top first.
   const [visible, setVisible] = useState<readonly string[]>([]);
   const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
-    setVisible(viewableItems.flatMap(({ item }) => directPerson(item as ConversationRow)));
+    const next = viewableItems.flatMap(({ item }) => directPerson(item as ConversationRow));
+    // Scrolling past groups changes nothing to watch, nor to draw.
+    setVisible((current) => (current.join(',') === next.join(',') ? current : next));
   }).current;
   usePresenceWatch('chat-list', visible);
   const active = useActivePeople();

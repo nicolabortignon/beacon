@@ -643,6 +643,8 @@ export function ChatThread({
             // its place is kept, so the messages don't move as it comes and goes.
             <View
               accessibilityLiveRegion="polite"
+              // A live region must be a real view: Android mustn't flatten it away while it's empty.
+              collapsable={false}
               style={
                 typing !== null || reservesTypingLine
                   ? { paddingHorizontal: spacing[300], paddingTop: spacing[200], minHeight: spacing[200] + typingLineHeight }
