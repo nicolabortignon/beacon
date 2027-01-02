@@ -2,7 +2,6 @@
 // day separators, receipts and typing indicator say, what screen readers hear, and where the
 // thread scrolls. The native chat blocks (packages/ui-native) follow the same behaviour spec.
 
-import {attachmentsSummary} from '@beacon/core';
 import {formatDate, plural} from '../../lib/format';
 
 /** A chat message, as the thread shows it. Plain props: the thread knows nothing of the API. */
@@ -16,10 +15,11 @@ export interface ChatMessage {
    */
   text: string;
   /**
-   * How many images and files it carries (the thread shows them through `renderAttachments`).
-   * Left out, or 0, when it has none.
+   * What its images and files come to in words, `@beacon/core`'s `attachmentSummary` ("Photo",
+   * "2 files", "3 attachments"): said after its text, or instead of it. Left out when it has
+   * none. The thread shows them through `renderAttachments`.
    */
-  attachmentCount?: number;
+  attachmentSummary?: string;
   /** When it was sent (ISO 8601). */
   sentAt: string;
   /** Sent by the signed-in person. */
@@ -238,23 +238,26 @@ export function hasFailed(message: ChatMessage): boolean {
 }
 
 /**
- * What a message says in words: its plain text, or for one that has only attachments, how many
- * ("2 attachments", `@beacon/core`'s words, as the chat list says them).
+ * What a message says, for screen readers: its text, then what its attachments come to ("Sounds
+ * good. 2 photos"), or those alone ("Photo"), as the native thread says it.
  */
-export function messageWords(message: Pick<ChatMessage, 'text' | 'attachmentCount'>): string {
-  if (message.text !== '') return message.text;
-  return attachmentsSummary(message.attachmentCount ?? 0) ?? '';
+export function spokenContent(message: Pick<ChatMessage, 'text' | 'attachmentSummary'>): string {
+  const summary = message.attachmentSummary?.trim() ?? '';
+  const text = message.text.trimEnd();
+  if (summary === '') return message.text;
+  if (text.trim() === '') return summary;
+  return /[.!?…]$/u.test(text) ? `${text} ${summary}` : `${text}. ${summary}`;
 }
 
 /**
  * What a screen reader says for a message: "Ada Lovelace, 14:05: Lunch?", or for the reader's
- * own "You, 14:05: Yes", with ", Not sent" when it failed. One with only attachments counts them:
- * "Ada Lovelace, 14:05: 2 attachments". A deleted one says what its tombstone does: "Ada
+ * own "You, 14:05: Yes", with ", Not sent" when it failed. Its attachments come after its text:
+ * "Ada Lovelace, 14:05: Sounds good. 2 photos". A deleted one says what its tombstone does: "Ada
  * Lovelace, 14:05: Removed by a moderator".
  */
 export function messageLabel(message: ChatMessage): string {
   const who = message.isOwn ? 'You' : message.authorName;
-  const text = tombstoneText(message) ?? messageWords(message);
+  const text = tombstoneText(message) ?? spokenContent(message);
   const label = `${who}, ${formatMessageTime(message.sentAt)}: ${text}`;
   return hasFailed(message) ? `${label}, Not sent` : label;
 }
@@ -299,13 +302,13 @@ export function shortenForAnnouncement(text: string): string {
 
 /**
  * What to tell screen readers about `change`: the newest appended message from someone else,
- * "Ada Lovelace: Lunch?" (or "Ada Lovelace: 2 attachments" for one with only attachments).
- * Nothing for the reader's own messages, deleted ones, or older ones loaded at the top.
+ * "Ada Lovelace: Lunch?", its attachments after its text ("Ada Lovelace: Photo"). Nothing for the
+ * reader's own messages, deleted ones, or older ones loaded at the top.
  */
 export function announcementFor(change: MessagesChange): string | null {
   const message = change.appended.findLast(appended => !appended.isOwn && !isTombstone(appended));
   return message
-    ? `${message.authorName}: ${shortenForAnnouncement(messageWords(message))}`
+    ? `${message.authorName}: ${shortenForAnnouncement(spokenContent(message))}`
     : null;
 }
 

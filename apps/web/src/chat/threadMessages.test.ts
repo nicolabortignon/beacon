@@ -50,14 +50,19 @@ describe('chatMessageOf', () => {
 });
 
 describe('chatMessageOf for a message with attachments', () => {
-  it('counts them, for the thread to show and say', () => {
-    const photos = messageFixture(1, {body: '', attachments: [imageFixture(1), fileFixture(2)]});
+  it('says what they come to by their kinds, for the thread to show and say', () => {
+    const photos = messageFixture(1, {body: '', attachments: [imageFixture(1), imageFixture(2)]});
+    const mixed = messageFixture(2, {attachments: [imageFixture(3), fileFixture(4)]});
 
-    expect(chatMessageOf(photos, owner.id)).toMatchObject({text: '', attachmentCount: 2});
+    expect(chatMessageOf(photos, owner.id)).toMatchObject({
+      text: '',
+      attachmentSummary: '2 photos'
+    });
+    expect(chatMessageOf(mixed, owner.id)).toMatchObject({attachmentSummary: '2 attachments'});
   });
 
-  it('counts none on a message without any', () => {
-    expect(chatMessageOf(messageFixture(1), owner.id)).not.toHaveProperty('attachmentCount');
+  it('says nothing of attachments on a message without any', () => {
+    expect(chatMessageOf(messageFixture(1), owner.id)).not.toHaveProperty('attachmentSummary');
   });
 });
 
@@ -153,7 +158,11 @@ describe('threadContent', () => {
     expect(attachments.get(messageId(1))).toEqual([photo]);
     expect(attachments.get(messageId(2))).toEqual([]);
     expect(attachments.get('outbox:k1')).toEqual([agenda]);
-    expect(messages.map(message => message.attachmentCount)).toEqual([1, undefined, 1]);
+    expect(messages.map(message => message.attachmentSummary)).toEqual([
+      'Photo',
+      undefined,
+      'File'
+    ]);
   });
 
   it('is empty before anything has loaded', () => {

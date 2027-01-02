@@ -1,4 +1,10 @@
-import type {Attachment, Block, ConversationMessage, UserSummary} from '@beacon/core';
+import {
+  type Attachment,
+  attachmentSummary,
+  type Block,
+  type ConversationMessage,
+  type UserSummary
+} from '@beacon/core';
 import {type MessagesData, messagesInOrder} from '../lib/chat';
 import type {ChatMessage} from '../ui/chat';
 import {parsedBody} from './body';
@@ -16,9 +22,16 @@ export interface ThreadContent {
   attachments: ReadonlyMap<string, readonly Attachment[]>;
 }
 
-/** `{attachmentCount}` for a message that has attachments, nothing for one that hasn't. */
-function counted(attachments: readonly Attachment[]): Pick<ChatMessage, 'attachmentCount'> {
-  return attachments.length > 0 ? {attachmentCount: attachments.length} : {};
+/**
+ * What a message's attachments come to in words, by their kinds ("Photo", "2 files", "3
+ * attachments"), for a message that has some; nothing for one that hasn't.
+ */
+function summarised(attachments: readonly Attachment[]): Pick<ChatMessage, 'attachmentSummary'> {
+  const summary = attachmentSummary(
+    attachments.length,
+    attachments.map(attachment => attachment.kind)
+  );
+  return summary === null ? {} : {attachmentSummary: summary};
 }
 
 /**
@@ -34,7 +47,7 @@ export function chatMessageOf(message: ConversationMessage, readerId: string): C
     authorId: message.author.id,
     authorName: message.author.displayName,
     text: isDeleted ? '' : parsedBody(message).text,
-    ...(isDeleted ? {} : counted(message.attachments)),
+    ...(isDeleted ? {} : summarised(message.attachments)),
     sentAt: message.createdAt,
     isOwn,
     ...(isOwn ? {status: 'sent' as const} : {}),
@@ -52,7 +65,7 @@ export function outboxMessageOf(
     authorId: reader.id,
     authorName: reader.displayName,
     text: parsedBody(entry).text,
-    ...counted(entry.attachments),
+    ...summarised(entry.attachments),
     sentAt: entry.createdAt,
     isOwn: true,
     status: entry.status

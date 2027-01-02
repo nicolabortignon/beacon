@@ -1,5 +1,5 @@
 import {
-  attachmentsSummary,
+  attachmentSummary,
   type Conversation,
   type ConversationMessagePreview,
   conversationTitle
@@ -12,14 +12,16 @@ import type {ChatMessageDeletion, ConversationItem} from '../ui/chat';
 /**
  * A conversation's last message as the list shows it: "You: …" for the reader's own, the author's
  * name first in a group ("Priya Raman: …"), the excerpt alone from the other person in a
- * one-to-one. A message with only attachments counts them instead ("You: 2 attachments", in
- * `@beacon/core`'s words, which the mobile app shares). Nothing when there's no message, it has
- * neither text nor attachments, or it was deleted (the row says so: see `lastMessageDeletion`).
+ * one-to-one. A message with only attachments says so instead ("You: Attachment", "3
+ * attachments": `@beacon/core`'s `attachmentSummary`, as the mobile app says it; the preview
+ * counts them without their kinds, so it never says "Photo", which would change on the next
+ * refresh). Nothing when there's no message, it has neither text nor attachments, or it was
+ * deleted (the row says so: see `lastMessageDeletion`).
  */
 export function excerptLine(conversation: Conversation, readerId: string): string | undefined {
   const last = conversation.lastMessage;
   if (!last || isDeleted(last)) return undefined;
-  const text = last.excerpt ?? attachmentsSummary(last.attachmentCount);
+  const text = last.excerpt ?? attachmentSummary(last.attachmentCount);
   if (!text) return undefined;
   if (last.author.id === readerId) return `You: ${text}`;
   if (conversation.kind === 'group') return `${last.author.displayName}: ${text}`;

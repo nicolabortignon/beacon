@@ -60,7 +60,8 @@ export interface ChatThreadProps {
   /**
    * A message's images and files (Atria gives posts' image grid, with its viewer, and file rows),
    * shown in its bubble above its text, at most `CHAT_MEDIA_WIDTH` wide. Asked only for a message
-   * that has some (`attachmentCount`) and isn't deleted; a message with no text shows them alone.
+   * that has some (`attachmentSummary`) and isn't deleted; a message with no text shows them
+   * alone.
    */
   renderAttachments?: (message: ChatMessage) => ReactNode;
   /**
@@ -523,7 +524,9 @@ function MessageItem({
   const time = formatMessageTime(message.sentAt);
   const tombstone = tombstoneText(message);
   const showsMedia =
-    tombstone === null && (message.attachmentCount ?? 0) > 0 && renderAttachments !== undefined;
+    tombstone === null &&
+    (message.attachmentSummary ?? '') !== '' &&
+    renderAttachments !== undefined;
   // A message of only images and files has no text to show: no empty line under them.
   const showsText = message.text !== '' || !showsMedia;
 

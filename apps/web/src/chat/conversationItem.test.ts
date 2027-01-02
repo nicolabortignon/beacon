@@ -85,13 +85,14 @@ describe('excerptLine', () => {
     ).toBeUndefined();
   });
 
-  it('counts the attachments of a message that has no text, in @beacon/core’s words', () => {
+  it('says a message with no text has attachments, in @beacon/core’s words', () => {
     const photos = (author: typeof owner, attachmentCount: number) => ({
       ...lastBy(author, null),
       attachmentCount
     });
+    // The preview counts them without their kinds: never "Photo", which a refresh would change.
     expect(excerptLine(directFixture(1, {lastMessage: photos(owner, 1)}), owner.id)).toBe(
-      'You: 1 attachment'
+      'You: Attachment'
     );
     expect(excerptLine(groupChatFixture(2, {lastMessage: photos(admin, 3)}), owner.id)).toBe(
       'Priya Raman: 3 attachments'

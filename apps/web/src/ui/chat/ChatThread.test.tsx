@@ -248,11 +248,13 @@ describe('ChatThread', () => {
   });
 
   it('shows a message’s attachments above its text, with renderAttachments', () => {
-    const renderAttachments = vi.fn((message: ChatMessage) => <span>{`Media of ${message.id}`}</span>);
+    const renderAttachments = vi.fn((message: ChatMessage) => (
+      <span>{`Media of ${message.id}`}</span>
+    ));
     renderThread({
       renderAttachments,
       messages: [
-        {...ada('m1', at(8, 9, 0), 'The agenda'), attachmentCount: 1},
+        {...ada('m1', at(8, 9, 0), 'The agenda'), attachmentSummary: 'File'},
         ada('m2', at(8, 9, 1), 'Lunch?')
       ]
     });
@@ -268,7 +270,7 @@ describe('ChatThread', () => {
     renderThread({
       renderBody,
       renderAttachments: message => <span>{`Media of ${message.id}`}</span>,
-      messages: [{...mine('m1', at(8, 9, 0), '', 'sending'), attachmentCount: 2}]
+      messages: [{...mine('m1', at(8, 9, 0), '', 'sending'), attachmentSummary: '2 photos'}]
     });
 
     expect(spoken(items()[0]!).trim()).toBe('You, 09:00: Media of m1Sending…');
@@ -282,7 +284,7 @@ describe('ChatThread', () => {
       messages: [
         {
           ...ada('m1', at(8, 9, 0), ''),
-          attachmentCount: 1,
+          attachmentSummary: 'Photo',
           deletedAt: at(8, 10, 0),
           removedByModerator: false
         }
