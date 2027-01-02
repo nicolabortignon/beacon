@@ -7,6 +7,19 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Images can go anywhere in a post: on the web, writers put them between paragraphs, where the text talks about them, and everyone sees them there, on the web and in the app (Mirfak).
+
+### Added
+- Put images in a post's text on the web: "Insert image" in the composer's toolbar, or pasting or dropping an image into the text, uploads it as before and puts it on a line of its own where the cursor is. Each image in the text has "Add alt text" ("Describe the image for people who can't see it", up to 300 characters) and Remove; Delete or Backspace removes it too. Images you don't put in the text, and files, stay below the post as before.
+- Readers see those images where the writer put them, at their large size, on the web and in the app. Tapping or clicking one opens the image viewer, which goes through the post's images in the order they appear: those in the text, then those below it. Screen readers read each by its description, or as "Image" when it has none.
+- Search finds posts by what their images' descriptions say, whether the image is in the text or below it.
+- A report shows an image from the reported post's text as a placeholder with its description ("Image: …"); reports never show the image itself.
+- The API: a post's body places one of the post's own image attachments with a line of its own, `![alt text](attachment:<id>)` (an image block in Beacon Markdown). `@beacon/core` reads it as an `image` block, lists them in `images`, and writes one with `serializeImage`.
+
+### Changed
+- The server refuses (`validation_failed`) a post whose text places anything but its own images, a file, or the same image twice, or describes one in more than 300 characters or with line breaks or invisible formatting; and an edit that removes an attachment its text still shows. Comments and chat messages can't place images.
+- Older versions of the mobile app show images placed in a post's text below it, with the rest, and their description as a line of text where the image is, until they're updated.
+
 ## [0.0.50] - 2027-01-02
 
 People who report something hear what came of it, authors hear when a moderator removes their post, comment or message, and a removed comment stays in its thread as "Removed by a moderator" with its replies (Eltanin, part 3 of 3).
