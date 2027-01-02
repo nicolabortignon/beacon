@@ -96,21 +96,35 @@ describe('conversationsReducer', () => {
 
   describe('a removed message', () => {
     const list = () => loaded([withLastMessage(groupConversation(), message(8, ada, { conversationId: 'k-2' }), 3), withLastMessage(directConversation(), message(5), 1)]);
+    const removal = { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true };
 
-    it('blanks its conversation’s preview when it’s the last message, and moves nothing', () => {
+    it('shows its conversation’s preview as removed when it’s the last message, and moves nothing, the count included', () => {
       const before = list();
-      const state = conversationsReducer(before, { type: 'removal', conversationId: 'k-1', messageId: messageId(5) });
+      const state = conversationsReducer(before, { type: 'removal', conversationId: 'k-1', messageId: messageId(5), removal });
       expect(ids(state)).toEqual(['k-2', 'k-1']);
-      expect(state.items[1]).toEqual({ ...before.items[1], lastMessage: { ...before.items[1]!.lastMessage, excerpt: null } });
+      expect(state.items[1]).toEqual({ ...before.items[1], lastMessage: { ...before.items[1]!.lastMessage, excerpt: null, ...removal } });
+      expect(state.items[1]!.unreadCount).toBe(1);
       expect(state.items[0]).toBe(before.items[0]);
     });
 
-    it('changes nothing for an older message, a conversation not loaded, or a preview already blank', () => {
+    it('changes nothing for an older message, a conversation not loaded, or a preview already removed', () => {
       const state = list();
-      expect(conversationsReducer(state, { type: 'removal', conversationId: 'k-1', messageId: messageId(4) })).toBe(state);
-      expect(conversationsReducer(state, { type: 'removal', conversationId: 'k-9', messageId: messageId(5) })).toBe(state);
-      const blank = conversationsReducer(state, { type: 'removal', conversationId: 'k-1', messageId: messageId(5) });
-      expect(conversationsReducer(blank, { type: 'removal', conversationId: 'k-1', messageId: messageId(5) })).toBe(blank);
+      expect(conversationsReducer(state, { type: 'removal', conversationId: 'k-1', messageId: messageId(4), removal })).toBe(state);
+      expect(conversationsReducer(state, { type: 'removal', conversationId: 'k-9', messageId: messageId(5), removal })).toBe(state);
+      const removed = conversationsReducer(state, { type: 'removal', conversationId: 'k-1', messageId: messageId(5), removal });
+      expect(conversationsReducer(removed, { type: 'removal', conversationId: 'k-1', messageId: messageId(5), removal: { ...removal, deletedAt: '2027-01-01T12:00:00Z' } })).toBe(removed);
+    });
+
+    it('previews as removed when it was deleted by the time it came', () => {
+      const state = loaded([at(directConversation(), 5)]);
+      const tombstone = message(20, ada, { body: '', ...removal });
+      expect(conversationsReducer(state, { type: 'message', message: tombstone, own: false, counts: false }).items[0]!.lastMessage).toEqual({
+        id: messageId(20),
+        author: ada,
+        excerpt: null,
+        createdAt: tombstone.createdAt,
+        ...removal,
+      });
     });
   });
 

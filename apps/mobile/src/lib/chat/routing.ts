@@ -1,11 +1,12 @@
 // What each chat event on the realtime stream changes in the app (Avior): the conversations store,
 // an open conversation (through chat signals), and the Chat tab's unread count. `message.created`
 // carries the whole message, so the thread needs no fetch; the list's row moves to the top and counts
-// it as unread when it isn't on screen. `message.updated` carries a message a moderator removed
-// (Eltanin), which becomes a tombstone in its place. Started next to the rest of the live routing
-// (../live/routing.ts). Pure apart from the injected client and API, so it can be unit-tested in Node.
+// it as unread when it isn't on screen. `message.deleted` says a moderator removed a message
+// (Eltanin): it becomes a tombstone in its place, and stops counting as unread. Started next to the
+// rest of the live routing (../live/routing.ts). Pure apart from the injected client and API, so it
+// can be unit-tested in Node.
 
-import { CHAT_LIMITS } from '@beacon/core';
+import { CHAT_LIMITS, type Conversation } from '@beacon/core';
 import type { RealtimeClient } from '@beacon/realtime';
 import { isProblem, type ApiClient } from '../api';
 import { LIVE_REFETCH_SPREAD_MS } from '../live/routing';
@@ -13,7 +14,7 @@ import { notificationsStore, type NotificationsStore } from '../notifications';
 import { getUnreadCounts } from '../notificationsApi';
 import { getConversation } from './chatApi';
 import { conversationsStore, isListLoaded, type ConversationsStore } from './conversations';
-import type { MessageRemoval } from './model';
+import { isNewerId, type MessageRemoval } from './model';
 import { chatSignals, openConversations, type ChatSignals, type OpenConversations } from './signals';
 
 export interface ChatRoutingOptions {
@@ -109,38 +110,58 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
   }
 
   /**
-   * A message was deleted (so far only by a moderator, Eltanin's `message.updated`): an open
+   * A message was deleted (so far only by a moderator, Eltanin's `message.deleted`): an open
    * conversation shows a tombstone in its place, and where it's the last message, the list's preview
-   * goes blank. Nothing moves, and unread counts stay (the server still counts it). Every way a
-   * deletion arrives comes through here.
+   * says it was removed. Nothing moves. The server no longer counts it as unread, so when the reader
+   * may not have read it, the conversation and the badge's counts are fetched again rather than
+   * guessed at (a replayed event, a count that stopped at "99+"). Every way a deletion arrives comes
+   * through here.
    */
   function applyRemoval(conversationId: string, messageId: string, removal: MessageRemoval) {
-    store.dispatch({ type: 'removal', conversationId, messageId });
+    const before = store.find(conversationId);
+    store.dispatch({ type: 'removal', conversationId, messageId, removal });
     signals.emit({ type: 'removal', conversationId, messageId, removal });
+    // It reaches every member: their devices spread the fetches.
+    if (before === undefined) refreshCounts(LIVE_REFETCH_SPREAD_MS.content);
+    else if (mayBeUnread(before, messageId)) {
+      refetch(conversationId, LIVE_REFETCH_SPREAD_MS.content);
+      refreshCounts(LIVE_REFETCH_SPREAD_MS.content);
+    }
+  }
+
+  /**
+   * Whether `messageId` may be one the reader hadn't read in `conversation`: after their last read
+   * message, while it has unread messages, and not known to be their own.
+   */
+  function mayBeUnread(conversation: Conversation, messageId: string): boolean {
+    if (conversation.unreadCount === 0 || !isNewerId(messageId, conversation.lastReadMessageId)) return false;
+    const last = conversation.lastMessage;
+    return last?.id !== messageId || last.author.id !== readerId;
   }
 
   const stops = [
     client.on('message.created', ({ conversationId, message }) => {
       signals.emit({ type: 'message', message });
       const own = message.author.id === readerId;
+      // Replayed after it was deleted, it comes as its tombstone: nothing to read, and the server
+      // doesn't count it.
+      const unread = !own && message.deletedAt === null;
       const onScreen = open.isOpen(conversationId);
       const before = store.find(conversationId);
-      store.dispatch({ type: 'message', message, own, counts: !own && !onScreen });
+      store.dispatch({ type: 'message', message, own, counts: unread && !onScreen });
       if (before === undefined && isListLoaded(store.snapshot())) refetch(conversationId, LIVE_REFETCH_SPREAD_MS.personal);
       if (onScreen) return;
-      if (!own) {
+      if (unread) {
         if (before === undefined) refreshCounts(LIVE_REFETCH_SPREAD_MS.content);
         else if (before.unreadCount === 0) countOneMoreUnread();
-      } else if (before === undefined || before.unreadCount > 0) {
+      } else if (own && (before === undefined || before.unreadCount > 0)) {
         // Replying on another device read it there.
         refreshCounts(LIVE_REFETCH_SPREAD_MS.personal);
       }
     }),
 
-    client.on('message.updated', ({ conversationId, message }) => {
-      // A message changes only when a moderator removes it (Eltanin): it comes as its tombstone.
-      const { id, deletedAt, removedByModerator } = message;
-      if (deletedAt !== null) applyRemoval(conversationId, id, { deletedAt, removedByModerator });
+    client.on('message.deleted', ({ conversationId, messageId, deletedAt, removedByModerator }) => {
+      applyRemoval(conversationId, messageId, { deletedAt, removedByModerator });
     }),
 
     client.on('conversation.updated', ({ conversationId }) => {

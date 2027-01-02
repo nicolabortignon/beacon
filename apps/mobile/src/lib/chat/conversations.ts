@@ -2,12 +2,12 @@
 // and the realtime routing keeps up to date whether the tab has been opened or not. Pages load as in
 // other lists (pagedList.ts); on top of that, a first page checked quietly, messages arriving (the
 // conversation moves to the top with its new preview and unread count), a message removed (its
-// preview goes blank), marking read, a conversation fetched again, and one the reader left. Pure, so
+// preview says so), marking read, a conversation fetched again, and one the reader left. Pure, so
 // it can be unit-tested in Node.
 
 import { CHAT_LIMITS, type Conversation, type ConversationMessage, type Page } from '@beacon/core';
 import { createListReducer, initialListState, type ListAction, type ListState } from '../pagedList';
-import { isNewerId, messageText } from './model';
+import { isNewerId, messageText, type MessageRemoval } from './model';
 
 /** How often the Chat tab checks its first page while it's in view and the stream isn't live. */
 export const CONVERSATIONS_REFRESH_MS = 60_000;
@@ -19,15 +19,17 @@ export type ConversationsAction =
   /** The first page fetched again in the background. */
   | { readonly type: 'checked'; readonly page: Page<Conversation> }
   /**
-   * A message was sent in it. `counts`: someone else's, in a conversation the reader isn't looking at,
-   * so it adds one to the unread count. The reader's own marks it read (sending does).
+   * A message was sent in it. `counts`: someone else's, still there, in a conversation the reader
+   * isn't looking at, so it adds one to the unread count. The reader's own marks it read (sending
+   * does). One deleted by the time it came (a replayed event) previews as removed.
    */
   | { readonly type: 'message'; readonly message: ConversationMessage; readonly own: boolean; readonly counts: boolean }
   /**
    * A message in it was deleted (a moderator removed it): when it's the last message, its preview
-   * loses its excerpt, as the server's does. Nothing moves.
+   * loses its excerpt and says how, as the server's does. Nothing moves, and the unread count is left
+   * to a fetch (the routing asks for one).
    */
-  | { readonly type: 'removal'; readonly conversationId: string; readonly messageId: string }
+  | { readonly type: 'removal'; readonly conversationId: string; readonly messageId: string; readonly removal: MessageRemoval }
   /** Read up to this message, here or by replying. */
   | { readonly type: 'read'; readonly conversationId: string; readonly upTo: string }
   /** Fetched again (or made): put in its place by its last activity. */
@@ -132,7 +134,7 @@ export function conversationsReducer(state: ConversationsState, action: Conversa
         lastMessage: {
           id: message.id,
           author: message.author,
-          excerpt: excerptOf(message.body),
+          excerpt: message.deletedAt === null ? excerptOf(message.body) : null,
           createdAt: message.createdAt,
           deletedAt: message.deletedAt,
           removedByModerator: message.removedByModerator,
@@ -146,8 +148,9 @@ export function conversationsReducer(state: ConversationsState, action: Conversa
     case 'removal': {
       const current = state.items.find((item) => item.id === action.conversationId);
       const last = current?.lastMessage;
-      if (current === undefined || last === null || last === undefined || last.id !== action.messageId || last.excerpt === null) return state;
-      const next: Conversation = { ...current, lastMessage: { ...last, excerpt: null } };
+      if (current === undefined || last === null || last === undefined || last.id !== action.messageId || last.deletedAt !== null) return state;
+      const { deletedAt, removedByModerator } = action.removal;
+      const next: Conversation = { ...current, lastMessage: { ...last, excerpt: null, deletedAt, removedByModerator } };
       return { ...state, items: state.items.map((item) => (item === current ? next : item)) };
     }
     case 'read': {
