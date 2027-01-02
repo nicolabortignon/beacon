@@ -456,7 +456,8 @@ macro_rules! select_conversations {
                     lm.created_at as last_created_at, lm.author_id as last_author_id, \
                     lm.display_name as last_author_display_name, \
                     lm.job_title as last_author_job_title, \
-                    lm.department as last_author_department, lm.photo_media_id as last_author_photo, \
+                    lm.department as last_author_department, \
+                    lm.photo_media_id as last_author_photo, \
                     lm.deleted_at as last_deleted_at, \
                     lm.removed_by_moderator as last_removed_by_moderator \
              from conversation_members m \
@@ -466,7 +467,8 @@ macro_rules! select_conversations {
                         left(case when msg.deleted_at is null then msg.body else '' end, $3) \
                             as body_start, \
                         msg.created_at, msg.author_id, msg.deleted_at, \
-                        msg.removed_by_moderator, a.display_name, a.job_title, a.department \
+                        msg.removed_by_moderator, a.display_name, a.job_title, a.department, \
+                        a.photo_media_id \
                  from chat_messages msg join users a on a.id = msg.author_id \
                  where msg.conversation_id = c.id and ",
             $crate::policy::sql_sees_message!(),

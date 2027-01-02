@@ -96,6 +96,14 @@ Pickers and trays are labelled ("Department", "Location"); the chosen value is r
 
 ## Slices 3 and 4: profile photos
 
+**Slice 3 as built** (`feature/canopus-photos-server-2`, Martin's agent, 2027-01-02; where it differs from the sections below, this wins):
+- **Migration `0025_profile_photos.sql`** (0016–0024 were taken or reserved), with the columns below.
+- **Two steps, as the organisation's logo** (Fomalhaut part 3), not a multipart `PUT`: `POST /uploads` (unchanged, with its own limits, `BEACON_UPLOAD_MAX_MB` among them), then `PUT /users/me/photo {uploadId}` → `200 User`. The upload must be the caller's, on no post, an image, and at least 128 px on each side; refusals are `422` on `uploadId` ("Choose a JPEG, PNG, GIF or WebP image.", "This upload isn't available. Upload the photo again.", "Choose a photo at least 128 pixels wide and tall.", and the worker's).
+- **Never decoded in the server** (Gienah): the media worker's new `photo` job (`beacon_media::process_photo`) remakes the upload's `large` variant (at most 1,600 px, always a still: an animation's first frame), probed first. Its answer is read as hostile and must be two still JPEG squares, `large` from 128 to 512 px and `thumb` exactly 128 (`PHOTO_VARIANTS`; `ExpectedVariant` gained `min_side`). JPEG rather than the logo's lossless WebP: photos are what JPEG is for, and the byte bounds below need it. The job counts against the person's images in progress, as uploads do.
+- **Replaced and removed photos** are detached in the change's transaction, so they answer `404` at once, and the hourly clean-up deletes them, files and all, 30 days later, as it does replaced logos and edited posts' attachments. A change that fails after its photo was stored takes the photo back, row first and only while nobody's photo is it (a lost commit), then its files.
+- **Audit:** own changes `user.updated` `{"fields": ["photo"]}`; an owner's or admin's removal `user.photo_removed` `{"source": "upload" | "entra"}`, the removed photo's source, for Dubhe.
+- **Serving** is the existing `GET /media/{id}/{variant}` with its `private, max-age=31536000, immutable` caching: a new photo is a new ID.
+
 ### Storage (slice 3, migration `0016_profile_photos.sql`)
 
 `The number is **provisional** (Martin, 2027-01-02 00:42 UTC): develop has up to 0015, Enif takes 0016 and Eltanin part 1 0017 if they merge first, so photos take the next free number at merge, and Martin renumbers.
