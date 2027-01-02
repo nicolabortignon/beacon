@@ -1,3 +1,4 @@
+import { extractBeaconMarkdown } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import {
   activeToken,
@@ -254,5 +255,18 @@ describe('segmentsFromSource', () => {
       '',
     ];
     for (const source of sources) expect(serializeSegments(segmentsFromSource(source))).toBe(source);
+  });
+
+  it('keeps images placed in the text exactly as written, so editing a post keeps them where they are', () => {
+    const PHOTO = '0190a5d0-ac96-774b-bcce-b302099a8059';
+    const PLAN = '0190a5d0-ac96-774b-bcce-b302099a805a';
+    const source = `Our new office:\n![The reception](attachment:${PHOTO})\nThanks @[Ada Lovelace](user:${ADA})!\n\n> ![](attachment:${PLAN})`;
+    const segments = segmentsFromSource(source);
+    expect(segments).toEqual([text(`Our new office:\n![The reception](attachment:${PHOTO})\nThanks `), ada, text(`!\n\n> ![](attachment:${PLAN})`)]);
+    expect(serializeSegments(segments)).toBe(source);
+    expect(extractBeaconMarkdown(prepareBody(serializeSegments(segments))).images).toEqual([
+      { attachmentId: PHOTO, alt: 'The reception' },
+      { attachmentId: PLAN, alt: '' },
+    ]);
   });
 });

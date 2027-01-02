@@ -1,6 +1,6 @@
 // Test data shared by the app's tests. Only tests import this file, so none of it ships.
 
-import type { Post, PostViewer, ReactionSummary } from '@beacon/core';
+import type { Attachment, Post, PostViewer, ReactionSummary } from '@beacon/core';
 
 /** No reactions: all seven counts zero, and none of the person's own. */
 export function noReactionsFixture(): ReactionSummary {
@@ -43,5 +43,23 @@ export function postViewer(flags: Partial<PostViewer> = {}): PostViewer {
     following: false,
     muted: false,
     ...flags,
+  };
+}
+
+/** An image attachment with all three variants (a file with `kind: 'file'` and only `full`). */
+export function attachmentFixture(id: string, overrides: Partial<Attachment> = {}): Attachment {
+  return {
+    id,
+    kind: 'image',
+    name: `${id}.jpg`,
+    contentType: 'image/jpeg',
+    size: 1,
+    width: 1600,
+    height: 1200,
+    animated: false,
+    placeholder: null,
+    altText: '',
+    urls: { full: `/api/v1/media/${id}/full`, large: `/api/v1/media/${id}/large`, thumb: `/api/v1/media/${id}/thumb` },
+    ...overrides,
   };
 }
