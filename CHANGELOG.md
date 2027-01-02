@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.81] - 2027-01-02
+
 Peacock, part 2 of 4: owners and admins see every group. Your organisation's owners and admins can now open every group, secret groups included, and read it as its members do, without joining.
 
 ### Added
