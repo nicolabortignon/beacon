@@ -19,6 +19,21 @@ Import people from a spreadsheet: preview every row, then invite and update ever
 - Sending and revoking an invite now wait for any change to people in progress, such as an import, instead of running alongside it.
 - In the audit log, "Updated their profile" now reads "Updated a profile", since an import updates other people's.
 
+## [0.0.40] - 2027-01-02
+
+Admin › Groups: owners and admins see every group, give groups nobody runs any more a new admin, archive groups and make them more private (Fomalhaut, part 1 of 3).
+
+### Added
+- Admin › Groups lists every group in the organisation by name: its privacy, whether it's active or archived, how many active members and admins it has, when its latest post was written and when it was created. Search by name, filter by privacy, by state and to groups without an admin (kept in the page's address, so a filtered list can be shared), and show more a page at a time.
+- Groups nobody runs any more, because their only admin was deactivated, show "No admin", and the page says how many there are, with a button to show them. Owners and admins appoint one of a group's members as its admin, in any group they can see, to replace an admin who left or add another. The company group is left out: its admins are always the organisation's owners and admins.
+- Secret groups stay private. A secret group you aren't in is listed as "Secret group you're not in", after the other groups, with when it was created, whether it's archived and how many admins it has, but not its name, how many members it has or when it was last posted in; searching never finds it. That's a little more than the audit log showed (an admin leaving a group isn't recorded there), so the page can find secret groups nobody runs. When such a group has no admin, you can still have one appointed: Beacon makes the member who has been in it longest an admin (a moderator first, if there is one), without showing you who's in it. The audit log then names who was appointed, as it names everyone given a role in a secret group, so this reveals one of its members to owners and admins: on purpose, since they must know who holds admin powers. Doing it again would mean deactivating that person first, which is recorded under your name.
+- Changing a group's privacy from Admin follows the same rule as for the group's own admins: a group can always become more private, and less private only while it has no posts, since they were written for a smaller audience. Making a group secret cancels its pending requests to join, and if you aren't in it, you're told first that it will go out of your sight. Archiving and unarchiving ask first, as on the group's page.
+- Appointing admins and changing privacy are recorded in the audit log ("Appointed a group admin"; a privacy change with what it was and what it became), and are limited to 60 a minute per owner or admin. When Beacon can't be reached, archiving and unarchiving offer "Try again" from their message. New API: `GET /admin/groups`, `POST /admin/groups/{id}/admins` and `PUT /admin/groups/{id}/privacy`.
+
+### Fixed
+- Archiving or unarchiving a group now goes by the person's role as it is when the change is made, not as their sign-in knew it when the request arrived: an organisation admin demoted or deactivated while the request waited can no longer archive someone else's group.
+- Joining a closed group does the same: an organisation owner or admin demoted while their request waited now asks to join, as everyone else does, instead of joining straight away.
+
 ## [0.0.39] - 2027-01-02
 
 In the app, the results of what you do show as a short message at the bottom, with Try again where it helps; and group chats show who's in them, on the web and in the app.

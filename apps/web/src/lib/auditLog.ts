@@ -27,6 +27,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'group.role_changed': 'Changed someone’s group role',
   'group.request_approved': 'Approved a request to join',
   'group.request_declined': 'Declined a request to join',
+  'group.admin_appointed': 'Appointed a group admin',
   'post.removed': 'Removed a post',
   'post.pinned': 'Pinned a post',
   'post.unpinned': 'Unpinned a post',

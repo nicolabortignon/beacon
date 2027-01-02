@@ -73,6 +73,10 @@ pub enum Limit {
     ImportPreview,
     /// Imports one owner or admin applies: 10 an hour. Each may change up to 3,000 people.
     ImportPeople,
+    /// Changes one owner or admin makes to groups from the admin console (appointing admins,
+    /// changing privacy): 60 a minute, so a stolen admin session can't rearrange every group in
+    /// seconds.
+    ManageGroups,
 }
 
 impl Limit {
@@ -85,7 +89,11 @@ impl Limit {
             Self::Create => 20,
             Self::RealtimeConnect => 30,
             Self::React | Self::MarkRead => 120,
-            Self::ViewReport | Self::Search | Self::ChatMessage | Self::ManagePeople => 60,
+            Self::ViewReport
+            | Self::Search
+            | Self::ChatMessage
+            | Self::ManagePeople
+            | Self::ManageGroups => 60,
             Self::Typeahead | Self::ChatRead => 300,
             Self::Edit | Self::Upload | Self::LinkPreview | Self::ImportPreview => 30,
             Self::Announce | Self::ImportPeople => 10,

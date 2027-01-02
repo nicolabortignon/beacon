@@ -7,7 +7,9 @@ mod common;
 
 use axum::http::StatusCode;
 use common::accounts::TestApp;
-use common::groups::{Person, answer, code, group_uri, id_of};
+use common::groups::{
+    Person, answer, code, group_uri, hold_row, id_of, send_in_background, until_waiting_for_locks,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -320,6 +322,32 @@ async fn org_owners_and_admins_join_closed_groups_without_asking(db: PgPool) {
         ]
     );
     assert!(app.audit("group.member_added").await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_admin_demoted_while_waiting_to_join_asks_instead(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let admin = app.person("Priya", "admin").await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "closed").await;
+    let held = hold_row(&app, "groups", id_of(&group)).await;
+    let joining = send_in_background(&app, admin.post(&group_uri(&group, "/join")));
+    until_waiting_for_locks(&app, 1).await;
+    // Demoted while the request waited for the group: it goes by the role she has now.
+    sqlx::query("update users set org_role = 'member' where id = $1")
+        .bind(admin.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    held.rollback().await.unwrap();
+
+    let (status, joined) = joining.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    assert_eq!(joined["request"]["user"]["displayName"], "Priya");
+    assert_eq!(joined["group"]["viewerRole"], Value::Null);
+    assert!(app.audit("group.joined_as_org_admin").await.is_empty());
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

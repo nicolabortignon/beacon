@@ -18,7 +18,7 @@ use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
 use crate::policy;
-use crate::users::{OrgRole, UserSummary};
+use crate::users::{self, OrgRole, UserSummary};
 
 /// Most people added in one request.
 pub const MAX_ADD: usize = 50;
@@ -146,7 +146,14 @@ pub(crate) async fn join(
     Path(id): Path<String>,
 ) -> Result<Json<JoinGroupResponse>, ApiError> {
     let mut tx = auth.db.begin().await?;
-    let (group, facts, actor) = super::lock_visible(&mut tx, &auth, &id).await?;
+    let (group, facts, _) = super::lock_visible(&mut tx, &auth, &id).await?;
+    // Organisation owners and admins join closed groups without asking, so their role counts as
+    // it is now, once the group's lock is theirs, not as their session saw it: demoting them
+    // waits until this commits, and a demotion that came first means they ask like everyone.
+    let org_role = users::current_role_held(&mut tx, auth.user.id)
+        .await?
+        .ok_or(ApiError::Forbidden("Only active people can join groups."))?;
+    let actor = group.actor(org_role)?;
     let as_org_admin = policy::joins_as_org_admin(&facts, &actor);
     let request = if actor.group_role.is_some() {
         None
@@ -156,7 +163,7 @@ pub(crate) async fn join(
     } else {
         policy::join(&facts, &actor)?;
         let role = if group.is_company {
-            policy::company_group_role(auth.user.org_role)
+            policy::company_group_role(org_role)
         } else {
             GroupRole::Member
         };
@@ -175,7 +182,7 @@ pub(crate) async fn join(
                     action: Action::GroupJoinedAsOrgAdmin,
                     target_id: Some(group.id),
                     details: json!({
-                        "orgRole": auth.user.org_role.as_str(),
+                        "orgRole": org_role.as_str(),
                         "role": role.as_str(),
                         "requestId": closed_request,
                     }),
@@ -189,7 +196,7 @@ pub(crate) async fn join(
     let group = super::load(&mut tx, group.id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?
-        .into_group(auth.user.org_role)?;
+        .into_group(org_role)?;
     tx.commit().await?;
     state.realtime().wake();
     Ok(Json(JoinGroupResponse { group, request }))

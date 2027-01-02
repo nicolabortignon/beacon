@@ -14,6 +14,7 @@ pub mod db;
 pub mod engagement;
 pub mod feed;
 pub mod groups;
+pub mod groups_admin;
 pub mod hashtags;
 pub mod healthcheck;
 pub mod http;

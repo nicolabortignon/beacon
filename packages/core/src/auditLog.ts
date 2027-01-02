@@ -30,6 +30,7 @@ export type AuditAction =
   | 'group.role_changed'
   | 'group.request_approved'
   | 'group.request_declined'
+  | 'group.admin_appointed'
   | 'post.removed'
   | 'post.pinned'
   | 'post.unpinned'
@@ -64,6 +65,7 @@ export const AUDIT_ACTIONS = [
   'group.role_changed',
   'group.request_approved',
   'group.request_declined',
+  'group.admin_appointed',
   'post.removed',
   'post.pinned',
   'post.unpinned',

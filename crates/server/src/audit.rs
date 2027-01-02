@@ -46,6 +46,9 @@ pub enum Action {
     GroupRoleChanged,
     GroupRequestApproved,
     GroupRequestDeclined,
+    /// An organisation owner or admin appointed a group admin from the admin console: a member
+    /// they named, or the member there longest (`automatic`), in a group nobody ran.
+    GroupAdminAppointed,
     /// Someone other than its author deleted a post.
     PostRemoved,
     PostPinned,
@@ -72,7 +75,7 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -92,6 +95,7 @@ impl Action {
         Self::GroupRoleChanged,
         Self::GroupRequestApproved,
         Self::GroupRequestDeclined,
+        Self::GroupAdminAppointed,
         Self::PostRemoved,
         Self::PostPinned,
         Self::PostUnpinned,
@@ -134,7 +138,8 @@ impl Action {
             | Self::GroupMemberRemoved
             | Self::GroupRoleChanged
             | Self::GroupRequestApproved
-            | Self::GroupRequestDeclined => "group",
+            | Self::GroupRequestDeclined
+            | Self::GroupAdminAppointed => "group",
             Self::PostRemoved | Self::PostPinned | Self::PostUnpinned | Self::PollClosed => "post",
             Self::CommentRemoved => "comment",
             Self::AnnouncementPublished
@@ -164,6 +169,7 @@ impl Action {
             Self::GroupRoleChanged => "group.role_changed",
             Self::GroupRequestApproved => "group.request_approved",
             Self::GroupRequestDeclined => "group.request_declined",
+            Self::GroupAdminAppointed => "group.admin_appointed",
             Self::PostRemoved => "post.removed",
             Self::PostPinned => "post.pinned",
             Self::PostUnpinned => "post.unpinned",

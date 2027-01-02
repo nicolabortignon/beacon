@@ -16,6 +16,7 @@ import {announcementQuery} from './lib/announcements';
 import {auditFiltersFrom} from './lib/auditLog';
 import {conversationQuery} from './lib/chat';
 import {groupQuery} from './lib/groups';
+import {groupsFiltersFrom} from './lib/groupsAdmin';
 import {profileQuery} from './lib/people';
 import {peopleFiltersFrom} from './lib/peopleAdmin';
 import {
@@ -63,6 +64,7 @@ const pages = {
   ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  adminGroups: lazyRouteComponent(() => import('./routes/admin-groups'), 'AdminGroupsPage'),
   adminPeopleImport: lazyRouteComponent(
     () => import('./routes/admin-people-import'),
     'AdminPeopleImportPage'
@@ -372,6 +374,14 @@ const adminPeopleImportRoute = createRoute({
   component: pages.adminPeopleImport
 });
 
+/** Every group, filtered by what its address says (see groupsFiltersFrom). */
+const adminGroupsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'groups',
+  validateSearch: groupsFiltersFrom,
+  component: pages.adminGroups
+});
+
 /** Company announcements, live and ended, each linking to its report. */
 const adminAnnouncementsRoute = createRoute({
   getParentRoute: () => adminRoute,
@@ -473,6 +483,7 @@ const routeTree = rootRoute.addChildren([
       adminIndexRoute,
       adminPeopleRoute,
       adminPeopleImportRoute,
+      adminGroupsRoute,
       adminAnnouncementsRoute,
       adminAuditRoute,
       adminSampleDataRoute

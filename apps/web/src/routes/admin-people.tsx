@@ -35,8 +35,8 @@ import {formatRelativeTime, plural} from '../lib/format';
 import {personHref} from '../lib/links';
 import {adminPeopleQuery, personName, ROLE_LABELS, STATUS_LABELS} from '../lib/peopleAdmin';
 import {isAdminRole, useCurrentUser} from '../lib/session';
+import {useAnnounceResults} from '../lib/useAnnounceResults';
 import {useShowMore} from '../lib/useShowMore';
-import {announce} from '../ui/announce';
 import {InviteButton} from '../people-admin/InviteDialog';
 import {PersonActions} from '../people-admin/PersonActions';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
@@ -47,6 +47,7 @@ export const PEOPLE_SEARCH_DELAY_MS = 300;
 /** The Admin pages: owners have them all; admins all but those for owners only. */
 const ADMIN_PAGES = [
   {href: '/admin/people', label: 'People', isOwnerOnly: false},
+  {href: '/admin/groups', label: 'Groups', isOwnerOnly: false},
   {href: '/admin/announcements', label: 'Announcements', isOwnerOnly: false},
   {href: '/admin/audit', label: 'Audit log', isOwnerOnly: false},
   {href: '/admin/sample-data', label: 'Sample data', isOwnerOnly: true}
@@ -195,7 +196,10 @@ export function AdminPeoplePage() {
     }
   }
 
-  useAnnounceResults(filters, people.isSuccess ? items.length : undefined, people.hasNextPage);
+  useAnnounceResults(filters, people.isSuccess ? items.length : undefined, people.hasNextPage, {
+    none: 'No one matches these filters.',
+    some: announcedPeople
+  });
 
   if (!user) return null;
   const isOnlyOwner = user.orgRole === 'owner' && activeOwners === 1;
@@ -221,7 +225,12 @@ export function AdminPeoplePage() {
         </InlineAlert>
       )}
       <search ref={searchArea} aria-label="People" className={filterBar}>
-        <SearchFilter value={filters.q} onChange={q => filter({q})} />
+        <SearchFilter
+          label="Search people"
+          description="Name, email, job title or department."
+          value={filters.q}
+          onChange={q => filter({q})}
+        />
         <Picker
           label="Status"
           selectedKey={filters.status ?? 'any'}
@@ -358,11 +367,18 @@ export function AdminPeoplePage() {
   );
 }
 
-/** The search, which waits for a pause in typing before it changes the address. */
-function SearchFilter({
+/**
+ * An Admin page's search, which waits for a pause in typing before it changes the address. Used
+ * by People and Groups.
+ */
+export function SearchFilter({
+  label,
+  description,
   value,
   onChange
 }: {
+  label: string;
+  description: string;
   value: string | undefined;
   onChange: (q: string | undefined) => void;
 }) {
@@ -381,8 +397,8 @@ function SearchFilter({
   }, [text, value, onChange]);
   return (
     <SearchField
-      label="Search people"
-      description="Name, email, job title or department."
+      label={label}
+      description={description}
       value={text}
       maxLength={100}
       onChange={setText}
@@ -392,32 +408,9 @@ function SearchFilter({
   );
 }
 
-/**
- * Says how many people the filters found, once they change and the first page arrives, so screen
- * reader users know the table changed under them.
- */
-function useAnnounceResults(
-  filters: AdminPeopleFilters,
-  count: number | undefined,
-  hasMore: boolean
-) {
-  const key = JSON.stringify(filters);
-  const announced = useRef<string | null>(null);
-  useEffect(() => {
-    if (count === undefined) return;
-    if (announced.current === null) {
-      // The page's first list is what it opened with: nothing changed under anyone.
-      announced.current = key;
-      return;
-    }
-    if (announced.current === key) return;
-    announced.current = key;
-    announce(
-      count === 0
-        ? 'No one matches these filters.'
-        : `${plural(count, 'person', 'people')}${hasMore ? ', and more to show' : ''}.`
-    );
-  }, [key, count, hasMore]);
+/** How many people the filters found, for the shared announcer. */
+function announcedPeople(count: number): string {
+  return plural(count, 'person', 'people');
 }
 
 /** The row header: a link to the profile for people who have joined. */

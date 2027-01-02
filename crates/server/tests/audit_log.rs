@@ -679,10 +679,15 @@ async fn a_secret_groups_entries_keep_only_facts_that_name_nothing(db: PgPool) {
             json!({"role": "moderator"}),
         ),
         owner.delete(&uri(&format!("/members/{}", sam.id))),
-        owner.patch(
-            &uri(""),
-            json!({"description": "Top secret.", "privacy": "secret"}),
+        // From the admin console: an admin appointed, and the group made secret.
+        joiner
+            .post(&format!("/api/v1/admin/groups/{}/admins", id_of(&group)))
+            .json(json!({"userId": theo.id})),
+        owner.put(
+            &format!("/api/v1/admin/groups/{}/privacy", id_of(&group)),
+            json!({"privacy": "secret"}),
         ),
+        owner.patch(&uri(""), json!({"description": "Top secret."})),
         owner.post(&uri("/archive")),
         owner.post(&uri("/unarchive")),
     ];
@@ -720,6 +725,8 @@ async fn a_secret_groups_entries_keep_only_facts_that_name_nothing(db: PgPool) {
             ("group.unarchived", vec![]),
             ("group.archived", vec![]),
             ("group.updated", vec!["fields"]),
+            ("group.updated", vec!["fields"]),
+            ("group.admin_appointed", vec!["automatic", "from", "userId"]),
             ("group.member_removed", vec!["role", "userId"]),
             ("group.role_changed", vec!["from", "to", "userId"]),
             ("group.member_added", vec!["role", "userId"]),
