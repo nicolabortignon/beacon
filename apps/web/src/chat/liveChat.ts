@@ -180,12 +180,17 @@ export function routeChatEvents(
         return;
       }
       const filters = [{queryKey: chatKeys.messages(conversationId), exact: true}];
-      void writeOverFetches(queryClient, filters, () =>
-        patchMessage(queryClient, conversationId, messageId, message =>
-          message.deletedAt === null
-            ? {...message, reactions: {...message.reactions, counts: {...counts}, total}}
-            : message
-        )
+      // A reload on its way (a resync's, say) may bring more than the counts: it's asked again.
+      void writeOverFetches(
+        queryClient,
+        filters,
+        () =>
+          patchMessage(queryClient, conversationId, messageId, message =>
+            message.deletedAt === null
+              ? {...message, reactions: {...message.reactions, counts: {...counts}, total}}
+              : message
+          ),
+        {redoRefetches: true}
       );
     }),
 
@@ -193,12 +198,16 @@ export function routeChatEvents(
       // A change made here shows its own answer.
       if (hasLocalChange(queryClient, messageReactionKey(messageId))) return;
       const filters = [{queryKey: chatKeys.messages(conversationId), exact: true}];
-      void writeOverFetches(queryClient, filters, () =>
-        patchMessage(queryClient, conversationId, messageId, message =>
-          message.deletedAt === null && message.reactions.viewerReaction !== reaction
-            ? {...message, reactions: {...message.reactions, viewerReaction: reaction}}
-            : message
-        )
+      void writeOverFetches(
+        queryClient,
+        filters,
+        () =>
+          patchMessage(queryClient, conversationId, messageId, message =>
+            message.deletedAt === null && message.reactions.viewerReaction !== reaction
+              ? {...message, reactions: {...message.reactions, viewerReaction: reaction}}
+              : message
+          ),
+        {redoRefetches: true}
       );
     }),
 

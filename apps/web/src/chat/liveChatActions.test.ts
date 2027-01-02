@@ -94,7 +94,30 @@ async function setUp(messages: ConversationMessage[] = [quoted, reply]) {
     queryClient.clear();
   });
   const messagesAsked = () => api.calls('GET /api/v1/conversations/:id/messages').length;
-  return {queryClient, socket, messagesAsked};
+  return {api, queryClient, socket, messagesAsked};
+}
+
+/**
+ * A reload of the messages on its way, as after a reconnect's resync, that answers only when
+ * `answer` is called; until then any later one answers at once.
+ */
+async function reloadOnItsWay(
+  {api, queryClient, messagesAsked}: Awaited<ReturnType<typeof setUp>>,
+  messages: ConversationMessage[] = [quoted, reply]
+) {
+  let answer: () => void = () => {};
+  api.on(
+    'GET /api/v1/conversations/:id/messages',
+    () =>
+      new Promise<Response>(resolve => {
+        answer = () => resolve(json(messagesPageFixture(messages)));
+      })
+  );
+  const asked = messagesAsked();
+  void queryClient.invalidateQueries({queryKey: chatKeys.messages(direct)});
+  await vi.waitFor(() => expect(messagesAsked()).toBe(asked + 1));
+  api.on('GET /api/v1/conversations/:id/messages', () => json(messagesPageFixture(messages)));
+  return {asked, answer: () => answer()};
 }
 
 const cached = (queryClient: QueryClient) =>
@@ -208,6 +231,26 @@ describe('message.reactions.changed', () => {
     settle();
     await vi.waitFor(() => expect(messagesAsked()).toBe(asked + 1));
   });
+
+  it('starts a reload that was on its way again once the counts are in', async () => {
+    const setup = await setUp();
+    const {queryClient, socket, messagesAsked} = setup;
+    const reload = await reloadOnItsWay(setup);
+
+    socket.send('message.reactions.changed', {
+      conversationId: direct,
+      messageId: messageId(1),
+      counts: {...reactions().counts, love: 1},
+      total: 3
+    });
+
+    // The reload is cancelled for the counts to go in, then asked again: it may bring more.
+    await vi.waitFor(() => expect(messagesAsked()).toBe(reload.asked + 2));
+    reload.answer();
+    await vi.waitFor(() =>
+      expect(queryClient.getQueryState(chatKeys.messages(direct))?.fetchStatus).toBe('idle')
+    );
+  });
 });
 
 describe('message.own_reaction.changed', () => {
@@ -223,5 +266,20 @@ describe('message.own_reaction.changed', () => {
     await vi.waitFor(() => expect(cached(queryClient)[0]?.reactions.viewerReaction).toBeNull());
     // The counts come with message.reactions.changed.
     expect(cached(queryClient)[0]?.reactions.total).toBe(2);
+  });
+
+  it('starts a reload that was on its way again once the reaction is in', async () => {
+    const setup = await setUp();
+    const {socket, messagesAsked} = setup;
+    const reload = await reloadOnItsWay(setup);
+
+    socket.send('message.own_reaction.changed', {
+      conversationId: direct,
+      messageId: messageId(1),
+      reaction: null
+    });
+
+    await vi.waitFor(() => expect(messagesAsked()).toBe(reload.asked + 2));
+    reload.answer();
   });
 });
