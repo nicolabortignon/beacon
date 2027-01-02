@@ -95,7 +95,10 @@ export function useThreadActions({
   conversation: Conversation;
   content: ThreadContent;
   reader: Pick<UserSummary, 'id'>;
-  /** Loads the next page of older messages (the thread's query's `fetchNextPage`). */
+  /**
+   * Loads the next page of older messages (the thread's query's `fetchNextPage`), rejecting when
+   * it fails.
+   */
   loadOlder: () => Promise<unknown>;
 }): ThreadActions {
   const queryClient = useQueryClient();
@@ -106,6 +109,9 @@ export function useThreadActions({
   const [whoReacted, setWhoReacted] = useState<string | null>(null);
   const [reporting, setReporting] = useState<{messageId: string; opening: number} | null>(null);
   const openings = useRef(0);
+  // The search for a quoted message under way: a new one, or the conversation going, stops it.
+  const finding = useRef<AbortController | null>(null);
+  useEffect(() => () => finding.current?.abort(), []);
 
   const live = (messageId: string | null | undefined) => {
     const message = messageId ? content.sources.get(messageId) : undefined;
@@ -197,7 +203,12 @@ export function useThreadActions({
         openings.current += 1;
         setReporting({messageId, opening: openings.current});
       },
-      onFindMessage: messageId => findMessage(queryClient, id, messageId, {loadOlder, hasOlder})
+      onFindMessage: messageId => {
+        finding.current?.abort();
+        const search = new AbortController();
+        finding.current = search;
+        return findMessage(queryClient, id, messageId, {loadOlder, hasOlder, signal: search.signal});
+      }
     },
     composer: {
       replyingTo: replySource

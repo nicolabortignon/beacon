@@ -8,6 +8,7 @@ import {
   type MessagesData,
   messagesInOrder
 } from '../lib/chat';
+import {ApiProblemError} from '../lib/http';
 import {createQueryClient} from '../lib/queryClient';
 import {toast} from '../lib/toast';
 import {
@@ -312,5 +313,37 @@ describe('findMessage', () => {
     expect(await findMessage(queryClient, id, 'missing', {loadOlder, hasOlder: () => false})).toBe(false);
     expect(loadOlder).toHaveBeenCalledTimes(5);
     expect(toast).toHaveBeenCalledWith('neutral', 'That message is too far back to show here.');
+  });
+
+  it('says older messages couldn’t be loaded when a page fails, not that it’s too far back', async () => {
+    const loadOlder = vi.fn(async () => {
+      throw new ApiProblemError(503, {type: 'about:blank', title: 'Unavailable', status: 503});
+    });
+
+    expect(await findMessage(queryClient, id, 'missing', {loadOlder, hasOlder: () => true})).toBe(false);
+
+    expect(loadOlder).toHaveBeenCalledOnce();
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      'negative',
+      'The quoted message couldn’t be loaded. Beacon ran into a problem. Try again in a moment.'
+    );
+  });
+
+  it('stops, saying nothing, once it’s no longer wanted', async () => {
+    const stop = new AbortController();
+    const loadOlder = vi.fn(async () => {
+      // The reader went to another conversation while the first page loaded.
+      stop.abort();
+    });
+
+    const found = await findMessage(queryClient, id, 'missing', {
+      loadOlder,
+      hasOlder: () => true,
+      signal: stop.signal
+    });
+
+    expect(found).toBe(false);
+    expect(loadOlder).toHaveBeenCalledOnce();
+    expect(toast).not.toHaveBeenCalled();
   });
 });

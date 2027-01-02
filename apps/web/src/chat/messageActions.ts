@@ -191,18 +191,34 @@ export const FIND_MESSAGE_PAGES = 5;
 
 /**
  * Loads older pages of the conversation, up to five, until `messageId` is among the cached
- * messages, for a quote to go to it. Says whether it's there; when it isn't, a toast says so.
+ * messages, for a quote to go to it. Says whether it's there; when it isn't, a toast says why:
+ * too far back, or a page that failed to load (`loadOlder` rejects). Once `signal` is aborted
+ * (the reader has gone to another conversation), it stops after the page on its way, saying
+ * nothing.
  */
 export async function findMessage(
   queryClient: QueryClient,
   conversationId: string,
   messageId: string,
-  {loadOlder, hasOlder}: {loadOlder: () => Promise<unknown>; hasOlder: () => boolean}
+  {
+    loadOlder,
+    hasOlder,
+    signal
+  }: {loadOlder: () => Promise<unknown>; hasOlder: () => boolean; signal?: AbortSignal}
 ): Promise<boolean> {
   const isThere = () => cachedMessage(queryClient, conversationId, messageId) !== undefined;
-  for (let page = 0; page < FIND_MESSAGE_PAGES && !isThere() && hasOlder(); page++) {
-    await loadOlder();
+  try {
+    for (let page = 0; page < FIND_MESSAGE_PAGES && !isThere() && hasOlder(); page++) {
+      if (signal?.aborted) return false;
+      await loadOlder();
+    }
+  } catch (error) {
+    if (!signal?.aborted) {
+      toast('negative', `The quoted message couldn’t be loaded. ${errorMessage(error)}`);
+    }
+    return false;
   }
+  if (signal?.aborted) return false;
   if (isThere()) return true;
   toast('neutral', 'That message is too far back to show here.');
   return false;

@@ -1,5 +1,5 @@
 import type {Conversation, ConversationMessage, ReactionSummary} from '@beacon/core';
-import {screen, waitFor, within} from '@testing-library/react';
+import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {
   directFixture,
@@ -187,6 +187,38 @@ describe('replying', () => {
 
     await waitFor(() => expect(screen.queryByText('Replying to yourself')).toBeNull());
     await waitFor(() => expect(lastAnnouncement()).toBe('Message deleted'));
+  });
+
+  it('stops looking for a quoted message once the reader leaves the conversation', async () => {
+    // Older pages answer only when let go, and each says there are more.
+    const held: (() => void)[] = [];
+    const reply = messageFixture(5, {
+      body: 'Still on?',
+      replyTo: {state: 'visible', id: messageId(1), author: summaryOf(member), excerpt: 'Lunch?', attachmentCount: 0}
+    });
+    const {user, api, router} = renderConversation([reply], {
+      [MESSAGES]: ({url}) =>
+        url.searchParams.has('before')
+          ? new Promise<Response>(resolve => {
+              held.push(() => resolve(json(messagesPageFixture([], messageId(0)))));
+            })
+          : json(messagesPageFixture([reply], messageId(5))),
+      'GET /api/v1/conversations': () => json({items: [], nextCursor: null})
+    });
+    const older = () => api.calls(MESSAGES).filter(call => call.url.searchParams.has('before'));
+    const [item] = await messageItems();
+    const before = older().length;
+
+    await user.click(within(item!).getByRole('button', {name: /^Replying to Theo Mensah/}));
+    await waitFor(() => expect(older().length).toBeGreaterThan(before));
+    act(() => void router.navigate({to: '/chat'}));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/chat'));
+    const asked = older().length;
+    for (const letGo of held) letGo();
+
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(older()).toHaveLength(asked);
+    expect(screen.queryByText('That message is too far back to show here.')).toBeNull();
   });
 
   it('cancels the reply with Escape', async () => {

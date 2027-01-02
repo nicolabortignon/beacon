@@ -213,7 +213,8 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
     conversation,
     content,
     reader,
-    loadOlder: () => messages.fetchNextPage()
+    // Rejects when the page fails, so finding a quoted message can say so.
+    loadOlder: () => messages.fetchNextPage({throwOnError: true})
   });
 
   return (
