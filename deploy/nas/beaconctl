@@ -1286,6 +1286,20 @@ cmd_verify_backup() {
   backup_tool backup verify "$1"
 }
 
+# refuse_unfinished_restore: a restore-backup or undo-restore that didn't finish left RESTORING,
+# naming its stamp. Another restore on top would rename the half-restored data as "the data from
+# before", hiding the real one: it must be undone (or finished, for an undo) first.
+refuse_unfinished_restore() {
+  local stamp
+  [ -e "$RESTORING_FILE" ] || return 0
+  stamp="$(grep -o 'undo-restore [0-9]\{14\}' "$RESTORING_FILE" | head -n 1 | cut -d' ' -f2)" || true
+  [ -n "$stamp" ] || return 0
+  err "Not restoring: an earlier restore didn't finish (RESTORING). It says:"
+  sed 's/^/  /' "$RESTORING_FILE" >&2
+  err "Put back the data from before it first: beaconctl undo-restore $stamp --yes (then restore again if you like)."
+  exit 3
+}
+
 # restore-backup <name>: replace the database and the media with a full backup. Everything that can
 # fail is done while Beacon still runs: check the backup, restore its database into a new one
 # (beacon_restore) and compare every table's row count, copy its media into objects.restoring.
@@ -1311,6 +1325,7 @@ cmd_restore_backup() {
     list_full_backups >&2
     die "There's no complete full backup $name in backups/full. Nothing was changed."
   fi
+  refuse_unfinished_restore
   if [ "$asked" = 0 ]; then
     show_backup_info "$name" >&2
     echo "Restoring it replaces Beacon's database and media with the backup's: everything since then is put aside (kept until you discard it), and Beacon stops for a minute or so." >&2
@@ -1323,9 +1338,20 @@ cmd_restore_backup() {
   acquire_lock
   ensure_dirs
   acquire_backup_lock
+  refuse_unfinished_restore
   trap '' HUP INT TERM PIPE
   start_postgres --no-recreate || die "PostgreSQL isn't running and healthy, so nothing was changed. See: beaconctl logs postgres"
-  local tag stamp started rc=0
+  local tag stamp started rc=0 kept s
+  # One restore's data from before at a time: a second restore would bury the first one's.
+  kept="$(backup_tool restore restore-kept)" || die "Couldn't find out what earlier restores kept, so nothing was changed"
+  if [ -n "$kept" ]; then
+    err "Not restoring: the data from before an earlier restore is still kept, and it must stay findable. For each:"
+    for s in $kept; do
+      err "  restore $s: keep the data in use now and delete that: beaconctl discard-restore-leftovers --yes"
+      err "  or go back to it: beaconctl undo-restore $s --yes"
+    done
+    exit 1
+  fi
   tag="$(env_get BEACON_IMAGE_TAG)"
   stamp="$(date -u +%Y%m%d%H%M%S)"
   started="$(date +%s)"
@@ -1341,9 +1367,9 @@ cmd_restore_backup() {
     die "Backup $name couldn't be staged (see above): nothing was changed, and Beacon keeps running"
   fi
   log "Staged in $(($(date +%s) - started))s"
-  if ! write_marker "$RESTORING_FILE" "A restore of the full backup $name started and hasn't finished; Beacon is stopped for it." \
-    "If beaconctl isn't running any more, it was interrupted. Run it again: beaconctl restore-backup $name" \
-    "(If it got that far, the data from before is kept as the database beacon_before_restore_$stamp and the media folder objects.before-restore-$stamp.)"; then
+  if ! write_marker "$RESTORING_FILE" "A restore of the full backup $name started and hasn't finished (stamp $stamp); Beacon is stopped for it." \
+    "If beaconctl isn't running any more, it was interrupted. Put back the data from before it: beaconctl undo-restore $stamp --yes" \
+    "(then restore again if you like). The data from before is kept as the database beacon_before_restore_$stamp and the media folder objects.before-restore-$stamp, as far as it got."; then
     backup_tool restore restore-abort > /dev/null 2>&1 || true
     die "Couldn't write $RESTORING_FILE (is the disk full?): nothing was changed, and Beacon keeps running"
   fi
@@ -1372,8 +1398,8 @@ cmd_restore_backup() {
     record restore-backup "$tag" "$name" "failed partway through the switch"
     err "Switching to backup $name failed partway, so Beacon stays stopped"
     needs_attention "Restoring backup $name failed partway through the switch (the log above says where), and Beacon is stopped. Nothing was deleted: the databases beacon, beacon_restore and beacon_before_restore_$stamp, and the media folders objects, objects.restoring and objects.before-restore-$stamp hold whatever got that far." \
-      "Fix the cause (see beaconctl logs postgres), then run the restore again: beaconctl restore-backup $name" \
-      "Then: beaconctl resolve"
+      "Fix the cause (see beaconctl logs postgres), then put back the data from before the restore: beaconctl undo-restore $stamp --yes" \
+      "Then: beaconctl resolve, and restore again if you like"
     return 2
   fi
   rm -f "$RESTORING_FILE" 2> /dev/null ||
@@ -1434,6 +1460,11 @@ cmd_undo_restore() {
   compose rm --stop --force beacon > /dev/null
   log "Putting back the database and media from before restore $stamp"
   backup_tool restore restore-unswitch "$stamp" || rc=$?
+  if [ "$rc" = 0 ] || [ "$rc" = 3 ]; then
+    # What the undone (or interrupted) restore staged is no use any more.
+    backup_tool restore restore-abort > /dev/null 2>&1 ||
+      log "Warning: couldn't remove what that restore staged; beaconctl discard-restore-leftovers --yes does"
+  fi
   if [ "$rc" = 3 ]; then
     rm -f "$RESTORING_FILE"
     record undo-restore "$tag" "$stamp" "failed (nothing changed)"

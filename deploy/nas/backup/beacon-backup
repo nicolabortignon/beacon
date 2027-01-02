@@ -23,6 +23,7 @@
 #                            the restored data is kept as beacon_restored_<stamp> and
 #                            objects.restored-<stamp>
 #   restore-abort            remove what restore-prepare staged
+#   restore-kept             the stamps of restores whose data from before is still kept
 #   discard-leftovers [--list]
 #                            remove (or list) what restores staged or kept
 #
@@ -717,31 +718,68 @@ cmd_restore_switch() {
   log "Media switched (the media from before is now objects.before-restore-$stamp)"
 }
 
+# restore-unswitch <stamp>: the reverse of restore-switch. It carries on where an earlier run of
+# it, or a restore-switch, was cut short: each half (the databases, the media) is done only if it
+# isn't already. If it changes something and then fails, it puts that back (exit 3); if it can't, or
+# the state was already half-way, exit 2.
 cmd_restore_unswitch() {
   [ $# -eq 1 ] && [[ "$1" =~ $STAMP_RE ]] || usage_error "restore-unswitch needs a stamp (14 digits)"
-  local stamp="$1" before="${DB}_before_restore_$1" restored="${DB}_restored_$1"
-  [ "$(db_state "$before")" = t ] || { log "ERROR: there's no database from before restore $stamp ($before)"; exit 3; }
-  [ -z "$(db_state "$restored")" ] && [ ! -e "$MEDIA_DIR/objects.restored-$stamp" ] ||
-    { log "ERROR: restore $stamp was already undone"; exit 3; }
-  end_sessions || true
-  if [ -n "$(db_state "$DB")" ]; then
-    renames "$DB" "$restored" "$before" "$DB" || { log "ERROR: swapping the databases back failed: nothing was changed"; exit 3; }
-  else
-    renames "$before" "$DB" || { log "ERROR: renaming $before back failed: nothing was changed"; exit 3; }
+  local stamp="$1" before="${DB}_before_restore_$1" restored="${DB}_restored_$1" swapped=0 bstate rstate
+  local media_before="$MEDIA_DIR/objects.before-restore-$1" media_restored="$MEDIA_DIR/objects.restored-$1"
+  bstate="$(db_state "$before")" && rstate="$(db_state "$restored")" ||
+    { log "ERROR: couldn't ask PostgreSQL about the databases"; exit 3; }
+  if [ "$bstate" = t ]; then
+    [ -z "$rstate" ] || { log "ERROR: both $before and $restored exist: see which one to keep"; exit 2; }
+    end_sessions || true
+    if [ -n "$(db_state "$DB")" ]; then
+      renames "$DB" "$restored" "$before" "$DB" || { log "ERROR: swapping the databases back failed: nothing was changed"; exit 3; }
+    else
+      renames "$before" "$DB" || { log "ERROR: renaming $before back failed: nothing was changed"; exit 3; }
+    fi
+    swapped=1
+    log "Database from before restore $stamp is back (the restored one is now $restored)"
+  elif [ -n "$rstate" ]; then
+    log "The database from before restore $stamp is already back (an earlier undo got this far)"
+  elif [ ! -e "$media_before" ]; then
+    log "ERROR: nothing from before restore $stamp is kept (no $before, no objects.before-restore-$stamp)"
+    exit 3
   fi
-  log "Database from before restore $stamp is back (the restored one is now $restored)"
-  [ -e "$MEDIA_DIR/objects.before-restore-$stamp" ] || { log "There's no media from before restore $stamp: the media stays as it is"; return 0; }
-  if [ -e "$MEDIA_DIR/objects" ] && ! mv "$MEDIA_DIR/objects" "$MEDIA_DIR/objects.restored-$stamp"; then
-    log "ERROR: couldn't move the restored media aside: putting the restored database back"
-    if renames "$DB" "$before" "$restored" "$DB"; then exit 3; fi
-    exit 2
+  if [ ! -e "$media_before" ]; then
+    log "There's no media from before restore $stamp aside: the media stays as it is"
+    return 0
   fi
-  if ! mv "$MEDIA_DIR/objects.before-restore-$stamp" "$MEDIA_DIR/objects"; then
+  if [ -e "$MEDIA_DIR/objects" ]; then
+    if [ -e "$media_restored" ] || ! mv "$MEDIA_DIR/objects" "$media_restored"; then
+      log "ERROR: couldn't move the restored media aside"
+      if [ "$swapped" = 1 ] && renames "$DB" "$before" "$restored" "$DB"; then exit 3; fi
+      exit 2
+    fi
+  fi
+  if ! mv "$media_before" "$MEDIA_DIR/objects"; then
     log "ERROR: couldn't put the media from before back"
-    if mv "$MEDIA_DIR/objects.restored-$stamp" "$MEDIA_DIR/objects" && renames "$DB" "$before" "$restored" "$DB"; then exit 3; fi
+    if [ "$swapped" = 1 ] && { [ ! -e "$media_restored" ] || mv "$media_restored" "$MEDIA_DIR/objects"; } &&
+      renames "$DB" "$before" "$restored" "$DB"; then
+      exit 3
+    fi
     exit 2
   fi
-  log "Media from before restore $stamp is back (the restored media is now objects.restored-$stamp)"
+  log "Media from before restore $stamp is back (the restored media, if any, is now objects.restored-$stamp)"
+}
+
+# restore-kept: the stamps of restores whose data from before is still kept (a database
+# beacon_before_restore_<stamp> or a media folder objects.before-restore-<stamp>), one a line.
+cmd_restore_kept() {
+  [ $# -eq 0 ] || usage_error "restore-kept takes no arguments"
+  local dbs d
+  dbs="$(pg_admin --command "SELECT datname FROM pg_database WHERE datname ~ '^beacon_(restore|before_restore_[0-9]{14}|restored_[0-9]{14})\$' ORDER BY 1")" ||
+    die "Couldn't list the databases"
+  {
+    printf '%s\n' "$dbs" | sed -n 's/^beacon_before_restore_\([0-9]\{14\}\)$/\1/p'
+    for d in "$MEDIA_DIR"/objects.before-restore-*; do
+      d="${d##*/objects.before-restore-}"
+      if [[ "$d" =~ $STAMP_RE ]]; then echo "$d"; fi
+    done
+  } | sort -u
 }
 
 cmd_restore_abort() {
@@ -790,6 +828,7 @@ main() {
     restore-switch) cmd_restore_switch "$@" ;;
     restore-unswitch) cmd_restore_unswitch "$@" ;;
     restore-abort) cmd_restore_abort "$@" ;;
+    restore-kept) cmd_restore_kept "$@" ;;
     discard-leftovers) cmd_discard_leftovers "$@" ;;
     help | -h | --help) usage ;;
     *) usage >&2; exit 64 ;;

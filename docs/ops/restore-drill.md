@@ -99,6 +99,6 @@ Also note anything the steps above got wrong or left out, and fix this page.
 
 - **It refused, or failed before "Stopping Beacon".** Nothing was changed, and Beacon keeps running. The output says why (a damaged backup, row counts that don't match, not enough room…). `beaconctl discard-restore-leftovers --yes` removes anything it staged.
 - **The switch failed and nothing was switched.** Beacon starts again on the data as it was; the output says so.
-- **It stopped halfway through the switch** (status 2, `NEEDS_ATTENTION`). Beacon stays stopped, and nothing was deleted. Fix what `NEEDS_ATTENTION` describes, run the same restore again (`beaconctl restore-backup <name>`), then `beaconctl resolve`.
+- **It stopped halfway through the switch** (status 2, `NEEDS_ATTENTION`), or the NAS went down during it (`RESTORING` is left). Beacon stays stopped, and nothing was deleted. Fix what `NEEDS_ATTENTION` describes, put back the data from before with `beaconctl undo-restore <stamp> --yes` (the stamp is in `NEEDS_ATTENTION` and `RESTORING`), then `beaconctl resolve`, and restore again if you like. Running the restore again straight away is refused, because it would hide the data from before.
 - **Restored, but Beacon isn't healthy** (status 2). Usually the backup comes from a newer version than the one running: deploy that version, or go back with `beaconctl undo-restore <stamp> --yes`. Then `beaconctl resolve`.
 - **The connection dropped.** The restore carries on by itself on the NAS; `beaconctl status` and `logs/restore-backup-*.log` show how it went.
