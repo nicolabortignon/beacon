@@ -4,6 +4,9 @@
 #
 #   scripts/release.sh X.Y.Z [--dry-run]
 #
+# First run scripts/security/audit-deps.sh (dependency advisories, security baseline F7; it
+# starts a container, so the owner or Martin runs it) and act on what it finds.
+#
 # Run it on develop. It checks that develop is clean, has everything from origin, contains
 # origin/main, that local main has nothing unpushed, that neither branch is checked out in
 # another worktree, and that X.Y.Z is newer than VERSION and its tag is free. Then it:
