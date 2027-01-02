@@ -316,8 +316,9 @@ function Storage({stats}: {stats: DeploymentStats}) {
         <LabeledValue label="Media volume size" value={shown(bytesOr(total))} />
       </div>
       <p className={note}>
-        Media stored counts each photo and file once, at its stored size, without the smaller
-        copies made of images.
+        Media stored adds up the sizes of the photos and files stored, without the smaller copies
+        made of images. It isn’t the disk space they take: a file stored once for several people,
+        as sample people’s photos are, counts once for each of them.
       </p>
     </PageSection>
   );

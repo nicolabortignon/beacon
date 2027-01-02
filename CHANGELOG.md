@@ -7,6 +7,14 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Sample data's made-up people have faces now: two thirds of them get a placeholder profile photo, so the directory, posts and chats look like a real organisation's (Canopus).
+
+### Added
+- Sample data gives two thirds of its sample people a profile photo, one of 40 placeholder photos that come with Beacon: people, animals, plants, food and places. They're from Lorem Picsum, which serves photos from Unsplash under the Unsplash Licence; each photographer is credited in Beacon's source code. A photo of a woman or of a man only goes to someone whose first name fits. They're real profile photos, shown and served like anyone's, and removing sample data removes them too, files and all. Nothing is fetched from the internet while Beacon runs: the photos are part of it. Adding 3,000 sample people takes a few seconds longer.
+
+### Changed
+- Current deployment says what "Media stored" is: the photos' and files' sizes added up, which isn't the disk they take, since a file stored once for several people (as sample people's photos are) counts for each.
+
 ## [0.0.63] - 2027-01-02
 
 Directory filters on the server: the People directory can be filtered by department and by location, and the server lists the departments and locations to choose from. Nothing shows them yet (Canopus, slice 2: directory filters (server)).

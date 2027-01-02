@@ -1,6 +1,7 @@
 //! Writing a generated organisation: one transaction, rows in batches through `unnest`, so
 //! thousands of rows cost one statement. Progress goes to the status table (through the pool)
-//! after each batch.
+//! after each batch. People's photos are made and stored first, on record but nobody's, and the
+//! transaction gives them to their people (see `photos`).
 
 use std::collections::BTreeMap;
 
@@ -12,19 +13,23 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::generate::{self, Place, SampleOrg, Talker};
+use super::photos::{self, Stored};
 use super::{Progress, Requester, SEED, SampleDataSize, SampleDataStep};
 use crate::audit::{self, Action};
+use crate::media::Media;
 
 /// Rows per statement.
-const BATCH: usize = 5_000;
+pub(super) const BATCH: usize = 5_000;
 
 /// Adds a sample organisation of `size` people, audits it as `requester`'s and marks the status
-/// ready, all in one transaction on `conn` (the run's connection).
+/// ready, all in one transaction on `conn` (the run's connection). With `media`, two thirds of
+/// the people have photos: made and stored before the transaction, and taken back if it fails.
 pub(super) async fn add(
     conn: &mut PgConnection,
     progress: &mut Progress,
     size: SampleDataSize,
     requester: Requester,
+    media: Option<&Media>,
 ) -> anyhow::Result<()> {
     let now = OffsetDateTime::now_utc();
     let people = size.people();
@@ -33,13 +38,46 @@ pub(super) async fn add(
         .context("generating sample data")??;
     progress.set(Some(SampleDataStep::People), 2).await;
 
+    let photos = match media {
+        Some(media) => {
+            let made = photos::make(media, requester.user, &org, progress, (2, 4)).await?;
+            let stored =
+                photos::store(conn, media, requester.user, &org, &made, progress, (4, 7)).await?;
+            Some((media, stored))
+        }
+        None => None,
+    };
+    let added = add_in_one_go(
+        conn,
+        progress,
+        &org,
+        photos.as_ref().map(|(_, stored)| stored),
+        requester,
+    )
+    .await;
+    if let (Err(_), Some((media, stored))) = (&added, &photos) {
+        stored.take_back(conn, media).await;
+    }
+    added
+}
+
+/// Writes `org`, with its people's `photos`, in one transaction, with the audit entry and the
+/// status.
+async fn add_in_one_go(
+    conn: &mut PgConnection,
+    progress: &mut Progress,
+    org: &SampleOrg,
+    photos: Option<&Stored>,
+    requester: Requester,
+) -> anyhow::Result<()> {
     let mut tx = conn.begin().await?;
     let company: Uuid = sqlx::query_scalar("select id from groups where is_company")
         .fetch_optional(&mut *tx)
         .await?
         .context("there's no company group to add sample people to")?;
-    write(&mut tx, &org, company, requester.user, progress).await?;
+    write(&mut tx, org, photos, company, requester.user, progress).await?;
     let counts = org.counts();
+    let people = org.people.len();
     // clock_timestamp(): now() would be when the transaction began, not when it finished.
     sqlx::query(
         "update sample_data set state = 'ready', counts = $1, progress = 100, step = null, \
@@ -54,7 +92,11 @@ pub(super) async fn add(
             actor: Some(requester.user),
             action: Action::SampleDataAdded,
             target_id: None,
-            details: json!({ "people": people, "counts": counts }),
+            details: json!({
+                "people": people,
+                "counts": counts,
+                "photos": photos.map_or(0, Stored::len),
+            }),
             ip: requester.ip,
         },
     )
@@ -64,7 +106,7 @@ pub(super) async fn add(
 }
 
 /// Reports progress through a step that writes `total` rows, from `from` to `to` percent.
-struct Stage<'a> {
+pub(super) struct Stage<'a> {
     progress: &'a mut Progress,
     step: SampleDataStep,
     from: u8,
@@ -74,7 +116,7 @@ struct Stage<'a> {
 }
 
 impl<'a> Stage<'a> {
-    async fn start(
+    pub async fn start(
         progress: &'a mut Progress,
         step: SampleDataStep,
         (from, to): (u8, u8),
@@ -91,7 +133,7 @@ impl<'a> Stage<'a> {
         }
     }
 
-    async fn wrote(&mut self, rows: usize) {
+    pub async fn wrote(&mut self, rows: usize) {
         self.done = (self.done + rows).min(self.total);
         let span = usize::from(self.to - self.from);
         let percent = self.from + u8::try_from(span * self.done / self.total).unwrap_or(0);
@@ -99,11 +141,12 @@ impl<'a> Stage<'a> {
     }
 }
 
-/// Writes every row of `org`; `company` is the company group's ID, and `owner` the person adding
-/// it (in a few chats).
+/// Writes every row of `org`, giving people their `photos`; `company` is the company group's ID,
+/// and `owner` the person adding it (in a few chats).
 async fn write(
     tx: &mut Transaction<'_, Postgres>,
     org: &SampleOrg,
+    photos: Option<&Stored>,
     company: Uuid,
     owner: Uuid,
     progress: &mut Progress,
@@ -114,9 +157,15 @@ async fn write(
         Place::Group(group) => org.groups[group].id,
     };
 
-    // People (managers before their reports, so each batch's managers already exist).
-    let mut stage = Stage::start(progress, SampleDataStep::People, (2, 12), org.people.len()).await;
-    for batch in org.people.chunks(BATCH) {
+    // People (managers before their reports, so each batch's managers already exist), with their
+    // photos.
+    let mut stage = Stage::start(progress, SampleDataStep::People, (7, 12), org.people.len()).await;
+    for (n, batch) in org.people.chunks(BATCH).enumerate() {
+        let photo_ids: Vec<Option<Uuid>> = match photos {
+            Some(photos) => photos.by_person[n * BATCH..n * BATCH + batch.len()].to_vec(),
+            None => vec![None; batch.len()],
+        };
+        let sources: Vec<Option<&str>> = photo_ids.iter().map(|id| id.map(|_| "upload")).collect();
         let ids: Vec<Uuid> = batch.iter().map(|p| p.id).collect();
         let emails: Vec<&str> = batch.iter().map(|p| p.email.as_str()).collect();
         let names: Vec<&str> = batch.iter().map(|p| p.display_name.as_str()).collect();
@@ -130,14 +179,16 @@ async fn write(
         let created: Vec<OffsetDateTime> = batch.iter().map(|p| p.created_at).collect();
         sqlx::query(
             "insert into users (id, email, display_name, job_title, department, location, \
-                 manager_id, pronouns, bio, time_zone, org_role, created_at, updated_at, is_sample) \
+                 manager_id, pronouns, bio, time_zone, org_role, created_at, updated_at, is_sample, \
+                 photo_media_id, photo_source) \
              select u.id, u.email, u.display_name, u.job_title, u.department, u.location, \
                  u.manager_id, u.pronouns, u.bio, u.time_zone, 'member', u.created_at, \
-                 u.created_at, true \
+                 u.created_at, true, u.photo_media_id, u.photo_source \
              from unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], \
-                 $7::uuid[], $8::text[], $9::text[], $10::text[], $11::timestamptz[]) \
+                 $7::uuid[], $8::text[], $9::text[], $10::text[], $11::timestamptz[], $12::uuid[], \
+                 $13::text[]) \
                  as u (id, email, display_name, job_title, department, location, manager_id, \
-                       pronouns, bio, time_zone, created_at)",
+                       pronouns, bio, time_zone, created_at, photo_media_id, photo_source)",
         )
         .bind(&ids)
         .bind(&emails)
@@ -150,9 +201,14 @@ async fn write(
         .bind(&bios)
         .bind(&zones)
         .bind(&created)
+        .bind(&photo_ids)
+        .bind(&sources)
         .execute(&mut **tx)
         .await?;
         stage.wrote(batch.len()).await;
+    }
+    if let Some(photos) = photos {
+        photos.attach(tx).await?;
     }
 
     // Groups, and everyone's memberships: sample groups, and the company group as invited
