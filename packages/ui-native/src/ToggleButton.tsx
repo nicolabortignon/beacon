@@ -4,13 +4,15 @@
 // accent); the visible button is S2's small or medium control height from `packages/tokens`, inside
 // a pressable area of at least the platform's touch target (44pt, 48dp). Screen readers hear a toggle
 // button and whether it's on; a long press (chat's "who reacted") is offered as an accessibility
-// action too, with its label. Keyboard focus draws S2's focus ring.
+// action too, with its label. A disabled one never toggles (not by a screen reader's activate either)
+// but keeps its long press, by touch and by name (`toggleButtonBehaviour`). Keyboard focus draws S2's
+// focus ring.
 
 import { Pressable, View, type AccessibilityActionEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { focusRingStyle, useFocusRing } from './focusRing';
 import { Text } from './Text';
 import { useTheme } from './theme';
-import { toggleButtonAccessibility, toggleButtonColors, toggleButtonPadding } from './toggleButtonModel';
+import { toggleButtonAccessibility, toggleButtonActionResult, toggleButtonBehaviour, toggleButtonColors, toggleButtonPadding } from './toggleButtonModel';
 
 export interface ToggleButtonProps {
   /** What it shows, e.g. "👍 3". */
@@ -21,7 +23,7 @@ export interface ToggleButtonProps {
   isSelected: boolean;
   /** Called with the state it should take: the opposite of `isSelected`. */
   onChange: (isSelected: boolean) => void;
-  /** A long press, also offered to screen readers as the action `longPressLabel` names. */
+  /** A long press, also offered to screen readers as the action `longPressLabel` names. It still works while disabled. */
   onLongPress?: () => void;
   /** The long press's name for screen readers, e.g. "Show who reacted". Required with `onLongPress`. */
   longPressLabel?: string;
@@ -52,11 +54,12 @@ export function ToggleButton({
   const height = size === 'S' ? theme.controlHeight.small : theme.controlHeight.medium;
   const inset = toggleButtonPadding({ height, minTouchTarget: theme.minTouchTarget });
   const a11y = toggleButtonAccessibility({ selected: isSelected, disabled: isDisabled });
-  const longPress = onLongPress !== undefined && longPressLabel !== undefined ? { name: 'longpress', label: longPressLabel } : null;
+  const behaviour = toggleButtonBehaviour({ disabled: isDisabled, longPressLabel: onLongPress !== undefined ? (longPressLabel ?? null) : null });
 
   const handleAction = (event: AccessibilityActionEvent) => {
-    if (event.nativeEvent.actionName === 'activate') onChange(!isSelected);
-    else if (event.nativeEvent.actionName === 'longpress') onLongPress?.();
+    const result = toggleButtonActionResult(event.nativeEvent.actionName, { disabled: isDisabled });
+    if (result === 'toggle') onChange(!isSelected);
+    else if (result === 'longpress') onLongPress?.();
   };
 
   return (
@@ -65,10 +68,11 @@ export function ToggleButton({
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}
       accessibilityState={a11y.state}
-      accessibilityActions={longPress === null ? undefined : [{ name: 'activate' }, longPress]}
-      onAccessibilityAction={longPress === null ? undefined : handleAction}
-      disabled={isDisabled}
-      onPress={() => onChange(!isSelected)}
+      accessibilityActions={behaviour.actions === undefined ? undefined : [...behaviour.actions]}
+      onAccessibilityAction={behaviour.actions === undefined ? undefined : handleAction}
+      // Off only when it can do nothing: a disabled one with a long press keeps it (its state says disabled).
+      disabled={behaviour.pressDisabled}
+      onPress={behaviour.toggles ? () => onChange(!isSelected) : undefined}
       onLongPress={onLongPress}
       {...focusProps}
       // The touch target reaches past the visible button, above and below it.

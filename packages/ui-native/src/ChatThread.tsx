@@ -127,7 +127,8 @@ export interface ChatThreadProps {
   onAddReaction?: (messageId: string) => void;
   /**
    * A reaction chip pressed: the reader's reaction becomes `type`, or none (`null`) when the chip was
-   * theirs. Chips are off while `actionsFor` says the message can't be reacted to.
+   * theirs. Chips are off while `actionsFor` says the message can't be reacted to; their long press
+   * (`onShowReactions`) still works then.
    */
   onReact?: (messageId: string, type: string | null) => void;
   /** A long press on a reaction chip ("Show who reacted" to screen readers): the app shows who reacted. */

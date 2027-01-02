@@ -46,3 +46,39 @@ export function toggleButtonAccessibility({ selected, disabled }: { readonly sel
 } {
   return { role: 'togglebutton', state: { checked: selected, disabled } };
 }
+
+/** An accessibility action a toggle button offers: `activate` toggles it, `longpress` is its long press, with its name. */
+export interface ToggleButtonAction {
+  readonly name: 'activate' | 'longpress';
+  readonly label?: string;
+}
+
+export interface ToggleButtonBehaviour {
+  /** Whether the pressable itself is off: only when it can do nothing at all (disabled, with no long press). */
+  readonly pressDisabled: boolean;
+  /** Whether a press toggles it. */
+  readonly toggles: boolean;
+  /** Its accessibility actions, when it has a long press to offer (named `longPressLabel`); undefined otherwise. */
+  readonly actions: readonly ToggleButtonAction[] | undefined;
+}
+
+/**
+ * What a toggle button does. Enabled, a press (or a screen reader's activate) toggles it. Disabled,
+ * it never toggles, but its long press stays reachable by touch and, by name, by screen readers
+ * (chat's "Show who reacted" on a reaction the reader can't change): its state still says disabled.
+ * With no long press, a disabled button is off altogether.
+ */
+export function toggleButtonBehaviour({ disabled, longPressLabel }: { readonly disabled: boolean; readonly longPressLabel: string | null }): ToggleButtonBehaviour {
+  const longPress: ToggleButtonAction | null = longPressLabel === null ? null : { name: 'longpress', label: longPressLabel };
+  return {
+    pressDisabled: disabled && longPress === null,
+    toggles: !disabled,
+    actions: longPress === null ? undefined : disabled ? [longPress] : [{ name: 'activate' }, longPress],
+  };
+}
+
+/** What a screen reader's action does: `toggle` on activate while enabled, the long press either way, nothing otherwise. */
+export function toggleButtonActionResult(actionName: string, { disabled }: { readonly disabled: boolean }): 'toggle' | 'longpress' | null {
+  if (actionName === 'activate') return disabled ? null : 'toggle';
+  return actionName === 'longpress' ? 'longpress' : null;
+}
