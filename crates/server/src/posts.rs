@@ -474,8 +474,6 @@ pub struct UpdatePostRequest {
 
 /// What an edit that changes nothing is told.
 const NOTHING_TO_CHANGE: &str = "Change the body, the attachments or the link preview.";
-/// What a body that places one image twice is told.
-const PLACED_TWICE: &str = "Each image can be in the text only once.";
 
 /// Everything the checks of a request refused, in one answer: each `validation_failed`'s field
 /// errors, in order, or else the first refusal that isn't about fields.
@@ -521,7 +519,7 @@ fn check_placed_images(images: &[PlacedImage]) -> Result<(), ApiError> {
     }
     let mut placed = HashSet::new();
     if images.iter().any(|image| !placed.insert(image.attachment)) {
-        return invalid(PLACED_TWICE);
+        return invalid("Each image can be in the text only once.");
     }
     Ok(())
 }
@@ -608,8 +606,8 @@ fn image_text<'a>(
 
 /// Checks a Beacon Markdown body of at most `max` characters, the body of one `noun` (a comment
 /// or a chat message), returning it as stored (trimmed, with Windows line endings normalised)
-/// and what it contains. Posts and comments follow the same rules but for their length, and
-/// only posts may place images in their text.
+/// and what it contains. They follow the rules of posts but for their length, and they place no
+/// images in their text: only posts do.
 pub(crate) fn check_markdown(
     raw: &str,
     max: usize,
