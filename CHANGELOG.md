@@ -10,6 +10,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 Fixes from a visual check of the web app at every screen width, in light and dark: readable post headings and lists, clearer comments and search, and nothing pushed off a phone's screen.
 
 ### Fixed
+- The "Skip to content" link, which appears when you press Tab at the top of any page, can be read again: it showed as an empty dark pill, its text the same colour as its background, in light and dark.
+- Initials show in each person's own colour, a dark shade of the circle's hue, as designed, instead of always in grey.
 - Headings in posts have their own sizes again: "###" was showing at 13px, smaller than the text around it. Bulleted and numbered lists in posts have their bullets and numbers back.
 - The "+2" over a post's last image, when it has more than four, is white on the dark overlay again; in light mode it was almost black.
 - Names and mentions in comments are easier to read: the comment background is lighter, so blue links reach 4.5:1 in light and dark.

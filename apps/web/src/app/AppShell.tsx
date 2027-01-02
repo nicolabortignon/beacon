@@ -223,8 +223,9 @@ const skipLink = style({
   paddingY: 8,
   borderRadius: 'full',
   backgroundColor: 'neutral',
-  color: 'gray-25',
   font: 'ui',
+  // After `font`, which sets a colour of its own.
+  color: 'gray-25',
   fontWeight: 'bold',
   textDecoration: 'none',
   transform: {

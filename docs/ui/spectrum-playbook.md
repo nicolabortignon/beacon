@@ -122,6 +122,8 @@ https://spectrum.adobe.com/foundations/typography/typography-system *[research]*
 
 **Scale.** Major Second (×1.125) from 14px on the medium scale (17px on large): 11, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45 px… S2's `font` presets set family, size, weight, line height and colour together: `heading-2xs…3xl`, `title-xs…3xl`, `body-2xs…3xl`, `detail-sm…xl`, `code-xs…xl`, `ui-xs…3xl`.
 
+**Pitfall: `font` sets more than the font.** The macro expands `font: '…'` into `fontFamily`, `fontSize`, `fontWeight`, `lineHeight` and `color`, so any of those written *before* `font` in the same style object is silently overridden. That hid the skip link (dark text on a dark pill) and the initials' hue colours. Write overrides after `font`: `{font: 'ui', color: 'gray-25'}`. `apps/web/src/ui/styleOrder.test.ts` checks every `style({…})` in the web app.
+
 | Family | Role | Weight | Beacon examples |
 |---|---|---|---|
 | Heading | The broadest idea: page and section titles | ExtraBold 800 | `PageLayout` h1 (`heading-xl`), dialog titles (S2 `Heading slot="title"`) |
@@ -569,7 +571,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 Also exported and useful: `pressScale` (the press-in effect for custom controls), `FileTrigger` (file picker behind any button: `AttachButton`), `Autocomplete` (React Aria's, for search-over-a-list), `useListData`, `useTreeData`, `useAsyncList`, `useDragAndDrop`, `useLocale`.
 
 **Style macro traps** (found by the visual QA of 2027-01-01; each one shipped a bug):
-- **`font` sets `color`.** Every type style carries its own colour, and a later key wins, so a `color` written *before* `font` in the same object is silently dropped. Write `color` after `font`. `apps/web/src/test/styleOrder.test.ts` fails on any new case.
+- **`font` sets more than the font** (the colour too): see the pitfall in §2.2; `apps/web/src/ui/styleOrder.test.ts` fails on any new case.
 - **Variant values match as strings.** `style<{level: 1 | 2 | 3}>({font: {level: {1: …, 2: …}}})` never matches the number `1`, so no class applies (post headings fell back to the browser's 13px h5). Name the variants (`size: 'xl' | 'lg' | 'md'`) and map numbers to names.
 - **Boolean conditions start with `is`.** A custom boolean condition named `ordered` isn't treated as one; `isOrdered` is, and the style becomes a function.
 - **`display: 'flex'` on an `li` drops its bullet or number.** Keep `display: 'list-item'` and put a flex column inside it.
