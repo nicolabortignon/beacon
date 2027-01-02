@@ -817,6 +817,43 @@ describe('directory filters', () => {
     await waitFor(() => expect(document.activeElement).toBe(picker('Department')));
   });
 
+  it('keeps the other filter’s choices while a new filter’s load', async () => {
+    let answer = () => {};
+    const answered = new Promise<void>(resolve => (answer = resolve));
+    const {user} = renderFiltered('/people', {
+      'GET /api/v1/users/facets': async ({url}) => {
+        if (!url.searchParams.has('department')) return json(FACETS);
+        await answered;
+        return json(directoryFacets([['Engines', 42], ['Finance', 1]], [['London', 2]]));
+      }
+    });
+    await screen.findByRole('row', {name: /Maya Lindqvist/});
+    await waitFor(() =>
+      expect(within(picker('Department')).queryByRole('progressbar')).toBeNull()
+    );
+    const offered = async () =>
+      (await screen.findAllByRole('option')).map(option => option.textContent);
+
+    await choose(user, 'Department', 'Engines');
+    await screen.findByRole('grid', {name: 'People in Engines'});
+
+    // The departments don't depend on the department chosen: they're all still on offer. The
+    // locations of people in Engines are on their way.
+    expect(within(picker('Department')).queryByRole('progressbar')).toBeNull();
+    expect(within(picker('Location')).getByRole('progressbar')).toBeDefined();
+    await user.click(picker('Department'));
+    expect(await offered()).toEqual(['All departments', 'Engines42 people', 'Finance1 person']);
+    await user.keyboard('{Escape}');
+
+    answer();
+
+    await waitFor(() =>
+      expect(within(picker('Location')).queryByRole('progressbar')).toBeNull()
+    );
+    await user.click(picker('Location'));
+    expect(await offered()).toEqual(['All locations', 'London2 people']);
+  });
+
   it('keeps a filter usable, and focused, when its choices fail after picking it with the keyboard', async () => {
     const {user} = renderFiltered('/people', {
       'GET /api/v1/users/facets': ({url}) =>

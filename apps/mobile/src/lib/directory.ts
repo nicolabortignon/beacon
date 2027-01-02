@@ -178,14 +178,27 @@ export interface FilterPicker {
   readonly label: string;
   readonly items: PickerItem<string>[];
   readonly selectedKey: string;
+  /** Under the field while its values load: the kit's Picker has no loading state. */
+  readonly description?: string;
 }
 
 /**
  * A filter's picker: "All departments" first (the field says "All"), then the facet values with how
  * many people each has. The chosen value is always there, in the facets' spelling when it's listed,
- * and otherwise on its own (while the facets load, when they fail, or past the 500 listed).
+ * and otherwise on its own (while the facets load, when they fail, or past the 500 listed). While
+ * `loading` with no values yet, it says "Loading choices…".
  */
-export function filterPicker(kind: DirectoryFilterKind, facets: readonly DirectoryFacet[] | null, selected: string | undefined): FilterPicker {
+export function filterPicker(
+  kind: DirectoryFilterKind,
+  facets: readonly DirectoryFacet[] | null,
+  selected: string | undefined,
+  loading = false,
+): FilterPicker {
+  const picker = filterPickerChoices(kind, facets, selected);
+  return loading && facets === null ? { ...picker, description: 'Loading choices…' } : picker;
+}
+
+function filterPickerChoices(kind: DirectoryFilterKind, facets: readonly DirectoryFacet[] | null, selected: string | undefined): FilterPicker {
   const { label, all } = FILTER_NAMES[kind];
   const options = (facets ?? []).map(
     (facet): PickerItem<string> => ({ id: facet.value, label: facet.value, description: facet.count === 1 ? '1 person' : `${count(facet.count)} people` }),

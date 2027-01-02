@@ -260,4 +260,11 @@ describe('filterPicker', () => {
       { id: 'Lisbon', label: 'Lisbon' },
     ]);
   });
+
+  it('says its choices are loading until they arrive, with none to show meanwhile', () => {
+    expect(filterPicker('location', null, 'Lisbon', true).description).toBe('Loading choices…');
+    // A list kept while the others load, or nothing being asked for: nothing to say.
+    expect(filterPicker('department', departments, undefined, true).description).toBeUndefined();
+    expect(filterPicker('location', null, 'Lisbon').description).toBeUndefined();
+  });
 });

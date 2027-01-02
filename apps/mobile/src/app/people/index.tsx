@@ -83,13 +83,15 @@ export default function PeopleScreen() {
   }, [announcement]);
 
   // The filters' choices load on their own: the list never waits for them. Until those of the
-  // filters in use arrive, or if they can't be loaded, each picker offers "All" and the value chosen.
+  // filters in use arrive, or if they can't be loaded, each picker offers "All" and the value chosen,
+  // unless its list doesn't depend on the filter changed (see useDirectoryFacets); while they load,
+  // it says so under the field.
   const loadFacets = useCallback<DirectoryFacetsLoader>((chosen, signal) => getDirectoryFacets(api, chosen, signal), [api]);
-  const { facets, loading: facetsLoading, failure: facetsFailure, reload: reloadFacets } = useDirectoryFacets(loadFacets, filters);
+  const { departments, locations, loading: facetsLoading, failure: facetsFailure, reload: reloadFacets } = useDirectoryFacets(loadFacets, filters);
   const filtered = hasDirectoryFilters(filters);
   const pickers = (['department', 'location'] as const).map((kind: DirectoryFilterKind) => ({
     kind,
-    ...filterPicker(kind, facets === null ? null : kind === 'department' ? facets.departments : facets.locations, filters[kind]),
+    ...filterPicker(kind, kind === 'department' ? departments : locations, filters[kind], facetsLoading),
   }));
   const choose = (kind: DirectoryFilterKind, key: string) =>
     setFilters((current) => withDirectoryFilter(current, kind, key === ALL_FILTER_KEY ? null : key));
@@ -176,6 +178,7 @@ export default function PeopleScreen() {
             label={picker.label}
             items={picker.items}
             selectedKey={picker.selectedKey}
+            description={picker.description}
             onSelectionChange={(key) => choose(picker.kind, key)}
             bottomInset={insets.bottom}
             style={{ flexGrow: 1, flexBasis: 150 }}

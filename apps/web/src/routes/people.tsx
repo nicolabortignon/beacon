@@ -174,6 +174,8 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
   const choices = facetsQuery(filters);
   const choicesKey = JSON.stringify(choices.queryKey);
   const facets = useQuery(choices);
+  // Loading the first time, or with one list kept from the last answer (see facetsQuery).
+  const choicesLoading = facets.isPending || facets.isPlaceholderData;
   const pickersRef = useRef<HTMLDivElement>(null);
   // "Try again": the filters whose choices it asks for again, and why they failed. Asking again
   // forgets the error (the query is pending once more), so the alert keeps it, its button pending
@@ -230,7 +232,7 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
             allLabel="All departments"
             facets={facets.data?.departments}
             value={filters.department}
-            isLoading={facets.isPending}
+            isLoading={choicesLoading && facets.data?.departments === undefined}
             onChange={department => filter({department})}
           />
           <FilterPicker
@@ -238,7 +240,7 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
             allLabel="All locations"
             facets={facets.data?.locations}
             value={filters.location}
-            isLoading={facets.isPending}
+            isLoading={choicesLoading && facets.data?.locations === undefined}
             onChange={location => filter({location})}
           />
         </div>

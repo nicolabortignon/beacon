@@ -1,3 +1,4 @@
+import type {DirectoryFilters} from '@beacon/core';
 import {QueryClient} from '@tanstack/react-query';
 import {describe, expect, it} from 'vitest';
 import {colleagues} from '../test/fixtures';
@@ -81,6 +82,38 @@ describe('facetsQuery', () => {
     ]);
     expect(facetsQuery({}).staleTime).toBe(FACETS_STALE_MS);
     expect(FACETS_STALE_MS).toBe(5 * 60 * 1000);
+  });
+
+  it('keeps, while new filters’ choices load, the list that doesn’t depend on the filter changed', () => {
+    const previous = {
+      departments: [{value: 'Engines', count: 3}],
+      locations: [{value: 'London', count: 2}]
+    };
+    /** What shows for `next` while it loads, after the answer for `was`. */
+    const shown = (next: DirectoryFilters, was: DirectoryFilters) => {
+      const placeholder = facetsQuery(next).placeholderData as (
+        data: typeof previous | undefined,
+        query: {queryKey: readonly unknown[]} | undefined
+      ) => unknown;
+      return placeholder(previous, {queryKey: facetsQuery(was).queryKey});
+    };
+
+    // The departments depend only on the location, so choosing a department keeps them.
+    expect(shown({department: 'Engines'}, {})).toEqual({
+      departments: previous.departments,
+      locations: undefined
+    });
+    // And the locations only on the department, matched whatever its case.
+    expect(shown({department: 'Engines', location: 'London'}, {department: 'engines'})).toEqual({
+      departments: undefined,
+      locations: previous.locations
+    });
+    // Both changed, or nothing answered yet: nothing to keep.
+    expect(shown({location: 'London'}, {department: 'Engines'})).toBeUndefined();
+    const placeholder = facetsQuery({department: 'Engines'}).placeholderData as (
+      ...args: unknown[]
+    ) => unknown;
+    expect(placeholder(undefined, undefined)).toBeUndefined();
   });
 });
 

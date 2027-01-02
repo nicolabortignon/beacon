@@ -29,17 +29,38 @@ export function directoryQuery(q: string, filters: DirectoryFilters = {}) {
 /** How long the directory's filter choices are kept before they're asked for again. */
 export const FACETS_STALE_MS = 5 * 60 * 1000;
 
+/** The filter choices on show: a list is undefined until it's known for the filters in use. */
+export interface ShownFacets {
+  departments: DirectoryFacet[] | undefined;
+  locations: DirectoryFacet[] | undefined;
+}
+
 /**
  * The directory's filter choices (`GET /users/facets`): the departments of people in the location
  * chosen, and the locations of people in the department chosen, each with how many people have
  * it. Asked for once per combination of filters, and kept for five minutes.
+ *
+ * While new filters' choices load, the list that doesn't depend on the filter changed stays from
+ * the last answer: choosing a department keeps the departments, and choosing a location the
+ * locations. The other list is undefined until the answer comes.
  */
 export function facetsQuery(filters: DirectoryFilters) {
   const {department, location} = directoryFilters(filters);
+  // The server matches the filters whatever their case.
+  const same = (a: unknown, b: string | undefined) =>
+    (typeof a === 'string' ? a.toLowerCase() : null) === (b?.toLowerCase() ?? null);
   return queryOptions({
     queryKey: ['users', 'facets', department ?? null, location ?? null],
-    queryFn: ({signal}) => accountsApi.directoryFacets({department, location}, signal),
-    staleTime: FACETS_STALE_MS
+    queryFn: ({signal}): Promise<ShownFacets> =>
+      accountsApi.directoryFacets({department, location}, signal),
+    staleTime: FACETS_STALE_MS,
+    placeholderData: (previous, previousQuery): ShownFacets | undefined => {
+      if (previous === undefined || previousQuery === undefined) return undefined;
+      const [, , wasDepartment, wasLocation] = previousQuery.queryKey;
+      const departments = same(wasLocation, location) ? previous.departments : undefined;
+      const locations = same(wasDepartment, department) ? previous.locations : undefined;
+      return departments || locations ? {departments, locations} : undefined;
+    }
   });
 }
 
