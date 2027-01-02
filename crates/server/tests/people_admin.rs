@@ -8,14 +8,17 @@ mod common;
 
 use std::time::Duration;
 
+use std::time::Instant;
+
 use axum::http::StatusCode;
 use beacon_server::realtime::Limits;
+use beacon_server::{AppState, people_admin};
 use common::accounts::{Call, PASSWORD, TestApp};
 use common::chat::conversation_uri;
 use common::groups::{Person, answer, code, id_of, send_in_background, until_waiting_for_locks};
 use common::realtime::{TestServer, app_with, test_limits};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 const PEOPLE: &str = "/api/v1/admin/people";
@@ -1276,4 +1279,89 @@ async fn the_migration_gives_open_invites_their_invited_people(db: PgPool) {
             ("open@example.com".into(), true)
         ]
     );
+}
+
+// Performance, by hand: `cargo test -p beacon-server --test people_admin -- --ignored --nocapture`.
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[ignore = "measures query plans on 3,000 sample people; run by hand"]
+async fn people_admin_query_plans(db: PgPool) {
+    let app = TestApp::with_state(AppState::for_tests().with_sample_data(true), db);
+    let owner = app.organisation().await;
+    let (status, body) = answer(
+        app.send(
+            owner
+                .post("/api/v1/admin/sample-data")
+                .json(json!({"people": 3000})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let started = Instant::now();
+    loop {
+        let (_, body) = answer(app.send(owner.get("/api/v1/admin/sample-data")).await).await;
+        if body["state"] == "ready" {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(600), "{body}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // Some history: a few sessions each for 500 people, a tenth of them deactivated.
+    sqlx::query(
+        "insert into sessions (user_id, token_hash, client, expires_at, last_seen_at) \
+         select u.id, sha256((u.id::text || n)::bytea), 'web', now() + interval '1 day', \
+                now() - make_interval(mins => n * 7) \
+         from (select id from users where is_sample order by id limit 500) u, \
+              generate_series(1, 3) n",
+    )
+    .execute(&app.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "update users set status = 'deactivated', deactivated_at = now() \
+         where id in (select id from users where is_sample order by id desc limit 300)",
+    )
+    .execute(&app.db)
+    .await
+    .unwrap();
+    sqlx::query("analyze").execute(&app.db).await.unwrap();
+
+    for query in [
+        "?limit=100",
+        "?status=deactivated",
+        "?role=member&q=an",
+        "?q=zz",
+    ] {
+        let uri = format!("{PEOPLE}{query}");
+        app.send(owner.get(&uri)).await;
+        let started = Instant::now();
+        for _ in 0..20 {
+            assert_eq!(app.send(owner.get(&uri)).await.status(), StatusCode::OK);
+        }
+        println!("{query}: {:?} a request", started.elapsed() / 20);
+    }
+    let explain = || {
+        AssertSqlSafe(format!(
+            "explain (analyze, buffers) {}",
+            people_admin::LIST_SQL
+        ))
+    };
+    for (label, status, pattern) in [
+        ("everyone, 100", None, None),
+        ("deactivated", Some("deactivated"), None),
+        ("search %an%", None, Some("%an%")),
+    ] {
+        let plan: Vec<String> = sqlx::query_scalar(explain())
+            .bind(status)
+            .bind(None::<String>)
+            .bind(pattern)
+            .bind(None::<String>)
+            .bind(None::<Uuid>)
+            .bind(101_i64)
+            .fetch_all(&app.db)
+            .await
+            .unwrap();
+        println!("\n{label}:\n{}", plan.join("\n"));
+    }
 }

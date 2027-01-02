@@ -373,27 +373,16 @@ pub(crate) async fn list(
     let filters = query.check()?;
     let mut conn = auth.db.acquire().await?;
     // Planned with the filters given each time, rather than one generic plan for all.
-    let rows = sqlx::query_as::<_, PersonRow>(concat!(
-        select_people!(),
-        "where ($1::text is null or u.status = $1) \
-           and ($2::text is null or u.org_role = $2) \
-           and ($3::text is null or u.search_text like $3) \
-           and ($4::text is null or (",
-        sort_name!(),
-        ", u.id) > ($4, $5)) \
-         order by ",
-        sort_name!(),
-        ", u.id limit $6"
-    ))
-    .persistent(false)
-    .bind(filters.status.map(UserStatus::as_str))
-    .bind(filters.role.map(OrgRole::as_str))
-    .bind(&filters.pattern)
-    .bind(filters.cursor.as_ref().map(|cursor| cursor.name.as_str()))
-    .bind(filters.cursor.as_ref().map(|cursor| cursor.id))
-    .bind(filters.limit + 1)
-    .fetch_all(&mut *conn)
-    .await?;
+    let rows = sqlx::query_as::<_, PersonRow>(LIST_SQL)
+        .persistent(false)
+        .bind(filters.status.map(UserStatus::as_str))
+        .bind(filters.role.map(OrgRole::as_str))
+        .bind(&filters.pattern)
+        .bind(filters.cursor.as_ref().map(|cursor| cursor.name.as_str()))
+        .bind(filters.cursor.as_ref().map(|cursor| cursor.id))
+        .bind(filters.limit + 1)
+        .fetch_all(&mut *conn)
+        .await?;
     let (rows, next_cursor) = page::split(rows, filters.limit, |last| PeopleCursor {
         name: last.sort_name.clone(),
         id: last.id,
@@ -405,6 +394,22 @@ pub(crate) async fn list(
         active_owners,
     }))
 }
+
+/// The list: people with status `$1` and role `$2` (each `null` for any) whose search text is
+/// like `$3` (`null`: everyone), after the cursor `($4, $5)`, at most `$6`. Public for the query
+/// plan test.
+pub const LIST_SQL: &str = concat!(
+    select_people!(),
+    "where ($1::text is null or u.status = $1) \
+       and ($2::text is null or u.org_role = $2) \
+       and ($3::text is null or u.search_text like $3) \
+       and ($4::text is null or (",
+    sort_name!(),
+    ", u.id) > ($4, $5)) \
+     order by ",
+    sort_name!(),
+    ", u.id limit $6"
+);
 
 /// The person `id` as the list shows them.
 async fn load(conn: &mut PgConnection, id: Uuid) -> Result<AdminPerson, sqlx::Error> {

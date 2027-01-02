@@ -40,3 +40,9 @@ where i.id = pending.id;
 -- yet by their email address. (The directory's index holds active people only.)
 create index users_people_admin_idx
     on users (lower(coalesce(nullif(display_name, ''), email::text)), id);
+
+-- The list's "last active" is each person's latest session, revoked and expired ones included
+-- (sign-outs revoke): 0002's index held live sessions only. This one holds them all; a session's
+-- user never changes, so refreshing last_seen_at stays a cheap in-place update.
+drop index sessions_user_idx;
+create index sessions_user_idx on sessions (user_id);
