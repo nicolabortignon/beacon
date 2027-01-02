@@ -35,7 +35,7 @@ import {errorMessage} from '../lib/errors';
 import {formatDateTime} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {postHref} from '../lib/links';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {PeopleList} from '../posts/engagement/PeopleList';
 
 const column = style({display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0});
@@ -233,7 +233,8 @@ function Actions({announcement}: {announcement: Announcement}) {
     onError: error =>
       toast(
         'negative',
-        `The announcement wasn’t ended. ${errorMessage(error, {not_found: GONE})}`
+        `The announcement wasn’t ended. ${errorMessage(error, {not_found: GONE})}`,
+        tryAgain(error, () => end.mutate())
       )
   });
 
@@ -248,7 +249,8 @@ function Actions({announcement}: {announcement: Announcement}) {
     onError: error =>
       toast(
         'negative',
-        `The announcement wasn’t unpublished. ${errorMessage(error, {not_found: GONE})}`
+        `The announcement wasn’t unpublished. ${errorMessage(error, {not_found: GONE})}`,
+        tryAgain(error, () => unpublish.mutate())
       )
   });
 

@@ -22,7 +22,7 @@ import {plural} from '../lib/format';
 import {groupKeys, groupsApi, storeGroup} from '../lib/groups';
 import {feedKey, forgetGroupPosts} from '../lib/posts';
 import {isAdminRole, useCurrentUser} from '../lib/session';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {metadata} from '../posts/RelativeTime';
 import {GroupSettingsDialog} from './GroupDialogs';
 import {PRIVACY_LABELS, PrivacyIcon} from './privacy';
@@ -88,7 +88,7 @@ export function GroupHeader({group}: {group: Group}) {
     onError: error => {
       const what = viewer.canRequest ? 'Your request wasn’t sent' : 'You didn’t join';
       const why = errorMessage(error, {group_archived: 'The group has been archived.'});
-      toast('negative', `${what}. ${why}`);
+      toast('negative', `${what}. ${why}`, tryAgain(error, () => join.mutate()));
     }
   });
 
@@ -98,7 +98,12 @@ export function GroupHeader({group}: {group: Group}) {
       refreshMembership();
       toast('positive', 'Request cancelled.');
     },
-    onError: error => toast('negative', `The request wasn’t cancelled. ${errorMessage(error)}`)
+    onError: error =>
+      toast(
+        'negative',
+        `The request wasn’t cancelled. ${errorMessage(error)}`,
+        tryAgain(error, () => cancelRequest.mutate())
+      )
   });
 
   const leave = useMutation({
@@ -115,7 +120,8 @@ export function GroupHeader({group}: {group: Group}) {
         `You didn’t leave the group. ${errorMessage(error, {
           last_admin: 'You’re its only admin: make someone else an admin first.',
           company_group: 'Everyone stays in the company group.'
-        })}`
+        })}`,
+        tryAgain(error, () => leave.mutate())
       )
   });
 
@@ -129,7 +135,7 @@ export function GroupHeader({group}: {group: Group}) {
     onError: (error, archived) => {
       const what = archived ? 'The group wasn’t archived' : 'The group wasn’t unarchived';
       const why = errorMessage(error, {company_group: 'The company group can’t be archived.'});
-      toast('negative', `${what}. ${why}`);
+      toast('negative', `${what}. ${why}`, tryAgain(error, () => archive.mutate(archived)));
     }
   });
 

@@ -60,6 +60,34 @@ describe('group page', () => {
     await waitFor(() => expect(document.title).toBe('Design · Beacon'));
   });
 
+  it('shows the group’s shape while it loads, then the group', async () => {
+    let arrive = () => {};
+    const arrived = new Promise<void>(resolve => (arrive = resolve));
+    renderGroup(design, {
+      'GET /api/v1/groups/:id': async () => {
+        await arrived;
+        return json(design);
+      }
+    });
+
+    // The router shows it once the group has taken a second.
+    const heading = await screen.findByRole(
+      'heading',
+      {level: 1, name: 'Loading group…'},
+      {timeout: 3000}
+    );
+    expect(within(heading).getByRole('status').textContent).toBe('Loading group…');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(document.title).toBe('Group · Beacon');
+
+    arrive();
+
+    await groupHeading('Design');
+    expect(screen.getByRole('tab', {name: 'Posts'})).toBeDefined();
+    expect(screen.queryByText('Loading group…')).toBeNull();
+  });
+
   it('shows pinned posts first', async () => {
     const pinned = postsFixture(1, 1, {pinned: true});
     renderGroup(design, {

@@ -470,7 +470,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 
 **Skeleton** (`Skeleton.tsx`; `useIsSkeleton`)
 - For: placeholders in the shape of content while it loads. Props: `isLoading`; children are real S2 components (`Text`, `Image`, `Card`, `Avatar`…) that render as shimmering shapes and become inert.
-- A11y: placeholders are inert; announce loading separately (a `role="status"` line, as `FeedSkeleton` does). Beacon: feed (used), link previews (used); should cover profile, group and post pages (§6, A5).
+- A11y: placeholders are inert; announce loading separately (a `role="status"` line, as `FeedSkeleton` does). Beacon: feed (used), link previews (used), group, post and profile pages (`ui/PageSkeletons.tsx`: the routes' `pendingComponent` and the pages' own loading state; §6, A5).
 
 **SkeletonCollection** (`SkeletonCollection.tsx`)
 - For: placeholder cards inside a `CardView` (in 1.9.0 only `CardView` renders it; `ListView`, `TableView` and `TreeView` show progress through `loadingState` instead) *[source]*. Props: `children` (a function returning one placeholder item, cached per node). Beacon: a "Discover groups" card grid while its first page loads.
@@ -485,7 +485,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 **Toast** (`Toast.tsx`: `ToastContainer`, `ToastQueue`) *[site]*
 - For: confirmations, simple notifications and low-priority alerts. Not for: anything critical or needing a response (`AlertDialog`); several at once; a "Dismiss" action.
 - API: `ToastQueue.neutral | positive | negative | info(message, {actionLabel, onAction, shouldCloseOnAction, timeout, onClose})`, returns a close function. **A timeout is clamped to at least 5000ms, and a toast with an action never times out** *[source]*. `ToastContainer placement` `'top' | 'top end' | 'bottom' | 'bottom end'` (default bottom). At most one action.
-- A11y: a React Aria toast region (a landmark; new toasts are announced). Beacon: `lib/toast.ts` wraps the queue (used); errors stay until dismissed. Add the action option (§6, A4).
+- A11y: a React Aria toast region (a landmark; new toasts are announced). Beacon: `lib/toast.ts` wraps the queue (used); errors stay until dismissed. `toast(variant, message, {actionLabel, onAction, shouldCloseOnAction})` adds the action (closing on press unless `shouldCloseOnAction: false`); `tryAgain(error, retry)` gives failed actions "Try again" unless the server refused (4xx) (§6, A4).
 
 **IllustratedMessage** (`IllustratedMessage.tsx`) *[site]*
 - For: empty states, errors, confirmations and onboarding moments that communicate a state and offer a next step. Not for: promotion or upsells; hands-on tasks like uploading (`DropZone`).

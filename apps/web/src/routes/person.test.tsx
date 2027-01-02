@@ -41,6 +41,35 @@ describe('person page', () => {
     await waitFor(() => expect(document.title).toBe('Theo Mensah · Beacon'));
   });
 
+  it('shows the profile’s shape while it loads, then the profile', async () => {
+    let arrive = () => {};
+    const arrived = new Promise<void>(resolve => (arrive = resolve));
+    renderApp(`/people/${member.id}`, {
+      routes: {
+        'GET /api/v1/users/:id': async () => {
+          await arrived;
+          return json(profiles[member.id]);
+        }
+      }
+    });
+
+    // The router shows it once the profile has taken a second.
+    const heading = await screen.findByRole(
+      'heading',
+      {level: 1, name: 'Loading profile…'},
+      {timeout: 3000}
+    );
+    expect(within(heading).getByRole('status').textContent).toBe('Loading profile…');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(document.title).toBe('Profile · Beacon');
+
+    arrive();
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
+    expect(screen.getByText('Software Engineer · Engineering')).toBeDefined();
+    expect(screen.queryByText('Loading profile…')).toBeNull();
+  });
+
   it('shows their bio as plain text, line breaks kept', async () => {
     renderPerson(owner.id);
 
