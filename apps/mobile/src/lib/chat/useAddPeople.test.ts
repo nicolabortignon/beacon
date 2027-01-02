@@ -1,0 +1,216 @@
+// @vitest-environment jsdom
+// Adding people to a group chat (Bellatrix) against a stand-in server: what the screen offers once
+// the conversation and its people are fetched afresh, the history choice and when it's asked, what's
+// sent, the toast from the server's answer, refusals, and the conversation fetched again for the
+// thread, the list and People.
+
+import { CHAT_LIMITS, type Conversation, type ConversationMember } from '@beacon/core';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ada, bo, cy, groupConversation, me, member, message, withLastMessage } from '../../test/chatFixtures';
+import { fakeServer } from '../../test/fakeServer';
+import { createConversationsStore } from './conversations';
+import { createChatSignals, type ChatSignal } from './signals';
+import { useAddPeople } from './useAddPeople';
+
+const admin = { ...groupConversation().viewer, canManageMembers: true };
+/** Design team, which the reader runs: they, Ada and Bo, with a message in it. */
+const designTeam = withLastMessage(groupConversation({ viewer: admin }), message(1));
+const people: ConversationMember[] = [member(me, { role: 'admin' }), member(ada), member(bo)];
+
+function setup() {
+  const server = fakeServer();
+  const store = createConversationsStore();
+  const signals = createChatSignals();
+  const heard: ChatSignal[] = [];
+  signals.subscribe((signal) => heard.push(signal));
+  const hook = renderHook(() => useAddPeople(server.api, 'k-2', me.id, { store, signals }));
+  const conversations = () => server.to('/conversations/k-2');
+  const members = () => server.to('/conversations/k-2/members').filter((request) => request.method === 'GET');
+  const adds = () => server.to('/conversations/k-2/members').filter((request) => request.method === 'POST');
+  /** Answers the latest fetch of the conversation and its people. */
+  const answer = async (conversation: Conversation = designTeam, everyone: ConversationMember[] = people) => {
+    await conversations().at(-1)!.answer(200, conversation);
+    await members().at(-1)!.answer(200, { items: everyone });
+  };
+  /** Adds, keeping what `add` resolves to. */
+  const add = () => {
+    let done: Promise<string | null> = Promise.resolve(null);
+    act(() => {
+      done = hook.result.current.add();
+    });
+    return done;
+  };
+  return { ...server, store, signals, heard, hook, conversations, members, adds, answer, add };
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('useAddPeople', () => {
+  it('fetches the conversation and its people afresh, and offers only people who aren’t in it', async () => {
+    const { hook, answer } = setup();
+    expect(hook.result.current.status).toBe('loading');
+    await answer();
+    const { current } = hook.result;
+    expect(current.status).toBe('loaded');
+    expect(current.title).toBe('Design team');
+    expect([me, ada, bo].map((person) => current.isInIt(person.id))).toEqual([true, true, true]);
+    expect(current.isInIt(cy.id)).toBe(false);
+  });
+
+  it('asks about the chat’s history, only new messages chosen to start with', async () => {
+    const { hook, answer } = setup();
+    await answer();
+    expect(hook.result.current.canShare).toBe(true);
+    expect(hook.result.current.history).toBe('new');
+  });
+
+  it('doesn’t ask about a history there isn’t, and shares nothing', async () => {
+    const { hook, adds, answer, add } = setup();
+    await answer(groupConversation({ viewer: admin }));
+    expect(hook.result.current.canShare).toBe(false);
+    act(() => hook.result.current.toggle(cy));
+    const done = add();
+    expect(adds()[0]!.body).toEqual({ userIds: [cy.id] });
+    await adds()[0]!.answer(200, { items: [...people, member(cy, { history: 'since_joining', addedBy: me })] });
+    expect(await done).toBe('Added 1 person to Design team.');
+  });
+
+  it('asks once a chat that started empty has a message: the fresh copy says so', async () => {
+    const { hook, answer } = setup();
+    // The list's copy may still say it's empty; the screen asks the server.
+    await answer(withLastMessage(groupConversation({ viewer: admin }), message(3)));
+    expect(hook.result.current.canShare).toBe(true);
+  });
+
+  it('asks as soon as a message arrives while it’s open', async () => {
+    const { hook, signals, answer } = setup();
+    await answer(groupConversation({ viewer: admin }));
+    act(() => signals.emit({ type: 'message', message: message(2, ada, { conversationId: 'k-8' }) }));
+    expect(hook.result.current.canShare).toBe(false);
+    act(() => signals.emit({ type: 'message', message: message(2, ada, { conversationId: 'k-2' }) }));
+    expect(hook.result.current.canShare).toBe(true);
+  });
+
+  it('adds people with only new messages, and says so from the server’s answer', async () => {
+    const { hook, adds, answer, add } = setup();
+    await answer();
+    act(() => hook.result.current.toggle(cy));
+    const done = add();
+    expect(hook.result.current.saving).toBe(true);
+    expect(adds()[0]!.body).toEqual({ userIds: [cy.id], shareHistory: false });
+    await adds()[0]!.answer(200, { items: [...people, member(cy, { history: 'since_joining', addedBy: me })] });
+    expect(await done).toBe('Added 1 person to Design team.');
+    expect(hook.result.current.saving).toBe(false);
+  });
+
+  it('shares the chat’s history when chosen, and words the toast from what was sent', async () => {
+    const { hook, adds, answer, add } = setup();
+    await answer();
+    act(() => hook.result.current.toggle(cy));
+    act(() => hook.result.current.setHistory('shared'));
+    const done = add();
+    // Changed while it's on its way, or not: the toast says what was sent.
+    act(() => hook.result.current.setHistory('new'));
+    expect(adds()[0]!.body).toEqual({ userIds: [cy.id], shareHistory: true });
+    await adds()[0]!.answer(200, { items: [...people, member(cy, { history: 'shared', addedBy: me })] });
+    expect(await done).toBe('Added 1 person to Design team. They can read the chat’s history.');
+  });
+
+  it('counts only the people added: someone already in it is skipped', async () => {
+    const { hook, adds, answer, add } = setup();
+    await answer();
+    act(() => hook.result.current.toggle(cy));
+    act(() => hook.result.current.toggle({ ...ada, displayName: 'Ada Lovelace' }));
+    const done = add();
+    await adds()[0]!.answer(200, { items: [...people, member(cy, { history: 'since_joining', addedBy: me })] });
+    expect(await done).toBe('Added 1 person to Design team.');
+  });
+
+  it('holds the choices still while the request is on its way', async () => {
+    const { hook, adds, answer, add } = setup();
+    await answer();
+    act(() => hook.result.current.toggle(cy));
+    void add();
+    act(() => hook.result.current.toggle(cy));
+    act(() => hook.result.current.setHistory('shared'));
+    expect([...hook.result.current.chosen.keys()]).toEqual([cy.id]);
+    expect(hook.result.current.history).toBe('new');
+    // And a second press doesn't send again.
+    void add();
+    expect(adds()).toHaveLength(1);
+  });
+
+  it('fetches the conversation again once added, for the thread, the list and People', async () => {
+    const { hook, store, heard, conversations, adds, answer, add } = setup();
+    store.dispatch({ type: 'start', request: 'search', requestId: 1 });
+    store.dispatch({ type: 'page', requestId: 1, page: { items: [designTeam], nextCursor: null } });
+    await answer();
+    act(() => hook.result.current.toggle(cy));
+    const done = add();
+    await adds()[0]!.answer(200, { items: [...people, member(cy, { history: 'since_joining', addedBy: me })] });
+    await done;
+    expect(conversations()).toHaveLength(2);
+    const after = { ...designTeam, memberCount: 4 };
+    await conversations()[1]!.answer(200, after);
+    expect(heard).toContainEqual({ type: 'conversation', conversation: after });
+    expect(store.find('k-2')).toEqual(after);
+  });
+
+  it('says why people couldn’t be added, and keeps them chosen', async () => {
+    const { hook, adds, answer, add } = setup();
+    await answer();
+    act(() => hook.result.current.toggle(cy));
+    const done = add();
+    const reason = 'Some of these people don’t exist or their accounts are deactivated.';
+    await adds()[0]!.answer(422, { code: 'validation_failed', status: 422, title: 'Invalid', errors: [{ field: 'userIds', message: reason }] });
+    expect(await done).toBeNull();
+    expect(hook.result.current.alert).toEqual({ title: 'No one was added', detail: reason });
+    expect([...hook.result.current.chosen.keys()]).toEqual([cy.id]);
+
+    // The same refusal again is read out again.
+    const key = hook.result.current.alertKey;
+    const again = add();
+    expect(hook.result.current.alert).toBeNull();
+    await adds()[1]!.answer(403, { code: 'forbidden', status: 403, title: 'Forbidden' });
+    await again;
+    expect(hook.result.current.alert?.detail).toBe('Only this group chat’s admins can add people to it.');
+    expect(hook.result.current.alertKey).not.toBe(key);
+  });
+
+  it('makes room only for as many people as the group has left, and knows when it’s full', async () => {
+    const nearlyFull = setup();
+    await nearlyFull.answer({ ...designTeam, memberCount: CHAT_LIMITS.maxMembers - 1 });
+    expect(nearlyFull.hook.result.current.room).toBe(1);
+    act(() => nearlyFull.hook.result.current.toggle(cy));
+    act(() => nearlyFull.hook.result.current.toggle({ ...cy, id: 'u-dee', displayName: 'Dee' }));
+    expect([...nearlyFull.hook.result.current.chosen.keys()]).toEqual([cy.id]);
+    cleanup();
+
+    const full = setup();
+    await full.answer({ ...designTeam, memberCount: CHAT_LIMITS.maxMembers });
+    expect(full.hook.result.current.isFull).toBe(true);
+  });
+
+  it('follows the conversation while it’s open: people added elsewhere aren’t offered', async () => {
+    const { hook, signals, answer } = setup();
+    await answer();
+    act(() => signals.emit({ type: 'updated', conversationId: 'k-2' }));
+    await answer({ ...designTeam, memberCount: 4 }, [...people, member(cy, { history: 'since_joining', addedBy: ada })]);
+    expect(hook.result.current.isInIt(cy.id)).toBe(true);
+    expect(hook.result.current.room).toBe(CHAT_LIMITS.maxMembers - 4);
+  });
+
+  it('says why it couldn’t load, and loads again', async () => {
+    const { hook, conversations, members, answer } = setup();
+    await conversations()[0]!.answer(404, { code: 'not_found', status: 404, title: 'Not found' });
+    await members()[0]!.answer(404, { code: 'not_found', status: 404, title: 'Not found' });
+    expect(hook.result.current.status).toBe('error');
+    expect(hook.result.current.error).toMatchObject({ code: 'not_found' });
+    act(() => hook.result.current.reload());
+    await answer();
+    expect(hook.result.current.status).toBe('loaded');
+  });
+});
