@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use axum::extract::ws::Utf8Bytes;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -414,6 +415,28 @@ pub struct ReadyData {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct EmptyData {}
 
+/// An ephemeral message as it waits in socket queues: `{"type", "data", "at"}` without its `id`,
+/// the same text for everyone who gets it. Each socket puts its current cursor in front with
+/// [`with_cursor`] as it sends it.
+pub(crate) fn ephemeral(event: RealtimeEvent, at: OffsetDateTime) -> Utf8Bytes {
+    #[derive(Serialize)]
+    struct Ephemeral {
+        #[serde(flatten)]
+        event: RealtimeEvent,
+        #[serde(with = "time::serde::rfc3339")]
+        at: OffsetDateTime,
+    }
+    Utf8Bytes::from(serde_json::to_string(&Ephemeral { event, at }).expect("messages serialize"))
+}
+
+/// The ephemeral message `text` ([`ephemeral`]) as the socket whose cursor is `cursor` sends it:
+/// a whole [`RealtimeMessage`], whose `id` repeats the cursor.
+pub(crate) fn with_cursor(cursor: &str, text: &str) -> Utf8Bytes {
+    let id = serde_json::to_string(cursor).expect("strings serialize");
+    let rest = text.strip_prefix('{').unwrap_or(text);
+    Utf8Bytes::from(format!("{{\"id\":{id},{rest}"))
+}
+
 /// Who an outbox row is for: everyone who can read a group's posts, one person, or whoever is
 /// in a conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -631,6 +654,111 @@ mod tests {
             message(RealtimeEvent::Heartbeat(EmptyData {})).unwrap()["type"],
             "heartbeat"
         );
+    }
+
+    #[test]
+    fn ephemeral_messages_are_one_text_that_each_socket_gives_its_cursor() {
+        let at = OffsetDateTime::from_unix_timestamp(1_798_761_600).unwrap();
+        let event = RealtimeEvent::TypingStarted(TypingData {
+            conversation_id: id(1),
+            user_id: id(2),
+        });
+        let text = ephemeral(event.clone(), at);
+
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            json!({
+                "type": "typing.started",
+                "data": {"conversationId": id(1), "userId": id(2)},
+                "at": "2027-01-01T00:00:00Z",
+            })
+        );
+        let sent = with_cursor("cursor-7", &text);
+        let whole = serde_json::to_value(RealtimeMessage {
+            id: "cursor-7".into(),
+            event,
+            at,
+        })
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
+            whole
+        );
+        assert!(sent.as_str().starts_with(r#"{"id":"cursor-7","#));
+    }
+
+    #[test]
+    fn presence_messages_say_who_and_whether_active() {
+        let at = OffsetDateTime::from_unix_timestamp(0).unwrap();
+        let person = |n, active| PersonPresence {
+            user_id: id(n),
+            active,
+        };
+        let answer = ephemeral(
+            RealtimeEvent::Presence(PresenceData {
+                people: vec![person(1, true), person(2, false)],
+            }),
+            at,
+        );
+        let changed = ephemeral(RealtimeEvent::PresenceChanged(person(3, false)), at);
+
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["type"], "presence");
+        assert_eq!(
+            answer["data"],
+            json!({"people": [
+                {"userId": id(1), "active": true},
+                {"userId": id(2), "active": false},
+            ]})
+        );
+        let changed: serde_json::Value = serde_json::from_str(&changed).unwrap();
+        assert_eq!(changed["type"], "presence.changed");
+        assert_eq!(changed["data"], json!({"userId": id(3), "active": false}));
+    }
+
+    #[test]
+    fn client_messages_are_type_and_data() {
+        let read =
+            |value: serde_json::Value| serde_json::from_value::<RealtimeClientMessage>(value);
+
+        assert_eq!(
+            read(json!({"type": "typing.start", "data": {"conversationId": id(1)}})).unwrap(),
+            RealtimeClientMessage::TypingStart(TypingSignalData {
+                conversation_id: id(1)
+            })
+        );
+        assert_eq!(
+            read(json!({"type": "typing.stop", "data": {"conversationId": id(1)}})).unwrap(),
+            RealtimeClientMessage::TypingStop(TypingSignalData {
+                conversation_id: id(1)
+            })
+        );
+        assert_eq!(
+            read(json!({"type": "presence.set", "data": {"active": true}})).unwrap(),
+            RealtimeClientMessage::PresenceSet(PresenceSetData { active: true })
+        );
+        assert_eq!(
+            read(json!({"type": "presence.watch", "data": {"userIds": [id(2), id(3)]}})).unwrap(),
+            RealtimeClientMessage::PresenceWatch(PresenceWatchData {
+                user_ids: vec![id(2), id(3)]
+            })
+        );
+        // Extra fields are ignored, so newer clients can add some.
+        assert!(
+            read(json!({"type": "presence.set", "data": {"active": false, "why": "hidden"}}))
+                .is_ok()
+        );
+        for bad in [
+            json!({"type": "typing.begin", "data": {"conversationId": id(1)}}),
+            json!({"type": "typing.start", "data": {"conversationId": "nope"}}),
+            json!({"type": "typing.start"}),
+            json!({"type": "presence.set", "data": {"active": "yes"}}),
+            json!({"type": "presence.watch", "data": {"userIds": [id(2), 7]}}),
+            json!({"data": {"active": true}}),
+            json!([]),
+        ] {
+            assert!(read(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]

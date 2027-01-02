@@ -12,15 +12,25 @@
 //!   events; [`hub`] keeps them, their limits and their queues.
 //! - **Cursors** are sealed ([`cursor`]), so positions in the stream never show how much
 //!   happened elsewhere.
+//! - **Typing and presence** (Betelgeuse) are ephemeral: clients send `typing.*` and
+//!   `presence.*` messages ([`socket`]), typing is checked and fanned out by [`ephemeral`], and
+//!   presence is kept in memory in the hub ([`presence`]). Never stored or replayed; see
+//!   `docs/plans/2027-01-01-betelgeuse-chat-presence.md`.
 
 mod cursor;
 mod dispatch;
+mod ephemeral;
 mod events;
 mod hub;
+mod presence;
 pub(crate) mod socket;
 
+use sqlx::PgPool;
+
+use crate::AppState;
+
 pub(crate) use dispatch::emit;
-pub use dispatch::{POLL_INTERVAL, RETENTION, prune, run};
+pub use dispatch::{POLL_INTERVAL, RETENTION, prune};
 pub use events::{
     AnnouncementAcknowledgedData, AnnouncementEndReason, AnnouncementEndedData,
     AnnouncementPublishedData, CommentChangedData, CommentCreatedData, CommentDeletedData,
@@ -33,3 +43,15 @@ pub use events::{
 pub(crate) use events::{Change, Scope};
 pub use hub::{Limits, Realtime};
 pub use socket::MAX_CURSOR_LEN;
+
+/// The server's realtime stream, until it's shut down: the dispatcher ([`dispatch::run`]), the
+/// ephemeral worker for typing ([`ephemeral::run`]) and the presence grace
+/// ([`ephemeral::sweep_presence`]). Every replica runs one.
+pub async fn run(state: AppState, db: PgPool) {
+    let realtime = state.realtime().clone();
+    tokio::join!(
+        dispatch::run(state, db.clone()),
+        ephemeral::run(realtime.clone(), db),
+        ephemeral::sweep_presence(realtime),
+    );
+}

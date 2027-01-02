@@ -319,15 +319,15 @@ async fn idle_clients_are_closed_on_time_not_at_the_next_heartbeat(db: PgPool) {
 }
 
 #[sqlx::test]
-async fn messages_over_a_kibibyte_close_the_socket(db: PgPool) {
+async fn messages_over_four_kibibytes_close_the_socket(db: PgPool) {
     let app = app_with(db, test_limits());
     let owner = app.organisation().await;
     let server = TestServer::start(&app).await;
     let mut socket = server.ready(&owner).await;
 
-    socket.send_text("x".repeat(1024)).await;
+    socket.send_text("x".repeat(4096)).await;
     socket.assert_quiet(Duration::from_millis(200)).await;
-    socket.send_text("x".repeat(1025)).await;
+    socket.send_text("x".repeat(4097)).await;
 
     assert_eq!(socket.close_code().await, Some(1009));
 }
