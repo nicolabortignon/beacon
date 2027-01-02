@@ -1008,6 +1008,59 @@ async fn add_sample_data(app: &TestApp, owner: &Person, people: u32) {
     }
 }
 
+/// The plain directory runs statements of its own, without the filters' `$2::text is null or …`,
+/// so the generic plan Postgres may switch a pooled connection's prepared statement to (after
+/// five runs, when it looks no dearer than the custom ones) still walks `users_directory_idx`.
+/// Sharing the filtered statement, its generic plan was a sequential scan of everyone and a sort:
+/// about 3 ms rather than 0.1 ms at 3,000 people, and growing with them. `force_generic_plan`
+/// shows that plan for the statements as the server prepares them (`int8` limit, `text` name,
+/// `uuid` id).
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_plain_directory_walks_its_index_even_as_a_generic_plan(db: PgPool) {
+    // 3,000 people over 11 departments and 7 locations: enough that a scan and a sort could look
+    // cheaper than the index if the planner thought few people matched.
+    sqlx::query(
+        "insert into users (email, display_name, department, location, org_role) \
+         select 'person' || n || '@example.com', 'Person ' || md5(n::text), \
+                'Department ' || n % 11, 'Location ' || n % 7, 'member' \
+         from generate_series(1, 3000) n",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("analyze users").execute(&db).await.unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "set plan_cache_mode = force_generic_plan; \
+         prepare plain(int8) as {}; \
+         prepare after(int8, text, uuid) as {}",
+        users::DIRECTORY_SQL,
+        users::DIRECTORY_AFTER_SQL
+    )))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+
+    for (label, explain) in [
+        ("the first page", "explain execute plain(26)"),
+        (
+            "after a cursor",
+            "explain execute after(26, 'person 8', '01a2d571-f4a8-758d-a193-90f4d243b766')",
+        ),
+    ] {
+        let plan: Vec<String> = sqlx::query_scalar(explain)
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(
+            plan.contains("Index Scan using users_directory_idx") && !plan.contains("Seq Scan"),
+            "{label}, as a generic plan:\n{plan}"
+        );
+    }
+}
+
 /// Times the filtered directory and the facets and prints their query plans at 3,000 sample
 /// people, for the plan.
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -1079,7 +1132,7 @@ async fn directory_filter_query_plans(db: PgPool) {
     }
 
     let explain = |sql: &str| AssertSqlSafe(format!("explain (analyze, buffers) {sql}"));
-    let rarest: Vec<String> = sqlx::query_scalar(explain(users::DIRECTORY_SQL))
+    let rarest: Vec<String> = sqlx::query_scalar(explain(users::FILTERED_DIRECTORY_SQL))
         .bind(26_i64)
         .bind(None::<String>)
         .bind(Some(&rare))
