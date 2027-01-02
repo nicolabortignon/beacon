@@ -41,6 +41,8 @@ const KNOWN_CODES: Readonly<Record<ApiErrorCode, true>> = {
   content_removed: true,
   case_resolved: true,
   required_group: true,
+  password_changed: true,
+  reset_link_invalid: true,
 };
 const ERROR_CODES: ReadonlySet<string> = new Set(Object.keys(KNOWN_CODES));
 
@@ -99,10 +101,11 @@ export interface ApiClientOptions {
   /** Session token, sent as `Authorization: Bearer`. Omit it for public endpoints such as sign-in. */
   readonly token?: string | null;
   /**
-   * Called when the server rejects the token (401 `unauthorized`), with the token that was
-   * rejected, so a request that was sent before a new sign-in can't end the new session.
+   * Called when the server rejects the token (see `endsSession`), with the token that was
+   * rejected, so a request that was sent before a new sign-in can't end the new session, and the
+   * answer's code, which says why: `password_changed` when a password change or reset ended it.
    */
-  readonly onUnauthorized?: (rejectedToken: string) => void;
+  readonly onUnauthorized?: (rejectedToken: string, code: ApiErrorCode | null) => void;
   /** Describes this app and device; shown in the person's list of signed-in devices. */
   readonly userAgent?: string;
   readonly fetch?: ApiFetch;
@@ -175,13 +178,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return parsed === undefined ? failure({ kind: 'invalid-response', status }) : { ok: true, data: parsed };
     }
 
-    const error: ApiError = {
+    const error: Extract<ApiError, { kind: 'http' }> = {
       kind: 'http',
       status,
       ...parseProblem(parseJson(text)),
       retryAfterSeconds: parseRetryAfter(headers.get('Retry-After'), now()),
     };
-    if (token !== null && endsSession(error)) onUnauthorized?.(token);
+    if (token !== null && endsSession(error)) onUnauthorized?.(token, error.code);
     return failure(error);
   }
 
@@ -230,11 +233,16 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 }
 
 /**
- * True when the server rejected the session token: a 401 with code `unauthorized`, or with no
- * problem body (a proxy). Other 401 codes, such as wrong sign-in details, don't end a session.
+ * True when the server rejected the session token: a 401 with code `unauthorized` or
+ * `password_changed` (a password change or reset ended it), or with no problem body (a proxy).
+ * Other 401 codes, such as wrong sign-in details, don't end a session.
  */
 export function endsSession(error: ApiError): boolean {
-  return error.kind === 'http' && error.status === 401 && (error.code === 'unauthorized' || error.code === null);
+  return (
+    error.kind === 'http' &&
+    error.status === 401 &&
+    (error.code === 'unauthorized' || error.code === 'password_changed' || error.code === null)
+  );
 }
 
 /**

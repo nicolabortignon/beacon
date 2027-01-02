@@ -175,6 +175,46 @@ export interface RevokeOthersResponse {
   revoked: number;
 }
 
+/**
+ * `POST /me/password` (Hadar). The confirmation is the client's to check: the server takes the
+ * current password and the new one.
+ */
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+/**
+ * The password was changed: every other session ended. `token` is the session's new bearer
+ * token, for mobile clients only (the old one no longer works); web clients get a new cookie.
+ */
+export interface ChangePasswordResponse {
+  sessionsEnded: number;
+  token?: string;
+}
+
+/**
+ * `POST /admin/people/{id}/password-reset` (Hadar): a reset link, shown once. It works once, until
+ * `expiresAt` (a day), while its creator could still create it.
+ */
+export interface PasswordResetLink {
+  resetUrl: string;
+  expiresAt: string;
+}
+
+/** `GET /password-resets/{token}/preview`: whose account a reset link is for. */
+export interface PasswordResetPreview {
+  orgName: string;
+  email: string;
+  displayName: string;
+}
+
+/** `POST /password-resets/{token}/complete`: answered like sign-in (`AuthResponse`). */
+export interface CompletePasswordResetRequest {
+  newPassword: string;
+  client: ClientKind;
+}
+
 /** `PATCH /users/me` */
 export type ProfileUpdate = Partial<
   Pick<User, 'displayName' | 'jobTitle' | 'department' | 'location' | 'pronouns' | 'bio' | 'timeZone'>
@@ -254,6 +294,11 @@ export interface AdminPerson {
   isSample: boolean;
   /** An invited person's latest invite; `null` for everyone else. */
   invite: PersonInvite | null;
+  /**
+   * When their pending password reset link stops working (Hadar); `null` when there's none. Who
+   * may create one may revoke it (`DELETE /admin/people/{id}/password-reset`).
+   */
+  passwordResetExpiresAt: string | null;
 }
 
 /** `GET /admin/people`: by name (people without a name yet by their email address). */
@@ -385,7 +430,10 @@ export type ApiErrorCode =
   | 'content_removed'
   | 'case_resolved'
   // Gacrux: required groups
-  | 'required_group';
+  | 'required_group'
+  // Hadar: password change and reset links
+  | 'password_changed'
+  | 'reset_link_invalid';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {
