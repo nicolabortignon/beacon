@@ -28,6 +28,7 @@ import {
 import { ProgressCircle } from './ActionButton';
 import { Avatar } from './Avatar';
 import { Button } from './Button';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { boxShadow } from './shadow';
 import {
   RETRY_LABEL,
@@ -435,29 +436,44 @@ const MessageRow = memo(function MessageRow({ message, groupStart, time, label, 
             {receipt}
           </Text>
           {failed && onRetry !== undefined ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={RETRY_LABEL}
-              accessibilityHint="Sends the message again"
-              onPress={() => onRetry(message.id)}
-              style={({ pressed }) => ({
-                minWidth: theme.minTouchTarget,
-                minHeight: theme.minTouchTarget,
-                paddingHorizontal: spacing[200],
-                marginRight: -spacing[200],
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: theme.minTouchTarget / 2,
-                backgroundColor: pressed ? colors.gray[200] : 'transparent',
-              })}
-            >
-              <Text variant="metaStrong" style={{ color: thread.action, textDecorationLine: 'underline' }}>
-                {RETRY_LABEL}
-              </Text>
-            </Pressable>
+            <RetryButton onPress={() => onRetry(message.id)} />
           ) : null}
         </View>
       ) : null}
     </View>
   );
 });
+
+/** "Try again" under a message that wasn't sent, with S2's focus ring when it has keyboard focus. */
+function RetryButton({ onPress }: { onPress: () => void }) {
+  const theme = useTheme();
+  const { colors, spacing } = theme;
+  const thread = threadColors(colors);
+  const { focusVisible, focusProps } = useFocusRing();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={RETRY_LABEL}
+      accessibilityHint="Sends the message again"
+      onPress={onPress}
+      {...focusProps}
+      style={({ pressed }) => [
+        {
+          minWidth: theme.minTouchTarget,
+          minHeight: theme.minTouchTarget,
+          paddingHorizontal: spacing[200],
+          marginRight: -spacing[200],
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderRadius: theme.minTouchTarget / 2,
+          backgroundColor: pressed ? colors.gray[200] : 'transparent',
+        },
+        focusRingStyle(colors, focusVisible),
+      ]}
+    >
+      <Text variant="metaStrong" style={{ color: thread.action, textDecorationLine: 'underline' }}>
+        {RETRY_LABEL}
+      </Text>
+    </Pressable>
+  );
+}

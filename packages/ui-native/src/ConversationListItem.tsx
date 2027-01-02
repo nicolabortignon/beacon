@@ -1,6 +1,7 @@
 import { Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Avatar } from './Avatar';
 import { conversationLabel, conversationTime, hasUnread } from './conversationListItemModel';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { NotificationBadge } from './NotificationBadge';
 import { Text } from './Text';
 import { useTheme } from './theme';
@@ -34,7 +35,7 @@ export interface ConversationListItemProps {
  * A conversation in the chat list: its initials, its name (bold while unread) over an excerpt of the
  * last message, and how long ago it was active over the unread badge. One button for screen readers,
  * "Design team, 3 unread, 5 minutes ago. Ada: see you at 3", at least the platform's touch target
- * tall; pressed rows turn grey, never the accent.
+ * tall; pressed rows turn grey, never the accent, and keyboard focus draws S2's ring just inside.
  */
 export function ConversationListItem({
   id,
@@ -49,6 +50,7 @@ export function ConversationListItem({
 }: ConversationListItemProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
+  const { focusVisible, focusProps } = useFocusRing();
   const time = conversationTime(lastActivityAt, now ?? Date.now());
   const unread = hasUnread(unreadCount);
   const label = conversationLabel({ name, unreadCount, time, excerpt });
@@ -59,6 +61,7 @@ export function ConversationListItem({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={() => onPress(id)}
+      {...focusProps}
       style={({ pressed }) => [
         {
           flexDirection: 'row',
@@ -69,6 +72,7 @@ export function ConversationListItem({
           paddingHorizontal: spacing[300],
           backgroundColor: pressed ? colors.gray[200] : 'transparent',
         },
+        focusRingStyle(colors, focusVisible, 'inside'),
         style,
       ]}
     >

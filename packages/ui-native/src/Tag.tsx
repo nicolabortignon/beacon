@@ -1,4 +1,5 @@
 import { Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { Glyph } from './Glyph';
 import { tagColors, tagHitSlop, tagRemoveLabel } from './tagModel';
 import { Text } from './Text';
@@ -15,19 +16,22 @@ export interface TagProps {
 /**
  * Spectrum 2's removable tag, for things the person has chosen (people in a new chat): the label and
  * a cross, in neutral grey. The whole tag is one button, "Remove Ada Lovelace", whose touch area
- * reaches the platform's target. Lay several out in a wrapping row (S2's tag group).
+ * reaches the platform's target, and keyboard focus draws S2's ring around it. Lay several out in a
+ * wrapping row (S2's tag group).
  */
 export function Tag({ children, onRemove, style }: TagProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const height = theme.controlHeight.small;
   const slop = tagHitSlop(height, theme.minTouchTarget);
+  const { focusVisible, focusProps } = useFocusRing();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={tagRemoveLabel(children)}
       onPress={onRemove}
       hitSlop={{ top: slop, bottom: slop, left: 0, right: 0 }}
+      {...focusProps}
       style={({ pressed }) => [
         {
           flexDirection: 'row',
@@ -42,6 +46,7 @@ export function Tag({ children, onRemove, style }: TagProps) {
           borderCurve: 'continuous',
           backgroundColor: tagColors(colors, { pressed }).background,
         },
+        focusRingStyle(colors, focusVisible),
         style,
       ]}
     >

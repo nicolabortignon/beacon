@@ -10,6 +10,7 @@ import {
   sendButtonColors,
   textToSend,
 } from './chatComposerModel';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { Glyph } from './Glyph';
 import { Text } from './Text';
 import { useTheme } from './theme';
@@ -36,7 +37,8 @@ export interface ChatComposerProps {
 
 /**
  * The bar under a conversation: a field that grows to about 6 lines and then scrolls, and Send, the
- * view's one accent element. The return key starts a new line; only the button sends.
+ * view's one accent element. The return key starts a new line; only the button sends. With a keyboard,
+ * the field and Send draw S2's focus ring.
  */
 export function ChatComposer({
   accessibilityLabel,
@@ -52,6 +54,8 @@ export function ChatComposer({
   const { colors, spacing } = theme;
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
+  const field = useFocusRing({ textInput: true, onFocus: () => setFocused(true), onBlur: () => setFocused(false) });
+  const sendButton = useFocusRing();
   const [typingThrottle] = useState(() => createTypingThrottle());
   const input = useRef<ComponentRef<typeof TextInput> | null>(null);
 
@@ -125,8 +129,7 @@ export function ChatComposer({
           // The visible reason or count is hidden from screen readers; the field says it instead.
           accessibilityHint={helper ?? undefined}
           accessibilityState={{ disabled: isDisabled }}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          {...field.focusProps}
           textAlignVertical="top"
           style={[
             textStyle,
@@ -144,6 +147,7 @@ export function ChatComposer({
               backgroundColor: isDisabled ? colors.disabledBackground : colors.backgroundBase,
               color: isDisabled ? colors.disabledContent : colors.bodyText,
             },
+            focusRingStyle(colors, field.focusVisible),
           ]}
         />
         <Pressable
@@ -152,14 +156,18 @@ export function ChatComposer({
           accessibilityState={{ disabled: !sendable }}
           disabled={!sendable}
           onPress={send}
-          style={({ pressed }) => ({
-            width: theme.minTouchTarget,
-            height: theme.minTouchTarget,
-            borderRadius: theme.minTouchTarget / 2,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: sendButtonColors(colors, { pressed, disabled: !sendable }).background,
-          })}
+          {...sendButton.focusProps}
+          style={({ pressed }) => [
+            {
+              width: theme.minTouchTarget,
+              height: theme.minTouchTarget,
+              borderRadius: theme.minTouchTarget / 2,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: sendButtonColors(colors, { pressed, disabled: !sendable }).background,
+            },
+            focusRingStyle(colors, sendButton.focusVisible),
+          ]}
         >
           {({ pressed }) => <Glyph name="send" color={sendButtonColors(colors, { pressed, disabled: !sendable }).icon} />}
         </Pressable>
