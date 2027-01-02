@@ -558,7 +558,7 @@ async fn carry_out(
         "insert into invites (id, email, org_role, invited_by, token_hash, expires_at, user_id) \
          select n.id, u.email, n.role, $5, n.hash, now() + make_interval(days => $6), u.id \
          from unnest($1::uuid[], $2::uuid[], $3::text[], $4::bytea[]) as n(id, person, role, hash) \
-         join users u on u.id = n.person \
+         join users u on u.id = n.person and u.status = 'invited' \
          returning id, user_id, email::text, expires_at",
     )
     .bind(&invite_ids)
