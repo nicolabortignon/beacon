@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.44] - 2027-01-02
+
 Notification and chat previews keep their lines apart.
 
 ### Fixed
