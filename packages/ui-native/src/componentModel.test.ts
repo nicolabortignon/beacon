@@ -1,6 +1,6 @@
 import { colors, initialsColors, initialsHueFor } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
-import { avatarColors, avatarFontSize, combinedLabel, initials, listItemAccessibility, statusColors, statusGlyph, type StatusVariant } from './componentModel';
+import { avatarColors, avatarFontSize, combinedLabel, initials, initialsForSize, listItemAccessibility, statusColors, statusGlyph, type StatusVariant } from './componentModel';
 
 describe('initials', () => {
   it('takes the first letters of the first and last words', () => {
@@ -24,6 +24,22 @@ describe('avatarFontSize', () => {
   it('scales with the avatar but never drops below 14px', () => {
     expect(avatarFontSize(72)).toBe(29);
     expect(avatarFontSize(24)).toBe(14);
+  });
+});
+
+describe('initialsForSize', () => {
+  it('keeps both initials from 28 up, where two letters at 14px fit', () => {
+    expect(initialsForSize('AL', 28)).toBe('AL');
+    expect(initialsForSize('AL', 44)).toBe('AL');
+  });
+
+  it('shows only the first on smaller avatars, down to AvatarGroup’s 16', () => {
+    for (const size of [16, 20, 24]) expect(initialsForSize('AL', size)).toBe('A');
+    expect(initialsForSize('A', 16)).toBe('A');
+  });
+
+  it('keeps a letter outside the Basic Multilingual Plane whole', () => {
+    expect(initialsForSize('𝐀𝐋', 20)).toBe('𝐀');
   });
 });
 

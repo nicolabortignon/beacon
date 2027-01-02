@@ -1,5 +1,5 @@
 import { Text as NativeText, View, type StyleProp, type ViewStyle } from 'react-native';
-import { avatarColors, avatarFontSize, initials } from './componentModel';
+import { avatarColors, avatarFontSize, initials, initialsForSize } from './componentModel';
 import { useTheme } from './theme';
 
 export interface AvatarProps {
@@ -35,13 +35,13 @@ export function Avatar({ name, id, size = 40, style }: AvatarProps) {
         style,
       ]}
     >
-      {/* Fixed size: scaled-up initials would overflow the circle, and the name next to it scales. */}
+      {/* Fixed size: scaled-up initials would overflow the circle, and the name next to it scales. Below 28, one initial. */}
       <NativeText
         allowFontScaling={false}
         numberOfLines={1}
         style={[theme.textStyle('ui', 700), { fontSize: avatarFontSize(size), lineHeight: undefined, color: content }]}
       >
-        {initials(name)}
+        {initialsForSize(initials(name), size)}
       </NativeText>
     </View>
   );

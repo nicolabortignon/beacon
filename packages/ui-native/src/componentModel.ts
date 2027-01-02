@@ -68,6 +68,19 @@ export function initials(name: string): string {
 }
 
 /**
+ * Avatars smaller than this show one initial: two letters at Switzer's 14px minimum overflow a
+ * circle below about 28px, and AvatarGroup's sizes go down to 16, as S2's do.
+ */
+export const TWO_INITIALS_MIN_SIZE = 28;
+
+/** The initials an avatar `size` across shows: both, or only the first below `TWO_INITIALS_MIN_SIZE`. */
+export function initialsForSize(letters: string, size: number): string {
+  if (size >= TWO_INITIALS_MIN_SIZE) return letters;
+  // Array.from splits by code point, so a letter outside the BMP stays whole.
+  return Array.from(letters)[0] ?? letters;
+}
+
+/**
  * The colours of a person's avatar: their Spectrum hue, picked from their account ID exactly as the
  * web's `Initials` does, so they look the same everywhere (initials at step 1100 on step 300, at
  * least 4.5:1 in both themes; tested in @beacon/tokens). Grey without an ID.

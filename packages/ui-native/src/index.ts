@@ -3,6 +3,8 @@ export { ActionSheet, type ActionSheetAction, type ActionSheetProps } from './Ac
 export { AnnouncementBanner, type AnnouncementBannerProps } from './AnnouncementBanner';
 export { ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE, ANNOUNCEMENT_DISMISSED_MESSAGE, announcementDoneMessage } from './announcementBannerModel';
 export { Avatar, type AvatarProps } from './Avatar';
+export { AvatarGroup, type AvatarGroupProps } from './AvatarGroup';
+export { avatarGroupLabel, type AvatarGroupBackground, type AvatarGroupPerson, type AvatarGroupSize } from './avatarGroupModel';
 export { Badge, type BadgeProps } from './Badge';
 export { formatBadgeCount, tabBarBadgeOptions, unreadLabel, type TabBarBadgeOptions, type TabPosition } from './badgeModel';
 export { Button, type ButtonProps } from './Button';
