@@ -1,8 +1,9 @@
-import type {AdminPerson, User} from '@beacon/core';
-import {describe, expect, it} from 'vitest';
+import type {AdminPerson, OrgRole, User, UserStatus} from '@beacon/core';
+import {describe, expect, it, vi} from 'vitest';
 import {admin, member, owner} from '../test/fixtures';
 import {
   isOnlyOwner,
+  peopleAdminApi,
   peopleFiltersFrom,
   personActions,
   personName,
@@ -63,14 +64,22 @@ describe('personName', () => {
 
 describe('personActions', () => {
   it('offers active people a role change and deactivation, never on your own row', () => {
-    expect(personActions(owner, listed(someone))).toEqual(['change-role', 'deactivate']);
+    expect(personActions(owner, listed(someone))).toEqual([
+      'change-role',
+      'reset-password',
+      'deactivate'
+    ]);
     expect(personActions(owner, listed(owner))).toEqual(['change-role']);
     expect(personActions(admin, listed(admin))).toEqual(['change-role']);
   });
 
   it('leaves owners to owners', () => {
     expect(personActions(admin, listed(otherOwner))).toEqual([]);
-    expect(personActions(owner, listed(otherOwner))).toEqual(['change-role', 'deactivate']);
+    expect(personActions(owner, listed(otherOwner))).toEqual([
+      'change-role',
+      'reset-password',
+      'deactivate'
+    ]);
     expect(personActions(admin, listed(otherOwner, {status: 'deactivated'}))).toEqual([]);
     expect(personActions(owner, listed(otherOwner, {status: 'deactivated'}))).toEqual([
       'reactivate'
@@ -97,6 +106,93 @@ describe('personActions', () => {
 
   it('offers members nothing', () => {
     expect(personActions(member, listed(someone))).toEqual([]);
+  });
+});
+
+describe('personActions: password reset links (Hadar)', () => {
+  const readers: Record<OrgRole, User> = {owner, admin, member};
+  const roles: OrgRole[] = ['owner', 'admin', 'member'];
+  const statuses: UserStatus[] = ['active', 'deactivated', 'invited'];
+
+  /** policy.rs `create_password_reset`: owners for anyone, admins for members; active only. */
+  function allowed(reader: OrgRole, target: OrgRole, status: UserStatus, isSelf: boolean) {
+    if (isSelf || status !== 'active') return false;
+    return reader === 'owner' || (reader === 'admin' && target === 'member');
+  }
+
+  const cases = roles.flatMap(reader =>
+    roles.flatMap(target =>
+      statuses.flatMap(status =>
+        // You can only be yourself in your own role.
+        (reader === target ? [false, true] : [false]).map(isSelf => ({
+          reader,
+          target,
+          status,
+          isSelf,
+          offered: allowed(reader, target, status, isSelf)
+        }))
+      )
+    )
+  );
+
+  it.each(cases)(
+    '$reader → $target, $status, self: $isSelf → offered: $offered',
+    ({reader, target, status, isSelf, offered}) => {
+      const person = listed(isSelf ? readers[reader] : someone, {orgRole: target, status});
+      expect(personActions(readers[reader], person).includes('reset-password')).toBe(offered);
+    }
+  );
+
+  it('is never offered for sample people', () => {
+    expect(personActions(owner, listed(someone, {isSample: true}))).not.toContain('reset-password');
+  });
+
+  it('comes right after Change role, keeping the other actions in their order', () => {
+    expect(personActions(owner, listed(someone))).toEqual([
+      'change-role',
+      'reset-password',
+      'deactivate'
+    ]);
+    expect(personActions(owner, listed(otherOwner))).toEqual([
+      'change-role',
+      'reset-password',
+      'deactivate'
+    ]);
+    expect(personActions(admin, listed(someone))).toEqual([
+      'change-role',
+      'reset-password',
+      'deactivate'
+    ]);
+    expect(personActions(admin, listed(someone, {orgRole: 'admin'}))).toEqual([
+      'change-role',
+      'deactivate'
+    ]);
+  });
+});
+
+describe('peopleAdminApi.createResetLink', () => {
+  it('asks for a reset link for the person, naming the client', async () => {
+    const requests: Request[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        requests.push(input instanceof Request ? input : new Request(input, init));
+        return Response.json(
+          {resetUrl: 'https://beacon.example/reset/abc', expiresAt: '2027-01-03T12:00:00Z'},
+          {status: 201}
+        );
+      })
+    );
+
+    await expect(peopleAdminApi.createResetLink(someone.id)).resolves.toEqual({
+      resetUrl: 'https://beacon.example/reset/abc',
+      expiresAt: '2027-01-03T12:00:00Z'
+    });
+    expect(requests[0]?.method).toBe('POST');
+    expect(new URL(requests[0]?.url ?? '').pathname).toBe(
+      `/api/v1/admin/people/${someone.id}/password-reset`
+    );
+    expect(requests[0]?.headers.get('X-Beacon-Client')).toBe('web');
   });
 });
 
