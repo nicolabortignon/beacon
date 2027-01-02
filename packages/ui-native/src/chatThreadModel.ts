@@ -26,6 +26,12 @@ export interface ChatMessage {
   deletedAt?: string | null;
   /** A moderator removed it: its tombstone says "Removed by a moderator". */
   removedByModerator?: boolean;
+  /**
+   * What its attachments are ("Photo", "3 attachments"), when it has some: read after its text in its
+   * label and when it arrives, or in place of the text when it has none. The thread draws them under
+   * the bubble with `renderAttachments`, and a message with no text then has no bubble.
+   */
+  attachmentSummary?: string;
 }
 
 /** Whether, and how, a message was deleted. */
@@ -50,6 +56,53 @@ export function tombstoneText(message: ChatMessageDeletion): string | null {
 /** Whether a message was deleted, and shows as a tombstone. */
 export function isTombstone(message: ChatMessageDeletion): boolean {
   return tombstoneText(message) !== null;
+}
+
+/** A bubble, and a message's attachments, are at most this share of the thread's width inside its padding. */
+export const BUBBLE_MAX_WIDTH_RATIO = 0.8;
+
+/**
+ * What a message says to screen readers, past its author and time: its text, then what its
+ * attachments are ("Sounds good. 2 photos"; "Here you go! File"), or only those for a message with
+ * no text ("Photo").
+ */
+export function spokenContent(message: Pick<ChatMessage, 'text' | 'attachmentSummary'>): string {
+  const summary = message.attachmentSummary?.trim() ?? '';
+  const text = message.text.trimEnd();
+  if (summary === '') return message.text;
+  if (text.trim() === '') return summary;
+  return /[.!?…]$/u.test(text) ? `${text} ${summary}` : `${text}. ${summary}`;
+}
+
+/** Which parts of a message the thread draws. */
+export interface ChatMessageParts {
+  /** The bubble with its text, or the tombstone in its place. */
+  readonly bubble: boolean;
+  /** Its attachments under the bubble, drawn by the thread's `renderAttachments`. */
+  readonly attachments: boolean;
+  /**
+   * Nothing of the message shows but its attachments (no header above them, no bubble), so the first
+   * attachment says whose message it is and when: it's given the message's label.
+   */
+  readonly labelOnAttachments: boolean;
+}
+
+export interface MessagePartsContext {
+  /** The message starts its group, so its author and time show above it (with its label). */
+  readonly groupStart: boolean;
+  /** The thread was given `renderAttachments`. */
+  readonly canDrawAttachments: boolean;
+}
+
+/**
+ * Which parts of a message show: a message with attachments has them under its bubble, and no bubble
+ * when it has no text; a deleted one shows only its tombstone. When the thread can't draw
+ * attachments, the bubble says what they are instead (its label does too).
+ */
+export function messageParts(message: ChatMessage, { groupStart, canDrawAttachments }: MessagePartsContext): ChatMessageParts {
+  const hasAttachments = !isTombstone(message) && (message.attachmentSummary?.trim() ?? '') !== '' && canDrawAttachments;
+  const bubble = !hasAttachments || isTombstone(message) || message.text.trim() !== '';
+  return { bubble, attachments: hasAttachments, labelOnAttachments: hasAttachments && !bubble && !groupStart };
 }
 
 /** Messages from one author in a row, each at most this long after the one before it. */
@@ -189,13 +242,14 @@ export function messageAvatar(message: Pick<ChatMessage, 'authorId' | 'authorNam
 }
 
 /**
- * A message's accessible label: "Ada Lovelace, 14:05: text"; own ones are "You, …", plus ", Not sent"
- * when sending failed. A deleted one reads what its tombstone says: "Ada Lovelace, 14:05: Removed by a
- * moderator".
+ * A message's accessible label: "Ada Lovelace, 14:05: text", with what its attachments are after the
+ * text or in its place ("…: Sounds good. 2 photos"; see `spokenContent`); own ones are "You, …", plus
+ * ", Not sent" when sending failed. A deleted one reads what its tombstone says: "Ada Lovelace,
+ * 14:05: Removed by a moderator".
  */
 export function messageLabel(message: ChatMessage): string {
   const who = message.isOwn ? 'You' : message.authorName;
-  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${tombstoneText(message) ?? message.text}`;
+  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${tombstoneText(message) ?? spokenContent(message)}`;
   return message.isOwn && message.status === 'failed' ? combinedLabel([label, receiptText('failed')]) : label;
 }
 
@@ -376,8 +430,8 @@ export function cutText(text: string, max: number, segmenter: Intl.Segmenter | n
 
 /**
  * What to announce when the thread's messages change while it's mounted: the newest message from
- * someone else appended at the end, as "Ada Lovelace: text", with its text on one line and cut at
- * 100 characters. When several arrive at once, only the newest is read. Nothing on the first render
+ * someone else appended at the end, as "Ada Lovelace: text" (with what its attachments are, as its
+ * label says: "Ada Lovelace: Photo"), on one line and cut at 100 characters. When several arrive at once, only the newest is read. Nothing on the first render
  * (`previous` is null), for own messages, deleted ones, or older messages loaded at the top. Announce
  * it queued.
  */
@@ -386,7 +440,7 @@ export function newMessageAnnouncement(previous: readonly ChatMessage[] | null, 
   const fromOthers = appendedMessages(previous, next).filter((message) => !message.isOwn && !isTombstone(message));
   const newest = fromOthers[fromOthers.length - 1];
   if (newest === undefined) return null;
-  return `${newest.authorName}: ${cutText(newest.text.replace(/\s+/g, ' ').trim(), ANNOUNCEMENT_MAX_LENGTH)}`;
+  return `${newest.authorName}: ${cutText(spokenContent(newest).replace(/\s+/g, ' ').trim(), ANNOUNCEMENT_MAX_LENGTH)}`;
 }
 
 /**
