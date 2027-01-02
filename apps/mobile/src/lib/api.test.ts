@@ -178,7 +178,7 @@ describe('createApiClient', () => {
   });
 
   describe('401 handling', () => {
-    it('reports a rejected token, with the token that was sent', async () => {
+    it('reports a rejected token, with the token that was sent and the code', async () => {
       const onUnauthorized = vi.fn();
       const api = createApiClient({
         baseUrl: BASE,
@@ -188,14 +188,26 @@ describe('createApiClient', () => {
       });
       const result = await api.request('GET', '/auth/session');
       expect(result).toMatchObject({ ok: false, error: { kind: 'http', status: 401, code: 'unauthorized' } });
-      expect(onUnauthorized).toHaveBeenCalledExactlyOnceWith('old-token');
+      expect(onUnauthorized).toHaveBeenCalledExactlyOnceWith('old-token', 'unauthorized');
     });
 
-    it('also treats a 401 without a problem body as a rejected token', async () => {
+    it('says when a password change or reset ended the session', async () => {
+      const onUnauthorized = vi.fn();
+      const api = createApiClient({
+        baseUrl: BASE,
+        token: 'old-token',
+        onUnauthorized,
+        fetch: fakeFetch({ status: 401, body: { code: 'password_changed', title: 'Unauthorized', status: 401 } }),
+      });
+      await api.request('GET', '/users');
+      expect(onUnauthorized).toHaveBeenCalledExactlyOnceWith('old-token', 'password_changed');
+    });
+
+    it('also treats a 401 without a problem body as a rejected token, without a code', async () => {
       const onUnauthorized = vi.fn();
       const api = createApiClient({ baseUrl: BASE, token: 't', onUnauthorized, fetch: fakeFetch({ status: 401 }) });
       await api.request('GET', '/users');
-      expect(onUnauthorized).toHaveBeenCalledWith('t');
+      expect(onUnauthorized).toHaveBeenCalledWith('t', null);
     });
 
     it('does not end the session for other 401 codes or unauthenticated requests', async () => {
@@ -304,7 +316,7 @@ describe('transfers the client does not send itself (uploads, downloads, image l
     const onUnauthorized = vi.fn();
     const api = createApiClient({ baseUrl: BASE, token: 'old-token', onUnauthorized });
     api.readResponse(answer(401, '{"code":"unauthorized","status":401}'));
-    expect(onUnauthorized).toHaveBeenCalledExactlyOnceWith('old-token');
+    expect(onUnauthorized).toHaveBeenCalledExactlyOnceWith('old-token', 'unauthorized');
   });
 });
 
