@@ -7,6 +7,15 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Profile photos: add, change or remove yours from Edit profile on the web or in the mobile app, and it shows wherever your initials did; group chats show their members' faces (Canopus, part 4).
+
+### Added
+- Profile photos: add, change or remove yours from Edit profile on the web (upload or drop a JPEG, PNG, GIF or WebP, at least 128 pixels square, up to 20 MB; it's cropped to a square from the centre) or in the mobile app (choose one and crop it to a square), and it shows wherever your initials did: posts, comments, people lists, the directory and profiles, the org chart, notifications, chat and your account button. Until a photo has loaded, and if it can't be, your initials show as before. Owners and admins can remove someone's photo from their profile on the web; it's recorded in the audit log.
+- Group chats show up to three of their members' faces, overlapping, with "+N" for the rest, in the chat list and at the top of the conversation, on the web and in the app, instead of one circle with the group's initials. Conversations with one person show theirs, now at the top of the conversation in the app too.
+
+### Changed
+- Your profile's loading placeholder no longer keeps a place for Saved posts, which moved to the account menu.
+
 ## [0.0.56] - 2027-01-02
 
 Profile photos on the server: people set, replace and remove their own photo, cleaned of metadata and cropped to a square, and owners and admins can remove one, which is recorded in the audit log. Nothing shows them yet (Canopus, slice 3).

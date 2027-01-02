@@ -17,7 +17,7 @@
  *   high (40px on touch screens), `pill` or `edge-to-text` padding, `text-to-visual` gap.
  * - Buttons: a place is kept for the buttons the reader will have, where the skeleton can tell or
  *   nearly every reader has them: a post's menu (everyone's), a post page's "More from" its
- *   group, on a profile Message, or Edit profile and Saved posts on the reader's own (the route
+ *   group, on a profile Message, or Edit profile on the reader's own (the route
  *   says whose it is), and a post's Like (with its reaction picker) and Comment. Those two are for
  *   the group's members, who are nearly every reader of a post (it reached them through their
  *   feed or a notification); a non-member reading an open group won't have them. A group's Join,
@@ -33,7 +33,6 @@
  * - Exit: an S2 page or heading skeleton, or S2 buttons that render as placeholders.
  */
 import {Skeleton, Text} from '@react-spectrum/s2';
-import BookmarkIcon from '@react-spectrum/s2/icons/Bookmark';
 import ChatIcon from '@react-spectrum/s2/icons/Chat';
 import CommentIcon from '@react-spectrum/s2/icons/Comment';
 import EditIcon from '@react-spectrum/s2/icons/Edit';
@@ -294,7 +293,7 @@ function DetailPlaceholder({label, value}: {label: string; value: string}) {
 /**
  * A person's profile (routes/person.tsx) while it loads: their circle, name and role, their
  * buttons, then the start of their contact details. With `personId`, the profile being loaded,
- * the reader's own shows Edit profile and Saved posts; anyone else's shows Message (which a
+ * the reader's own shows Edit profile (Saved posts moved to the account menu in 0.0.53); anyone else's shows Message (which a
  * deactivated person's won't have, once it arrives).
  */
 export function ProfilePageSkeleton({personId}: {personId?: string}) {
@@ -314,10 +313,7 @@ export function ProfilePageSkeleton({personId}: {personId?: string}) {
           </p>
         </div>
         {isOwn ? (
-          <div className={style({display: 'flex', flexWrap: 'wrap', gap: 8})}>
-            <ButtonPlaceholder kind="button" icon={<EditIcon />} label="Edit profile" />
-            <ButtonPlaceholder kind="button" icon={<BookmarkIcon />} label="Saved posts" />
-          </div>
+          <ButtonPlaceholder kind="button" icon={<EditIcon />} label="Edit profile" />
         ) : (
           <ButtonPlaceholder kind="button" icon={<ChatIcon />} label="Message" />
         )}
