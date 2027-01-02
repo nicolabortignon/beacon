@@ -37,8 +37,8 @@ use crate::{AppState, people_admin, policy};
 /// How long a reset link works.
 const VALID_HOURS: i32 = 24;
 
-/// A new password reset link, shown once.
-#[derive(Debug, Serialize, ToSchema)]
+/// A new password reset link, shown once. Its `Debug` leaves the link out: it holds the token.
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PasswordResetLink {
     /// The link to share with the person. It's shown only now; Beacon keeps no copy it can show
@@ -48,6 +48,15 @@ pub struct PasswordResetLink {
     /// The link stops working after this (a day from now), or once it's used.
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
+}
+
+impl std::fmt::Debug for PasswordResetLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordResetLink")
+            .field("reset_url", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 /// Whose account a reset link is for, shown before setting the new password.
@@ -563,6 +572,20 @@ mod tests {
         let debug = format!("{request:?}");
 
         assert!(!debug.contains("correct horse"), "{debug}");
+    }
+
+    #[test]
+    fn debug_output_hides_the_link() {
+        let token = Token::generate();
+        let link = PasswordResetLink {
+            reset_url: format!("https://beacon.example.com/reset/{}", token.as_str()),
+            expires_at: OffsetDateTime::UNIX_EPOCH,
+        };
+
+        let debug = format!("{link:?}");
+
+        assert!(!debug.contains(token.as_str()), "{debug}");
+        assert!(debug.contains("expires_at"), "{debug}");
     }
 
     #[test]
