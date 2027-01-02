@@ -23,6 +23,11 @@ const MEASURE = style({...measure()})
   .split(/\s+/)
   .filter(name => name !== '' && !name.startsWith('-macro'));
 
+// The classes of a row that doesn't wrap: the faces with "+N" after them, on one line.
+const ROW = style({flexDirection: 'row', flexWrap: 'nowrap'})
+  .split(/\s+/)
+  .filter(name => name !== '' && !name.startsWith('-macro'));
+
 function asMember(user: typeof owner, role: GroupMember['role']): GroupMember {
   return {user: summaryOf(user), role, joinedAt: '2026-12-01T09:00:00Z', isRequired: null};
 }
@@ -80,6 +85,8 @@ describe('GroupAside', () => {
     // by their first initial at this size, and the rest counted.
     const faces = (await within(section).findByText('+5')).closest('[aria-hidden="true"]');
     expect(faces?.textContent).toBe('MPT+5');
+    // The count goes beside the faces, where the panel has room, rather than under them.
+    expect(faces?.className.split(' ')).toEqual(expect.arrayContaining(ROW));
     // The first page of members, unsearched: the Members tab's own first request.
     const request = api.calls(MEMBERS)[0];
     expect(request?.params.id).toBe(design.id);

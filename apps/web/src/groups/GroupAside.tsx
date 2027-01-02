@@ -100,7 +100,12 @@ function MembersPanel({group}: {group: Group}) {
           {members.isPending ? (
             <ProgressCircle size="S" isIndeterminate aria-label="Loading members" />
           ) : (
-            <PersonAvatarGroup people={people} max={FACES} total={group.memberCount} />
+            <PersonAvatarGroup
+              people={people}
+              max={FACES}
+              total={group.memberCount}
+              countPlacement="after"
+            />
           )}
         </div>
       )}
