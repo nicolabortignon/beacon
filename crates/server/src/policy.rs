@@ -152,6 +152,70 @@ pub fn reactivate_person(actor: OrgRole, target: OrgRole) -> Decision {
     )
 }
 
+/// Creating a password reset link for someone whose role is `target` and whose status is `status`
+/// (`is_self` when it's the actor): owners for anyone, admins for members only (the power of role
+/// changes: only owners act on admins' and owners' accounts), and only for active people. Nobody
+/// resets their own password this way: they change it, knowing the current one.
+pub fn create_password_reset(
+    actor: OrgRole,
+    target: OrgRole,
+    status: UserStatus,
+    is_self: bool,
+) -> Decision {
+    allow_if(
+        can_manage_people(actor),
+        "Only owners and admins can create password reset links.",
+    )?;
+    allow_if(
+        !is_self,
+        "You can't create a reset link for yourself. Change your password in Settings › Security \
+         instead.",
+    )?;
+    allow_if(
+        target == OrgRole::Member || actor == OrgRole::Owner,
+        "Only owners can create reset links for admins and owners.",
+    )?;
+    match status {
+        UserStatus::Active => Ok(()),
+        UserStatus::Invited => Err(Denied::Forbidden(
+            "This person hasn't joined yet, so they have no password to reset. Get them a new \
+             invite link instead.",
+        )),
+        UserStatus::Deactivated => Err(Denied::Forbidden(
+            "This person is deactivated. Reactivate them first.",
+        )),
+    }
+}
+
+/// Whether a reset link still works, given its issuer and its person as they are now (`is_self`
+/// when they're the same, which no link should be): while the issuer is active and could create
+/// it for the person now. A link carries its issuer's authority, so it stops working when they're
+/// deactivated or demoted below it, or the person is deactivated or promoted beyond it. (Whether
+/// the link itself is still open, unused and unexpired, is the link's own state.)
+pub fn password_reset_usable(
+    issuer: OrgRole,
+    issuer_status: UserStatus,
+    target: OrgRole,
+    target_status: UserStatus,
+    is_self: bool,
+) -> bool {
+    issuer_status == UserStatus::Active
+        && create_password_reset(issuer, target, target_status, is_self).is_ok()
+}
+
+/// Whether a reset link `issuer` created still carries their authority for someone whose role is
+/// `target`, both active: [`password_reset_usable`] for active people, as a role change (which
+/// leaves both active) asks.
+pub fn password_reset_carries_authority(issuer: OrgRole, target: OrgRole) -> bool {
+    password_reset_usable(
+        issuer,
+        UserStatus::Active,
+        target,
+        UserStatus::Active,
+        false,
+    )
+}
+
 /// An active person moving from organisation role `from` to `to` (`None`: deactivated), when
 /// the organisation has `other_owners` other active owners. The organisation always keeps one.
 pub fn keep_an_owner(from: OrgRole, to: Option<OrgRole>, other_owners: i64) -> Decision {
@@ -1889,6 +1953,144 @@ mod tests {
                 "Only owners can deactivate or reactivate an owner."
             ))
         );
+    }
+
+    #[test]
+    fn owners_reset_anyone_and_admins_members_but_nobody_themselves() {
+        let table: Vec<(OrgRole, [bool; 3], [bool; 3])> = ROLES
+            .into_iter()
+            .map(|actor| {
+                (
+                    actor,
+                    ROLES.map(|target| {
+                        create_password_reset(actor, target, UserStatus::Active, false).is_ok()
+                    }),
+                    ROLES.map(|target| {
+                        create_password_reset(actor, target, UserStatus::Active, true).is_ok()
+                    }),
+                )
+            })
+            .collect();
+
+        // Others, then themselves: an owner, an admin, a member.
+        assert_eq!(
+            table,
+            [
+                (OrgRole::Owner, [true, true, true], [false, false, false]),
+                (OrgRole::Admin, [false, false, true], [false, false, false]),
+                (
+                    OrgRole::Member,
+                    [false, false, false],
+                    [false, false, false]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn only_active_people_get_reset_links() {
+        for actor in ROLES {
+            for target in ROLES {
+                for status in [UserStatus::Invited, UserStatus::Deactivated] {
+                    assert!(
+                        create_password_reset(actor, target, status, false).is_err(),
+                        "{actor:?} resetting a {status:?} {target:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            create_password_reset(OrgRole::Owner, OrgRole::Member, UserStatus::Invited, false),
+            Err(Denied::Forbidden(
+                "This person hasn't joined yet, so they have no password to reset. Get them a \
+                 new invite link instead."
+            ))
+        );
+        assert_eq!(
+            create_password_reset(
+                OrgRole::Owner,
+                OrgRole::Member,
+                UserStatus::Deactivated,
+                false
+            ),
+            Err(Denied::Forbidden(
+                "This person is deactivated. Reactivate them first."
+            ))
+        );
+        assert_eq!(
+            create_password_reset(OrgRole::Owner, OrgRole::Owner, UserStatus::Active, true),
+            Err(Denied::Forbidden(
+                "You can't create a reset link for yourself. Change your password in Settings › \
+                 Security instead."
+            ))
+        );
+        assert_eq!(
+            create_password_reset(OrgRole::Admin, OrgRole::Admin, UserStatus::Active, false),
+            Err(Denied::Forbidden(
+                "Only owners can create reset links for admins and owners."
+            ))
+        );
+    }
+
+    #[test]
+    fn a_reset_link_works_while_its_issuer_could_still_create_it() {
+        use UserStatus::{Active, Deactivated, Invited};
+        // Active issuer and person, not the same: others, by role (an owner, an admin, a member).
+        let table: Vec<(OrgRole, [bool; 3])> = ROLES
+            .into_iter()
+            .map(|issuer| {
+                (
+                    issuer,
+                    ROLES
+                        .map(|target| password_reset_usable(issuer, Active, target, Active, false)),
+                )
+            })
+            .collect();
+        assert_eq!(
+            table,
+            [
+                (OrgRole::Owner, [true, true, true]),
+                (OrgRole::Admin, [false, false, true]),
+                (OrgRole::Member, [false, false, false]),
+            ]
+        );
+        // Otherwise never: an issuer or person who isn't active, or a link for its own issuer.
+        for issuer in ROLES {
+            for target in ROLES {
+                for (issuer_status, target_status, is_self) in [
+                    (Deactivated, Active, false),
+                    (Invited, Active, false),
+                    (Active, Deactivated, false),
+                    (Active, Invited, false),
+                    (Active, Active, true),
+                ] {
+                    assert!(
+                        !password_reset_usable(
+                            issuer,
+                            issuer_status,
+                            target,
+                            target_status,
+                            is_self
+                        ),
+                        "{issuer:?} ({issuer_status:?}) for {target:?} ({target_status:?}), \
+                         self: {is_self}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_reset_link_carries_its_issuers_authority() {
+        for issuer in ROLES {
+            for target in ROLES {
+                assert_eq!(
+                    password_reset_carries_authority(issuer, target),
+                    create_password_reset(issuer, target, UserStatus::Active, false).is_ok(),
+                    "{issuer:?}'s link for {target:?}"
+                );
+            }
+        }
     }
 
     #[test]

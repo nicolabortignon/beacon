@@ -32,9 +32,11 @@ import {
 import {sessionQuery} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
 import {InviteLink} from './InviteDialog';
+import {CreateResetLink} from './ResetPasswordDialog';
 
 const MENU_LABELS: Record<PersonAction, string> = {
   'change-role': 'Change role…',
+  'reset-password': 'Create password reset link…',
   deactivate: 'Deactivate…',
   reactivate: 'Reactivate…',
   'renew-invite': 'Get a new link…',
@@ -67,6 +69,9 @@ export function PersonActions({
   onSettled: () => void;
 }) {
   const [open, setOpen] = useState<PersonAction | null>(null);
+  // Counts openings: S2's DialogContainer keeps its last dialog mounted while it closes, so one
+  // opened again at once would otherwise keep its state (a link shown once, shown again).
+  const [openings, setOpenings] = useState(0);
   const actions = personActions(reader, person);
   if (actions.length === 0) return null;
   const name = personName(person);
@@ -76,7 +81,10 @@ export function PersonActions({
       <ActionMenu
         isQuiet
         aria-label={`Actions for ${name}`}
-        onAction={(key: Key) => setOpen(key as PersonAction)}>
+        onAction={(key: Key) => {
+          setOpenings(count => count + 1);
+          setOpen(key as PersonAction);
+        }}>
         {actions.map(action => (
           <MenuItem key={action} id={action} textValue={MENU_LABELS[action].replace('…', '')}>
             <Text slot="label">{MENU_LABELS[action]}</Text>
@@ -93,10 +101,13 @@ export function PersonActions({
             onSettled={onSettled}
           />
         )}
+        {open === 'reset-password' && (
+          <CreateResetLink key={openings} person={person} onDone={close} />
+        )}
         {open === 'deactivate' && <Deactivate person={person} onSettled={onSettled} />}
         {open === 'reactivate' && <Reactivate person={person} onSettled={onSettled} />}
         {open === 'renew-invite' && (
-          <RenewInvite person={person} onDone={close} onSettled={onSettled} />
+          <RenewInvite key={openings} person={person} onDone={close} onSettled={onSettled} />
         )}
         {open === 'revoke-invite' && <RevokeInvite person={person} onSettled={onSettled} />}
       </DialogContainer>

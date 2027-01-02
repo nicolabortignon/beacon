@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgExecutor, PgPool};
+use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -333,19 +333,18 @@ async fn present(
 /// queries however many: what the realtime stream delivers with `message.created` and reads for
 /// the other message events. Messages since deleted come as their tombstones.
 pub(crate) async fn for_delivery(
-    db: &PgPool,
+    conn: &mut PgConnection,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, Delivered>, ApiError> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut conn = db.acquire().await?;
     let rows: Vec<MessageRow> =
         sqlx::query_as(concat!(select_messages!(), "where msg.id = any($1)"))
             .bind(ids)
             .fetch_all(&mut *conn)
             .await?;
-    Ok(present(&mut conn, rows, Reader::everyone())
+    Ok(present(&mut *conn, rows, Reader::everyone())
         .await?
         .into_iter()
         .map(|(seq, quote_seq, message)| {

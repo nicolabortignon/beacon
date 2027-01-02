@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
-use crate::auth::session::AuthSession;
+use crate::auth::session::{self, AuthSession};
 use crate::chat::members as chat_members;
 use crate::groups::{self, GroupRole};
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
@@ -28,12 +28,12 @@ use crate::invites::{self, CreateInviteResponse, InviteRole};
 use crate::page::{self, Cursor};
 use crate::photos::PersonPhoto;
 use crate::users::{self, OrgRole, UserStatus, UserSummary};
-use crate::{AppState, policy, required_groups};
+use crate::{AppState, password_resets, policy, required_groups};
 
 /// The advisory lock every change to a person's role or status holds, as the two-key form
 /// (`classid`, `objid`), which can't collide with one-key locks: `pg_advisory_xact_lock`.
-const LOCK_CLASS: i32 = 0x5045_4f50; // "PEOP"
-const LOCK_KEY: i32 = 1;
+pub const LOCK_CLASS: i32 = 0x5045_4f50; // "PEOP"
+pub const LOCK_KEY: i32 = 1;
 
 /// Default page size of the list.
 const DEFAULT_LIMIT: i64 = 50;
@@ -77,6 +77,12 @@ pub struct AdminPerson {
     /// An invited person's latest invite; `null` for everyone else.
     #[schema(required = true)]
     pub invite: Option<PersonInvite>,
+    /// When their pending password reset link stops working; `null` when there's none (never
+    /// created, used, revoked or expired). Owners and admins who may create one may revoke it
+    /// (`DELETE /admin/people/{id}/password-reset`).
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    pub password_reset_expires_at: Option<OffsetDateTime>,
 }
 
 /// An invited person's latest invite.
@@ -179,6 +185,7 @@ struct PersonRow {
     inviter_job_title: Option<String>,
     inviter_department: Option<String>,
     inviter_photo: Option<PersonPhoto>,
+    password_reset_expires_at: Option<OffsetDateTime>,
 }
 
 impl From<PersonRow> for AdminPerson {
@@ -226,6 +233,7 @@ impl From<PersonRow> for AdminPerson {
             last_active_at: row.last_active_at,
             is_sample: row.is_sample,
             invite,
+            password_reset_expires_at: row.password_reset_expires_at,
         }
     }
 }
@@ -240,7 +248,8 @@ macro_rules! sort_name {
 
 /// Selects [`PersonRow`]s from `users u`, followed by a `where` clause, as a literal for
 /// `concat!`. Last active is the latest use of any of their sessions Beacon still keeps (revoked
-/// and expired ones go a week after they end).
+/// and expired ones go a week after they end). A pending reset link is one that's open and
+/// unexpired (at most one is open: `password_resets_one_open_idx`).
 macro_rules! select_people {
     () => {
         concat!(
@@ -258,7 +267,10 @@ macro_rules! select_people {
                     inv.org_role as invite_role, b.org_role as inviter_role, \
                     b.id as inviter_id, b.display_name as inviter_display_name, \
                     b.job_title as inviter_job_title, b.department as inviter_department, \
-                    b.photo_media_id as inviter_photo \
+                    b.photo_media_id as inviter_photo, \
+                    (select max(r.expires_at) from password_resets r \
+                     where r.user_id = u.id and r.used_at is null and r.revoked_at is null \
+                       and r.expires_at > now()) as password_reset_expires_at \
              from users u \
              left join lateral ( \
                  select i.id, i.created_at, i.expires_at, i.revoked_at, i.invited_by, i.org_role \
@@ -350,7 +362,7 @@ impl AdminPeopleQuery {
 }
 
 /// Refuses anyone who may not use the console.
-fn may_manage_people(auth: &AuthSession) -> Result<(), ApiError> {
+pub(crate) fn may_manage_people(auth: &AuthSession) -> Result<(), ApiError> {
     if policy::can_manage_people(auth.user.org_role) {
         Ok(())
     } else {
@@ -448,15 +460,15 @@ async fn load(conn: &mut PgConnection, id: Uuid) -> Result<AdminPerson, sqlx::Er
 }
 
 /// What a change needs to know about the person it's for, locked.
-struct Target {
-    id: Uuid,
-    org_role: OrgRole,
-    status: UserStatus,
-    is_sample: bool,
+pub(crate) struct Target {
+    pub id: Uuid,
+    pub org_role: OrgRole,
+    pub status: UserStatus,
+    pub is_sample: bool,
 }
 
 /// `id` as a person's ID: `404` when it can't be one.
-fn parse_id(id: &str) -> Result<Uuid, ApiError> {
+pub(crate) fn parse_id(id: &str) -> Result<Uuid, ApiError> {
     id.parse().map_err(|_| ApiError::NotFound)
 }
 
@@ -491,7 +503,7 @@ pub(crate) async fn lock_console(
 /// Locks the person `id` (`for no key update`, which leaves chat's `for key share` reads of
 /// people alone), after [`lock_console`]. `404` when there's nobody with that ID; `403` for
 /// sample people, who are removed with the sample data and never changed.
-async fn lock_target(conn: &mut PgConnection, id: Uuid) -> Result<Target, ApiError> {
+pub(crate) async fn lock_target(conn: &mut PgConnection, id: Uuid) -> Result<Target, ApiError> {
     let row: Option<(String, String, bool)> = sqlx::query_as(
         "select org_role, status, is_sample from users where id = $1 for no key update",
     )
@@ -541,8 +553,9 @@ fn rate_limit(state: &AppState, auth: &AuthSession) -> Result<(), ApiError> {
 ///
 /// Moves an active person between member, admin and owner. Owners and admins move people
 /// between member and admin; only owners make someone an owner or change an owner's role; the
-/// organisation always keeps an active owner. Their role in the company group follows. Setting
-/// the role they have changes nothing.
+/// organisation always keeps an active owner. Their role in the company group follows, and the
+/// invites and password reset links the change puts beyond their sender's authority stop working.
+/// Setting the role they have changes nothing.
 #[utoipa::path(
     put,
     path = "/v1/admin/people/{id}/role",
@@ -587,6 +600,8 @@ pub(crate) async fn change_role(
         follow_in_company_group(&mut tx, target.id, to).await?;
         let invites_revoked =
             revoke_invites_beyond(&mut tx, target.id, target.org_role, to).await?;
+        // Reset links carry their issuer's authority too: those this change puts beyond it.
+        let links_revoked = password_resets::revoke_links_beyond(&mut tx, target.id).await?;
         audit::record(
             &mut tx,
             audit::Entry {
@@ -597,6 +612,7 @@ pub(crate) async fn change_role(
                     "from": target.org_role.as_str(),
                     "to": to.as_str(),
                     "invitesRevoked": invites_revoked,
+                    "resetLinksRevoked": links_revoked,
                 }),
                 ip: auth.meta.ip,
             },
@@ -703,17 +719,21 @@ pub(crate) async fn deactivate(
     rate_limit(&state, &auth)?;
     let others = active_owners(&mut tx, Some(target.id)).await?;
     policy::keep_an_owner(target.org_role, None, others)?;
-    let (sessions, invites): (i64, i64) = sqlx::query_as(
-        "select (select count(*) from sessions \
-                 where user_id = $1 and revoked_at is null and expires_at > now()), \
-                (select count(*) from invites \
-                 where invited_by = $1 and accepted_at is null and revoked_at is null \
-                   and expires_at > now())",
-    )
+    let (sessions, invites, links): (i64, i64, i64) = sqlx::query_as(concat!(
+        "select (select count(*) from sessions s where s.user_id = $1 and ",
+        session::sql_session_live!("s"),
+        "), (select count(*) from invites \
+             where invited_by = $1 and accepted_at is null and revoked_at is null \
+               and expires_at > now()), \
+            (select count(*) from password_resets \
+             where (issued_by = $1 or user_id = $1) and used_at is null and revoked_at is null \
+               and expires_at > now())"
+    ))
     .bind(target.id)
     .fetch_one(&mut *tx)
     .await?;
-    // 0003's trigger revokes their sessions and the invites they sent.
+    // 0032's trigger (0003's, extended) revokes their sessions, the invites they sent and the
+    // reset links issued by or for them.
     sqlx::query(
         "update users set status = 'deactivated', deactivated_at = now(), updated_at = now() \
          where id = $1",
@@ -731,6 +751,7 @@ pub(crate) async fn deactivate(
             details: json!({
                 "sessionsEnded": sessions,
                 "invitesRevoked": invites,
+                "resetLinksRevoked": links,
                 "chatAdminsHandedOn": chats,
             }),
             ip: auth.meta.ip,

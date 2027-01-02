@@ -190,7 +190,8 @@ pub struct ReactionsChangedData {
     pub total: i64,
     /// A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);
     /// `null` for a comment's reactions.
-    #[schema(required = true)]
+    #[schema(required = true, max_items = 3)]
+    // `engagement::RECENT_PEOPLE`: openapi_drift checks.
     pub recent: Option<Vec<UserSummary>>,
 }
 

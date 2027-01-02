@@ -19,6 +19,31 @@ Chat messages on the server can get reactions, quote the message they answer, an
 - Sample data: chats have reactions and the odd reply, and the owner's group has an edited message, a deleted one and a reply. Removing sample data takes sample people's reactions and their messages in chats that stay; real replies to those keep their text and lose the quote.
 - The API: `PATCH` and `DELETE /api/v1/conversations/{id}/messages/{messageId}`, `PUT` and `DELETE …/messages/{messageId}/reaction`, `GET …/messages/{messageId}/reactions`; `SendMessageRequest.replyToId`; `ConversationMessage.replyTo`, `reactions` and `editedAt`. Realtime: `message.updated` and `message.reactions.changed` for everyone in the conversation whose history includes the message, and `message.own_reaction.changed`, which shows your reaction on your other devices. Edits and deletions share the limit on editing (30 a minute); reactions share posts' (120 a minute).
 
+## [0.0.69] - 2027-01-02
+
+A post's reaction count and faces always agree, and removing sample data is faster.
+
+### Fixed
+- A post's reaction and "Seen by" counts and the faces beside them are read at the same moment, in feeds, single posts, Saved and live updates, so a reaction arriving mid-answer can no longer show, say, one reaction with two faces.
+
+### Changed
+- Removing sample data takes about 2 seconds for 3,000 people instead of about 5 (new database indexes, added by an automatic migration on upgrade).
+
+## [0.0.68] - 2027-01-02
+
+People can change their password, owners and admins can give someone who forgot theirs a link to set a new one, and a session no longer lasts forever (Hadar, passwords).
+
+### Added
+- Change your password in Settings › Security on the web, or Signed-in devices › Change password in the mobile app, with your current password. Every other device you're signed in on is signed out (and says "Your password was changed. Sign in again."), this one stays signed in, and any reset link issued for you, or by you, stops working (so does "Sign out other devices"). The new password follows the same rules as at setup, and can't be your current one. Wrong current passwords are limited, as sign-ins are: 10 in 15 minutes per device, 50 per person from devices that got it wrong, and 10 a minute per address, so guessing from someone else's device can't stop you changing yours.
+- Owners and admins can create a password reset link from Admin › People (a person's menu › Create password reset link…): owners for anyone, admins for members, nobody for themselves, and only for people who are active. Beacon doesn't send email yet, so the link is shown once, to copy and send. It works once, for 24 hours, and a new one replaces the last. The same menu shows when a link is waiting to be used and can revoke it. It stops working if whoever created it is deactivated, changes their password or no longer could create it. Opening it shows whose account it is; setting a new password with it signs that person out everywhere and signs them in on that device. The audit log records who created a link for whom, and when it was used, never the link.
+- "Forgot your password?" on the sign-in page and in the mobile app explains there's no email yet: ask an admin for a reset link.
+- The API: `POST /me/password`, `POST` and `DELETE /admin/people/{id}/password-reset`, `passwordResetExpiresAt` on people in the admin console, and the public `GET /password-resets/{token}/preview` and `POST /password-resets/{token}/complete`; the error codes `password_changed` (a `401` for a session a password change or reset ended) and `reset_link_invalid`; the audit actions `user.password_changed`, `user.password_reset_link_created`, `user.password_reset_link_revoked` and `user.password_reset` (and `resetLinksRevoked` on `user.role_changed` and `user.deactivated`). Older versions of the mobile app treat `password_changed` as a sign-out, as they should.
+
+### Changed
+- **Sessions now end 90 days (web) or 180 days (mobile app) after signing in, however much they're used.** They still end sooner after 30 (web) or 90 (mobile) days without use. This counts from when each existing session began, so **anyone signed in for longer than that is signed out when this version is deployed** and signs in again once.
+- A sign-in that checked the old password while the password was being changed or reset no longer leaves a session behind.
+- Behind a reverse proxy, don't log the paths of invite and reset links (`/invite/`, `/reset/` and their API paths): they carry the link's secret. `docs/ops/nas.md` has an nginx example.
+
 ## [0.0.67] - 2027-01-02
 
 On the web, pages use the whole width beside the navigation, with side columns, card grids and full-width tables, while text keeps a comfortable line length (Hadar).

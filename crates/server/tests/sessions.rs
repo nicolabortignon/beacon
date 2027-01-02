@@ -269,3 +269,82 @@ async fn sessions_ended_over_a_week_ago_are_pruned(db: PgPool) {
         "the owner's setup session and the recent ones stay"
     );
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn sessions_past_their_cap_and_ended_reset_links_are_pruned_a_week_later(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+    // Rows whose expiry says nothing: only their age (and the cap) ends them.
+    for (label, client, age) in [
+        ("web past its cap long ago", "web", "98 days"),
+        ("web past its cap lately", "web", "92 days"),
+        ("mobile past its cap long ago", "mobile", "188 days"),
+        ("mobile within its cap", "mobile", "100 days"),
+    ] {
+        sqlx::query(
+            "insert into sessions (user_id, token_hash, client, user_agent, created_at, expires_at) \
+             values ($1, sha256($2::bytea), $3, $2, now() - $4::interval, now() + interval '1 day')",
+        )
+        .bind(owner.id())
+        .bind(label)
+        .bind(client)
+        .bind(age)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    }
+    let ada = app.create_user("ada@example.com", "Ada", "member").await;
+    let grace = app
+        .create_user("grace@example.com", "Grace", "member")
+        .await;
+    // A person has one open (unused, unrevoked) link at most, expired or not: Grace's is the
+    // expired one.
+    for (label, person, expires, used, revoked) in [
+        ("expired long ago", grace, "-8 days", None, None),
+        ("used long ago", ada, "1 hour", Some("-8 days"), None),
+        ("revoked long ago", ada, "1 hour", None, Some("-8 days")),
+        ("used lately", ada, "1 hour", Some("-1 day"), None),
+        ("open", ada, "1 hour", None, None),
+    ] {
+        sqlx::query(
+            "insert into password_resets (user_id, issued_by, token_hash, expires_at, used_at, \
+                 revoked_at) \
+             values ($1, $2, sha256($3::bytea), now() + $4::interval, now() + $5::interval, \
+                 now() + $6::interval)",
+        )
+        .bind(person)
+        .bind(owner.id())
+        .bind(label)
+        .bind(expires)
+        .bind(used)
+        .bind(revoked)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    }
+
+    let pruned = beacon_server::auth::session::prune(&app.db).await.unwrap();
+
+    assert_eq!(pruned, 5);
+    let kept: Vec<Option<String>> = sqlx::query_scalar(
+        "select user_agent from sessions where user_id = $1 order by user_agent nulls first",
+    )
+    .bind(owner.id())
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        [
+            None,
+            Some("mobile within its cap".into()),
+            Some("web past its cap lately".into())
+        ]
+    );
+    let links: i64 = sqlx::query_scalar("select count(*) from password_resets")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(links, 2, "the used-lately and open links stay");
+}

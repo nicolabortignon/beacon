@@ -9,7 +9,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{PgConnection, PgExecutor, PgPool};
+use sqlx::{PgConnection, PgExecutor};
 use time::{Duration, OffsetDateTime};
 use unicode_normalization::UnicodeNormalization;
 use utoipa::{IntoParams, ToSchema};
@@ -353,7 +353,7 @@ pub(crate) struct PollResults {
 /// The results of those of `posts` that have a poll, in two queries (none when `posts` is
 /// empty).
 pub(crate) async fn results(
-    db: &PgPool,
+    conn: &mut PgConnection,
     posts: &[Uuid],
 ) -> Result<HashMap<Uuid, PollResults>, sqlx::Error> {
     if posts.is_empty() {
@@ -367,7 +367,7 @@ pub(crate) async fn results(
          from polls p where p.post_id = any($1)"
     ))
     .bind(posts)
-    .fetch_all(db)
+    .fetch_all(&mut *conn)
     .await?;
     let options: Vec<(Uuid, Uuid, i64)> = sqlx::query_as(
         "select o.post_id, o.id, count(v.user_id) \
@@ -375,7 +375,7 @@ pub(crate) async fn results(
          where o.post_id = any($1) group by o.id order by o.post_id, o.position",
     )
     .bind(posts)
-    .fetch_all(db)
+    .fetch_all(&mut *conn)
     .await?;
     let mut results: HashMap<Uuid, PollResults> = polls
         .into_iter()
