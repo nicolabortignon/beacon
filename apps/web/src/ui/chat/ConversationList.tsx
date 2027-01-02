@@ -10,7 +10,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../meta' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
 import {Initials} from '../../app/Initials';
-import {formatRelativeTime} from '../../lib/format';
+import {formatRelativeTime, plural} from '../../lib/format';
 import {InitialsGroup, type InitialsGroupPerson} from '../InitialsGroup';
 import {UnreadBadge, unreadCount, unreadLabel} from '../unread';
 import {useNow} from '../useNow';
@@ -112,7 +112,13 @@ const time = style({
  * count as the badge shows it, when, then the last message.
  */
 function labelOf(conversation: ConversationItem, when: string): string {
-  const summary = `${unreadLabel(conversation.name, conversation.unreadCount)}, ${when}`;
+  // A group's size follows its name ("All hands, 20 people, 2 unread"), as the app reads it: the
+  // overlapping initials that show it are hidden from screen readers.
+  const name =
+    conversation.memberCount === undefined
+      ? conversation.name
+      : `${conversation.name}, ${plural(conversation.memberCount, 'person', 'people')}`;
+  const summary = `${unreadLabel(name, conversation.unreadCount)}, ${when}`;
   return conversation.excerpt ? `${summary}. ${conversation.excerpt}` : summary;
 }
 

@@ -138,7 +138,7 @@ describe('ConversationList', () => {
     expect(within(few!).queryByText(/^\+\d+$/)).toBeNull();
   });
 
-  it('hides a group’s initials from screen readers, and keeps its name as it was', () => {
+  it('hides a group’s initials from screen readers, and says its size after its name', () => {
     renderList([allHands]);
     const [row] = rows();
 
@@ -146,7 +146,7 @@ describe('ConversationList', () => {
     expect(group.getAttribute('aria-hidden')).toBe('true');
     expect(within(group).getByText('P')).toBeDefined();
     expect(row!.getAttribute('aria-label')).toBe(
-      'All hands, 2 unread, 10 minutes ago. Priya Raman: slides are up'
+      'All hands, 20 people, 2 unread, 10 minutes ago. Priya Raman: slides are up'
     );
   });
 
