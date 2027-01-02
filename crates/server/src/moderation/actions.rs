@@ -8,6 +8,9 @@
 //! message stays in its place as a tombstone), marked as a moderator's. It locks the item as
 //! deleting it does, then the case: the order reporting takes them in. Dismissing locks only the
 //! case.
+//!
+//! Either decision tells the case's reporters, and a removal that removed something tells the
+//! content's author ([`notifications::case_resolved`], Eltanin part 3), in its transaction.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -26,6 +29,7 @@ use crate::auth::session::AuthSession;
 use crate::chat;
 use crate::comments;
 use crate::http::{ApiError, ApiJson, Problem};
+use crate::notifications;
 use crate::posts;
 use crate::users::User;
 
@@ -206,7 +210,8 @@ async fn lock_item(conn: &mut PgConnection, row: &CaseRow) -> Result<Item, ApiEr
 /// Dismiss a case
 ///
 /// Decides that a case's reports need no action: the content stays, and the case is resolved
-/// with who decided, when and the note. For the case's moderators; audited (for a chat message,
+/// with who decided, when and the note. Each reporter is told their report was reviewed
+/// (`report_resolved`), naming nobody. For the case's moderators; audited (for a chat message,
 /// the answer shows it, so it's audited as a look too). A case decided already is
 /// `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.
 #[utoipa::path(
@@ -240,6 +245,7 @@ pub(crate) async fn dismiss(
     let row = open_case(&mut tx, &auth, &id).await?;
     let viewer = decider(&mut tx, &row, &auth).await?;
     resolve(&mut tx, row.id, auth.user.id, CaseOutcome::Dismissed, &note).await?;
+    notifications::case_resolved(&mut tx, row.id, auth.user.id, false).await?;
     audit::record(
         &mut tx,
         audit::Entry {
@@ -254,6 +260,7 @@ pub(crate) async fn dismiss(
     let row = queue::load_case(&mut tx, &id, &viewer, false).await?;
     let case = queue::show(&mut tx, row, &auth, &viewer).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(case))
 }
 
@@ -263,8 +270,11 @@ pub(crate) async fn dismiss(
 /// soft delete marked as a moderator's: posts and comments leave every feed, list, count and
 /// search (the post's address answers `410 content_removed`), a live announcement of the post
 /// ends, and a chat message stays in its place as a tombstone ("Removed by a moderator").
-/// Realtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or
-/// gone is left as it is, and the case still resolves as removed. For the case's moderators;
+/// Realtime: `post.deleted`, `comment.deleted` or `message.deleted`. Each reporter is told their
+/// report was reviewed (`report_resolved`) and the author that a moderator removed it
+/// (`content_removed`), naming nobody and without the note. Content already deleted or gone is
+/// left as it is, the case still resolves as removed, and only the reporters are told. For the
+/// case's moderators;
 /// audited (for a chat message, the answer shows it, so it's audited as a look too). A case
 /// decided already is `case_resolved`.
 #[utoipa::path(
@@ -340,6 +350,7 @@ pub(crate) async fn remove(
     }
     let already_gone = matches!(item, Item::Gone);
     resolve(&mut tx, row.id, by, CaseOutcome::Removed, &note).await?;
+    notifications::case_resolved(&mut tx, row.id, by, !already_gone).await?;
     audit::record(
         &mut tx,
         audit::Entry {

@@ -1784,6 +1784,11 @@ async fn removing_a_post_or_comment_tells_its_readers_as_a_deletion_does(db: PgP
         anas.event("post.deleted").await,
         json!({"postId": post["id"], "groupId": company["id"]})
     );
+    // Then what came of her report (Eltanin part 3).
+    assert_eq!(
+        anas.event("notification.created").await["kind"],
+        "report_resolved"
+    );
     decided(
         &app,
         remove(&admin, case_about(&app, &comment).await, json!({})),

@@ -2025,6 +2025,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "content_snapshots (case_id) -> moderation_cases, on delete cascade",
         "deleted with their cases",
     ),
+    (
+        "notifications (case_id) -> moderation_cases, on delete cascade",
+        "what reporters and authors were told about a case goes with it",
+    ),
     // Into media, which removal only detaches.
     (
         "link_previews (image_media_id) -> media, on delete no action",
