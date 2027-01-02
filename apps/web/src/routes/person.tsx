@@ -10,7 +10,6 @@ import {
   LinkButton,
   Text
 } from '@react-spectrum/s2';
-import BookmarkIcon from '@react-spectrum/s2/icons/Bookmark';
 import EditIcon from '@react-spectrum/s2/icons/Edit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
@@ -144,17 +143,11 @@ function Profile({person}: {person: UserProfile}) {
           )}
         </div>
         {isMe && (
-          <div className={style({display: 'flex', flexWrap: 'wrap', gap: 8})}>
-            <LinkButton href="/settings/profile" variant="secondary">
-              <EditIcon />
-              <Text>Edit profile</Text>
-            </LinkButton>
-            {/* Only they see it: their saved posts are theirs alone. */}
-            <LinkButton href="/saved" variant="secondary">
-              <BookmarkIcon />
-              <Text>Saved posts</Text>
-            </LinkButton>
-          </div>
+          // Saved posts are in the account menu, with the reader's other own pages.
+          <LinkButton href="/settings/profile" variant="secondary">
+            <EditIcon />
+            <Text>Edit profile</Text>
+          </LinkButton>
         )}
         {!isMe && person.status === 'active' && <MessageButton person={person} />}
       </div>
