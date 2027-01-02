@@ -635,6 +635,73 @@ async fn the_directory_filters_by_department_and_location(db: PgPool) {
     );
 }
 
+/// Letters beyond ASCII ("ZÜRICH" and "Zürich"): the filters and facets match them whatever
+/// their case only as far as Postgres's `lower()` does, and that follows the database's
+/// `LC_CTYPE`. The official Postgres image's `en_US.utf8`, which Beacon's deployments and these
+/// tests run under, folds "Ü" to "ü"; a database made with `LC_CTYPE=C` folds only ASCII
+/// letters, and there the two spellings are different values. So the test asks the database
+/// which it does, and checks the directory agrees: one place under `en_US.utf8`, two under `C`.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn non_ascii_filters_match_whatever_their_case_as_the_database_folds_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+    for (email, name, location) in [
+        ("ada@example.com", "Ada Lovelace", "Zürich"),
+        ("alan@example.com", "Alan Turing", "Zürich"),
+        ("grace@example.com", "Grace Hopper", "ZÜRICH"),
+    ] {
+        let id = app.create_user(email, name, "member").await;
+        place(&app, id, Some("Engines"), Some(location)).await;
+    }
+    let (ctype, folds): (String, bool) = sqlx::query_as(
+        "select datctype::text, lower('ZÜRICH') = lower('Zürich') \
+         from pg_database where datname = current_database()",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let listed = async |query: &str| {
+        names(&app, &owner.token, &format!("/api/v1/users?{query}"))
+            .await
+            .0
+    };
+    let locations =
+        async || facets(&app, &owner.token, "/api/v1/users/facets").await["locations"].clone();
+
+    if folds {
+        let everyone = ["Ada Lovelace", "Alan Turing", "Grace Hopper"];
+        assert_eq!(listed("location=Z%C3%9CRICH").await, everyone, "{ctype}");
+        assert_eq!(listed("location=z%C3%BCrich").await, everyone, "{ctype}");
+        assert_eq!(
+            listed("q=grace&location=Z%C3%BCRICH").await,
+            ["Grace Hopper"],
+            "{ctype}: with a search"
+        );
+        assert_eq!(
+            locations().await,
+            json!([{"value": "Zürich", "count": 3}]),
+            "{ctype}: one value, in its most common spelling"
+        );
+    } else {
+        assert_eq!(
+            listed("location=Z%C3%9CRICH").await,
+            ["Grace Hopper"],
+            "{ctype}"
+        );
+        assert_eq!(
+            listed("location=z%C3%BCrich").await,
+            ["Ada Lovelace", "Alan Turing"],
+            "{ctype}"
+        );
+        assert_eq!(
+            locations().await,
+            json!([{"value": "ZÜRICH", "count": 1}, {"value": "Zürich", "count": 2}]),
+            "{ctype}: only ASCII letters fold"
+        );
+    }
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn filters_combine_with_a_search(db: PgPool) {
