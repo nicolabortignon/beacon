@@ -5,6 +5,7 @@ import { FlatList, View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Icon } from '@/components/Icon';
+import { usePhotoSource } from '@/components/PersonAvatar';
 import { Screen } from '@/components/Screen';
 import { isListLoaded } from '@/lib/chat/conversations';
 import { conversationRow, type ConversationRow } from '@/lib/chat/model';
@@ -26,7 +27,8 @@ export default function ChatScreen() {
   const now = useNow();
   const { state, refresh, loadMore, retry } = useConversations(api);
   const myId = user?.id ?? null;
-  const rows = useMemo(() => state.items.map((conversation) => conversationRow(conversation, myId)), [state.items, myId]);
+  const photoSource = usePhotoSource();
+  const rows = useMemo(() => state.items.map((conversation) => conversationRow(conversation, myId, photoSource)), [state.items, myId, photoSource]);
 
   const open = useCallback((id: string) => router.push({ pathname: '/chat/[id]', params: { id } }), [router]);
   const startNew = useCallback(() => router.push('/chat/new'), [router]);

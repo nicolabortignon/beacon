@@ -1,6 +1,6 @@
 // Pure ConversationListItem logic (no React Native runtime imports, so it can be unit-tested in Node).
 
-import type { AvatarGroupSize } from './avatarGroupModel';
+import { avatarRowWidth, type AvatarGroupSize } from './avatarGroupModel';
 import { formatBadgeCount, unreadLabel } from './badgeModel';
 import { tombstoneText, type ChatMessageDeletion } from './chatThreadModel';
 
@@ -37,17 +37,23 @@ export function hasUnread(unreadCount: number): boolean {
   return formatBadgeCount(unreadCount) !== null;
 }
 
-/** The one-to-one avatar's diameter, and so the row's leading slot: a group's avatars fit in it. */
+/** A one-to-one's avatar diameter in the list. */
 export const CONVERSATION_AVATAR_SIZE = 40;
 
 /**
- * A group's avatars: S2's size 20, two of them, "+N" under them. Two 20pt avatars with S2's
- * quarter overlap are 35pt wide and "+N" in Geist Mono 12 is 16pt tall, so the group fits the 40pt
- * square a one-to-one's avatar fills, and names line up down the list. S2's row with "+N" after it
- * (at 24, 42pt and the label) would push a group's name to the right.
+ * A group's avatars: S2's size 20, up to three of them, "+N" under them. S2's row with "+N" after
+ * it would push a group's name to the right, out of line with the others.
  */
 export const GROUP_AVATAR_SIZE: AvatarGroupSize = 20;
-export const GROUP_AVATAR_MAX = 2;
+export const GROUP_AVATAR_MAX = 3;
+
+/**
+ * The row's leading slot, the same width in every row so names line up down the list: three 20pt
+ * avatars with S2's quarter overlap are 50pt wide, and fill it; a one-to-one's 40pt avatar sits
+ * centred in it. "+N" in Geist Mono 12 is 16pt tall, so a group (36pt) is no taller than a
+ * one-to-one's avatar.
+ */
+export const CONVERSATION_AVATAR_SLOT = Math.max(CONVERSATION_AVATAR_SIZE, avatarRowWidth(GROUP_AVATAR_MAX, GROUP_AVATAR_SIZE));
 
 export interface GroupAvatar<P> {
   /** The members to show first, as the server lists them (those there longest first). */

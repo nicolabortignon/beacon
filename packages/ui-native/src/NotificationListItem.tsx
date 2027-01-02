@@ -1,5 +1,6 @@
 import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Avatar } from './Avatar';
+import type { AvatarPhoto } from './avatarModel';
 import { badgeBox } from './badgeModel';
 import { focusRingStyle, useFocusRing } from './focusRing';
 import { NotificationBadge } from './NotificationBadge';
@@ -12,6 +13,8 @@ export interface NotificationListItemProps {
   actorName: string;
   /** Their account ID, which gives the avatar their own Spectrum 2 colour, as everywhere else. Grey without. */
   actorId?: string;
+  /** Their photo, over their initials, as `Avatar` takes it. */
+  actorPhoto?: AvatarPhoto | null;
   /** What they did, in sentence case without a full stop: "mentioned you in", "replied to your post in". */
   action: string;
   /** Where or what it happened to, in bold, e.g. a group's name. */
@@ -29,13 +32,14 @@ export interface NotificationListItemProps {
 }
 
 /**
- * A notification in a list: the actor's initials, "**Ada Lovelace** mentioned you in **Design**", an
+ * A notification in a list: the actor's avatar, "**Ada Lovelace** mentioned you in **Design**", an
  * excerpt and the time, with a dot while unread. One button for screen readers, at least the
  * platform's touch target tall; pressed rows turn grey, and keyboard focus draws S2's ring just inside.
  */
 export function NotificationListItem({
   actorName,
   actorId,
+  actorPhoto,
   action,
   target,
   excerpt,
@@ -73,7 +77,7 @@ export function NotificationListItem({
         style,
       ]}
     >
-      <Avatar name={actorName} id={actorId} size={40} />
+      <Avatar name={actorName} id={actorId} photo={actorPhoto} size={40} />
       <View style={{ flex: 1, gap: spacing[50] }}>
         <Text>
           {segments.map((segment, index) => (

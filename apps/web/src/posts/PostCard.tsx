@@ -19,7 +19,6 @@ import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {memo, type Ref, useId, useMemo, useRef, useState} from 'react';
 import {VisuallyHidden} from 'react-aria-components';
 import {useAnnouncementMenu} from '../announcements/useAnnouncementMenu';
-import {Initials} from '../app/Initials';
 import {PostEditor} from '../composer';
 import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
@@ -27,6 +26,7 @@ import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast, tryAgain} from '../lib/toast';
 import {useReportMenu} from '../moderation/useReportMenu';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {PersonAvatar} from '../ui/PersonAvatar';
 import {BeaconMarkdown} from './BeaconMarkdown';
 import type {CommentTarget} from './engagement/comments/Comments';
 import {PostEngagement} from './engagement/PostEngagement';
@@ -157,7 +157,11 @@ export const PostCard = memo(function PostCard({
       )}
       <div className={card}>
         <div className={header}>
-          <Initials name={post.author.displayName} id={post.author.id} />
+          <PersonAvatar
+            name={post.author.displayName}
+            id={post.author.id}
+            photo={post.author.photo}
+          />
           <div className={byline}>
             <Byline id={titleId} author={post.author} group={post.group} showGroup={showGroup} />
             <div className={metaRow}>

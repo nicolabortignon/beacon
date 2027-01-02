@@ -16,7 +16,6 @@ import UserIcon from '@react-spectrum/s2/icons/User';
 import UserEditIcon from '@react-spectrum/s2/icons/UserEdit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
-import {Initials} from '../app/Initials';
 import {PageLayout} from '../app/PageLayout';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {personHref} from '../lib/links';
@@ -24,6 +23,7 @@ import {moderatesAnything, useModerationOverview} from '../lib/moderation';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {PersonAvatar} from '../ui/PersonAvatar';
 import {LabelWithUnread, openReports, UnreadBadge} from '../ui/unread';
 
 const who = style({display: 'flex', alignItems: 'center', gap: 16});
@@ -89,8 +89,8 @@ export function MePage() {
     <PageLayout title="Me">
       {user && (
         <div className={who}>
-          {/* Their initials on their own Spectrum colour, until Beacon has profile photos. */}
-          <Initials name={user.displayName} id={user.id} size="L" />
+          {/* Their photo, or their initials on their own Spectrum colour. */}
+          <PersonAvatar name={user.displayName} id={user.id} photo={user.photo} size="L" />
           <div>
             <p className={name}>{user.displayName}</p>
             {user.jobTitle && <p className={jobTitle}>{user.jobTitle}</p>}
