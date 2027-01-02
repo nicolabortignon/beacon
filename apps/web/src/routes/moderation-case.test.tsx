@@ -119,6 +119,7 @@ describe('moderation case', () => {
     });
     renderCase(c);
     await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+    await waitFor(() => expect(document.title).toBe('Report about a post · Northwind'));
 
     const reported = within(main()).getByRole('region', {name: 'What was reported'});
     const author = within(reported).getByRole('link', {name: member.displayName});

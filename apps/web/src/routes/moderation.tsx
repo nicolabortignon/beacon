@@ -11,6 +11,7 @@ import {
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useNavigate, useSearch} from '@tanstack/react-router';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {plural} from '../lib/format';
@@ -79,7 +80,7 @@ export function ModerationPage() {
 function NoReportsAccess() {
   return (
     <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-      <title>Reports · Beacon</title>
+      <DocumentTitle page="Reports" />
       <IllustratedMessage>
         <PageHeading>You don’t have access to Reports</PageHeading>
         <Content>

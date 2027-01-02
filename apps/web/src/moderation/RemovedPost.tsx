@@ -1,6 +1,7 @@
 import {ButtonGroup, Content, IllustratedMessage, LinkButton} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useEffect, useState} from 'react';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PAGE_HEADING_ID, PageHeading} from '../app/PageHeading';
 import {problemOf} from '../lib/http';
 
@@ -23,7 +24,7 @@ export function RemovedPost() {
   }, [headingHadFocus]);
   return (
     <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-      <title>Post removed · Beacon</title>
+      <DocumentTitle page="Post removed" />
       <IllustratedMessage>
         <PageHeading>Removed by a moderator</PageHeading>
         <Content>A moderator removed this post, so it’s no longer available.</Content>

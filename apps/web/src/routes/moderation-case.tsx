@@ -25,6 +25,7 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useParams} from '@tanstack/react-router';
 import {type ReactNode, type RefObject, useEffect, useId, useRef} from 'react';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
@@ -167,7 +168,7 @@ export function ModerationCasePage() {
   const notFound = problemOf(query.error)?.status === 404;
   return (
     <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-      <title>{`${notFound ? 'Report not found' : 'Report unavailable'} · Beacon`}</title>
+      <DocumentTitle page={notFound ? 'Report not found' : 'Report unavailable'} />
       <IllustratedMessage>
         <PageHeading>
           {notFound ? 'This report isn’t available' : 'This report couldn’t be loaded'}
@@ -212,7 +213,7 @@ function CaseView({moderationCase}: {moderationCase: ModerationCase}) {
 
   return (
     <div className={page}>
-      <title>{`${title} · Beacon`}</title>
+      <DocumentTitle page={title} />
       <nav aria-label="Breadcrumbs">
         <Breadcrumbs size="M">
           <Breadcrumb id="reports" href="/moderation">

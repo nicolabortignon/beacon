@@ -49,6 +49,7 @@ describe('moderation queue', () => {
     renderQueue('/moderation', {cases: [spam]});
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Reports'})).toBeDefined();
+    await waitFor(() => expect(document.title).toBe('Reports · Northwind'));
     const grid = await table();
     expect(
       within(grid)

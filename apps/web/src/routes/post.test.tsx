@@ -78,7 +78,7 @@ describe('a single post', () => {
     ).toBeDefined();
     expect(screen.getByRole('link', {name: 'Go to Home'}).getAttribute('href')).toBe('/');
     expect(screen.queryByRole('article')).toBeNull();
-    await waitFor(() => expect(document.title).toBe('Post removed · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Post removed · Northwind'));
   });
 
   it('keeps focus on the page’s heading when the post turns out to be removed', async () => {
