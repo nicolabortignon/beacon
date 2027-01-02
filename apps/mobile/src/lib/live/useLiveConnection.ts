@@ -3,16 +3,20 @@
 // token; closes when they sign out; starts afresh (no cursor) for a new person or server; follows the
 // app into the background and back (keepConnected.ts); and routes events to the screens and stores
 // (routing.ts). Reconnects back off with jitter and resume from the last message (@beacon/realtime).
+// Presence (Betelgeuse): it says whether the app is in use (presenceActivity.ts) and watches whom the
+// screens show (../chat/presence.ts); @beacon/realtime says both again after every reconnect.
 
 import { createRealtimeClient } from '@beacon/realtime';
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { announcementsStore } from '../announcements';
 import type { ApiClient } from '../api';
+import { routePresence } from '../chat/presence';
 import { routeChatEvents } from '../chat/routing';
 import { checkSession } from '../sessionCheck';
 import { OFFLINE, type LiveValue } from './context';
 import { keepConnected } from './keepConnected';
+import { followPresence, userActivity } from './presenceActivity';
 import { routeLiveEvents, type LiveAnnouncements } from './routing';
 
 /** The session's token, as the API client sends it; null without one. Only ever sent to its server. */
@@ -79,6 +83,9 @@ export function useLiveConnection({ api, readerId }: LiveConnectionOptions): Liv
       routeLiveEvents(client, { api, readerId, announcements: liveAnnouncements }),
       // Chat (Avior): conversations, open threads and the Chat tab's count.
       routeChatEvents(client, { api, readerId }),
+      // Presence (Betelgeuse): who is active of the people on screen, and whether this app is in use.
+      routePresence(client, { readerId }),
+      followPresence(client, AppState, userActivity),
       keepConnected(client, AppState),
       () => foreground.remove(),
       client.onStatus((status) => {

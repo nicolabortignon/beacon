@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installFakeWebSocket, latestSocket, openedSockets } from '../../test/fakeRealtime';
 import { fakeServer } from '../../test/fakeServer';
 import { createApiClient, type ApiClient } from '../api';
+import { presenceStore, presenceWatch } from '../chat/presence';
 import { chatSignals, type ChatSignal } from '../chat/signals';
+import { typingStore } from '../chat/typing';
 import { liveSignals, type LiveSignal } from './signals';
 import { sessionToken, useLiveConnection } from './useLiveConnection';
 
@@ -119,6 +121,46 @@ describe('useLiveConnection', () => {
     act(() => latestSocket().send('conversation.membership.changed', { conversationId: 'k-1', role: null }));
     stop();
     expect(received).toEqual([{ type: 'removed', conversationId: 'k-1' }]);
+  });
+
+  it('says the app is in use, watches who the screens show but the reader, and takes who is active and typing (Betelgeuse)', async () => {
+    const { api } = fakeServer();
+    presenceWatch.set('test-screen', ['u-1', 'u-2']);
+    await render({ api, readerId: 'u-1' });
+    act(() => latestSocket().ready());
+    expect(latestSocket().clientMessages.map((text) => JSON.parse(text))).toEqual([
+      { type: 'presence.set', data: { active: true } },
+      { type: 'presence.watch', data: { userIds: ['u-2'] } },
+    ]);
+    act(() => latestSocket().send('presence', { people: [{ userId: 'u-2', active: true }] }));
+    act(() => latestSocket().send('typing.started', { conversationId: 'k-1', userId: 'u-2' }));
+    expect(presenceStore.active().has('u-2')).toBe(true);
+    expect(typingStore.typists('k-1')).toEqual(['u-2']);
+    moveApp('background');
+    expect(JSON.parse(latestSocket().clientMessages.at(-1) ?? 'null')).toEqual({ type: 'presence.set', data: { active: false } });
+    presenceWatch.release('test-screen');
+  });
+
+  it('forgets who is active and typing when the stream drops, and says both again on the new socket', async () => {
+    const { api } = fakeServer();
+    presenceWatch.set('test-screen', ['u-2']);
+    await render({ api, readerId: 'u-1' });
+    act(() => latestSocket().ready());
+    act(() => latestSocket().send('presence', { people: [{ userId: 'u-2', active: true }] }));
+    act(() => latestSocket().send('typing.started', { conversationId: 'k-1', userId: 'u-2' }));
+    act(() => latestSocket().serverCloses(1006));
+    expect(presenceStore.active().size).toBe(0);
+    expect(typingStore.typists('k-1')).toEqual([]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+    expect(openedSockets()).toHaveLength(2);
+    act(() => latestSocket().ready());
+    expect(latestSocket().clientMessages.map((text) => JSON.parse(text))).toEqual([
+      { type: 'presence.set', data: { active: true } },
+      { type: 'presence.watch', data: { userIds: ['u-2'] } },
+    ]);
+    presenceWatch.release('test-screen');
   });
 
   it('starts once more after 4001 when the session turns out to be fine, once while in the foreground', async () => {
