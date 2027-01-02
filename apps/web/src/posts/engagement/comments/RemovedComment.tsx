@@ -8,9 +8,9 @@ import type {Comment} from '@beacon/core';
 import {Link} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {VisuallyHidden} from 'react-aria-components';
-import {Initials} from '../../../app/Initials';
 import {formatDateTime, formatRelativeTime} from '../../../lib/format';
 import {personHref} from '../../../lib/links';
+import {PersonAvatar} from '../../../ui/PersonAvatar';
 import {metaFont} from '../../../ui/meta' with {type: 'macro'};
 import {metadataText} from '../styles';
 import {commentAuthorId} from './anchors';
@@ -54,7 +54,7 @@ export interface RemovedCommentProps {
 }
 
 /**
- * A comment a moderator removed, in its place: the author's initials and name, "Removed by a
+ * A comment a moderator removed, in its place: the author's avatar and name, "Removed by a
  * moderator" and when it was written, with nothing to do (no menu, reactions or Reply). Screen
  * readers hear "Ana Lima" (the link to their profile), ", 5 minutes ago:", then "Removed by a
  * moderator"; the visible time repeats it, so it's hidden from them. Its replies stay under it
@@ -66,7 +66,7 @@ export function RemovedComment({comment, now}: RemovedCommentProps) {
   const when = formatRelativeTime(comment.createdAt, now);
   return (
     <div className={row}>
-      <Initials name={author.displayName} id={author.id} />
+      <PersonAvatar name={author.displayName} id={author.id} photo={author.photo} />
       <div className={main}>
         <div className={bubble} tabIndex={-1} data-comment-tombstone="">
           <p id={commentAuthorId(comment.id)} className={name}>

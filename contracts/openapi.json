@@ -204,6 +204,87 @@
         ]
       }
     },
+    "/api/v1/admin/deployment": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Current deployment",
+        "description": "What's running (version, commit, when it started and was deployed), what the server uses\n(memory, CPU, threads, connections), what's stored (the database, media, the media volume's\nspace) and how much is in Beacon, with one series for `range`: `1h` and `24h` from one-minute\nsamples (a point a minute, every 10 minutes), `7d`, `30d` and `90d` from hourly ones (a point\nan hour, every 6 hours, a day). Figures that can't be read here are `null`. The current\nnumbers are shared between callers for 5 seconds. For owners and admins; 30 a minute.",
+        "operationId": "getDeploymentStats",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "description": "The series' span: `1h`, `24h` (the default), `7d`, `30d` or `90d`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DeploymentRange"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The current deployment's numbers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentStats"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: an unknown `range`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: over 30 a minute.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/groups": {
       "get": {
         "tags": [
@@ -13905,6 +13986,474 @@
         },
         "additionalProperties": false
       },
+      "DeploymentActivity": {
+        "type": "object",
+        "description": "How much is in Beacon.",
+        "required": [
+          "peopleActive",
+          "peopleTotal",
+          "groups",
+          "posts",
+          "messages"
+        ],
+        "properties": {
+          "groups": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Groups, archived ones included, deleted ones not."
+          },
+          "messages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Chat messages, approximately (Postgres's estimate)."
+          },
+          "peopleActive": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "People whose accounts are active."
+          },
+          "peopleTotal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "People with accounts, active or deactivated (not those only invited)."
+          },
+          "posts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Posts, approximately (Postgres's estimate, which includes deleted posts awaiting purge)."
+          }
+        }
+      },
+      "DeploymentDisk": {
+        "type": "object",
+        "description": "What's stored. Figures that can't be read here are `null`.",
+        "required": [
+          "databaseBytes",
+          "mediaBytes",
+          "mediaFiles",
+          "volumeFreeBytes",
+          "volumeTotalBytes"
+        ],
+        "properties": {
+          "databaseBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The database's size on disk."
+          },
+          "mediaBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The photos and files stored, each at its stored size (without an image's smaller copies)."
+          },
+          "mediaFiles": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many photos and files are stored."
+          },
+          "volumeFreeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Free space on the media volume."
+          },
+          "volumeTotalBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The media volume's size."
+          }
+        }
+      },
+      "DeploymentPoint": {
+        "type": "object",
+        "description": "One point of a series: the samples of its time averaged (memory, CPU, threads, connections),\nor their last value (sizes, space, counts). `null` where nothing was measured.",
+        "required": [
+          "at",
+          "memoryUsedBytes",
+          "processMemoryBytes",
+          "cpuPercent",
+          "threads",
+          "realtimeConnections",
+          "databaseConnections",
+          "databaseBytes",
+          "mediaBytes",
+          "mediaFiles",
+          "volumeFreeBytes",
+          "volumeTotalBytes",
+          "peopleActive",
+          "peopleTotal",
+          "groups",
+          "posts",
+          "messages"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The start of the time the point covers."
+          },
+          "cpuPercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "databaseBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "databaseConnections": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "groups": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "mediaBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "mediaFiles": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "memoryUsedBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "messages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "peopleActive": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "peopleTotal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "posts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "processMemoryBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "realtimeConnections": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "threads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "volumeFreeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "volumeTotalBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "DeploymentRange": {
+        "type": "string",
+        "description": "The span of time a series covers.",
+        "enum": [
+          "1h",
+          "24h",
+          "7d",
+          "30d",
+          "90d"
+        ]
+      },
+      "DeploymentRelease": {
+        "type": "object",
+        "description": "What's running.",
+        "required": [
+          "version",
+          "commit",
+          "startedAt",
+          "uptimeSeconds",
+          "deployedAt"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "The Git commit the server was built from."
+          },
+          "deployedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a server of this version and commit first started here; `null` until it's recorded\n(within a minute of starting)."
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this server process started."
+          },
+          "uptimeSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since it started."
+          },
+          "version": {
+            "type": "string",
+            "example": "0.0.51"
+          }
+        }
+      },
+      "DeploymentScope": {
+        "type": "string",
+        "description": "What the memory and CPU figures cover.",
+        "enum": [
+          "container",
+          "process"
+        ]
+      },
+      "DeploymentSeries": {
+        "type": "object",
+        "description": "The numbers over a range.",
+        "required": [
+          "range",
+          "stepSeconds",
+          "from",
+          "to",
+          "points"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Where the range starts."
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeploymentPoint"
+            },
+            "description": "Oldest first; times with no samples have no point."
+          },
+          "range": {
+            "$ref": "#/components/schemas/DeploymentRange"
+          },
+          "stepSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The time each point covers, in seconds.",
+            "example": 600
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Where it ends: now."
+          }
+        }
+      },
+      "DeploymentServer": {
+        "type": "object",
+        "description": "What the server uses. Figures that can't be read here are `null`.",
+        "required": [
+          "scope",
+          "memoryUsedBytes",
+          "memoryLimitBytes",
+          "machineMemoryBytes",
+          "processMemoryBytes",
+          "cpuPercent",
+          "cpuCores",
+          "threads",
+          "realtimeConnections",
+          "databaseConnections"
+        ],
+        "properties": {
+          "cpuCores": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The cores available: the container's CPU limit, or the cores the server may use.",
+            "example": 4.0
+          },
+          "cpuPercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "CPU in use, as a percentage of `cpuCores`: since the last reading, at least 5 seconds\nbefore.",
+            "example": 3.5
+          },
+          "databaseConnections": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Database connections this server holds open."
+          },
+          "machineMemoryBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The machine's memory."
+          },
+          "memoryLimitBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The container's memory limit; `null` without one."
+          },
+          "memoryUsedBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Memory in use, without page cache the system can drop."
+          },
+          "processMemoryBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The server process's resident memory."
+          },
+          "realtimeConnections": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Realtime sockets open to this server."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/DeploymentScope"
+          },
+          "threads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The server process's threads."
+          }
+        }
+      },
+      "DeploymentStats": {
+        "type": "object",
+        "description": "The Current deployment page.",
+        "required": [
+          "measuredAt",
+          "release",
+          "server",
+          "disk",
+          "activity",
+          "series"
+        ],
+        "properties": {
+          "activity": {
+            "$ref": "#/components/schemas/DeploymentActivity"
+          },
+          "disk": {
+            "$ref": "#/components/schemas/DeploymentDisk"
+          },
+          "measuredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the current numbers were read: up to 5 seconds before the answer."
+          },
+          "release": {
+            "$ref": "#/components/schemas/DeploymentRelease"
+          },
+          "series": {
+            "$ref": "#/components/schemas/DeploymentSeries"
+          },
+          "server": {
+            "$ref": "#/components/schemas/DeploymentServer"
+          }
+        }
+      },
       "EmptyData": {
         "type": "object",
         "description": "`resync` and `heartbeat` carry no data."
@@ -18591,7 +19140,7 @@
     },
     {
       "name": "admin",
-      "description": "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy, deleting and restoring, and required groups), the organisation's name and logo, and the audit log, for owners and admins, and sample data, for owners."
+      "description": "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy, deleting and restoring, and required groups), the organisation's name and logo, the audit log, and the current deployment's numbers, for owners and admins, and sample data, for owners."
     }
   ]
 }

@@ -13,7 +13,6 @@ import EditIcon from '@react-spectrum/s2/icons/Edit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {useCallback, useMemo, useRef, useState} from 'react';
-import {Initials} from '../../../app/Initials';
 import {engagementApi} from '../../../lib/engagementApi';
 import {errorMessage} from '../../../lib/errors';
 import {formatDateTime, formatRelativeTime, formatWait} from '../../../lib/format';
@@ -21,6 +20,7 @@ import {problemOf} from '../../../lib/http';
 import {personHref} from '../../../lib/links';
 import {toast, tryAgain} from '../../../lib/toast';
 import {useReportMenu} from '../../../moderation/useReportMenu';
+import {PersonAvatar} from '../../../ui/PersonAvatar';
 import {BeaconMarkdown} from '../../BeaconMarkdown';
 import {ReactionControls} from '../ReactionControls';
 import {ReactionSummaryButton} from '../ReactionSummary';
@@ -176,7 +176,7 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
     !pending && !isEditing && (viewer.canEdit || viewer.canDelete || reportMenu.items.length > 0);
   return (
     <div ref={rootRef} className={row}>
-      <Initials name={author.displayName} id={author.id} />
+      <PersonAvatar name={author.displayName} id={author.id} photo={author.photo} />
       <div className={main}>
         <div className={bubble({isPending: pending})}>
           <div className={header}>

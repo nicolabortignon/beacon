@@ -128,6 +128,15 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -p "${NAS_PORT:-2
 
 `rollback` doesn't touch the database. If the newer version changed it in a way the older one can't handle, the rollback fails safely and the newer version starts again. To return to the data as it was before an upgrade, restore that upgrade's dump: it's named after the version that was running when it was taken.
 
+### The Current deployment page
+
+Owners and admins see what's running and what it uses in Beacon itself: **Admin › Deployment** (`/admin/deployment`), which the footer also links to (Nunki, see `docs/plans/2027-01-02-nunki-deployment-stats.md`). It needs nothing from the stack: no compose change, no extra mount, no capability.
+
+- **Memory and CPU** come from the container's cgroup v2 files in `/sys/fs/cgroup` (`memory.current`, `memory.stat`, `memory.max`, `cpu.stat`, `cpu.max`), which Docker mounts read-only in every container, private to it, and which the nonroot user can read. They cover the server and its media workers. On a Docker with cgroup v1, or a container sharing the host's cgroup namespace, the page shows the server process's own figures from `/proc/self` and says so. The stack sets no memory limit, so the memory meter measures against the machine's memory (`MemTotal`).
+- **Disk:** the database's size (`pg_database_size`), the media stored (the media table's sizes, kept by triggers), and the free and total space of the volume under `BEACON_MEDIA_DIR` (`statvfs`; on the NAS that's the Docker volume's file system, `/volume1`).
+- **Over time:** a sampler in the server writes one row a minute into `deployment_samples` (kept 48 hours) and rolls them into hourly rows (kept 90 days): a few thousand small rows at most, included in the database dumps. One process samples at a time (an advisory lock).
+- It shows no host names, paths, environment or anything about the NAS's other containers.
+
 ### The auto-updater
 
 - It polls `main` every 60 s, and acts only when `main` **moves** past the commit it last handled (`updater/last-main`). A push from the Mac or a manual rollback stays in place until the next release.

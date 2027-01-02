@@ -1,6 +1,6 @@
 {
   "name": "@beacon/ui-native",
-  "version": "0.0.57",
+  "version": "0.0.59",
   "private": true,
   "description": "Beacon's React Native components (Spectrum 2 style), themed from @beacon/tokens.",
   "main": "./src/index.ts",
@@ -17,6 +17,7 @@
     "@beacon/tokens": "*"
   },
   "peerDependencies": {
+    "expo-image": "*",
     "react": "*",
     "react-native": "*",
     "react-native-svg": "*"

@@ -1,8 +1,9 @@
 import type { SearchResult } from '@beacon/core';
-import { Avatar, Text, useTheme } from '@beacon/ui-native';
+import { Text, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { Pressable, View } from 'react-native';
 import { GroupAvatar } from '@/components/GroupAvatar';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { groupMeta } from '@/lib/groups';
 import { jobLine } from '@/lib/profile';
 import { resultAccessibilityLabel, resultHint, resultRoute, resultTitle, writtenMeta } from '@/lib/search';
@@ -23,7 +24,7 @@ export function SearchResultRow({ result, now }: { result: SearchResult; now: nu
   let snippet = null;
   switch (result.type) {
     case 'person':
-      leading = <Avatar name={result.person.displayName} size={44} />;
+      leading = <PersonAvatar person={result.person} size={44} />;
       title = <HighlightedText text={result.name} variant="titleSm" />;
       meta = jobLine(result.person);
       break;
@@ -34,13 +35,13 @@ export function SearchResultRow({ result, now }: { result: SearchResult; now: nu
       snippet = result.description;
       break;
     case 'post':
-      leading = <Avatar name={result.post.author.displayName} size={44} />;
+      leading = <PersonAvatar person={result.post.author} size={44} />;
       title = <Text variant="titleSm">{resultTitle(result)}</Text>;
       meta = writtenMeta(result.post.group.name, result.post.createdAt, result.post.editedAt, now);
       snippet = result.snippet;
       break;
     case 'comment':
-      leading = <Avatar name={result.comment.author.displayName} size={44} />;
+      leading = <PersonAvatar person={result.comment.author} size={44} />;
       title = <Text variant="titleSm">{resultTitle(result)}</Text>;
       meta = writtenMeta(result.comment.group.name, result.comment.createdAt, result.comment.editedAt, now);
       snippet = result.snippet;

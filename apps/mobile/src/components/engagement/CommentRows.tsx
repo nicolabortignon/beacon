@@ -5,13 +5,14 @@
 // comment a moderator removed shows its tombstone instead, with nothing to do (Eltanin).
 
 import { parseBeaconMarkdown, type Comment } from '@beacon/core';
-import { Avatar, Button, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
+import { Button, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, Linking, Pressable, Text as NativeText, View } from 'react-native';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
 import { ReactionSummaryButton } from '@/components/engagement/ReactionSummaryButton';
+import { PersonAvatar, type AvatarPerson } from '@/components/PersonAvatar';
 import { commentAuthorLabel, pendingActions, pendingSpokenState, pendingStatus } from '@/lib/engagement/commentActions';
 import { reactionButton, reactionCountsParam } from '@/lib/engagement/reactions';
 import { REMOVED_COMMENT_TEXT, removedCommentLabel } from '@/lib/engagement/removedComment';
@@ -34,17 +35,15 @@ function useIndent(reply: boolean): number {
 
 /** The author's avatar as a link to their profile, a touch target tall, carrying the comment's actions for screen readers. */
 function AuthorLink({
-  name,
-  id,
+  author,
   label,
   size,
   onPress,
   onActions,
   ref,
 }: {
-  name: string;
-  /** The author's account ID, for their avatar's colour; none while it's unknown. */
-  id: string | undefined;
+  /** The author: their photo or initials, coloured by their account ID (left out while it's unknown). */
+  author: AvatarPerson;
   label: string;
   size: number;
   onPress: () => void;
@@ -68,7 +67,7 @@ function AuthorLink({
       hitSlop={slop}
       style={{ borderRadius: size / 2 }}
     >
-      <Avatar name={name} id={id} size={size} />
+      <PersonAvatar person={author} size={size} />
     </Pressable>
   );
 }
@@ -224,7 +223,7 @@ const RemovedCommentRow = memo(function RemovedCommentRow({
   }, [takeFocus, onTookFocus]);
   return (
     <View ref={row} accessible accessibilityLabel={label} style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
-      <Avatar name={comment.author.displayName} id={comment.author.id} size={reply ? REPLY_AVATAR : AVATAR} />
+      <PersonAvatar person={comment.author} size={reply ? REPLY_AVATAR : AVATAR} />
       <View style={{ flex: 1 }}>
         <View
           style={{
@@ -305,8 +304,7 @@ const LiveCommentRow = memo(function LiveCommentRow({ comment, replyTo, now, onR
     <View style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
       <AuthorLink
         ref={authorLink}
-        name={comment.author.displayName}
-        id={comment.author.id}
+        author={comment.author}
         label={spoken}
         size={reply ? REPLY_AVATAR : AVATAR}
         onPress={() => router.push({ pathname: '/people/[id]', params: { id: comment.author.id } })}
@@ -380,8 +378,7 @@ export const PendingCommentRow = memo(function PendingCommentRow({ pending, canC
   return (
     <View style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
       <AuthorLink
-        name={pending.author.displayName}
-        id={pending.author.id === '' ? undefined : pending.author.id}
+        author={pending.author.id === '' ? { ...pending.author, id: undefined } : pending.author}
         label={label}
         size={reply ? REPLY_AVATAR : AVATAR}
         onPress={() => {
