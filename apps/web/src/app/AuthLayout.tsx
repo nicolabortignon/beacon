@@ -1,6 +1,7 @@
 import {Provider} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode} from 'react';
+import {DocumentTitle} from './DocumentTitle';
 import {PageHeading} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
@@ -59,7 +60,7 @@ export function AuthLayout({
 }: AuthLayoutProps) {
   return (
     <div className={page}>
-      <title>{`${title} · Beacon`}</title>
+      <DocumentTitle page={title} />
       <Provider background="layer-2" elementType="main" styles={card({isWide})}>
         <span className={wordmark}>Beacon</span>
         <PageHeading styles={heading}>{headingText}</PageHeading>

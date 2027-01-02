@@ -3,6 +3,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams, useSearch} from '@tanstack/react-router';
 import {useMemo} from 'react';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
@@ -45,7 +46,7 @@ export function PostPage() {
     const notFound = problemOf(post.error)?.status === 404;
     return (
       <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-        <title>{`${notFound ? 'Post not found' : 'Post unavailable'} · Beacon`}</title>
+        <DocumentTitle page={notFound ? 'Post not found' : 'Post unavailable'} />
         <IllustratedMessage>
           <PageHeading>
             {notFound ? 'This post isn’t available' : 'This post couldn’t be loaded'}

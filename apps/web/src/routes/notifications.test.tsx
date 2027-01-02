@@ -84,7 +84,7 @@ describe('the notifications page', () => {
       true
     ]);
     expect(screen.getByRole('heading', {level: 1, name: 'Notifications'})).toBeDefined();
-    await waitFor(() => expect(document.title).toBe('Notifications · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Notifications · Northwind'));
   });
 
   it('says so when there are none', async () => {

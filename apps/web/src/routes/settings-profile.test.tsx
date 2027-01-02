@@ -26,7 +26,7 @@ describe('profile settings', () => {
     expect(screen.getByRole('link', {name: 'View your profile'}).getAttribute('href')).toBe(
       `/people/${member.id}`
     );
-    await waitFor(() => expect(document.title).toBe('Edit profile · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Edit profile · Northwind'));
   });
 
   it('saves only what changed, sends cleared fields as empty, and updates your name everywhere', async () => {
