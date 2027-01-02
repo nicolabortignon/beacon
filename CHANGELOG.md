@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+The post editor makes headings from its toolbar (Miaplacidus).
+
+### Added
+- The post editor's toolbar has a Text style picker: Paragraph, Heading 1, Heading 2 or Heading 3, for the line the cursor is on or every line selected. It shows the style where the cursor is. Typing `# `, `## ` or `### ` at the start of a line still works.
+
 ## [0.0.49] - 2027-01-02
 
 Anyone can report a post or a comment to the moderators, on the web and in the app, and the people who moderate review reports on the web under Reports (Eltanin, part 2 of 3).
