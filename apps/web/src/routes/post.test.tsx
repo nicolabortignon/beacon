@@ -1,9 +1,9 @@
 import type {HashtagPostsPage} from '@beacon/core';
-import {screen, waitFor, within} from '@testing-library/react';
+import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {commentFixture, commentId, commentsPageFixture} from '../test/engagementFixtures';
 import {design, groupRefOf, postFixture, postId, postsFixture} from '../test/fixtures';
-import {json, noContent, problem} from '../test/mockApi';
+import {json, noContent, problem, removedByModerator} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 describe('a single post', () => {
@@ -20,6 +20,40 @@ describe('a single post', () => {
     );
   });
 
+  it('shows the post’s shape while it loads, then the post, keeping focus on the heading', async () => {
+    const post = postFixture(7, {body: 'Kick-off at ten'});
+    let arrive = () => {};
+    const arrived = new Promise<void>(resolve => (arrive = resolve));
+    const {router} = renderApp('/', {
+      routes: {
+        'GET /api/v1/posts/:id': async () => {
+          await arrived;
+          return json(post);
+        }
+      }
+    });
+    await screen.findByRole('heading', {level: 1, name: 'Home'});
+
+    await act(() => router.navigate({to: '/posts/$id', params: {id: post.id}}));
+
+    // One status line, the heading's text, for screen readers; placeholders for the eye.
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Loading post…'});
+    expect(within(heading).getByRole('status').textContent).toBe('Loading post…');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByRole('article')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(document.title).toBe('Post · Northwind');
+
+    arrive();
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Post by Theo Mensah'})).toBe(
+      heading
+    );
+    expect(document.activeElement).toBe(heading);
+    expect(within(screen.getByRole('article')).getByText('Kick-off at ten')).toBeDefined();
+    expect(screen.queryByText('Loading post…')).toBeNull();
+  });
+
   it('explains a post that was deleted or can’t be seen', async () => {
     renderApp(`/posts/${postId(1)}`, {
       routes: {'GET /api/v1/posts/:id': () => problem(404, 'not_found')}
@@ -29,6 +63,46 @@ describe('a single post', () => {
       await screen.findByRole('heading', {level: 1, name: 'This post isn’t available'})
     ).toBeDefined();
     expect(screen.getByRole('link', {name: 'Go to Home'})).toBeDefined();
+  });
+
+  it('says a moderator removed the post, with a way back', async () => {
+    renderApp(`/posts/${postId(1)}`, {
+      routes: {'GET /api/v1/posts/:id': () => removedByModerator()}
+    });
+
+    expect(
+      await screen.findByRole('heading', {level: 1, name: 'Removed by a moderator'})
+    ).toBeDefined();
+    expect(
+      screen.getByText('A moderator removed this post, so it’s no longer available.')
+    ).toBeDefined();
+    expect(screen.getByRole('link', {name: 'Go to Home'}).getAttribute('href')).toBe('/');
+    expect(screen.queryByRole('article')).toBeNull();
+    await waitFor(() => expect(document.title).toBe('Post removed · Northwind'));
+  });
+
+  it('keeps focus on the page’s heading when the post turns out to be removed', async () => {
+    const {router} = renderApp('/', {
+      routes: {'GET /api/v1/posts/:id': () => removedByModerator()}
+    });
+    await screen.findByRole('heading', {level: 1, name: 'Home'});
+
+    await act(() => router.navigate({to: '/posts/$id', params: {id: postId(1)}}));
+
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Removed by a moderator'});
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it('offers to try again when the post couldn’t be loaded, as before', async () => {
+    renderApp(`/posts/${postId(1)}`, {
+      routes: {'GET /api/v1/posts/:id': () => problem(503, 'busy')}
+    });
+
+    expect(
+      await screen.findByRole('heading', {level: 1, name: 'This post couldn’t be loaded'})
+    ).toBeDefined();
+    expect(screen.getByRole('button', {name: 'Try again'})).toBeDefined();
+    expect(screen.queryByText('Removed by a moderator')).toBeNull();
   });
 
   it('goes to the group once the reader deletes the post', async () => {

@@ -1,8 +1,8 @@
 import type { User } from '@beacon/core';
-import { Button, InlineAlert, ProgressCircle, Text, TextField, useTheme } from '@beacon/ui-native';
+import { Button, InlineAlert, ProgressCircle, Text, TextField, useShowToast, useTheme } from '@beacon/ui-native';
 import { usePreventRemove, useRouter } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Alert, View, type ScrollView, type TextInput } from 'react-native';
+import { Alert, View, type ScrollView, type TextInput } from 'react-native';
 import { StackScroll } from '@/components/Screen';
 import { updateProfile } from '@/lib/accountsApi';
 import { saveProfile } from '@/lib/forms';
@@ -52,6 +52,7 @@ function EditProfileForm({ user }: { user: User }) {
   const { updateUser, signedIn } = useSession();
   const router = useRouter();
   const { spacing } = useTheme();
+  const showToast = useShowToast();
   const [draft, setDraft] = useState<ProfileDraft>(() => profileDraft(user));
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<ProfileField>>({});
   const [alert, setAlert] = useState<ErrorMessage | null>(null);
@@ -122,7 +123,7 @@ function EditProfileForm({ user }: { user: User }) {
         updateUser(outcome.user);
         setDraft(profileDraft(outcome.user));
         setLeaving(true);
-        AccessibilityInfo.announceForAccessibilityWithOptions('Profile saved', { queue: true });
+        showToast('positive', 'Profile saved.');
         return;
       case 'failed': {
         setFieldErrors(outcome.fieldErrors);

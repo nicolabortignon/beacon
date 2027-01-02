@@ -45,6 +45,20 @@ describe('apiErrorMessage', () => {
     expect(apiErrorMessage(http(409, 'pin_limit')).title).toBe('This group already has 3 pinned posts');
   });
 
+  it('explains a required group', () => {
+    expect(apiErrorMessage(http(409, 'required_group'))).toEqual({
+      title: 'Your organisation requires this group',
+      detail: 'Nobody it’s required for can leave or be removed, and it can’t be archived, until an owner or admin stops requiring it.',
+    });
+  });
+
+  it('explains the saved posts limit', () => {
+    expect(apiErrorMessage(http(409, 'saved_limit'))).toEqual({
+      title: 'You’ve saved 5,000 posts',
+      detail: 'That’s the most Beacon keeps. Remove some from Saved first.',
+    });
+  });
+
   it('falls back to the status', () => {
     expect(apiErrorMessage(http(502)).title).toBe("The server isn't available right now");
     expect(apiErrorMessage(http(418)).detail).toBe('The server answered with an error (HTTP 418). Try again.');

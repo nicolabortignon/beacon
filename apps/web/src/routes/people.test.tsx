@@ -79,7 +79,7 @@ describe('people directory', () => {
     expect(maya.getAttribute('data-href')).toBe(`/people/${owner.id}`);
     expect(within(grid).getByRole('row', {name: /Theo Mensah/})).toBeDefined();
     expect(api.calls('GET /api/v1/users')[0]?.url.search).toBe('?limit=25');
-    await waitFor(() => expect(document.title).toBe('People · Beacon'));
+    await waitFor(() => expect(document.title).toBe('People · Northwind'));
   });
 
   it('opens a profile from the directory', async () => {

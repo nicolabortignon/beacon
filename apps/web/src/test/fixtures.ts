@@ -167,7 +167,8 @@ const viewerNone: GroupViewer = {
   canChangeRoles: false,
   canJoin: false,
   canRequest: false,
-  canLeave: false
+  canLeave: false,
+  isRequired: false
 };
 
 /** What a member, moderator or admin of an open, unarchived group may do. */
@@ -284,6 +285,9 @@ export function postViewerFixture(flags: Partial<PostViewer> = {}): PostViewer {
     canComment: false,
     canReact: false,
     canSeeSeenBy: false,
+    saved: false,
+    following: false,
+    muted: false,
     ...flags
   };
 }

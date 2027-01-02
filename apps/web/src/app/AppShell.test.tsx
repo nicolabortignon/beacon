@@ -1,12 +1,17 @@
+import {orgLogo} from '@beacon/core';
 import {initialsHueFor} from '@beacon/tokens';
+// The style macro's `css()`, called as a plain function, names the class a macro call would make.
+import {css} from '@react-spectrum/s2/style';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import type {ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {personHref} from '../lib/links';
 import {member, owner} from '../test/fixtures';
-import {json, problem} from '../test/mockApi';
+import {json, type MockRoutes, problem} from '../test/mockApi';
+import {moderationCase, moderationQueue} from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+import {hitArea} from '../ui/hitArea';
 import {UnreadCountsProvider} from '../ui/unread';
 
 const SECTIONS = ['Home', 'Groups', 'Chat', 'People', 'Admin'];
@@ -36,6 +41,33 @@ describe('AppShell', () => {
     const nav = await screen.findByRole('navigation', {name: 'Main'});
     expect(within(nav).getByRole('link', {name: 'Chat'}).getAttribute('aria-current')).toBe('page');
     expect(within(nav).getByRole('link', {name: 'Home'}).getAttribute('aria-current')).toBeNull();
+  });
+
+  it("shows Beacon's wordmark without a logo, and the organisation's name in titles", async () => {
+    renderApp('/');
+
+    const header = await screen.findByRole('banner');
+    expect(within(header).getByText('Beacon')).toBeDefined();
+    expect(header.querySelector('img')).toBeNull();
+    await waitFor(() => expect(document.title).toBe('Home · Northwind'));
+  });
+
+  it("shows the organisation's logo and name in the header once it has a logo", async () => {
+    const logo = orgLogo('0190a5d2-0000-7000-8000-00000000a001');
+    renderApp('/', {orgName: 'Northwind Trading Company of Leeds', orgLogo: logo});
+
+    const header = await screen.findByRole('banner');
+    // Cut short with an ellipsis when it's long, with the full name still there to read.
+    const name = within(header).getByText('Northwind Trading Company of Leeds');
+    expect(name.getAttribute('title')).toBe('Northwind Trading Company of Leeds');
+    const mark = header.querySelector('img');
+    expect(mark?.getAttribute('src')).toBe(logo.small);
+    expect(mark?.getAttribute('alt')).toBe('');
+    expect(within(header).queryByText('Beacon')).toBeNull();
+    // Search and the account menu are still there.
+    expect(within(header).getByRole('searchbox', {name: 'Search Beacon'})).toBeDefined();
+    expect(within(header).getByRole('button', {name: 'Account'})).toBeDefined();
+    expect(document.title).toBe('Home · Northwind Trading Company of Leeds');
   });
 
   it('has a search field labelled "Search Beacon" in a search landmark', async () => {
@@ -135,7 +167,15 @@ describe('AppShell', () => {
     );
   });
 
-  it("opens the account menu with the person's name, Profile, Settings and Sign out", async () => {
+  it('lets the account button be pressed over 44px square on touch screens', async () => {
+    renderApp('/');
+
+    const account = await screen.findByRole('button', {name: 'Account'});
+    // The circle is 32px (40px on touch screens); ui/hitArea.test.ts.
+    expect(account.className.split(' ')).toContain(css(hitArea(24, 44)));
+  });
+
+  it("opens the account menu with the person's name, then Profile, Saved, Settings and Sign out", async () => {
     const {user} = renderApp('/');
 
     await user.click(await screen.findByRole('button', {name: 'Account'}));
@@ -143,13 +183,25 @@ describe('AppShell', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByText('Maya Lindqvist')).toBeDefined();
     expect(within(menu).getByText('maya@northwind.example')).toBeDefined();
-    expect(within(menu).getByRole('menuitem', {name: 'Profile'}).getAttribute('href')).toBe(
-      `/people/${owner.id}`
-    );
-    expect(within(menu).getByRole('menuitem', {name: 'Settings'}).getAttribute('href')).toBe(
-      '/settings/profile'
-    );
-    expect(within(menu).getByRole('menuitem', {name: 'Sign out'})).toBeDefined();
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map(item => [item.textContent, item.getAttribute('href')])).toEqual([
+      ['Profile', `/people/${owner.id}`],
+      ['Saved', '/saved'],
+      ['Settings', '/settings/profile'],
+      ['Sign out', null]
+    ]);
+  });
+
+  it('opens the Saved page from the account menu', async () => {
+    const {user, router} = renderApp('/', {
+      routes: {'GET /api/v1/me/saved-posts': () => json({items: [], nextCursor: null})}
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'Account'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Saved'}));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Saved'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/saved');
   });
 
   it('signs out from the account menu and lands on the sign-in page', async () => {
@@ -224,10 +276,11 @@ describe('AppShell', () => {
   });
 });
 
-// Below 768px the main navigation is a tab bar along the bottom, as in the mobile app: Home,
-// Groups, Chat, Notifications and Me, with People, Settings and Admin opening from the Me page.
-// jsdom's window is 1024px wide, so the tests above get the wide layout; these set a narrow width.
-describe('tab bar (below 768px)', () => {
+// Below 1024px (phones, and tablets held upright) the main navigation is a tab bar along the
+// bottom, as in the mobile app: Home, Groups, Chat, Notifications and Me, with People, Settings and
+// Admin opening from the Me page. jsdom's window is 1024px wide, so the tests above get the wide
+// layout; these set a narrower width.
+describe('tab bar (below 1024px)', () => {
   const TABS = ['Home', 'Groups', 'Chat', 'Notifications', 'Me'];
   const mainNav = () => screen.getByRole('navigation', {name: 'Main'});
 
@@ -310,18 +363,31 @@ describe('tab bar (below 768px)', () => {
     }
   );
 
-  it('gives way to the side navigation from 768px, and comes back below it', async () => {
-    const display = setScreenWidth(767);
+  // A tablet held upright gets the whole width for the page, where a side navigation would leave
+  // it about 500px.
+  it('is the main navigation at 768px (a tablet held upright), as on phones', async () => {
+    setScreenWidth(768);
+    renderApp('/');
+
+    const nav = await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual(TABS);
+    expect(screen.getAllByRole('navigation', {name: 'Main'})).toHaveLength(1);
+    expect(within(screen.getByRole('banner')).queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('button', {name: 'Account'})).toBeNull();
+  });
+
+  it('gives way to the side navigation from 1024px, and comes back below it', async () => {
+    const display = setScreenWidth(1023);
     renderApp('/');
     await screen.findByRole('navigation', {name: 'Main'});
     expect(within(mainNav()).getByRole('link', {name: 'Me'})).toBeDefined();
 
-    display.resize(768);
+    display.resize(1024);
     expect(within(mainNav()).getByRole('link', {name: 'People'})).toBeDefined();
     expect(within(mainNav()).queryByRole('link', {name: 'Me'})).toBeNull();
     expect(screen.getByRole('button', {name: 'Account'})).toBeDefined();
 
-    display.resize(767);
+    display.resize(1023);
     expect(within(mainNav()).getByRole('link', {name: 'Me'})).toBeDefined();
     expect(screen.queryByRole('button', {name: 'Account'})).toBeNull();
   });
@@ -334,7 +400,7 @@ describe('unread counts', () => {
     };
   const mainNav = () => screen.getByRole('navigation', {name: 'Main'});
 
-  it('has a Notifications link in the header from 768px, beside the account menu', async () => {
+  it('has a Notifications link in the header from 1024px, beside the account menu', async () => {
     renderApp('/');
 
     const header = await screen.findByRole('banner');
@@ -361,7 +427,7 @@ describe('unread counts', () => {
     expect(within(header).getByRole('link', {name: 'Notifications, 12 unread'})).toBeDefined();
   });
 
-  it('shows them on the Chat and Notifications tabs below 768px', async () => {
+  it('shows them on the Chat and Notifications tabs below 1024px', async () => {
     setScreenWidth(375);
     renderApp('/', {wrapper: unread(3, 12)});
 
@@ -378,5 +444,75 @@ describe('unread counts', () => {
     expect(within(mainNav()).getByRole('link', {name: 'Chat'}).textContent).toBe('Chat');
     const header = screen.getByRole('banner');
     expect(within(header).getByRole('link', {name: 'Notifications'}).textContent).toBe('');
+  });
+});
+
+// People who moderate (the overview's scope isn't `none`) get Reports in the main navigation,
+// with the open cases as its badge. On narrow screens it opens from the Me page.
+describe('Reports', () => {
+  const OVERVIEW = 'GET /api/v1/moderation/overview';
+  const moderating = (openCases: number, scope = 'groups'): MockRoutes => ({
+    [OVERVIEW]: () => json({scope, openCases})
+  });
+  const mainNav = () => screen.getByRole('navigation', {name: 'Main'});
+
+  it('is in the main navigation for people who moderate, with the open count', async () => {
+    renderApp('/', {user: member, routes: moderating(3)});
+
+    const reports = await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole(
+      'link',
+      {name: 'Reports, 3 open'}
+    );
+    expect(reports.getAttribute('href')).toBe('/moderation');
+    expect(within(reports).getByText('3').closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(
+      within(mainNav())
+        .getAllByRole('link')
+        .map(link => link.getAttribute('href'))
+    ).toEqual(['/', '/groups', '/chat', '/people', '/moderation']);
+  });
+
+  it('is not there for people who moderate nothing', async () => {
+    const {api} = renderApp('/', {user: member});
+
+    await screen.findByRole('navigation', {name: 'Main'});
+    await waitFor(() => expect(api.calls(OVERVIEW)).toHaveLength(1));
+    expect(within(mainNav()).queryByRole('link', {name: /Reports/})).toBeNull();
+  });
+
+  it('shows 99+ once the server stops counting, and no badge with nothing open', async () => {
+    const {unmount} = renderApp('/', {routes: moderating(100, 'organisation')});
+    const reports = await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole(
+      'link',
+      {name: 'Reports, 99+ open'}
+    );
+    expect(within(reports).getByText('99+')).toBeDefined();
+    unmount();
+
+    renderApp('/', {routes: moderating(0, 'organisation')});
+    const quiet = await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole(
+      'link',
+      {name: 'Reports'}
+    );
+    expect(quiet.textContent).toBe('Reports');
+  });
+
+  it('is the current section on the queue and on a case', async () => {
+    const c = moderationCase(1);
+    renderApp(`/moderation/${c.id}`, {routes: moderationQueue({cases: [c]})});
+
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+    const reports = await within(mainNav()).findByRole('link', {name: /^Reports/});
+    expect(reports.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('marks Me on the queue below 1024px, as it opens from the Me page', async () => {
+    setScreenWidth(375);
+    renderApp('/moderation', {routes: moderationQueue({cases: []})});
+    await screen.findByRole('heading', {level: 1, name: 'Reports'});
+
+    expect(within(mainNav()).getByRole('link', {name: 'Me'}).getAttribute('aria-current')).toBe(
+      'page'
+    );
   });
 });

@@ -1,16 +1,20 @@
 import {type InitialsHue, initialsHueFor} from '@beacon/tokens';
+import {IconContext} from '@react-spectrum/s2';
+import User from '@react-spectrum/s2/icons/User';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 
 // A person's hue at step 300, with the initials at step 1100: at least 4.5:1 on every hue in light
 // and dark (packages/tokens tests each one). The macro needs the names written out; the list is
-// `initialsHues` in @beacon/tokens. Without an ID, the circle is neutral grey.
-const circle = style<{size: 'M' | 'L'; hue?: InitialsHue}>({
+// `initialsHues` in @beacon/tokens. Without an ID, and for the generic person, the circle is
+// neutral grey.
+const circle = style<{size: InitialsSize; hue?: InitialsHue}>({
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
   flexShrink: 0,
   size: {
     size: {
+      S: 20,
       M: 32,
       L: 80
     }
@@ -38,6 +42,14 @@ const circle = style<{size: 'M' | 'L'; hue?: InitialsHue}>({
       brown: 'brown-300'
     }
   },
+  font: {
+    size: {
+      S: 'ui',
+      M: 'ui',
+      L: 'title-xl'
+    }
+  },
+  // After `font`, which sets a colour of its own.
   color: {
     default: 'gray-800',
     hue: {
@@ -60,22 +72,50 @@ const circle = style<{size: 'M' | 'L'; hue?: InitialsHue}>({
       brown: 'brown-1100'
     }
   },
-  font: {
-    size: {
-      M: 'ui',
-      L: 'title-xl'
-    }
-  },
   fontWeight: 'bold',
-  userSelect: 'none'
+  userSelect: 'none',
+  // The generic person's S2 icon takes the circle's text colour.
+  '--iconPrimary': {type: 'fill', value: 'currentColor'}
 });
 
-/** "Maya Lindqvist" → "ML"; one letter for a single name. */
-export function initialsOf(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  const letters = words.length > 1 ? [words[0], words[words.length - 1]] : words;
-  return letters.map(word => [...(word ?? '')][0]?.toUpperCase() ?? '').join('');
+// About 60% of the circle, as the initials are. S2's icon sizes stop at 22px, so the size goes
+// through S2's own IconContext, the way S2 components size the icons in their slots.
+const genericIcon = style<{size: InitialsSize}>({
+  size: {
+    size: {
+      S: 12,
+      M: 20,
+      L: 48
+    }
+  }
+});
+
+const FIRST_LETTER = /\p{L}/u;
+const LATIN = /\p{Script=Latin}/u;
+
+/**
+ * "Maya Lindqvist" → "ML"; one letter for a single name. Spectrum shows initials only for names in
+ * Latin script, accented letters included: a word counts by its first letter, and a word whose
+ * first letter is from another script (Chinese, Greek, Cyrillic…), or that has no letters (emoji),
+ * is skipped. Null when no word is left, for the generic person instead.
+ */
+export function initialsOf(name: string): string | null {
+  const letters = name
+    .normalize('NFC')
+    .split(/\s+/)
+    .map(word => FIRST_LETTER.exec(word)?.[0])
+    .filter((letter): letter is string => letter !== undefined && LATIN.test(letter));
+  const first = letters[0];
+  if (first === undefined) return null;
+  const last = letters.length > 1 ? letters[letters.length - 1] : '';
+  return (first + last).toUpperCase();
 }
+
+/**
+ * S (20px) is for groups of people overlapping in a small space (`ui/InitialsGroup`), M (32px) for
+ * list rows and headers, L (80px) for a profile.
+ */
+export type InitialsSize = 'S' | 'M' | 'L';
 
 interface InitialsProps {
   name: string;
@@ -84,18 +124,30 @@ interface InitialsProps {
    * the same everywhere. Without it, the circle is grey.
    */
   id?: string;
-  size?: 'M' | 'L';
+  /** S shows only the first initial: two letters of Switzer at 14px don't fit a 20px circle. */
+  size?: InitialsSize;
 }
 
 /**
- * A person's initials in a coloured circle, standing in for a photo until Beacon has them. Purely
- * decorative: the name is always shown next to it.
+ * A person's initials in a coloured circle, standing in for a photo until Beacon has them. For a
+ * name without Latin letters, a generic person (S2's `User` icon) on a neutral circle instead, as
+ * Spectrum's avatar guidance asks. Purely decorative: the name is always shown next to it.
  */
 export function Initials({name, id, size = 'M'}: InitialsProps) {
+  const initials = initialsOf(name);
+  if (initials === null) {
+    return (
+      <span aria-hidden="true" className={circle({size})}>
+        <IconContext.Provider value={{styles: genericIcon({size})}}>
+          <User />
+        </IconContext.Provider>
+      </span>
+    );
+  }
   const hue = id === undefined ? undefined : initialsHueFor(id);
   return (
     <span aria-hidden="true" data-hue={hue} className={circle({size, hue})}>
-      {initialsOf(name)}
+      {size === 'S' ? Array.from(initials)[0] : initials}
     </span>
   );
 }

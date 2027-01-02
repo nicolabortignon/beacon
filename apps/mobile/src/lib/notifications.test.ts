@@ -266,6 +266,7 @@ describe('notificationRow', () => {
     const row = notificationRow(notification(1, { excerpt: 'Launch on Friday?' }), now);
     expect(row).toEqual({
       actorName: 'Ana Silva',
+      actorId: 'u-1',
       action: 'mentioned you in',
       target: 'Marketing',
       excerpt: 'Launch on Friday?',
@@ -286,14 +287,49 @@ describe('notificationRow', () => {
     expect(notificationRoute({ ...notification(1, { commentId: 'c-7' }), kind: 'unknown' })).toEqual({ pathname: '/posts/[id]', params: { id: 'p-1' } });
   });
 
+  it('says who made the reader a group’s admin, and opens the group', () => {
+    const appointed = notification(1, { kind: 'group_admin_appointed', postId: null, excerpt: null });
+    expect(notificationRow(appointed, now)).toMatchObject({
+      actorName: 'Ana Silva',
+      action: 'made you an admin of',
+      target: 'Marketing',
+      excerpt: null,
+      accessibilityHint: 'Opens the group',
+    });
+  });
+
+  it('says who added the reader to a required group, and opens the group', () => {
+    const added = notification(1, { kind: 'required_group_added', postId: null, excerpt: null });
+    expect(notificationRow(added, now)).toMatchObject({
+      actorName: 'Ana Silva',
+      action: 'added you to the required group',
+      target: 'Marketing',
+      excerpt: null,
+      accessibilityHint: 'Opens the group',
+    });
+    expect(notificationRoute(added)).toEqual({ pathname: '/groups/[id]', params: { id: 'g-1' } });
+  });
+
   it('leaves the time out when the server sent none it can read', () => {
     expect(notificationRow(notification(1, { createdAt: 'soon' }), now).time).toBe('');
+  });
+
+  it('carries the actor’s account ID, so the row’s avatar has their own colour rather than grey', () => {
+    const maya = { id: '0190a5d2-0000-7000-8000-000000000001', displayName: 'Maya Lindqvist', jobTitle: null, department: null };
+    expect(notificationRow(notification(1, { actor: maya }), now)).toMatchObject({ actorName: 'Maya Lindqvist', actorId: maya.id });
   });
 });
 
 describe('notificationRoute', () => {
   it('opens the post', () => {
     expect(notificationRoute(notification(1))).toEqual({ pathname: '/posts/[id]', params: { id: 'p-1' } });
+  });
+
+  it('opens the group for a notification about the group itself', () => {
+    expect(notificationRoute(notification(1, { kind: 'group_admin_appointed', postId: null }))).toEqual({
+      pathname: '/groups/[id]',
+      params: { id: 'g-1' },
+    });
   });
 
   it('opens a comment in place on the post, or a reply in its thread', () => {

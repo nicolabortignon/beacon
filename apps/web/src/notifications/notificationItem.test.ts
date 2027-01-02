@@ -20,6 +20,34 @@ describe('notificationItem', () => {
     expect(sentence('poll_closed')).toBe('Theo Mensah closed a poll you voted in, in Design');
   });
 
+  it('tells someone they were made a group’s admin, and opens the group', () => {
+    const notification = notificationFixture(1, {
+      kind: 'group_admin_appointed',
+      postId: null,
+      excerpt: null
+    });
+    const item = notificationItem(notification);
+
+    expect(sentence('group_admin_appointed')).toBe('Theo Mensah made you an admin of Design');
+    expect(item.href).toBe(`/groups/${notification.group.id}`);
+    expect(item.excerpt).toBeUndefined();
+  });
+
+  it('tells someone they were added to a required group, and opens the group', () => {
+    const notification = notificationFixture(1, {
+      kind: 'required_group_added',
+      postId: null,
+      excerpt: null
+    });
+    const item = notificationItem(notification);
+
+    expect(sentence('required_group_added')).toBe(
+      'Theo Mensah added you to the required group Design'
+    );
+    expect(item.href).toBe(`/groups/${notification.group.id}`);
+    expect(item.excerpt).toBeUndefined();
+  });
+
   it('still says who and where for a kind added to the server since this was built', () => {
     expect(sentence('post_reaction' as NotificationKind)).toBe('Theo Mensah was active in Design');
   });
@@ -35,6 +63,15 @@ describe('notificationItem', () => {
     );
 
     expect(item.href).toBe(`/posts/${postId(1)}`);
+  });
+
+  it('carries the actor’s account ID, so their initials have their own colour', () => {
+    const notification = notificationFixture(1);
+
+    expect(notificationItem(notification)).toMatchObject({
+      actorName: notification.actor.displayName,
+      actorId: notification.actor.id
+    });
   });
 
   it('keeps the excerpt, the time and whether it’s been read', () => {

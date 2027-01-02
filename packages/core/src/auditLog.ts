@@ -17,6 +17,9 @@ export type AuditAction =
   | 'invite.accepted'
   | 'session.revoked'
   | 'user.updated'
+  | 'user.role_changed'
+  | 'user.deactivated'
+  | 'user.reactivated'
   | 'group.created'
   | 'group.updated'
   | 'group.archived'
@@ -27,6 +30,13 @@ export type AuditAction =
   | 'group.role_changed'
   | 'group.request_approved'
   | 'group.request_declined'
+  | 'group.admin_appointed'
+  | 'group.deleted'
+  | 'group.restored'
+  // Gacrux: required groups
+  | 'group.required_set'
+  | 'group.required_changed'
+  | 'group.required_cleared'
   | 'post.removed'
   | 'post.pinned'
   | 'post.unpinned'
@@ -36,7 +46,14 @@ export type AuditAction =
   | 'sample_data.removed'
   | 'announcement.published'
   | 'announcement.ended'
-  | 'announcement.unpublished';
+  | 'announcement.unpublished'
+  | 'moderation.removed'
+  | 'moderation.dismissed'
+  | 'moderation.message_viewed'
+  // Enif: importing people
+  | 'people.imported'
+  // Fomalhaut: the organisation's name and logo
+  | 'instance.updated';
 
 /** Every action, in the server's order (auditLog.contract.ts checks none is missing). */
 export const AUDIT_ACTIONS = [
@@ -46,6 +63,9 @@ export const AUDIT_ACTIONS = [
   'invite.accepted',
   'session.revoked',
   'user.updated',
+  'user.role_changed',
+  'user.deactivated',
+  'user.reactivated',
   'group.created',
   'group.updated',
   'group.archived',
@@ -56,6 +76,12 @@ export const AUDIT_ACTIONS = [
   'group.role_changed',
   'group.request_approved',
   'group.request_declined',
+  'group.admin_appointed',
+  'group.deleted',
+  'group.restored',
+  'group.required_set',
+  'group.required_changed',
+  'group.required_cleared',
   'post.removed',
   'post.pinned',
   'post.unpinned',
@@ -65,7 +91,12 @@ export const AUDIT_ACTIONS = [
   'sample_data.removed',
   'announcement.published',
   'announcement.ended',
-  'announcement.unpublished'
+  'announcement.unpublished',
+  'moderation.removed',
+  'moderation.dismissed',
+  'moderation.message_viewed',
+  'people.imported',
+  'instance.updated'
 ] as const satisfies readonly AuditAction[];
 
 /** The kind of thing an entry is about. `instance` is the organisation itself. */
@@ -77,7 +108,8 @@ export type AuditTargetType =
   | 'group'
   | 'post'
   | 'comment'
-  | 'announcement';
+  | 'announcement'
+  | 'moderation_case';
 
 /** Facts about a change, as recorded, which differ by action. Shown as text, never as HTML. */
 export interface AuditDetails {
@@ -100,6 +132,11 @@ export interface AuditEntry {
    * gone.
    */
   targetLabel: string | null;
+  /**
+   * The group it was about has been deleted (it can be restored from Admin › Groups): its label,
+   * if any, names a group nobody can open now. `false` for everything else.
+   */
+  targetDeleted: boolean;
   ip: string | null;
   details: AuditDetails;
 }

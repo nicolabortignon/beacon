@@ -37,3 +37,10 @@ export function commentHref(postId: string, commentId: string, replyId?: string)
 export function hashtagHref(tag: string): HashtagHref {
   return `/hashtags/${encodeURIComponent(tag)}`;
 }
+
+/** The address of a chat conversation. */
+export type ChatHref = `/chat/${string}`;
+
+export function chatHref(id: string): ChatHref {
+  return `/chat/${encodeURIComponent(id)}`;
+}

@@ -22,15 +22,15 @@ use crate::realtime::RealtimeMessage;
     ),
     tags(
         (name = "system", description = "Liveness, readiness and build identity."),
-        (name = "setup", description = "First-run setup: the organisation and its owner."),
+        (name = "setup", description = "First-run setup, and what anyone may see of the organisation before signing in: its name and its logo."),
         (name = "auth", description = "Signing in and out."),
         (name = "sessions", description = "The caller's signed-in devices."),
         (name = "preferences", description = "The caller's own settings, such as the colour theme."),
         (name = "people", description = "Profiles and the people directory."),
         (name = "invites", description = "Inviting people by link."),
         (name = "groups", description = "Groups, their members and requests to join."),
-        (name = "posts", description = "Writing, editing, deleting and pinning posts."),
-        (name = "feeds", description = "The home feed, group feeds and hashtag feeds."),
+        (name = "posts", description = "Writing, editing, deleting and pinning posts, and the caller's own settings for them: saved, following, muted."),
+        (name = "feeds", description = "The home feed, group feeds, hashtag feeds and the caller's saved posts."),
         (name = "hashtags", description = "Hashtags in use."),
         (name = "search", description = "Searching people, groups, posts and comments, and typeahead."),
         (name = "comments", description = "Comments on posts, with one level of replies."),
@@ -42,13 +42,15 @@ use crate::realtime::RealtimeMessage;
         (name = "announcements", description = "Company announcements, pinned until acknowledged, and who has acknowledged them."),
         (name = "chat", description = "One-to-one and group conversations, their people and messages, and the caller's last-read marker. Only members can read a conversation or learn that it exists."),
         (name = "realtime", description = "The realtime event stream: a WebSocket telling clients what changed, with resume."),
-        (name = "admin", description = "Running the organisation: sample data, for owners, and the audit log, for owners and admins."),
+        (name = "moderation", description = "The moderation queue: reports about posts, comments and chat messages, gathered by what they're about, and the decisions on them. For organisation owners and admins, and a group's admins and moderators for its posts and comments."),
+        (name = "admin", description = "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy, deleting and restoring, and required groups), the organisation's name and logo, and the audit log, for owners and admins, and sample data, for owners."),
     ),
     // Schemas only query parameters refer to, which utoipa doesn't collect by itself, and the
     // messages of the realtime stream, which a WebSocket carries outside any response.
     components(schemas(
         crate::announcements::AcknowledgementStatus,
         crate::search::SearchType,
+        crate::groups_admin::GroupState,
         RealtimeMessage
     )),
     modifiers(&SecuritySchemes),

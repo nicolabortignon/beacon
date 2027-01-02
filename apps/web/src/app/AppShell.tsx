@@ -19,15 +19,17 @@ import BellIcon from '@react-spectrum/s2/icons/Bell';
 import ChatIcon from '@react-spectrum/s2/icons/Chat';
 import HomeIcon from '@react-spectrum/s2/icons/Home';
 import PeopleIcon from '@react-spectrum/s2/icons/People';
+import ReportAbuseIcon from '@react-spectrum/s2/icons/ReportAbuse';
 import SettingsIcon from '@react-spectrum/s2/icons/Settings';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
-import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {css, focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {
   type NavigateOptions,
   Outlet,
   type ToOptions,
   useLocation,
+  useMatches,
   useNavigate,
   useRouter
 } from '@tanstack/react-router';
@@ -35,6 +37,7 @@ import {useEffect, useState} from 'react';
 import {Button as AriaButton, RouterProvider} from 'react-aria-components';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {
+  type ChatHref,
   type ExternalHref,
   type GroupHref,
   type HashtagHref,
@@ -43,9 +46,15 @@ import {
   type PostHref,
   personHref
 } from '../lib/links';
+import {
+  type ModerationCaseHref,
+  moderatesAnything,
+  useModerationOverview
+} from '../lib/moderation';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useColorSchemePreference, useThemeFromAccount} from '../lib/themePreference';
 import {useSignOut} from '../lib/useSignOut';
+import {hitArea} from '../ui/hitArea' with {type: 'macro'};
 import {NotificationsLink} from '../ui/NotificationsLink';
 import {TabBar, type TabBarItem} from '../ui/TabBar';
 import {
@@ -55,7 +64,9 @@ import {
   useUnreadCounts
 } from '../ui/unread';
 import {useMediaQuery} from '../ui/useMediaQuery';
+import {WIDE_FRAME} from './frame';
 import {Initials} from './Initials';
+import {OrgBrand} from './OrgBrand';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
@@ -76,10 +87,24 @@ declare module 'react-aria-components' {
       // People with search parameters, such as the org chart: `?tab=org-chart&focus=…` (Markab).
       | `/people?${string}`
       | HashtagHref
+      // A chat conversation (Atria).
+      | ChatHref
+      // A moderation case (Eltanin).
+      | ModerationCaseHref
       | ExternalHref
       | MediaHref
       | `mailto:${string}`;
     routerOptions: Omit<NavigateOptions, keyof ToOptions | 'href'>;
+  }
+}
+
+declare module '@tanstack/react-router' {
+  interface StaticDataRouteOption {
+    /**
+     * The page fills the window below the header (and above the tab bar), and scrolls inside
+     * itself: a chat conversation. Every other page grows with its content.
+     */
+    fillsWindow?: boolean;
   }
 }
 
@@ -88,6 +113,14 @@ const SECTIONS = [
   {id: '/groups', href: '/groups', label: 'Groups', Icon: UserGroupIcon},
   {id: '/chat', href: '/chat', label: 'Chat', Icon: ChatIcon},
   {id: '/people', href: '/people', label: 'People', Icon: PeopleIcon},
+  // The moderation queue (Eltanin), for people who moderate anything.
+  {
+    id: '/moderation',
+    href: '/moderation',
+    label: 'Reports',
+    Icon: ReportAbuseIcon,
+    isForModerators: true
+  },
   {id: '/admin', href: '/admin/people', label: 'Admin', Icon: SettingsIcon, isAdminOnly: true}
 ] as const;
 
@@ -97,8 +130,8 @@ function sectionOf(pathname: string): string {
 }
 
 /**
- * The tab bar on narrow screens, as in the mobile app. People, Settings and Admin open from the Me
- * page, which stands in for the side navigation's extra sections and the account menu.
+ * The tab bar on narrow screens, as in the mobile app. People, Reports, Settings and Admin open
+ * from the Me page, which stands in for the side navigation's extra sections and the account menu.
  */
 const TABS: readonly TabBarItem[] = [
   {id: '/', href: '/', label: 'Home', icon: <HomeIcon />},
@@ -108,7 +141,7 @@ const TABS: readonly TabBarItem[] = [
   {id: '/me', href: '/me', label: 'Me', icon: <UserIcon />}
 ];
 
-const SECTIONS_UNDER_ME = new Set(['/me', '/settings', '/admin']);
+const SECTIONS_UNDER_ME = new Set(['/me', '/settings', '/admin', '/moderation']);
 
 /** The unread count each section's tab and side navigation item shows, by section. */
 const UNREAD_IN: Readonly<Record<string, keyof UnreadCounts>> = {
@@ -124,7 +157,7 @@ function unreadIn(section: string, counts: UnreadCounts): number {
 /**
  * The tab a page belongs to, or null for pages outside every tab (a post, a hashtag, someone
  * else's profile). The Me tab covers what opens from the Me page: People, your own profile, your
- * settings and Admin.
+ * settings, Reports and Admin.
  */
 function tabOf(pathname: string, ownId: string | undefined): string | null {
   const section = sectionOf(pathname);
@@ -136,9 +169,6 @@ function tabOf(pathname: string, ownId: string | undefined): string | null {
   if (SECTIONS_UNDER_ME.has(section)) return '/me';
   return TABS.some(tab => tab.id === section) ? section : null;
 }
-
-/** S2's `md` breakpoint (768px), where the grid below switches layout too. */
-const WIDE_SCREEN = '(min-width: 48rem)';
 
 /**
  * Root route. S2's Provider follows the system colour scheme (no `colorScheme` prop). Its locale
@@ -153,7 +183,7 @@ const WIDE_SCREEN = '(min-width: 48rem)';
  */
 export function AppRoot() {
   const router = useRouter();
-  const isWide = useMediaQuery(WIDE_SCREEN, true);
+  const isWide = useMediaQuery(WIDE_FRAME, true);
   const colorScheme = useColorSchemePreference();
   useEffect(
     () =>
@@ -167,28 +197,37 @@ export function AppRoot() {
       {/* The person's theme choice; none for System, which follows the device. */}
       <Provider locale="en-GB" colorScheme={colorScheme}>
         <Outlet />
-        {/* On phones, toasts (errors stay until dismissed) would cover the tab bar. */}
+        {/* Along the bottom, toasts (errors stay until dismissed) would cover the tab bar. */}
         <ToastContainer placement={isWide ? 'bottom' : 'top'} />
       </Provider>
     </RouterProvider>
   );
 }
 
-const shell = style({
+// Pages grow with their content and the window scrolls (docs/ui/layout-rules.md, rule 1). The one
+// exception, a page that fills the window (a chat conversation, whose messages scroll inside it),
+// gets a grid exactly the window's height, with the page's row taking what the header, footer and
+// tab bar leave. The wide frame, with its side navigation column, starts at `lg` (WIDE_FRAME).
+const shell = style<{isWindowHigh: boolean}>({
   display: 'grid',
   gridTemplateAreas: {
     default: ['header', 'main', 'footer', 'tabs'],
-    md: ['header header', 'nav main', 'nav footer']
+    lg: ['header header', 'nav main', 'nav footer']
   },
   gridTemplateColumns: {
     default: ['1fr'],
-    md: ['auto', '1fr']
+    lg: ['auto', '1fr']
   },
   gridTemplateRows: {
     default: ['auto', '1fr', 'auto', 'auto'],
-    md: ['auto', '1fr', 'auto']
+    lg: ['auto', '1fr', 'auto'],
+    isWindowHigh: {
+      default: ['auto', 'minmax(0, 1fr)', 'auto', 'auto'],
+      lg: ['auto', 'minmax(0, 1fr)', 'auto']
+    }
   },
-  minHeight: 'screen'
+  minHeight: {default: 'screen', isWindowHigh: 0},
+  height: {default: 'auto', isWindowHigh: '[100dvh]'}
 });
 
 const skipLink = style({
@@ -200,8 +239,9 @@ const skipLink = style({
   paddingY: 8,
   borderRadius: 'full',
   backgroundColor: 'neutral',
-  color: 'gray-25',
   font: 'ui',
+  // After `font`, which sets a colour of its own.
+  color: 'gray-25',
   fontWeight: 'bold',
   textDecoration: 'none',
   transform: {
@@ -224,16 +264,19 @@ const header = style({
   backgroundColor: 'layer-1'
 });
 
+// The organisation's logo and name, or Beacon's wordmark (OrgBrand). Below 1024px a long name gives
+// way to the search field and is cut short, never pushing it or the header's end off screen; it
+// never takes more than the 208 it has from 1024px.
 const brand = style({
   display: 'flex',
   alignItems: 'center',
   gap: 8,
-  flexShrink: 0,
+  flexShrink: {default: 1, lg: 0},
+  minWidth: 0,
+  maxWidth: 208,
   // Line the search field up with the content column next to the navigation.
-  width: {md: 208}
+  width: {lg: 208}
 });
-
-const wordmark = style({font: 'title-lg', color: 'heading'});
 
 const headerEnd = style({
   display: 'flex',
@@ -270,6 +313,8 @@ const navBadge = style({gridArea: 'badge', display: 'flex', marginStart: 8});
 // S2 ActionButton would shrink an avatar to one line (about 18px) and its initials below 11px.
 const accountButton = style({
   ...focusRing(),
+  // The box the hit area is centred on.
+  position: 'relative',
   display: 'flex',
   flexShrink: 0,
   // The header's last item: pushed to the far end, past the search field (which stops at 480px).
@@ -281,13 +326,18 @@ const accountButton = style({
   opacity: {default: 1, isPressed: 0.8}
 });
 
-const mainPanel = style({
+// The circle is 32px, and 40px on touch screens; what can be pressed there is 44px, Beacon's size
+// for custom controls on touch screens (ui/hitArea.ts). The bell is 8px away and grows by 2px too.
+const accountTarget = css(hitArea(24, 44));
+
+const mainPanel = style<{isWindowHigh: boolean}>({
   gridArea: 'main',
   display: 'flex',
   flexDirection: 'column',
   minWidth: 0,
-  borderRadius: {default: 'none', md: 'lg'},
-  marginEnd: {default: 0, md: 16}
+  minHeight: {default: 'auto', isWindowHigh: 0},
+  borderRadius: {default: 'none', lg: 'lg'},
+  marginEnd: {default: 0, lg: 16}
 });
 
 /**
@@ -318,26 +368,32 @@ function HeaderSearch() {
 
 /**
  * The app frame: a header with search, the main navigation, the current page in `main`, and the
- * server version underneath. From 768px the navigation is a side column and the header has the
- * notifications link and the account menu; below that, a tab bar along the bottom replaces them.
- * Unread chats and notifications show as badges, from `useUnreadCounts`.
+ * server version underneath. From 1024px (WIDE_FRAME) the navigation is a side column and the
+ * header has the notifications link and the account menu; below that (phones, and tablets held
+ * upright), a tab bar along the bottom replaces them and the page has the whole width. Unread
+ * chats and notifications show as badges, from `useUnreadCounts`.
  */
 export function AppShell() {
   const pathname = useLocation({select: location => location.pathname});
   const section = sectionOf(pathname);
-  const isWide = useMediaQuery(WIDE_SCREEN, true);
+  const isWide = useMediaQuery(WIDE_FRAME, true);
   const ownId = useCurrentUser()?.id;
   const unread = useUnreadCounts();
   const tabs = TABS.map(tab => ({...tab, badge: unreadIn(tab.id, unread)}));
+  const fillsWindow = useMatches({
+    select: matches => matches.some(match => match.staticData.fillsWindow === true)
+  });
   useThemeFromAccount();
   return (
-    <div className={shell}>
+    <div
+      className={shell({isWindowHigh: fillsWindow})}
+      data-fills-window={fillsWindow || undefined}>
       <a href={`#${PAGE_HEADING_ID}`} className={skipLink}>
         Skip to content
       </a>
       <header className={header}>
         <div className={brand}>
-          <span className={wordmark}>Beacon</span>
+          <OrgBrand />
         </div>
         <HeaderSearch />
         {isWide && (
@@ -355,7 +411,10 @@ export function AppShell() {
           <MainNav selectedRoute={section} unread={unread} />
         </nav>
       )}
-      <Provider background="layer-2" elementType="main" styles={mainPanel}>
+      <Provider
+        background="layer-2"
+        elementType="main"
+        styles={mainPanel({isWindowHigh: fillsWindow})}>
         <Outlet />
       </Provider>
       <div className={style({gridArea: 'footer'})}>
@@ -372,9 +431,16 @@ export function AppShell() {
 
 function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: UnreadCounts}) {
   const isAdmin = isAdminRole(useCurrentUser()?.orgRole);
-  const sections = SECTIONS.filter(section => !('isAdminOnly' in section) || isAdmin);
+  const overview = useModerationOverview().data;
+  const moderates = moderatesAnything(overview);
+  const sections = SECTIONS.filter(section =>
+    'isAdminOnly' in section ? isAdmin : 'isForModerators' in section ? moderates : true
+  );
   // S2 marks the item whose href matches, and Admin's href is its first page, not its section.
   const current = SECTIONS.find(section => section.id === selectedRoute)?.href ?? selectedRoute;
+  // Reports counts the cases waiting for a decision; the others, what's unread.
+  const countIn = (id: string) =>
+    id === '/moderation' ? (overview?.openCases ?? 0) : unreadIn(id, unread);
   return (
     <SideNav aria-label="Main" selectedRoute={current}>
       {sections.map(({id, href, label, Icon}) => (
@@ -384,9 +450,13 @@ function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: Unread
               <Icon />
               {/* S2 names the link by this text alone, so the unread count goes inside it. */}
               <Text>
-                <LabelWithUnread label={label} count={unreadIn(id, unread)} />
+                <LabelWithUnread
+                  label={label}
+                  count={countIn(id)}
+                  counts={id === '/moderation' ? 'open' : undefined}
+                />
               </Text>
-              <UnreadBadge count={unreadIn(id, unread)} className={navBadge} />
+              <UnreadBadge count={countIn(id)} className={navBadge} />
             </SideNavItemLink>
           </SideNavItemContent>
         </SideNavItem>
@@ -395,14 +465,16 @@ function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: Unread
   );
 }
 
-/** The signed-in person's menu: their profile, their settings and signing out. */
+/** The signed-in person's menu: their profile, saved posts and settings, and signing out. */
 function AccountMenu() {
   const user = useCurrentUser();
   const signOut = useSignOut();
   return (
     <MenuTrigger align="end">
       {/* Their initials on their own Spectrum colour, until Beacon has profile photos. */}
-      <AriaButton aria-label="Account" className={renderProps => accountButton(renderProps)}>
+      <AriaButton
+        aria-label="Account"
+        className={renderProps => `${accountButton(renderProps)} ${accountTarget}`}>
         <Initials name={user?.displayName ?? ''} id={user?.id} />
       </AriaButton>
       <Menu
@@ -422,6 +494,9 @@ function AccountMenu() {
               Profile
             </MenuItem>
           )}
+          <MenuItem id="saved" href="/saved">
+            Saved
+          </MenuItem>
           <MenuItem id="settings" href="/settings/profile">
             Settings
           </MenuItem>

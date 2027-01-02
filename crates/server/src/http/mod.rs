@@ -23,9 +23,11 @@ use crate::auth::{csrf, handlers as auth, session};
 use crate::chat::{self, members as chat_members, messages as chat_messages};
 use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
+use crate::moderation::{actions as moderation_actions, queue as moderation, reports};
 use crate::{
-    AppState, announcements, audit_log, comments, feed, hashtags, invites, link_previews,
-    notifications, openapi, org_chart, polls, posts, preferences, reactions, realtime, sample_data,
+    AppState, announcements, audit_log, comments, feed, groups_admin, hashtags, invites,
+    link_previews, notifications, openapi, org_chart, organisation, people_admin, people_import,
+    polls, post_settings, posts, preferences, reactions, realtime, required_groups, sample_data,
     search, setup, users, views,
 };
 
@@ -89,6 +91,19 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(feed::group, posts::create))
         .routes(routes!(posts::get, posts::update, posts::delete))
         .routes(routes!(posts::pin, posts::unpin))
+        .routes(routes!(
+            post_settings::save_post,
+            post_settings::unsave_post
+        ))
+        .routes(routes!(
+            post_settings::follow_post,
+            post_settings::unfollow_post
+        ))
+        .routes(routes!(
+            post_settings::mute_post,
+            post_settings::unmute_post
+        ))
+        .routes(routes!(post_settings::list_saved))
         .routes(routes!(feed::home))
         .routes(routes!(feed::seen))
         .routes(routes!(hashtags::list))
@@ -137,6 +152,35 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(announcements::end))
         .routes(routes!(announcements::acknowledgements))
         .routes(routes!(audit_log::list))
+        .routes(routes!(people_admin::list))
+        .routes(routes!(people_admin::change_role))
+        .routes(routes!(people_admin::deactivate))
+        .routes(routes!(people_admin::reactivate))
+        .routes(routes!(
+            people_admin::renew_invite,
+            people_admin::revoke_invite
+        ))
+        .routes(routes!(groups_admin::list))
+        .routes(routes!(groups_admin::appoint_admin))
+        .routes(routes!(groups_admin::change_privacy))
+        .routes(routes!(groups_admin::delete))
+        .routes(routes!(groups_admin::restore))
+        .routes(routes!(
+            required_groups::get,
+            required_groups::set,
+            required_groups::stop
+        ))
+        .routes(routes!(required_groups::preview))
+        .routes(routes!(organisation::update))
+        .routes(routes!(organisation::set_logo, organisation::remove_logo))
+        .routes(routes!(organisation::logo))
+        // Imports carry a file of up to 1 MiB, escaped in JSON.
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(people_import::preview))
+                .routes(routes!(people_import::apply))
+                .layer(DefaultBodyLimit::max(people_import::MAX_REQUEST_BYTES)),
+        )
         .routes(routes!(chat::list, chat::create))
         .routes(routes!(chat::start_direct))
         .routes(routes!(chat::get, chat::update))
@@ -144,6 +188,14 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(chat_members::change_role, chat_members::remove))
         .routes(routes!(chat_messages::list, chat_messages::send))
         .routes(routes!(chat_messages::mark_read))
+        .routes(routes!(reports::report_post))
+        .routes(routes!(reports::report_comment))
+        .routes(routes!(reports::report_message))
+        .routes(routes!(moderation::overview))
+        .routes(routes!(moderation::list))
+        .routes(routes!(moderation::get))
+        .routes(routes!(moderation_actions::dismiss))
+        .routes(routes!(moderation_actions::remove))
 }
 
 async fn openapi_json() -> impl IntoResponse {

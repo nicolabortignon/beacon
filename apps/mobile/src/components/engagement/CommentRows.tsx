@@ -4,10 +4,10 @@
 // author's link, which also says who wrote it, whether it's a reply and to whom, and when.
 
 import { parseBeaconMarkdown, type Comment } from '@beacon/core';
-import { Avatar, Button, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { Avatar, Button, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef, type ReactNode, type Ref } from 'react';
-import { AccessibilityInfo, Alert, Linking, Pressable, Text as NativeText, View } from 'react-native';
+import { AccessibilityInfo, Linking, Pressable, Text as NativeText, View } from 'react-native';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
 import { ReactionSummaryButton } from '@/components/engagement/ReactionSummaryButton';
@@ -15,10 +15,11 @@ import { commentAuthorLabel, pendingActions, pendingSpokenState, pendingStatus }
 import { reactionButton, reactionCountsParam } from '@/lib/engagement/reactions';
 import type { PendingComment, RepliesControl } from '@/lib/engagement/thread';
 import { useReaction, type ReactionControls } from '@/lib/engagement/useReaction';
-import { hapticTap, showFailure } from '@/lib/feedback';
+import { hapticTap } from '@/lib/feedback';
 import { apiErrorMessage } from '@/lib/messages';
 import { useApi } from '@/lib/session';
 import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
+import { useShowFailure } from '@/lib/toast';
 
 const AVATAR = 36;
 const REPLY_AVATAR = 28;
@@ -102,10 +103,14 @@ function Bubble({ name, children, faded = false, onLongPress }: { name: string; 
 
 function useLinkHandlers() {
   const router = useRouter();
+  const showToast = useShowToast();
   return {
-    openLink: useCallback((href: string) => {
-      Linking.openURL(href).catch(() => Alert.alert('Couldn’t open the link', href, undefined, { cancelable: true }));
-    }, []),
+    openLink: useCallback(
+      (href: string) => {
+        Linking.openURL(href).catch(() => showToast('negative', 'Couldn’t open the link'));
+      },
+      [showToast],
+    ),
     openPerson: useCallback((userId: string) => router.push({ pathname: '/people/[id]', params: { id: userId } }), [router]),
     openHashtag: useCallback((tag: string) => router.push({ pathname: '/hashtags/[tag]', params: { tag } }), [router]),
   };
@@ -180,6 +185,7 @@ export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onRe
   const router = useRouter();
   const { spacing } = useTheme();
   const links = useLinkHandlers();
+  const showFailure = useShowFailure();
   const latest = useRef(comment);
   useEffect(() => {
     latest.current = comment;
@@ -189,7 +195,7 @@ export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onRe
     target: { kind: 'comment', id: comment.id },
     summary: comment.reactions,
     onConfirmed: (reactions) => onChanged({ ...latest.current, reactions }),
-    onFailed: (error) => showFailure('Couldn’t react to the comment', error),
+    onFailed: (error) => showFailure('Your reaction wasn’t saved', error),
   });
   const reply = comment.parentId !== null;
   const indent = useIndent(reply);
@@ -372,7 +378,7 @@ export function RepliesControlRow({ control, onShow, onMore, onHide }: { control
       {control.kind === 'hide' ? link(control.label, onHide) : null}
       {control.kind === 'loading' ? (
         <View style={{ minHeight: theme.minTouchTarget, justifyContent: 'center', paddingHorizontal: spacing[100] }}>
-          <ProgressCircle label="Loading replies" />
+          <ProgressCircle label="Loading replies" size="S" />
         </View>
       ) : null}
       {control.kind === 'error' ? (
@@ -394,7 +400,7 @@ export function EarlierCommentsRow({ status, onPress }: { status: 'idle' | 'load
   if (status === 'loading') {
     return (
       <View style={{ minHeight: theme.minTouchTarget, justifyContent: 'center', alignItems: 'flex-start', paddingHorizontal: spacing[100] }}>
-        <ProgressCircle label="Loading earlier comments" />
+        <ProgressCircle label="Loading earlier comments" size="S" />
       </View>
     );
   }

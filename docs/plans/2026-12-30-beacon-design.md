@@ -310,28 +310,28 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 7 | **Adhara** | Link previews fetched by a byte-budgeted client (about 8 MiB a preview), replacing reqwest | server, dark | — | F13 | 0.0.15 |
 | 8 | **Aldebaran** | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 | 0.0.19 |
 | 9 | **Alioth** | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 | 0.0.24 |
-| 10 | **Alkaid** | Live updates on mobile | mobile | — | F27 | |
+| 10 | **Alkaid** | Live updates on mobile | mobile | — | F27 | 0.0.26 |
 | 11 | **Alnilam** | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 | 0.0.14 |
 | 12 | **Alphard** | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 | 0.0.20 |
 | 13 | **Alphecca** | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 | 0.0.22 |
-| 14 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | |
+| 14 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | 0.0.28 |
 | 15 | **Altair** | Company announcements: comms admins mark a post; it's pinned on Home until acknowledged; acknowledgements are tracked | server, dark | — | F18 | 0.0.13 |
 | 16 | **Ankaa** | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 | 0.0.23 |
 | 17 | **Antares** | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 | 0.0.25 |
-| 18 | **Arcturus** | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 | 0.0.26 |
-| 19 | **Atria** | Chat on web | web | chat thread, chat composer | F23 | |
-| 20 | **Avior** | Chat on mobile | mobile | native chat thread and composer | F23 | |
-| 21 | **Bellatrix** | Chat: attachments, reactions, replies, edit and delete | server, web, mobile | — | F23 | |
+| 18 | **Arcturus** | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 | 0.0.27 |
+| 19 | **Atria** | Chat on web | web | chat thread, chat composer | F23 | 0.0.31 |
+| 20 | **Avior** | Chat on mobile | mobile | native chat thread and composer | F23 | 0.0.33 |
+| 21 | **Bellatrix** | Chat: attachments, reactions, replies, edit and delete; sharing a group chat's history with people added to it (the owner, 2027-01-02) | server, web, mobile | — | F23 | |
 | 22 | **Betelgeuse** | Chat: typing, read receipts, presence, unread counts across devices | server, web, mobile | — | F24 | |
-| 23 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 | |
+| 23 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles; faces on "Seen by" and reactions (slice 5: the owner said yes, 2027-01-02) | server, web, mobile | — | F05, F06 | 0.0.29 (part 1 of 5: the reporting line) |
 | 24 | **Markab** | Org chart under People: people arranged by reporting line, from the top or from any person, expanding and collapsing, with keyboard and screen reader support | server, web, mobile | — | F38 | 0.0.17 |
 | 25 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | 0.0.18 |
 | 26 | **Elnath** | Audit log viewer | server, web | — | F30 | 0.0.21 |
-| 27 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | |
-| 28 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | |
-| 29 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | |
-| 30 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | |
-| 31 | **Gienah** | Images decoded in a separate process with memory and time limits, as defence in depth against decoder bugs | server, dark | — | F12, F34 | |
+| 27 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | 0.0.42 (part 1 of 2: reports and the queue, server); 0.0.43 (removed chat messages on web and mobile); 0.0.49 (part 2 of 3: report and moderate on web and mobile) |
+| 28 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | 0.0.38 (part 1 of 2: people, roles, deactivation, invites); 0.0.41 (part 2 of 2: CSV import) |
+| 29 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | 0.0.40 (part 1 of 3: groups oversight, privacy, appointing admins); 0.0.45 (part 2 of 3: deleting and restoring groups); 0.0.48 (part 3 of 3: the organisation's name and logo) |
+| 30 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | 0.0.47 |
+| 31 | **Gienah** | Images decoded in a separate process with memory and time limits, as defence in depth against decoder bugs | server, dark | — | F12, F34 | 0.0.37 |
 | 32 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | |
 
 

@@ -8,6 +8,7 @@ import type { ReactionSummary, ReactionType } from '@beacon/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiClient, ApiError } from '../api';
 import { removeReaction, setReaction, type ReactionTarget } from '../engagementApi';
+import { localChangeKeys, localChanges } from '../live/localChanges';
 import {
   CONFIRMED_REACTION_WINDOW_MS,
   initialReactionSync,
@@ -97,18 +98,24 @@ export function useReaction({ api, target, summary, onConfirmed, onFailed }: Use
     const request = reactionRequest(latest.current);
     if (request === null) return;
     dispatch({ type: 'sending', reaction: request.reaction });
-    const to: ReactionTarget = { kind, id };
-    const result = request.reaction === null ? await removeReaction(api, to) : await setReaction(api, to, request.reaction);
-    if (!result.ok) {
-      dispatch({ type: 'failed' });
-      if (result.error.kind !== 'aborted') callbacks.current.onFailed?.(result.error);
-      return;
+    // The counts are this change's until it's answered: live events for them wait (see live/routing.ts).
+    const settled = localChanges.begin(localChangeKeys.reaction(kind, id));
+    try {
+      const to: ReactionTarget = { kind, id };
+      const result = request.reaction === null ? await removeReaction(api, to) : await setReaction(api, to, request.reaction);
+      if (!result.ok) {
+        dispatch({ type: 'failed' });
+        if (result.error.kind !== 'aborted') callbacks.current.onFailed?.(result.error);
+        return;
+      }
+      dispatch({ type: 'sent', summary: result.data });
+      confirm(api, kind, id, result.data);
+      // The person changed their mind meanwhile: send that, and pass on only the final answer.
+      if (reactionRequest(latest.current) !== null) send();
+      else callbacks.current.onConfirmed?.(result.data);
+    } finally {
+      settled();
     }
-    dispatch({ type: 'sent', summary: result.data });
-    confirm(api, kind, id, result.data);
-    // The person changed their mind meanwhile: send that, and pass on only the final answer.
-    if (reactionRequest(latest.current) !== null) send();
-    else callbacks.current.onConfirmed?.(result.data);
   }, [api, dispatch, kind, id]);
 
   // A summary from elsewhere: the post was loaded again, or changed on another screen.

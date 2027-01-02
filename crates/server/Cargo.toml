@@ -10,6 +10,12 @@ publish.workspace = true
 name = "beacon-server"
 path = "src/main.rs"
 
+# Reads and decodes one image in a process of its own, under limits, for the server (Gienah). The
+# image ships it next to beacon-server.
+[[bin]]
+name = "beacon-media-worker"
+path = "src/bin/beacon-media-worker.rs"
+
 [dependencies]
 anyhow.workspace = true
 argon2.workspace = true
@@ -20,6 +26,7 @@ beacon-content = { path = "../content" }
 beacon-linkpreview = { path = "../linkpreview" }
 beacon-media = { path = "../media" }
 clap.workspace = true
+csv.workspace = true
 form_urlencoded.workspace = true
 futures-core.workspace = true
 getrandom.workspace = true
@@ -58,6 +65,8 @@ beacon-linkpreview = { path = "../linkpreview", features = ["test-util"] }
 gif.workspace = true
 jpeg-encoder.workspace = true
 futures-util.workspace = true
+# Reading the organisation's logo back: it's stored as lossless WebP.
+image-webp.workspace = true
 png.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 # A WebSocket client for the realtime tests.

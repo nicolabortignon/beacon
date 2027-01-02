@@ -1,8 +1,9 @@
 /**
- * Beacon notifications (Alnilam): mentions in posts and comments, comments on your posts,
- * replies to your comments and closed polls, with unread counts and marking read.
+ * Beacon notifications (Alnilam): mentions in posts and comments, comments on your posts and on
+ * posts you follow, replies to your comments and closed polls, with unread counts and marking read.
  *
- * Mirrors the contract in docs/plans/2027-01-01-alnilam-notifications.md.
+ * Mirrors the contract in docs/plans/2027-01-01-alnilam-notifications.md, with following and
+ * muting from docs/plans/2027-01-01-alpheratz-save-follow.md.
  * notifications.contract.ts checks that these are exactly the types generated from the server's
  * OpenAPI contract (@beacon/api). All timestamps are RFC 3339 strings; all IDs are UUIDv7
  * strings, in time order.
@@ -17,7 +18,14 @@ export type NotificationKind =
   | 'comment_mention'
   | 'post_comment'
   | 'comment_reply'
-  | 'poll_closed';
+  | 'poll_closed'
+  // Alpheratz: a comment on a post the recipient follows (at most one unread per post).
+  | 'followed_post_comment'
+  // Fomalhaut: an owner or admin made the recipient an admin of a group. About the group: no post.
+  | 'group_admin_appointed'
+  // Gacrux: the recipient was added to a group the organisation requires of them, by whoever
+  // required it. About the group: no post.
+  | 'required_group_added';
 
 /** Every kind. `NOTIFICATION_ACTIONS` words each one. */
 export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
@@ -26,6 +34,9 @@ export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'post_comment',
   'comment_reply',
   'poll_closed',
+  'followed_post_comment',
+  'group_admin_appointed',
+  'required_group_added',
 ];
 
 /**
@@ -39,6 +50,9 @@ export const NOTIFICATION_ACTIONS: Readonly<Record<NotificationKind, string>> = 
   post_comment: 'commented on your post in',
   comment_reply: 'replied to your comment in',
   poll_closed: 'closed a poll you voted in, in',
+  followed_post_comment: 'commented on a post you follow in',
+  group_admin_appointed: 'made you an admin of',
+  required_group_added: 'added you to the required group',
 };
 
 /**
@@ -89,26 +103,32 @@ export function notificationSummary(
 }
 
 /**
- * Where a notification leads: its post, or a comment shown in place on the post's page.
- * `commentId` is a top-level comment; `replyId`, when set, is a reply in that comment's thread.
+ * Where a notification leads: its post, or a comment shown in place on the post's page
+ * (`commentId` is a top-level comment; `replyId`, when set, is a reply in that comment's thread);
+ * or, for a notification about the group itself, the group.
  */
-export interface NotificationDestination {
-  postId: string;
-  commentId: string | null;
-  replyId: string | null;
-}
+export type NotificationDestination =
+  | { kind: 'post'; postId: string; commentId: string | null; replyId: string | null }
+  | { kind: 'group'; groupId: string };
 
-/** A kind the app doesn't know opens the post: what its comment stands for isn't known. */
+/**
+ * A kind the app doesn't know opens the post, as what its comment stands for isn't known, or the
+ * group when it isn't about a post.
+ */
 export function notificationDestination(
-  notification: Pick<ListedNotification, 'kind' | 'postId' | 'commentId' | 'commentParentId'>,
+  notification: Pick<
+    ListedNotification,
+    'kind' | 'group' | 'postId' | 'commentId' | 'commentParentId'
+  >,
 ): NotificationDestination {
   const { postId, commentId, commentParentId } = notification;
+  if (postId === null) return { kind: 'group', groupId: notification.group.id };
   if (commentId === null || !isNotificationKind(notification.kind)) {
-    return { postId, commentId: null, replyId: null };
+    return { kind: 'post', postId, commentId: null, replyId: null };
   }
   return commentParentId === null
-    ? { postId, commentId, replyId: null }
-    : { postId, commentId: commentParentId, replyId: commentId };
+    ? { kind: 'post', postId, commentId, replyId: null }
+    : { kind: 'post', postId, commentId: commentParentId, replyId: commentId };
 }
 
 /**
@@ -119,16 +139,21 @@ export function notificationDestination(
 export interface Notification {
   id: string;
   kind: NotificationKind;
-  /** Who did it; for `poll_closed`, whoever closed the poll (its author when it closed by itself). */
+  /**
+   * Who did it; for `poll_closed`, whoever closed the poll (its author when it closed by itself);
+   * for `group_admin_appointed`, whoever appointed the recipient; for `required_group_added`,
+   * whoever required the group.
+   */
   actor: UserSummary;
-  /** The group of the post it's about. */
+  /** The group of the post it's about, or the group it's about (`group_admin_appointed`, `required_group_added`). */
   group: GroupRef;
-  postId: string;
-  /** The comment it's about: set for `comment_mention`, `post_comment` and `comment_reply`. */
+  /** The post it's about; `null` for a notification about the group itself, which opens the group. */
+  postId: string | null;
+  /** The comment it's about: set for `comment_mention`, `post_comment`, `comment_reply` and `followed_post_comment`. */
   commentId: string | null;
   /** For a reply, the top-level comment whose thread it's in. */
   commentParentId: string | null;
-  /** Plain text of the comment or post as it is now, at most 140 characters; render as text. */
+  /** Plain text of the comment or post as it is now, at most 140 characters; render as text. `null` without one. */
   excerpt: string | null;
   createdAt: string;
   /** When the caller first marked it read; null while unread. */

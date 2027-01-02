@@ -56,6 +56,27 @@ export type GroupsMatchTheContract = [
   Expect<Same<Groups.HashtagPostsPage, Schemas['HashtagPostsPage']>>,
 ];
 
+/** Fomalhaut: the admin console for groups. */
+export type GroupsAdminMatchesTheContract = [
+  Expect<Same<Groups.GroupState, Schemas['GroupState']>>,
+  Expect<Same<Groups.AdminGroup, Schemas['AdminGroup']>>,
+  Expect<Same<Groups.AdminGroupViewer, Schemas['AdminGroupViewer']>>,
+  Expect<Same<Groups.AdminGroupsPage, Schemas['AdminGroupsPage']>>,
+  Expect<Same<Groups.AppointGroupAdminRequest, Schemas['AppointGroupAdminRequest']>>,
+  Expect<Same<Groups.ChangeGroupPrivacyRequest, Schemas['ChangeGroupPrivacyRequest']>>,
+  Expect<Same<Groups.DeleteGroupRequest, Schemas['DeleteGroupRequest']>>,
+];
+
+/** Gacrux: required groups. */
+export type RequiredGroupsMatchTheContract = [
+  Expect<Same<Groups.RequiredScope, Schemas['RequiredScope']>>,
+  Expect<Same<Groups.AdminGroupRequirement, Schemas['AdminGroupRequirement']>>,
+  Expect<Same<Groups.SetGroupRequirementRequest, Schemas['SetGroupRequirementRequest']>>,
+  Expect<Same<Groups.SetGroupRequirementResponse, Schemas['SetGroupRequirementResponse']>>,
+  Expect<Same<Groups.GroupRequirementPreview, Schemas['GroupRequirementPreview']>>,
+  Expect<Same<Groups.GroupRequirement, Schemas['GroupRequirement']>>,
+];
+
 /**
  * The v0.0.4 types a post carries, from ./engagement.ts and ./media.ts. Their endpoints arrive with
  * the engagement and media tracks, which add the rest of those files here.

@@ -121,6 +121,30 @@ describe('admin: audit log', () => {
     expect(within(grid).getByText('Announcement: Office move')).toBeDefined();
   });
 
+  it('names a deleted group without linking to its page, which is gone', async () => {
+    const deleted: AuditEntry = {
+      ...memberAdded,
+      id: '0190a5d2-0000-7000-c000-000000000900',
+      action: 'group.deleted',
+      targetDeleted: true,
+      details: {name: 'Design Guild'}
+    };
+    const hiddenDeleted: AuditEntry = {
+      ...deleted,
+      id: '0190a5d2-0000-7000-c000-000000000901',
+      targetLabel: null,
+      details: {}
+    };
+    renderAudit('/admin/audit', {[AUDIT]: () => page([deleted, hiddenDeleted])});
+    const grid = await auditTable();
+
+    const row = await rowOf(grid, deleted);
+    expect(within(row).getByRole('rowheader').textContent).toBe('Deleted a group');
+    expect(within(row).getByText('Design Guild (deleted group)')).toBeDefined();
+    expect(within(row).queryByRole('link', {name: /Design Guild/})).toBeNull();
+    expect(within(await rowOf(grid, hiddenDeleted)).getByText('A deleted group')).toBeDefined();
+  });
+
   it('opens an entry, with its details as text', async () => {
     const withMarkup: AuditEntry = {
       ...memberAdded,
@@ -319,20 +343,25 @@ describe('admin: audit log', () => {
     expect(await rowOf(grid, memberAdded)).toBeDefined();
   });
 
-  it('is in the Admin navigation for owners and admins', async () => {
+  it('is one of the Admin tabs for owners and admins', async () => {
     const {user, router} = renderApp('/admin/people', {
       user: admin,
-      routes: {'GET /api/v1/invites': () => json({items: []}), [AUDIT]: () => page(someEntries)}
+      routes: {
+        'GET /api/v1/admin/people': () => json({items: [], nextCursor: null, activeOwners: 1}),
+        [AUDIT]: () => page(someEntries)
+      }
     });
 
-    const nav = await screen.findByRole('navigation', {name: 'Admin'});
-    await user.click(within(nav).getByRole('link', {name: 'Audit log'}));
+    const tabs = await screen.findByRole('tablist', {name: 'Admin'});
+    await user.click(within(tabs).getByRole('tab', {name: 'Audit log'}));
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Audit log'})).toBeDefined();
     expect(router.state.location.pathname).toBe('/admin/audit');
-    expect(within(nav).getByRole('link', {name: 'Audit log'}).getAttribute('aria-current')).toBe(
-      'page'
-    );
+    expect(
+      within(screen.getByRole('tablist', {name: 'Admin'}))
+        .getByRole('tab', {name: 'Audit log'})
+        .getAttribute('aria-selected')
+    ).toBe('true');
   });
 
   it('is neither linked nor shown to members, and never asked for', async () => {
@@ -346,7 +375,7 @@ describe('admin: audit log', () => {
     expect(
       await screen.findByRole('heading', {level: 1, name: 'You don’t have access to Admin'})
     ).toBeDefined();
-    expect(screen.queryByRole('link', {name: 'Audit log'})).toBeNull();
+    expect(screen.queryByRole('tab', {name: 'Audit log'})).toBeNull();
     expect(api.calls(AUDIT)).toHaveLength(0);
   });
 });

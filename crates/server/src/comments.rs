@@ -1,8 +1,9 @@
 //! Comments on posts, in Beacon Markdown, with one level of replies: writing them (safe to retry
 //! with an `Idempotency-Key`), reading them in pages, editing (keeping each earlier version) and
 //! deleting. Mentions are extracted on every write and kept in step with the body. Writing a
-//! comment tells the people it replies to or mentions and the post's author, and an edit tells
-//! anyone newly mentioned (see [`crate::notifications`]). Hashtags render as links but aren't
+//! comment tells the people it replies to or mentions, the post's author and everyone following
+//! the post, and follows the post for its author; an edit tells anyone newly mentioned (see
+//! [`crate::notifications`] and [`crate::post_settings`]). Hashtags render as links but aren't
 //! stored: comments stay out of hashtag feeds and counts.
 //!
 //! Comments follow their post: whoever can read the post reads its comments, and who may write
@@ -31,6 +32,7 @@ use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::notifications::{self, NewComment};
 use crate::page::{self, Cursor};
 use crate::policy;
+use crate::post_settings;
 use crate::posts;
 use crate::reactions;
 use crate::realtime::{self, Change, Scope};
@@ -304,7 +306,8 @@ async fn save_mentions(
             .await?;
     let now: Vec<Uuid> = sqlx::query_scalar(
         "insert into comment_mentions (comment_id, user_id) \
-         select $1, id from users where id = any($2) order by id for key share \
+         select $1, id from users where id = any($2) and status <> 'invited' \
+         order by id for key share \
          returning user_id",
     )
     .bind(comment)
@@ -568,8 +571,10 @@ pub(crate) async fn create(
     // data locks people: the two can't wait for each other, and nobody is deleted meanwhile.
     let answered: Vec<Uuid> = thread.into_iter().chain(request.parent_id).collect();
     let replied_to = notifications::authors_of(&mut tx, post.id, &answered).await?;
+    let followers = post_settings::followers(&mut tx, post.id).await?;
     let mut told = extracted.mentions.clone();
     told.extend(&replied_to);
+    told.extend(&followers);
     told.push(post.author_id);
     notifications::lock_people(&mut tx, &told).await?;
     let mentioned = save_mentions(&mut tx, comment_id, &extracted.mentions).await?;
@@ -582,9 +587,12 @@ pub(crate) async fn create(
             author: auth.user.id,
             replied_to: &replied_to,
             mentions: &mentioned,
+            followers: &followers,
         },
     )
     .await?;
+    // Its author follows the post now, unless they've unfollowed or muted it.
+    post_settings::follow_automatically(&mut tx, post.id, auth.user.id).await?;
     let created = Change::CommentCreated {
         comment_id,
         post_id: post.id,
@@ -759,11 +767,17 @@ pub(crate) async fn delete(
             )?)
         })
         .await?;
-    sqlx::query("update comments set deleted_at = now(), deleted_by = $2 where id = $1")
-        .bind(comment.id)
-        .bind(auth.user.id)
-        .execute(&mut *tx)
-        .await?;
+    delete_for_everyone(
+        &mut tx,
+        Deletion {
+            comment: comment.id,
+            post: comment.post.id,
+            group: comment.post.group_id,
+            by: auth.user.id,
+            removed_by_moderator: false,
+        },
+    )
+    .await?;
     if !comment.by(&auth.user) {
         audit::record(
             &mut tx,
@@ -781,12 +795,41 @@ pub(crate) async fn delete(
         )
         .await?;
     }
-    let deleted = Change::CommentDeleted {
-        comment_id: comment.id,
-        post_id: comment.post.id,
-    };
-    realtime::emit(&mut tx, [(Scope::Group(comment.post.group_id), deleted)]).await?;
     tx.commit().await?;
     state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A comment being deleted for everyone.
+pub(crate) struct Deletion {
+    pub comment: Uuid,
+    pub post: Uuid,
+    pub group: Uuid,
+    /// Who deletes it: its author, a group's admin or moderator, or a moderator deciding reports.
+    pub by: Uuid,
+    /// A moderator removed it after reports (Eltanin).
+    pub removed_by_moderator: bool,
+}
+
+/// Deletes a comment for everyone (a top-level comment's replies go with it), the one way
+/// comments are deleted: whoever can read its group hears `comment.deleted`. Call it holding the
+/// comment's row. Auditing someone else's deletion is the caller's.
+pub(crate) async fn delete_for_everyone(
+    conn: &mut PgConnection,
+    deletion: Deletion,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update comments set deleted_at = now(), deleted_by = $2, removed_by_moderator = $3 \
+         where id = $1",
+    )
+    .bind(deletion.comment)
+    .bind(deletion.by)
+    .bind(deletion.removed_by_moderator)
+    .execute(&mut *conn)
+    .await?;
+    let deleted = Change::CommentDeleted {
+        comment_id: deletion.comment,
+        post_id: deletion.post,
+    };
+    realtime::emit(conn, [(Scope::Group(deletion.group), deleted)]).await
 }

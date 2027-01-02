@@ -5,7 +5,9 @@ use crate::chat::{ChatRole, ConversationKind};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::ApiError;
 use crate::invites::InviteRole;
-use crate::users::OrgRole;
+use crate::moderation::{ContentKind, ModerationScope};
+use crate::required_groups::RequiredScope;
+use crate::users::{OrgRole, UserStatus};
 
 /// Whether `actor` may invite people, see pending invites and revoke them.
 pub fn can_manage_invites(actor: OrgRole) -> bool {
@@ -48,6 +50,115 @@ pub fn can_see_org_chart(actor: OrgRole) -> bool {
     }
 }
 
+/// Whether `actor` may change how the organisation appears (Fomalhaut's Admin › Organisation):
+/// its name and its logo. Owners and admins, as the research's permission matrix has "Org
+/// settings, features, branding".
+pub fn can_manage_organisation(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
+// People (Enif's admin console). Owners and admins run it; only owners touch the owner role, and
+// the organisation always keeps an active owner.
+
+/// Whether `actor` may use the admin console for people: list everyone, whatever their status,
+/// and change roles and statuses as the rules below allow.
+pub fn can_manage_people(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
+/// Moving someone from organisation role `from` to `to`: owners and admins move people between
+/// member and admin (themselves included); only owners make someone an owner or change an
+/// owner's role. Not changing the role is allowed to whoever manages people. (Whether an owner
+/// would be left is [`keep_an_owner`]'s question.)
+pub fn change_org_role(actor: OrgRole, from: OrgRole, to: OrgRole) -> Decision {
+    allow_if(
+        can_manage_people(actor),
+        "Only owners and admins can change roles.",
+    )?;
+    let touches_owner = from != to && (from == OrgRole::Owner || to == OrgRole::Owner);
+    allow_if(
+        !touches_owner || actor == OrgRole::Owner,
+        "Only owners can make someone an owner or change an owner's role.",
+    )?;
+    // An admin sees an owner's row but may not act on it, even to set the role it has.
+    allow_if(
+        from != OrgRole::Owner || actor == OrgRole::Owner,
+        "Only owners can make someone an owner or change an owner's role.",
+    )
+}
+
+/// Deactivating someone whose role is `target` (`is_self` when it's the actor): owners
+/// deactivate anyone, admins everyone but owners, and nobody deactivates themselves, so the
+/// console can't lock out the person using it. (The last owner is covered twice: only an owner
+/// deactivates an owner, and never themselves; [`keep_an_owner`] checks anyway.)
+pub fn deactivate_person(actor: OrgRole, target: OrgRole, is_self: bool) -> Decision {
+    allow_if(
+        can_manage_people(actor),
+        "Only owners and admins can deactivate people.",
+    )?;
+    allow_if(
+        !is_self,
+        "You can't deactivate yourself. Ask another owner or admin.",
+    )?;
+    allow_if(
+        target != OrgRole::Owner || actor == OrgRole::Owner,
+        "Only owners can deactivate or reactivate an owner.",
+    )
+}
+
+/// Reactivating someone whose role is `target`: whoever could have deactivated them.
+pub fn reactivate_person(actor: OrgRole, target: OrgRole) -> Decision {
+    allow_if(
+        can_manage_people(actor),
+        "Only owners and admins can reactivate people.",
+    )?;
+    allow_if(
+        target != OrgRole::Owner || actor == OrgRole::Owner,
+        "Only owners can deactivate or reactivate an owner.",
+    )
+}
+
+/// An active person moving from organisation role `from` to `to` (`None`: deactivated), when
+/// the organisation has `other_owners` other active owners. The organisation always keeps one.
+pub fn keep_an_owner(from: OrgRole, to: Option<OrgRole>, other_owners: i64) -> Decision {
+    let loses_an_owner = from == OrgRole::Owner && to != Some(OrgRole::Owner);
+    if loses_an_owner && other_owners == 0 {
+        Err(Denied::LastOwner)
+    } else {
+        Ok(())
+    }
+}
+
+/// What an import may change about someone already in Beacon (Enif part 2, decision 14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportScope {
+    /// Nothing: deactivated people (reactivated first, one at a time) and sample people.
+    Nothing,
+    /// The organisation's facts: job title, department, location and manager. Active people's
+    /// names are their own, and their roles and status change one at a time from the list.
+    Directory,
+    /// Everything an invite sets (name, role) and the organisation's facts: invited people, who
+    /// haven't joined.
+    Everything,
+}
+
+/// What an import may change about someone with `status` (`is_sample`: made-up sample people).
+pub fn import_scope(status: UserStatus, is_sample: bool) -> ImportScope {
+    match status {
+        _ if is_sample => ImportScope::Nothing,
+        UserStatus::Invited => ImportScope::Everything,
+        UserStatus::Active => ImportScope::Directory,
+        UserStatus::Deactivated => ImportScope::Nothing,
+    }
+}
+
+/// Whether `actor` may change an invited person's invite from role `from` to `to`, or give them a
+/// new link (`from == to`): whoever may send both, so only owners touch an admin's invite, as
+/// with renewing and revoking one.
+pub fn can_reinvite_as(actor: OrgRole, from: InviteRole, to: InviteRole) -> bool {
+    can_invite_as(actor, from) && can_invite_as(actor, to)
+}
+
 // Groups and posts.
 //
 // Each rule answers for one person and one group. Someone who can't see the group always gets
@@ -81,6 +192,12 @@ pub enum Denied {
     AnnouncementEnded,
     /// [`MAX_LIVE_ANNOUNCEMENTS`] announcements are live already: `409 announcement_limit`.
     AnnouncementLimit,
+    /// It would leave the organisation without an active owner: `409 last_owner`.
+    LastOwner,
+    /// The person has [`MAX_SAVED`] saved posts already: `409 saved_limit`.
+    SavedLimit,
+    /// The organisation requires the group: `409 required_group`, saying why.
+    RequiredGroup(&'static str),
 }
 
 /// A rule's answer.
@@ -99,6 +216,9 @@ impl From<Denied> for ApiError {
             Denied::PollClosed => Self::PollClosed,
             Denied::AnnouncementEnded => Self::AnnouncementEnded,
             Denied::AnnouncementLimit => Self::AnnouncementLimit,
+            Denied::LastOwner => Self::LastOwner,
+            Denied::SavedLimit => Self::SavedLimit,
+            Denied::RequiredGroup(why) => Self::RequiredGroup(why),
         }
     }
 }
@@ -111,6 +231,9 @@ pub struct GroupFacts {
     /// The company group, which everyone belongs to.
     pub is_company: bool,
     pub archived: bool,
+    /// Deleted from the console (Fomalhaut part 2), and not restored: nobody sees it, anywhere,
+    /// whatever their roles ([`see_group`]).
+    pub deleted: bool,
 }
 
 /// Who is asking: their organisation role and their role in the group, if they're a member.
@@ -165,10 +288,34 @@ pub fn create_group(_org_role: OrgRole) -> Decision {
 }
 
 /// Seeing a group, its members and its settings: open and closed groups are visible to everyone,
-/// secret groups only to their members. Organisation admins get no exception: secret groups stay
-/// private to their members.
+/// secret groups only to their members ([`hidden_by_privacy`]). Organisation admins get no
+/// exception: secret groups stay private to their members.
+///
+/// **A deleted group is seen by nobody**, whatever their roles, until it's restored. Every rule
+/// that takes a group asks this first (directly, or through [`read_posts`] and
+/// [`read_engagement`]), so a deleted group answers everywhere as a group that doesn't exist; the
+/// SQL lists filter with [`sql_group_live!`], inside [`sql_can_see_group!`] and
+/// [`sql_can_read_posts!`]. Only the console and the audit log see deleted groups, on purpose
+/// ([`hidden_by_privacy`], [`sql_privacy_shows_group!`]).
 pub fn see_group(group: &GroupFacts, actor: &Actor) -> Decision {
-    if group.privacy == GroupPrivacy::Secret && !actor.is_member() {
+    if group.deleted || hidden_by_privacy(group, actor) {
+        Err(Denied::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether `group`'s privacy hides it from `actor`: a secret group they aren't in, deleted or
+/// not. The console and the audit log, which show owners and admins deleted groups, go by this
+/// alone; everything else asks [`see_group`].
+pub fn hidden_by_privacy(group: &GroupFacts, actor: &Actor) -> bool {
+    group.privacy == GroupPrivacy::Secret && !actor.is_member()
+}
+
+/// `NotFound` for a deleted group, for the console's rules, which look at deleted groups'
+/// privacy themselves.
+fn unless_deleted(group: &GroupFacts) -> Decision {
+    if group.deleted {
         Err(Denied::NotFound)
     } else {
         Ok(())
@@ -211,12 +358,206 @@ pub fn change_privacy(
     has_posts: bool,
 ) -> Decision {
     edit_group(group, actor)?;
+    privacy_move(group, to, has_posts)
+}
+
+/// Whether a group may move from its privacy to `to`, whoever asks: more private always; less
+/// private only while it has no posts (`has_posts`), which were written for the smaller
+/// audience. The company group stays open. [`change_privacy`] and [`oversee_privacy`] both use
+/// it, so oversight moves privacy by exactly the group admins' rule.
+fn privacy_move(group: &GroupFacts, to: GroupPrivacy, has_posts: bool) -> Decision {
     if to == group.privacy {
         Ok(())
     } else if group.is_company {
         Err(Denied::CompanyGroup("The company group stays open."))
     } else if to.audience() > group.privacy.audience() && has_posts {
         Err(Denied::PrivacyWidening)
+    } else {
+        Ok(())
+    }
+}
+
+// Groups oversight (Fomalhaut's admin console). Owners and admins list every group and act on it
+// within the group rules. A secret group they aren't in stays hidden, as everywhere: the console
+// shows that it exists, when it was created, whether it's archived, how many active admins it has
+// and whether anyone is left to appoint, never its name, content or member count. (The audit log
+// shows them its membership changes, but joining an open group and leaving aren't audited, so the
+// console's admin counts say a little more than the log.) The one thing they may do there is have
+// an admin appointed when it has none; the audit log then names the member Beacon picked, so it
+// reveals one member to owners and admins, on purpose: they must know who holds admin power.
+
+const OVERSEERS: &str = "Only the organisation's owners and admins can oversee groups.";
+
+/// Whether `actor` may use the admin console for groups: list every group (secret groups they
+/// aren't in without their name or anything written in them) and act on groups as the rules
+/// below allow.
+pub fn can_oversee_groups(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
+/// Appointing a member of `group` as its admin from the console: `named` when the actor names
+/// the member, otherwise Beacon picks the active member there longest; `has_active_admin` when
+/// the group has one. In a group they can see, they may name anyone (or, without an active
+/// admin, leave it to Beacon). In a secret group they aren't in they can't see who's there, so
+/// only Beacon picks, and only while nobody runs it. Never the company group, whose admins follow
+/// organisation roles.
+pub fn appoint_group_admin(
+    group: &GroupFacts,
+    actor: &Actor,
+    named: bool,
+    has_active_admin: bool,
+) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    unless_deleted(group)?;
+    if hidden_by_privacy(group, actor) {
+        allow_if(
+            !named,
+            "You can't see who's in this secret group. Leave the member out, and Beacon \
+             appoints the one who has been in it longest.",
+        )?;
+        allow_if(
+            !has_active_admin,
+            "This secret group has an admin, who runs it.",
+        )?;
+    }
+    if group.is_company {
+        Err(Denied::CompanyGroup(
+            "The company group's admins are the organisation's owners and admins.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Moving `group` from its privacy to `to` from the console: a group the actor can see (a secret
+/// group they aren't in is `NotFound`, as everywhere), by the group admins' own rule
+/// ([`privacy_move`]), so oversight is no way around it.
+pub fn oversee_privacy(
+    group: &GroupFacts,
+    actor: &Actor,
+    to: GroupPrivacy,
+    has_posts: bool,
+) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    see_group(group, actor)?;
+    privacy_move(group, to, has_posts)
+}
+
+/// Deleting a group from the console (Fomalhaut part 2): organisation owners and admins, on a
+/// group they'd see by its privacy, never the company group. A secret group they aren't in is
+/// `NotFound`, as everywhere: they can't type a name they can't see. Deleting a group that's
+/// deleted already is allowed and changes nothing. Group admins can't delete their own group
+/// (the research's roles give them archiving, not deleting).
+pub fn delete_group(group: &GroupFacts, actor: &Actor) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    if hidden_by_privacy(group, actor) {
+        return Err(Denied::NotFound);
+    }
+    if group.is_company {
+        Err(Denied::CompanyGroup("The company group can't be deleted."))
+    } else {
+        Ok(())
+    }
+}
+
+/// Restoring a deleted group from the console: organisation owners and admins, **deleted secret
+/// groups they aren't in included**. Otherwise a secret group whose deleter was demoted or
+/// deactivated since could never come back, as nobody could join it or be added to it. It reveals
+/// nothing: the answer is the hidden row, the audit entry keeps its name from them, and a deleted
+/// group has no activity to time. A live secret group they aren't in stays `NotFound`, refused
+/// before its lock, as everywhere. Restoring a group that isn't deleted changes nothing.
+pub fn restore_group(group: &GroupFacts, actor: &Actor) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    if !group.deleted && hidden_by_privacy(group, actor) {
+        Err(Denied::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+// Required groups (Gacrux). Owners and admins make a group required, from the console, for
+// everyone or for chosen people; the people it covers are members, can't leave or be removed, and
+// the group can't be archived, until it's no longer required. The rules about a requirement
+// itself take the group; whether one covers a person is [`required_for`], with its SQL twin
+// [`sql_required_for!`].
+
+/// Making `group` required, changing who it's required for, or previewing either, from the
+/// console: owners and admins, on a group they can see. A secret group they aren't in is
+/// `NotFound`, as everywhere: its members are its own, and adding people would reveal it to them
+/// on an outsider's say-so; so is a deleted group, as everywhere ([`see_group`]). Never the
+/// company group, which everyone is in, nor an archived group (and a required group can't be
+/// archived: [`archive_required_group`]). Deleting a required group is allowed: its requirement
+/// stays, inert (nobody joins a deleted group), and applies again once it's restored.
+pub fn require_group(group: &GroupFacts, actor: &Actor) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    see_group(group, actor)?;
+    if group.is_company {
+        return Err(Denied::CompanyGroup(
+            "Everyone is in the company group already.",
+        ));
+    }
+    unless_archived(group)
+}
+
+/// Stopping a group's requirement from the console: owners and admins, on any group, a secret
+/// group they aren't in included. That reveals nothing (the console already shows that it's
+/// required, and nothing about whom), only relaxes a rule, and is the way out when no owner or
+/// admin is left in the group. Stopping a requirement there isn't changes nothing. Not a deleted
+/// group, where every action but restoring is `NotFound`: its requirement waits for a restore.
+pub fn stop_requiring(group: &GroupFacts, actor: &Actor) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    unless_deleted(group)
+}
+
+/// Whether a group's requirement (`None`: it has none) covers a person: everyone, or only the
+/// people on its list (`on_list`). Never across the sample line: a real group's requirement
+/// covers only real people, as real groups never gain sample members, and a sample group's only
+/// sample people, so making someone real active never touches a sample group (which removing
+/// sample data may be deleting at that moment). Their status doesn't matter: someone deactivated
+/// is still covered, so they can't be removed (they'd be added again when reactivated), though
+/// only active people are ever added.
+pub fn required_for(
+    requirement: Option<RequiredScope>,
+    on_list: bool,
+    group_is_sample: bool,
+    person_is_sample: bool,
+) -> bool {
+    match requirement {
+        None => false,
+        Some(_) if person_is_sample != group_is_sample => false,
+        Some(RequiredScope::Everyone) => true,
+        Some(RequiredScope::People) => on_list,
+    }
+}
+
+const REQUIRED_TO_STAY: &str = "Your organisation requires you to be in this group, so you can't \
+                                leave it. An owner or admin can stop requiring it.";
+const REQUIRED_TO_KEEP: &str = "The organisation requires this person to be in this group, so \
+                                they can't be removed. An owner or admin can stop requiring it.";
+
+/// Leaving a group (`leaving`), or being removed from it, when its requirement covers the person
+/// (`required`, from [`required_for`]): never, until it no longer does. Checked after [`leave`]
+/// and [`remove_member`], and before [`keep_an_admin`]: someone required who is also the last
+/// admin hears the reason that holds whatever else they do.
+pub fn stay_in_required_group(required: bool, leaving: bool) -> Decision {
+    if !required {
+        Ok(())
+    } else if leaving {
+        Err(Denied::RequiredGroup(REQUIRED_TO_STAY))
+    } else {
+        Err(Denied::RequiredGroup(REQUIRED_TO_KEEP))
+    }
+}
+
+/// Archiving a group that's required (`required`): refused until it's no longer required, rather
+/// than clearing the requirement as a side effect. A group's own admins archive too, and a
+/// requirement is the organisation's decision, not theirs. Checked after [`archive`].
+pub fn archive_required_group(required: bool) -> Decision {
+    if required {
+        Err(Denied::RequiredGroup(
+            "This group is required, so it can't be archived. An owner or admin can stop \
+             requiring it in Admin › Groups first.",
+        ))
     } else {
         Ok(())
     }
@@ -514,18 +855,63 @@ pub fn view_counts(group: &GroupFacts, actor: &Actor, is_author: bool) -> bool {
 
 /// Whether `recipient` is told about something done in a post of `group` (a mention, a comment,
 /// a reply, a poll closing): never about their own actions (`is_actor`), only while they're
-/// active, and only if they may read the group's posts. Someone who can't read the post when it
-/// happens is never told, even if they join the group later.
-pub fn notify(group: &GroupFacts, recipient: &Actor, is_actor: bool, active: bool) -> bool {
-    !is_actor && active && read_posts(group, recipient).is_ok()
+/// active, never about a post they've `muted`, and only if they may read the group's posts.
+/// Someone who can't read the post when it happens is never told, even if they join the group
+/// later. (Comments on a post also need them to follow it; see `crate::notifications`.)
+pub fn notify(
+    group: &GroupFacts,
+    recipient: &Actor,
+    is_actor: bool,
+    active: bool,
+    muted: bool,
+) -> bool {
+    !is_actor && active && !muted && read_posts(group, recipient).is_ok()
 }
 
 /// Whether a notification is listed and counted for its recipient: while what it's about is
 /// still there (`content_visible`: the post undeleted, and for a comment, the comment and its
-/// thread undeleted) and they may read the group's posts. Otherwise it's hidden, never shown as
-/// removed, so nothing of it (who did what, where) reaches someone who can't read the group.
-pub fn show_notification(group: &GroupFacts, recipient: &Actor, content_visible: bool) -> bool {
-    content_visible && read_posts(group, recipient).is_ok()
+/// thread undeleted), they haven't `muted` its post, and they may read the group's posts.
+/// Otherwise it's hidden, never shown as removed, so nothing of it (who did what, where) reaches
+/// someone who can't read the group. Unmuting the post, or rejoining the group, shows it again.
+pub fn show_notification(
+    group: &GroupFacts,
+    recipient: &Actor,
+    content_visible: bool,
+    muted: bool,
+) -> bool {
+    content_visible && !muted && read_posts(group, recipient).is_ok()
+}
+
+/// Whether a notification about `group` itself (not one of its posts: `group_admin_appointed`)
+/// is listed and counted for its recipient: while they can see the group. The appointee is a
+/// member, so a secret group shows to them; it stops showing if they leave a secret group, and
+/// while the group is deleted.
+pub fn show_group_notification(group: &GroupFacts, recipient: &Actor) -> bool {
+    see_group(group, recipient).is_ok()
+}
+
+// Saving, following and muting posts.
+
+/// Saving a post, following it, unfollowing and muting it, and undoing each: anyone who can read
+/// the post, in any group, archived or not, members or not. Each is private to the person, so
+/// it changes nothing anyone else sees. Someone who can't read the post gets `NotFound`, as for
+/// comments and reactions.
+pub fn track_post(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_engagement(group, actor)
+}
+
+/// Most posts one person can have saved: far more than anyone saves by hand, so it only stops
+/// scripts, and bounds what a page of the Saved list may have to skip (saves of posts the person
+/// can no longer read count too, until they can again).
+pub const MAX_SAVED: i64 = 5_000;
+
+/// Saving one more post when the person has `saved` already.
+pub fn saved_limit(saved: i64) -> Decision {
+    if saved < MAX_SAVED {
+        Ok(())
+    } else {
+        Err(Denied::SavedLimit)
+    }
 }
 
 // Company announcements.
@@ -717,25 +1103,138 @@ pub fn see_message(history_from: i64, seq: i64) -> bool {
     seq > history_from
 }
 
+// Reporting and moderation (Eltanin).
+//
+// Reporting follows reading: someone who can't read an item gets `NotFound`, whatever it is, so a
+// report never shows that something exists; nobody reports their own. Moderating follows who
+// answers for the content: organisation owners and admins for everything, a group's admins and
+// moderators for its posts and comments (they can already delete them), and chat messages only
+// owners and admins, who see the one message a member reported. Nobody moderates what they wrote,
+// and a case someone may not moderate is `NotFound` to them.
+
+/// Reporting a post: anyone who can read it, but not its author.
+pub fn report_post(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_posts(group, actor).map_err(|_| Denied::NotFound)?;
+    allow_if(!is_author, "You can't report your own post.")
+}
+
+/// Reporting a comment: anyone who can read its post, but not its author. (The comment and its
+/// thread must be undeleted, which the caller checks.)
+pub fn report_comment(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(!is_author, "You can't report your own comment.")
+}
+
+/// Reporting a chat message: a member whose history includes it (`sees`, from
+/// [`see_message`]), but not its author.
+pub fn report_message(member: Option<ChatRole>, sees: bool, is_author: bool) -> Decision {
+    read_conversation(member)?;
+    if !sees {
+        return Err(Denied::NotFound);
+    }
+    allow_if(!is_author, "You can't report your own message.")
+}
+
+/// Which cases someone moderates: every case for organisation owners and admins; for anyone
+/// else who is an admin or moderator of a group (`moderates_a_group`), those groups' posts and
+/// comments. The one place an organisation moderator role would join.
+pub fn moderation_scope(org_role: OrgRole, moderates_a_group: bool) -> ModerationScope {
+    match org_role {
+        OrgRole::Owner | OrgRole::Admin => ModerationScope::Organisation,
+        OrgRole::Member if moderates_a_group => ModerationScope::Groups,
+        OrgRole::Member => ModerationScope::None,
+    }
+}
+
+/// Listing cases: anyone who moderates something.
+pub fn list_cases(scope: ModerationScope) -> Decision {
+    allow_if(
+        scope != ModerationScope::None,
+        "Only moderators can see reports.",
+    )
+}
+
+/// Reading a case and deciding it, for someone with `org_role` and, for a post or comment,
+/// `group_role` in its group: organisation owners and admins any case; a group's admins and
+/// moderators its posts' and comments' cases, while the group isn't deleted (`group_deleted`:
+/// they can't see it then, and a restore gives the cases back); never a case about what they
+/// wrote (`is_author`). `NotFound` otherwise, so nobody learns of a case they can't see.
+pub fn moderate_case(
+    kind: ContentKind,
+    org_role: OrgRole,
+    group_role: Option<GroupRole>,
+    is_author: bool,
+    group_deleted: bool,
+) -> Decision {
+    let org_admin = matches!(org_role, OrgRole::Owner | OrgRole::Admin);
+    let group_moderator =
+        !group_deleted && matches!(group_role, Some(GroupRole::Admin | GroupRole::Moderator));
+    let allowed = match kind {
+        ContentKind::Post | ContentKind::Comment => org_admin || group_moderator,
+        ContentKind::Message => org_admin,
+    };
+    if allowed && !is_author {
+        Ok(())
+    } else {
+        Err(Denied::NotFound)
+    }
+}
+
+/// Whether the queue's list shows a case's author and an excerpt of what was reported: not for
+/// chat messages, which moderators see only by opening the case ([`audit_case_view`]).
+pub fn list_shows_case_content(kind: ContentKind) -> bool {
+    kind != ContentKind::Message
+}
+
+/// Whether showing a case is audited (`moderation.message_viewed`), every time, whether opened
+/// or in the answer to a decision: for chat messages, a member's words from a conversation the
+/// moderator isn't in.
+pub fn audit_case_view(kind: ContentKind) -> bool {
+    kind == ContentKind::Message
+}
+
+/// Whether a moderator sees which group a case is in: as they see the group ([`see_group`]), so a
+/// secret group's cases show organisation admins outside it that it's a secret group, not which.
+pub fn see_case_group(group: &GroupFacts, actor: &Actor) -> bool {
+    see_group(group, actor).is_ok()
+}
+
+/// SQL for the part of [`see_group`] every read path shares: group `g` isn't deleted. It's in
+/// [`sql_can_see_group!`] and [`sql_can_read_posts!`] (and so in [`sql_notify!`] and
+/// [`sql_notification_visible!`]); lists that go by membership alone (the home feed, your
+/// groups, discover, the console's count of groups without an admin) use it directly. A literal
+/// for `concat!`.
+macro_rules! sql_group_live {
+    () => {
+        "g.deleted_at is null"
+    };
+}
+pub(crate) use sql_group_live;
+
 /// SQL for [`read_posts`], so lists and feeds filter exactly as single posts are checked:
 /// whether the caller may read posts in group `g`, where `vm` is the caller's membership row,
 /// left-joined (null when they aren't a member). A literal for `concat!`.
 macro_rules! sql_can_read_posts {
     () => {
-        "(g.privacy = 'open' or vm.user_id is not null)"
+        concat!(
+            "(",
+            $crate::policy::sql_group_live!(),
+            " and (g.privacy = 'open' or vm.user_id is not null))"
+        )
     };
 }
 pub(crate) use sql_can_read_posts;
 
 /// SQL for [`notify`], so notifications are written exactly as the rule says: whether person `u`
 /// is told about what the person `$actor` (a parameter, such as `"$2"`) did in a post of group
-/// `g`, where `vm` is `u`'s membership row, left-joined. A literal for `concat!`.
+/// `g`, where `vm` is `u`'s membership row and `s` their subscription to the post, each
+/// left-joined. A literal for `concat!`.
 macro_rules! sql_notify {
     ($actor:literal) => {
         concat!(
             "(u.id <> ",
             $actor,
-            " and u.status = 'active' and ",
+            " and u.status = 'active' and s.state is distinct from 'muted' and ",
             $crate::policy::sql_can_read_posts!(),
             ")"
         )
@@ -743,31 +1242,92 @@ macro_rules! sql_notify {
 }
 pub(crate) use sql_notify;
 
-/// SQL for [`show_notification`], so the list and the unread count hide exactly what the rule
-/// hides: whether a notification about post `p` in group `g` shows to its recipient, where `vm`
-/// is the recipient's membership row and `c` the comment it's about with `pc` that comment's
-/// top-level comment, each left-joined (null when there's none). A literal for `concat!`.
+/// SQL for [`show_notification`] and [`show_group_notification`], so the list and the unread
+/// count hide exactly what the rules hide: whether a notification in group `g` shows to its
+/// recipient, where `p` is the post it's about (left-joined: null for a notification about the
+/// group itself), `vm` the recipient's membership row, `s` their subscription to the post, and
+/// `c` the comment it's about with `pc` that comment's top-level comment, each left-joined (null
+/// when there's none). A literal for `concat!`.
 macro_rules! sql_notification_visible {
     () => {
         concat!(
-            "(p.deleted_at is null and c.deleted_at is null and pc.deleted_at is null and ",
+            "(case when p.id is null then ",
+            $crate::policy::sql_can_see_group!(),
+            " else p.deleted_at is null and c.deleted_at is null and pc.deleted_at is null \
+             and s.state is distinct from 'muted' and ",
             $crate::policy::sql_can_read_posts!(),
-            ")"
+            " end)"
         )
     };
 }
 pub(crate) use sql_notification_visible;
 
-/// SQL for [`see_group`], so search finds groups, and the audit log names them, exactly as single
-/// groups are checked: whether
+/// SQL for [`see_group`], so search finds groups exactly as single groups are checked: whether
 /// the caller may see group `g`, where `vm` is the caller's membership row, left-joined (null
-/// when they aren't a member). A literal for `concat!`.
+/// when they aren't a member). A deleted group is seen by nobody ([`sql_group_live!`]). A
+/// literal for `concat!`.
 macro_rules! sql_can_see_group {
+    () => {
+        concat!(
+            "(",
+            $crate::policy::sql_group_live!(),
+            " and ",
+            $crate::policy::sql_privacy_shows_group!(),
+            ")"
+        )
+    };
+}
+pub(crate) use sql_can_see_group;
+
+/// SQL for `not` [`hidden_by_privacy`]: whether group `g`'s privacy lets the caller see it,
+/// deleted or not, where `vm` is their membership row, left-joined. Only the console and the
+/// audit log, which show owners and admins deleted groups, use it. A literal for `concat!`.
+macro_rules! sql_privacy_shows_group {
     () => {
         "(g.privacy <> 'secret' or vm.user_id is not null)"
     };
 }
-pub(crate) use sql_can_see_group;
+pub(crate) use sql_privacy_shows_group;
+
+/// SQL for [`moderate_case`] as it answers organisation owners and admins: whether the caller
+/// `$viewer` (a parameter, such as `"$1"`) moderates case `mc`, which is any case but one about
+/// what they wrote. A literal for `concat!`.
+macro_rules! sql_moderates_any_case {
+    ($viewer:literal) => {
+        concat!("(mc.author_id <> ", $viewer, ")")
+    };
+}
+pub(crate) use sql_moderates_any_case;
+
+/// SQL for [`moderate_case`] as it answers group admins and moderators whose organisation role is
+/// member: whether the caller moderates case `mc`, where `gm` is the caller's membership of the
+/// case's group and `mg` that group (not while it's deleted). A literal for `concat!`.
+macro_rules! sql_moderates_group_case {
+    () => {
+        "(mc.content_kind <> 'message' and gm.role in ('admin', 'moderator') \
+          and mc.author_id <> gm.user_id and mg.deleted_at is null)"
+    };
+}
+pub(crate) use sql_moderates_group_case;
+
+/// SQL for [`required_for`], so the member list, the group page, leaving, removing and every
+/// insert of required members agree with the rule: whether group `g`'s requirement covers the
+/// person whose ID is `$person` and whose sample flag is `$is_sample` (each a literal: a column or
+/// a parameter). A literal for `concat!`.
+macro_rules! sql_required_for {
+    ($person:literal, $is_sample:literal) => {
+        concat!(
+            "exists (select 1 from group_requirements rq where rq.group_id = g.id \
+               and g.is_sample = ",
+            $is_sample,
+            " and (rq.scope = 'everyone' or exists (select 1 from group_required_people rp \
+               where rp.group_id = g.id and rp.user_id = ",
+            $person,
+            ")))"
+        )
+    };
+}
+pub(crate) use sql_required_for;
 
 /// SQL for [`read_conversation`] and [`see_message`] together, so every list, page, preview and
 /// count shows exactly the messages a member sees: whether the caller sees message `msg`, where
@@ -785,6 +1345,41 @@ mod tests {
     use super::*;
 
     const ROLES: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
+
+    #[test]
+    fn imports_change_what_each_status_allows() {
+        use ImportScope::*;
+        assert_eq!(import_scope(UserStatus::Invited, false), Everything);
+        assert_eq!(import_scope(UserStatus::Active, false), Directory);
+        assert_eq!(import_scope(UserStatus::Deactivated, false), Nothing);
+        for status in [
+            UserStatus::Invited,
+            UserStatus::Active,
+            UserStatus::Deactivated,
+        ] {
+            assert_eq!(import_scope(status, true), Nothing, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn only_owners_touch_an_invited_admins_invite() {
+        use InviteRole::{Admin, Member};
+        let pairs = [
+            (Member, Member),
+            (Member, Admin),
+            (Admin, Member),
+            (Admin, Admin),
+        ];
+        let allowed = |actor| -> Vec<(InviteRole, InviteRole)> {
+            pairs
+                .into_iter()
+                .filter(|(from, to)| can_reinvite_as(actor, *from, *to))
+                .collect()
+        };
+        assert_eq!(allowed(OrgRole::Owner), pairs);
+        assert_eq!(allowed(OrgRole::Admin), [(Member, Member)]);
+        assert_eq!(allowed(OrgRole::Member), []);
+    }
 
     #[test]
     fn everyone_sees_the_org_chart() {
@@ -871,6 +1466,141 @@ mod tests {
             assert_eq!(invites_someone, can_manage_invites(actor), "{actor:?}");
         }
     }
+
+    #[test]
+    fn owners_and_admins_name_the_organisation_and_give_it_a_logo() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_manage_organisation(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
+    }
+
+    #[test]
+    fn owners_and_admins_manage_people() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_manage_people(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
+    }
+
+    /// `O`, `A`, `M`: may move someone to owner, admin or member; `.`: may not; `=`: no change,
+    /// which the rule allows to whoever manages people.
+    fn role_moves(actor: OrgRole, from: OrgRole) -> String {
+        ROLES
+            .into_iter()
+            .map(|to| match (change_org_role(actor, from, to), to) {
+                (Ok(()), _) if to == from => '=',
+                (Ok(()), OrgRole::Owner) => 'O',
+                (Ok(()), OrgRole::Admin) => 'A',
+                (Ok(()), OrgRole::Member) => 'M',
+                (Err(_), _) => '.',
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_owners_grant_or_remove_the_owner_role() {
+        let table: Vec<(OrgRole, [String; 3])> = ROLES
+            .into_iter()
+            .map(|actor| (actor, ROLES.map(|from| role_moves(actor, from))))
+            .collect();
+
+        // For each actor, moves from an owner, an admin and a member, to owner, admin, member.
+        assert_eq!(
+            table,
+            [
+                (OrgRole::Owner, ["=AM".into(), "O=M".into(), "OA=".into()]),
+                (OrgRole::Admin, ["...".into(), ".=M".into(), ".A=".into()]),
+                (OrgRole::Member, ["...".into(), "...".into(), "...".into()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn owners_deactivate_anyone_but_themselves_and_admins_everyone_but_owners() {
+        let table: Vec<(OrgRole, [bool; 3], [bool; 3])> = ROLES
+            .into_iter()
+            .map(|actor| {
+                (
+                    actor,
+                    ROLES.map(|target| deactivate_person(actor, target, false).is_ok()),
+                    ROLES.map(|target| deactivate_person(actor, target, true).is_ok()),
+                )
+            })
+            .collect();
+
+        // Others, then themselves: an owner, an admin, a member.
+        assert_eq!(
+            table,
+            [
+                (OrgRole::Owner, [true, true, true], [false, false, false]),
+                (OrgRole::Admin, [false, true, true], [false, false, false]),
+                (
+                    OrgRole::Member,
+                    [false, false, false],
+                    [false, false, false]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn reactivating_follows_deactivating() {
+        for actor in ROLES {
+            for target in ROLES {
+                assert_eq!(
+                    reactivate_person(actor, target).is_ok(),
+                    deactivate_person(actor, target, false).is_ok(),
+                    "{actor:?} reactivating {target:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn denials_say_why() {
+        assert_eq!(
+            deactivate_person(OrgRole::Owner, OrgRole::Member, true),
+            Err(Denied::Forbidden(
+                "You can't deactivate yourself. Ask another owner or admin."
+            ))
+        );
+        assert_eq!(
+            change_org_role(OrgRole::Admin, OrgRole::Member, OrgRole::Owner),
+            Err(Denied::Forbidden(
+                "Only owners can make someone an owner or change an owner's role."
+            ))
+        );
+        assert_eq!(
+            deactivate_person(OrgRole::Admin, OrgRole::Owner, false),
+            Err(Denied::Forbidden(
+                "Only owners can deactivate or reactivate an owner."
+            ))
+        );
+    }
+
+    #[test]
+    fn the_organisation_keeps_an_owner() {
+        use OrgRole::{Admin, Member, Owner};
+        // Losing an owner needs another one.
+        assert_eq!(keep_an_owner(Owner, Some(Admin), 0), Err(Denied::LastOwner));
+        assert_eq!(
+            keep_an_owner(Owner, Some(Member), 0),
+            Err(Denied::LastOwner)
+        );
+        assert_eq!(keep_an_owner(Owner, None, 0), Err(Denied::LastOwner));
+        assert_eq!(keep_an_owner(Owner, Some(Member), 1), Ok(()));
+        assert_eq!(keep_an_owner(Owner, None, 2), Ok(()));
+        // Nothing else loses one.
+        assert_eq!(keep_an_owner(Owner, Some(Owner), 0), Ok(()));
+        assert_eq!(keep_an_owner(Admin, Some(Owner), 0), Ok(()));
+        assert_eq!(keep_an_owner(Admin, None, 0), Ok(()));
+        assert_eq!(keep_an_owner(Member, Some(Admin), 0), Ok(()));
+    }
 }
 
 #[cfg(test)]
@@ -920,6 +1650,9 @@ mod group_tests {
             Err(Denied::PollClosed) => 'X',
             Err(Denied::AnnouncementEnded) => 'E',
             Err(Denied::AnnouncementLimit) => 'M',
+            Err(Denied::LastOwner) => 'O',
+            Err(Denied::SavedLimit) => 'S',
+            Err(Denied::RequiredGroup(_)) => 'R',
         }
     }
 
@@ -941,6 +1674,7 @@ mod group_tests {
             posting,
             is_company,
             archived,
+            deleted: false,
         }
     }
 
@@ -1552,6 +2286,7 @@ mod group_tests {
                 posting: GroupPosting::Members,
                 is_company: false,
                 archived: false,
+                deleted: false,
             };
             letter(change_privacy(&group, &admin, to, has_posts))
         };
@@ -1630,6 +2365,561 @@ mod group_tests {
         }
     }
 
+    // Groups oversight (Fomalhaut).
+
+    #[test]
+    fn owners_and_admins_oversee_groups() {
+        let allowed: Vec<OrgRole> = EVERYONE
+            .into_iter()
+            .filter(|role| can_oversee_groups(*role))
+            .collect();
+
+        assert_eq!(allowed, ORG_ADMINS);
+    }
+
+    #[test]
+    fn members_appoint_nobody_from_the_console() {
+        for named in [true, false] {
+            for has_active_admin in [true, false] {
+                check(
+                    |g, a| appoint_group_admin(g, a, named, has_active_admin),
+                    &ANY_POSTING,
+                    &[OrgRole::Member],
+                    [
+                        ("open", "F F F F"),
+                        ("open archived", "F F F F"),
+                        ("closed", "F F F F"),
+                        ("closed archived", "F F F F"),
+                        ("secret", "F F F F"),
+                        ("secret archived", "F F F F"),
+                        ("company", "F F F F"),
+                        ("company archived", "F F F F"),
+                    ],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn org_admins_name_a_new_admin_in_groups_they_can_see() {
+        // Named, whether or not the group has an admin already.
+        for has_active_admin in [true, false] {
+            check(
+                |g, a| appoint_group_admin(g, a, true, has_active_admin),
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y F"),
+                    ("secret archived", "Y Y Y F"),
+                    ("company", "C C C C"),
+                    ("company archived", "C C C C"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn beacon_picks_the_new_admin_of_secret_groups_only_when_nobody_runs_them() {
+        // Without naming anyone. Whether it's needed in a visible group (a group with an admin
+        // needs a name) is the request's question, not a permission.
+        check(
+            |g, a| appoint_group_admin(g, a, false, true),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y F"),
+                ("secret archived", "Y Y Y F"),
+                ("company", "C C C C"),
+                ("company archived", "C C C C"),
+            ],
+        );
+        check(
+            |g, a| appoint_group_admin(g, a, false, false),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "C C C C"),
+                ("company archived", "C C C C"),
+            ],
+        );
+    }
+
+    /// A rule about a group, its other arguments fixed.
+    type Rule = Box<dyn Fn(&GroupFacts, &Actor) -> Decision>;
+
+    /// Every rule that takes a group, with each combination of its other arguments, labelled.
+    /// The console's delete and restore rules aren't here: they look at deleted groups on
+    /// purpose. [`joins_as_org_admin`] isn't either: it only qualifies [`join`].
+    fn group_rules() -> Vec<(String, Rule)> {
+        let mut rules: Vec<(String, Rule)> = Vec::new();
+        let mut add = |label: String, rule: Rule| rules.push((label, rule));
+        let bools = [false, true];
+        let privacies = [
+            GroupPrivacy::Open,
+            GroupPrivacy::Closed,
+            GroupPrivacy::Secret,
+        ];
+        add("see_group".into(), Box::new(see_group));
+        add("read_posts".into(), Box::new(read_posts));
+        add(
+            "receive_group_events".into(),
+            Box::new(|g, a| yes_or_no(receive_group_events(g, a))),
+        );
+        add("edit_group".into(), Box::new(edit_group));
+        for to in privacies {
+            for has_posts in bools {
+                add(
+                    format!("change_privacy {to:?} {has_posts}"),
+                    Box::new(move |g, a| change_privacy(g, a, to, has_posts)),
+                );
+                add(
+                    format!("oversee_privacy {to:?} {has_posts}"),
+                    Box::new(move |g, a| oversee_privacy(g, a, to, has_posts)),
+                );
+            }
+        }
+        for named in bools {
+            for has_admin in bools {
+                add(
+                    format!("appoint_group_admin {named} {has_admin}"),
+                    Box::new(move |g, a| appoint_group_admin(g, a, named, has_admin)),
+                );
+            }
+        }
+        add("archive".into(), Box::new(archive));
+        add("unarchive".into(), Box::new(unarchive));
+        add("join".into(), Box::new(join));
+        add("request_to_join".into(), Box::new(request_to_join));
+        add("cancel_request".into(), Box::new(cancel_request));
+        add("manage_members".into(), Box::new(manage_members));
+        add("change_roles".into(), Box::new(change_roles));
+        for target in [GroupRole::Admin, GroupRole::Moderator, GroupRole::Member] {
+            add(
+                format!("remove_member {target:?}"),
+                Box::new(move |g, a| remove_member(g, a, target)),
+            );
+        }
+        add("leave".into(), Box::new(leave));
+        add("post".into(), Box::new(post));
+        add("pin_post".into(), Box::new(pin_post));
+        add("read_engagement".into(), Box::new(read_engagement));
+        add("comment".into(), Box::new(comment));
+        add("react".into(), Box::new(react));
+        add("track_post".into(), Box::new(track_post));
+        add("manage_announcement".into(), Box::new(manage_announcement));
+        add(
+            "show_group_notification".into(),
+            Box::new(|g, a| yes_or_no(show_group_notification(g, a))),
+        );
+        add("require_group".into(), Box::new(require_group));
+        add("stop_requiring".into(), Box::new(stop_requiring));
+        for flag in bools {
+            add(
+                format!("edit_post {flag}"),
+                Box::new(move |g, a| edit_post(g, a, flag)),
+            );
+            add(
+                format!("delete_post {flag}"),
+                Box::new(move |g, a| delete_post(g, a, flag)),
+            );
+            add(
+                format!("edit_comment {flag}"),
+                Box::new(move |g, a| edit_comment(g, a, flag)),
+            );
+            add(
+                format!("delete_comment {flag}"),
+                Box::new(move |g, a| delete_comment(g, a, flag)),
+            );
+            add(
+                format!("vote {flag}"),
+                Box::new(move |g, a| vote(g, a, flag)),
+            );
+            add(
+                format!("close_poll {flag}"),
+                Box::new(move |g, a| close_poll(g, a, flag)),
+            );
+            add(
+                format!("see_seen_by {flag}"),
+                Box::new(move |g, a| see_seen_by(g, a, flag)),
+            );
+            add(
+                format!("view_counts {flag}"),
+                Box::new(move |g, a| yes_or_no(view_counts(g, a, flag))),
+            );
+            add(
+                format!("publish_announcement {flag}"),
+                Box::new(move |g, a| publish_announcement(g, a, flag)),
+            );
+            add(
+                format!("see_announcement_report {flag}"),
+                Box::new(move |g, a| see_announcement_report(g, a, flag)),
+            );
+            for live in bools {
+                add(
+                    format!("acknowledge_announcement {flag} {live}"),
+                    Box::new(move |g, a| acknowledge_announcement(g, a, flag, live)),
+                );
+                add(
+                    format!("show_notification {flag} {live}"),
+                    Box::new(move |g, a| yes_or_no(show_notification(g, a, flag, live))),
+                );
+                for muted in bools {
+                    add(
+                        format!("notify {flag} {live} {muted}"),
+                        Box::new(move |g, a| yes_or_no(notify(g, a, flag, live, muted))),
+                    );
+                }
+            }
+        }
+        rules
+    }
+
+    #[test]
+    fn every_group_rule_refuses_a_deleted_group() {
+        // Whatever the group and whoever asks, a deleted group answers as one that doesn't exist.
+        // The console's rules refuse people who may not use it first, whatever the group.
+        for (label, rule) in group_rules() {
+            for kind in KINDS {
+                for posting in ANY_POSTING {
+                    let deleted = GroupFacts {
+                        deleted: true,
+                        ..group(kind, posting)
+                    };
+                    for org_role in EVERYONE {
+                        for group_role in GROUP_ROLES {
+                            let actor = Actor {
+                                org_role,
+                                group_role,
+                            };
+                            let console = label.starts_with("appoint_group_admin")
+                                || label.starts_with("oversee_privacy")
+                                || label == "require_group"
+                                || label == "stop_requiring";
+                            let expected = if console && org_role == OrgRole::Member {
+                                'F'
+                            } else {
+                                'N'
+                            };
+                            assert_eq!(
+                                letter(rule(&deleted, &actor)),
+                                expected,
+                                "{label}: {kind} group, posting {posting:?}, {actor:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_by_privacy_is_a_secret_group_the_actor_isnt_in_deleted_or_not() {
+        for deleted in [false, true] {
+            check(
+                |g, a| yes_or_no(!hidden_by_privacy(&GroupFacts { deleted, ..*g }, a)),
+                &ANY_POSTING,
+                &EVERYONE,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y N"),
+                    ("secret archived", "Y Y Y N"),
+                    ("company", "Y Y Y Y"),
+                    ("company archived", "Y Y Y Y"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn org_admins_delete_and_restore_groups_they_would_see_but_the_company_group() {
+        // Deleted or not: deleting a deleted group, or restoring a live one, changes nothing.
+        // A deleted secret group they aren't in is restored too (it reveals nothing, and its
+        // deleter may have lost their role since); a live one stays not found.
+        for deleted in [false, true] {
+            let hidden_secret = if deleted { "Y Y Y Y" } else { "Y Y Y N" };
+            let as_stored = move |g: &GroupFacts| GroupFacts { deleted, ..*g };
+            check(
+                |g, a| delete_group(&as_stored(g), a),
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y N"),
+                    ("secret archived", "Y Y Y N"),
+                    ("company", "C C C C"),
+                    ("company archived", "C C C C"),
+                ],
+            );
+            check(
+                |g, a| restore_group(&as_stored(g), a),
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", hidden_secret),
+                    ("secret archived", hidden_secret),
+                    ("company", "Y Y Y Y"),
+                    ("company archived", "Y Y Y Y"),
+                ],
+            );
+            for rule in [delete_group, restore_group] {
+                check(
+                    |g, a| rule(&as_stored(g), a),
+                    &ANY_POSTING,
+                    &[OrgRole::Member],
+                    [
+                        ("open", "F F F F"),
+                        ("open archived", "F F F F"),
+                        ("closed", "F F F F"),
+                        ("closed archived", "F F F F"),
+                        ("secret", "F F F F"),
+                        ("secret archived", "F F F F"),
+                        ("company", "F F F F"),
+                        ("company archived", "F F F F"),
+                    ],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn notifications_about_a_group_show_to_whoever_sees_it() {
+        check(
+            |g, a| yes_or_no(show_group_notification(g, a)),
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+    }
+
+    #[test]
+    fn org_admins_change_the_privacy_of_groups_they_can_see() {
+        for to in [
+            GroupPrivacy::Open,
+            GroupPrivacy::Closed,
+            GroupPrivacy::Secret,
+        ] {
+            check(
+                |g, a| match oversee_privacy(g, a, to, false) {
+                    // Only the permission matters here; the move is checked below.
+                    Err(Denied::CompanyGroup(_)) => Ok(()),
+                    decision => decision,
+                },
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y N"),
+                    ("secret archived", "Y Y Y N"),
+                    ("company", "Y Y Y Y"),
+                    ("company archived", "Y Y Y Y"),
+                ],
+            );
+            check(
+                |g, a| oversee_privacy(g, a, to, false),
+                &ANY_POSTING,
+                &[OrgRole::Member],
+                [
+                    ("open", "F F F F"),
+                    ("open archived", "F F F F"),
+                    ("closed", "F F F F"),
+                    ("closed archived", "F F F F"),
+                    ("secret", "F F F F"),
+                    ("secret archived", "F F F F"),
+                    ("company", "F F F F"),
+                    ("company archived", "F F F F"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn oversight_moves_privacy_by_the_group_admins_rule() {
+        // The same moves a group's own admin may make, no more: widening only without posts, and
+        // the company group stays open.
+        let group_admin = |org_role| Actor {
+            org_role,
+            group_role: Some(GroupRole::Admin),
+        };
+        let overseer = Actor {
+            org_role: OrgRole::Admin,
+            group_role: None,
+        };
+        for kind in ["open", "closed", "secret", "company"] {
+            let group = group(kind, GroupPosting::Members);
+            for to in [
+                GroupPrivacy::Open,
+                GroupPrivacy::Closed,
+                GroupPrivacy::Secret,
+            ] {
+                for has_posts in [false, true] {
+                    let theirs =
+                        change_privacy(&group, &group_admin(OrgRole::Member), to, has_posts);
+                    let as_member =
+                        oversee_privacy(&group, &group_admin(OrgRole::Admin), to, has_posts);
+                    assert_eq!(theirs, as_member, "{kind} to {to:?}, posts {has_posts}");
+                    if group.privacy != GroupPrivacy::Secret {
+                        let outside = oversee_privacy(&group, &overseer, to, has_posts);
+                        assert_eq!(theirs, outside, "{kind} to {to:?}, posts {has_posts}");
+                    }
+                }
+            }
+        }
+        let secret = group("secret", GroupPosting::Members);
+        assert_eq!(
+            letter(oversee_privacy(
+                &secret,
+                &overseer,
+                GroupPrivacy::Open,
+                false
+            )),
+            'N'
+        );
+    }
+
+    #[test]
+    fn members_require_no_groups() {
+        for rule in [require_group, stop_requiring] {
+            check(
+                rule,
+                &ANY_POSTING,
+                &[OrgRole::Member],
+                [
+                    ("open", "F F F F"),
+                    ("open archived", "F F F F"),
+                    ("closed", "F F F F"),
+                    ("closed archived", "F F F F"),
+                    ("secret", "F F F F"),
+                    ("secret archived", "F F F F"),
+                    ("company", "F F F F"),
+                    ("company archived", "F F F F"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn org_admins_require_groups_they_can_see_but_not_the_company_group_or_archived_ones() {
+        check(
+            require_group,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                // admin moderator member non-member
+                ("open", "Y Y Y Y"),
+                ("open archived", "A A A A"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "A A A A"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "A A A N"),
+                ("company", "C C C C"),
+                ("company archived", "C C C C"),
+            ],
+        );
+    }
+
+    #[test]
+    fn org_admins_stop_requiring_any_group_secret_ones_they_arent_in_too() {
+        check(
+            stop_requiring,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_requirement_covers_everyone_or_its_list_and_never_crosses_the_sample_line() {
+        use RequiredScope::{Everyone, People};
+        // (requirement, on the list, sample group, sample person) -> covered
+        let table = [
+            (None, false, false, false, false),
+            (None, true, false, false, false),
+            (None, true, true, true, false),
+            (Some(Everyone), false, false, false, true),
+            (Some(Everyone), false, false, true, false),
+            (Some(Everyone), false, true, false, false),
+            (Some(Everyone), false, true, true, true),
+            (Some(People), false, false, false, false),
+            (Some(People), true, false, false, true),
+            (Some(People), true, false, true, false),
+            (Some(People), false, true, true, false),
+            (Some(People), true, true, false, false),
+            (Some(People), true, true, true, true),
+        ];
+        for (requirement, on_list, sample_group, sample_person, covered) in table {
+            assert_eq!(
+                required_for(requirement, on_list, sample_group, sample_person),
+                covered,
+                "{requirement:?}, on the list {on_list}, sample group {sample_group}, \
+                 sample person {sample_person}"
+            );
+        }
+    }
+
+    #[test]
+    fn people_a_requirement_covers_stay_in_the_group() {
+        assert_eq!(letter(stay_in_required_group(false, true)), 'Y');
+        assert_eq!(letter(stay_in_required_group(false, false)), 'Y');
+        assert_eq!(letter(stay_in_required_group(true, true)), 'R');
+        assert_eq!(letter(stay_in_required_group(true, false)), 'R');
+        // Each says why in its own words.
+        assert_ne!(
+            stay_in_required_group(true, true),
+            stay_in_required_group(true, false)
+        );
+    }
+
+    #[test]
+    fn required_groups_are_not_archived() {
+        assert_eq!(letter(archive_required_group(false)), 'Y');
+        assert_eq!(letter(archive_required_group(true)), 'R');
+    }
+
     #[test]
     fn groups_keep_at_least_one_admin() {
         use GroupRole::{Admin, Member, Moderator};
@@ -1658,6 +2948,16 @@ mod group_tests {
                 "{from:?} to {to:?} with another admin"
             );
         }
+    }
+
+    #[test]
+    fn people_save_at_most_5000_posts() {
+        let answers: Vec<char> = [0, 4_999, 5_000, 5_001]
+            .into_iter()
+            .map(|saved| letter(saved_limit(saved)))
+            .collect();
+
+        assert_eq!(answers, ['Y', 'Y', 'S', 'S']);
     }
 
     #[test]
@@ -1925,22 +3225,64 @@ mod group_tests {
 
     #[test]
     fn people_are_notified_only_of_what_others_do_where_they_can_read_while_active() {
-        let rule = |is_actor, active| {
-            move |g: &GroupFacts, a: &Actor| yes_or_no(notify(g, a, is_actor, active))
+        let rule = |is_actor, active, muted| {
+            move |g: &GroupFacts, a: &Actor| yes_or_no(notify(g, a, is_actor, active, muted))
         };
-        check(rule(false, true), &ANY_POSTING, &EVERYONE, POST_READERS);
-        check(rule(true, true), &ANY_POSTING, &EVERYONE, NOBODY);
-        check(rule(false, false), &ANY_POSTING, &EVERYONE, NOBODY);
-        check(rule(true, false), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(
+            rule(false, true, false),
+            &ANY_POSTING,
+            &EVERYONE,
+            POST_READERS,
+        );
+        for (is_actor, active, muted) in [
+            (true, true, false),
+            (false, false, false),
+            (true, false, false),
+            (false, true, true),
+            (true, true, true),
+            (false, false, true),
+        ] {
+            check(
+                rule(is_actor, active, muted),
+                &ANY_POSTING,
+                &EVERYONE,
+                NOBODY,
+            );
+        }
     }
 
     #[test]
-    fn notifications_show_while_their_content_is_there_and_readable() {
-        let rule = |content_visible| {
-            move |g: &GroupFacts, a: &Actor| yes_or_no(show_notification(g, a, content_visible))
+    fn notifications_show_while_their_content_is_there_readable_and_not_muted() {
+        let rule = |content_visible, muted| {
+            move |g: &GroupFacts, a: &Actor| {
+                yes_or_no(show_notification(g, a, content_visible, muted))
+            }
         };
-        check(rule(true), &ANY_POSTING, &EVERYONE, POST_READERS);
-        check(rule(false), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(true, false), &ANY_POSTING, &EVERYONE, POST_READERS);
+        check(rule(false, false), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(true, true), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(false, true), &ANY_POSTING, &EVERYONE, NOBODY);
+    }
+
+    // Saving, following and muting posts.
+
+    #[test]
+    fn anyone_who_can_read_a_post_saves_follows_and_mutes_it() {
+        check(
+            track_post,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
     }
 
     // Company announcements.
@@ -2204,6 +3546,13 @@ mod group_tests {
             ),
             (Denied::PinLimit, StatusCode::CONFLICT, "pin_limit"),
             (Denied::PollClosed, StatusCode::CONFLICT, "poll_closed"),
+            (Denied::SavedLimit, StatusCode::CONFLICT, "saved_limit"),
+            (Denied::LastOwner, StatusCode::CONFLICT, "last_owner"),
+            (
+                Denied::RequiredGroup("no"),
+                StatusCode::CONFLICT,
+                "required_group",
+            ),
         ];
         for (denied, status, code) in answers {
             let problem = ApiError::from(denied).problem();
@@ -2250,6 +3599,141 @@ mod group_tests {
         .await;
     }
 
+    /// `sql_privacy_shows_group!`, which the console and the audit log go by, agrees with
+    /// [`hidden_by_privacy`], deleted groups included.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_privacy_alone_agrees_with_the_rule(db: sqlx::PgPool) {
+        assert_sql_agrees(
+            db,
+            concat!(
+                "select ",
+                sql_privacy_shows_group!(),
+                " from groups g left join group_members vm \
+                 on vm.group_id = g.id and vm.user_id = $2 where g.id = $1"
+            ),
+            |g, a| yes_or_no(!hidden_by_privacy(g, a)),
+        )
+        .await;
+    }
+
+    /// `sql_notification_visible!` for a notification about the group itself (no post) agrees
+    /// with [`show_group_notification`].
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_showing_group_notifications_agrees_with_the_rule(db: sqlx::PgPool) {
+        assert_sql_agrees(
+            db,
+            concat!(
+                "select ",
+                sql_notification_visible!(),
+                " from groups g left join group_members vm \
+                 on vm.group_id = g.id and vm.user_id = $2 \
+                 left join posts p on false left join post_subscriptions s on false \
+                 left join comments c on false left join comments pc on false where g.id = $1"
+            ),
+            |g, a| yes_or_no(show_group_notification(g, a)),
+        )
+        .await;
+    }
+
+    /// `sql_required_for!`, which the member list, the group page, leaving, removing and every
+    /// insert of required members go by, agrees with [`required_for`] for every kind of
+    /// requirement, list, sample group and sample person.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_requirements_agrees_with_the_rule(db: sqlx::PgPool) {
+        let creator: uuid::Uuid = sqlx::query_scalar(
+            "insert into users (email, display_name, org_role) \
+             values ('owner@example.test', 'Owner', 'owner') returning id",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let mut people = Vec::new();
+        for is_sample in [false, true] {
+            let id: uuid::Uuid = sqlx::query_scalar(
+                "insert into users (email, display_name, org_role, is_sample) \
+                 values ($1, 'Someone', 'member', $2) returning id",
+            )
+            .bind(format!("person-{is_sample}@example.test"))
+            .bind(is_sample)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            people.push((id, is_sample));
+        }
+        let sql = concat!(
+            "select ",
+            sql_required_for!("$2", "u.is_sample"),
+            " from groups g, users u where g.id = $1 and u.id = $2"
+        );
+        let requirements = [
+            None,
+            Some(RequiredScope::Everyone),
+            Some(RequiredScope::People),
+        ];
+        for group_is_sample in [false, true] {
+            for requirement in requirements {
+                for on_list in [false, true] {
+                    let mut tx = db.begin().await.unwrap();
+                    let group: uuid::Uuid = sqlx::query_scalar(
+                        "insert into groups (name, privacy, posting, created_by, is_sample) \
+                         values ('Design', 'open', 'members', $1, $2) returning id",
+                    )
+                    .bind(creator)
+                    .bind(group_is_sample)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+                    if let Some(scope) = requirement {
+                        sqlx::query(
+                            "insert into group_requirements (group_id, scope) values ($1, $2)",
+                        )
+                        .bind(group)
+                        .bind(scope.as_str())
+                        .execute(&mut *tx)
+                        .await
+                        .unwrap();
+                        if on_list {
+                            for (person, _) in &people {
+                                sqlx::query(
+                                    "insert into group_required_people (group_id, user_id) \
+                                     values ($1, $2)",
+                                )
+                                .bind(group)
+                                .bind(person)
+                                .execute(&mut *tx)
+                                .await
+                                .unwrap();
+                            }
+                        }
+                    }
+                    for (person, person_is_sample) in &people {
+                        let covered: bool = sqlx::query_scalar(sql)
+                            .bind(group)
+                            .bind(person)
+                            .fetch_one(&mut *tx)
+                            .await
+                            .unwrap();
+                        assert_eq!(
+                            covered,
+                            required_for(
+                                requirement,
+                                on_list && requirement.is_some(),
+                                group_is_sample,
+                                *person_is_sample
+                            ),
+                            "{requirement:?}, on the list {on_list}, sample group \
+                             {group_is_sample}, sample person {person_is_sample}"
+                        );
+                    }
+                    tx.rollback().await.unwrap();
+                }
+            }
+        }
+    }
+
     /// Checks that `sql` (which answers for group `$1` and person `$2`) agrees with `rule` for
     /// every kind of group that can be stored, posting mode, group role and organisation role.
     async fn assert_sql_agrees(
@@ -2279,15 +3763,21 @@ mod group_tests {
                 ));
             }
         }
-        // An archived company group can't be stored.
-        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
+        // An archived company group can't be stored. Each kind, deleted or not.
+        let kinds = KINDS.into_iter().filter(|kind| *kind != "company archived");
+        for (kind, deleted) in kinds.flat_map(|kind| [(kind, false), (kind, true)]) {
             for posting in ANY_POSTING {
-                let facts = group(kind, posting);
+                let facts = GroupFacts {
+                    deleted,
+                    ..group(kind, posting)
+                };
                 // Rolled back, so the next company group doesn't meet this one.
                 let mut tx = db.begin().await.unwrap();
                 let group: uuid::Uuid = sqlx::query_scalar(
-                    "insert into groups (name, privacy, posting, is_company, created_by, archived_at) \
-                     values ($1, $2, $3, $4, $5, case when $6 then now() end) returning id",
+                    "insert into groups \
+                         (name, privacy, posting, is_company, created_by, archived_at, deleted_at) \
+                     values ($1, $2, $3, $4, $5, case when $6 then now() end, \
+                             case when $7 then now() end) returning id",
                 )
                 .bind(kind)
                 .bind(facts.privacy.as_str())
@@ -2295,6 +3785,7 @@ mod group_tests {
                 .bind(facts.is_company)
                 .bind(people[0].0)
                 .bind(facts.archived)
+                .bind(facts.deleted)
                 .fetch_one(&mut *tx)
                 .await
                 .unwrap();
@@ -2321,7 +3812,7 @@ mod group_tests {
                     assert_eq!(
                         allowed,
                         rule(&facts, actor).is_ok(),
-                        "{kind} group, posting {posting:?}, {actor:?}"
+                        "{kind} group, deleted {deleted}, posting {posting:?}, {actor:?}"
                     );
                 }
                 tx.rollback().await.unwrap();
@@ -2367,8 +3858,10 @@ mod group_tests {
         people: &[(uuid::Uuid, Actor, bool)],
     ) -> uuid::Uuid {
         let group: uuid::Uuid = sqlx::query_scalar(
-            "insert into groups (name, privacy, posting, is_company, created_by, archived_at) \
-             values ($1, $2, $3, $4, $5, case when $6 then now() end) returning id",
+            "insert into groups \
+                 (name, privacy, posting, is_company, created_by, archived_at, deleted_at) \
+             values ($1, $2, $3, $4, $5, case when $6 then now() end, \
+                     case when $7 then now() end) returning id",
         )
         .bind(kind)
         .bind(facts.privacy.as_str())
@@ -2376,6 +3869,7 @@ mod group_tests {
         .bind(facts.is_company)
         .bind(people[0].0)
         .bind(facts.archived)
+        .bind(facts.deleted)
         .fetch_one(&mut *tx)
         .await
         .unwrap();
@@ -2395,40 +3889,85 @@ mod group_tests {
         group
     }
 
+    /// Gives `person` the subscription `state` to `post` (`None`: no row).
+    async fn set_subscription(
+        tx: &mut sqlx::PgConnection,
+        post: uuid::Uuid,
+        person: uuid::Uuid,
+        state: Option<&str>,
+    ) {
+        sqlx::query("delete from post_subscriptions where post_id = $1 and user_id = $2")
+            .bind(post)
+            .bind(person)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        if let Some(state) = state {
+            sqlx::query(
+                "insert into post_subscriptions (post_id, user_id, state) values ($1, $2, $3)",
+            )
+            .bind(post)
+            .bind(person)
+            .bind(state)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+    }
+
     /// `sql_notify!`, which decides who notifications are written for, agrees with [`notify`] for
-    /// every kind of group that can be stored, group role, organisation role and status, for
-    /// the actor and for everyone else.
+    /// every kind of group that can be stored, group role, organisation role, status and
+    /// subscription, for the actor and for everyone else.
     #[sqlx::test(migrator = "crate::db::MIGRATOR")]
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
     async fn the_sql_for_notifying_agrees_with_the_rule(db: sqlx::PgPool) {
         let people = everyone_in_every_role(&db).await;
-        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
-            let facts = group(kind, GroupPosting::Members);
+        let kinds = KINDS.into_iter().filter(|kind| *kind != "company archived");
+        for (kind, deleted) in kinds.flat_map(|kind| [(kind, false), (kind, true)]) {
+            let facts = GroupFacts {
+                deleted,
+                ..group(kind, GroupPosting::Members)
+            };
             let mut tx = db.begin().await.unwrap();
             let group = stored_group(&mut tx, kind, &facts, &people).await;
+            let post: uuid::Uuid = sqlx::query_scalar(
+                "insert into posts (group_id, author_id, body) values ($1, $2, 'Post') \
+                 returning id",
+            )
+            .bind(group)
+            .bind(people[0].0)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
             for (person, actor, active) in &people {
-                for is_actor in [true, false] {
-                    let acting = if is_actor { *person } else { people[0].0 };
-                    let told: bool = sqlx::query_scalar(concat!(
-                        "select ",
-                        sql_notify!("$3"),
-                        " from users u cross join groups g left join group_members vm \
-                         on vm.group_id = g.id and vm.user_id = u.id \
-                         where g.id = $1 and u.id = $2"
-                    ))
-                    .bind(group)
-                    .bind(person)
-                    .bind(acting)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .unwrap();
-                    // The first person is the actor whenever someone else is asked about.
-                    let is_actor = is_actor || *person == people[0].0;
-                    assert_eq!(
-                        told,
-                        notify(&facts, actor, is_actor, *active),
-                        "{kind} group, {actor:?}, active {active}, actor {is_actor}"
-                    );
+                for state in [None, Some("following"), Some("unfollowed"), Some("muted")] {
+                    set_subscription(&mut tx, post, *person, state).await;
+                    for is_actor in [true, false] {
+                        let acting = if is_actor { *person } else { people[0].0 };
+                        let told: bool = sqlx::query_scalar(concat!(
+                            "select ",
+                            sql_notify!("$3"),
+                            " from users u cross join posts p join groups g on g.id = p.group_id \
+                             left join group_members vm on vm.group_id = g.id and vm.user_id = u.id \
+                             left join post_subscriptions s on s.post_id = p.id and s.user_id = u.id \
+                             where p.id = $1 and u.id = $2"
+                        ))
+                        .bind(post)
+                        .bind(person)
+                        .bind(acting)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap();
+                        // The first person is the actor whenever someone else is asked about.
+                        let is_actor = is_actor || *person == people[0].0;
+                        let muted = state == Some("muted");
+                        assert_eq!(
+                            told,
+                            notify(&facts, actor, is_actor, *active, muted),
+                            "{kind} group, deleted {deleted}, {actor:?}, active {active}, \
+                             actor {is_actor}, {state:?}"
+                        );
+                    }
                 }
             }
             tx.rollback().await.unwrap();
@@ -2436,15 +3975,19 @@ mod group_tests {
     }
 
     /// `sql_notification_visible!`, which the notification list and unread counts filter by,
-    /// agrees with [`show_notification`] for every kind of group that can be stored, group role
-    /// and organisation role, and for posts, comments and replies deleted or not.
+    /// agrees with [`show_notification`] for every kind of group that can be stored, group role,
+    /// organisation role and subscription, and for posts, comments and replies deleted or not.
     #[sqlx::test(migrator = "crate::db::MIGRATOR")]
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
     async fn the_sql_for_showing_notifications_agrees_with_the_rule(db: sqlx::PgPool) {
         let people = everyone_in_every_role(&db).await;
         let author = people[0].0;
-        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
-            let facts = group(kind, GroupPosting::Members);
+        let kinds = KINDS.into_iter().filter(|kind| *kind != "company archived");
+        for (kind, deleted) in kinds.flat_map(|kind| [(kind, false), (kind, true)]) {
+            let facts = GroupFacts {
+                deleted,
+                ..group(kind, GroupPosting::Members)
+            };
             let mut tx = db.begin().await.unwrap();
             let group = stored_group(&mut tx, kind, &facts, &people).await;
             // What a notification can be about, and whether it's still there: (post deleted,
@@ -2505,27 +4048,32 @@ mod group_tests {
                 let content_visible =
                     !post_deleted && comment != Some(true) && parent != Some(true);
                 for (person, actor, _) in &people {
-                    let shown: bool = sqlx::query_scalar(concat!(
-                        "select ",
-                        sql_notification_visible!(),
-                        " from posts p join groups g on g.id = p.group_id \
-                         left join group_members vm on vm.group_id = g.id and vm.user_id = $2 \
-                         left join comments c on c.id = $3 \
-                         left join comments pc on pc.id = c.parent_id \
-                         where p.id = $1"
-                    ))
-                    .bind(post)
-                    .bind(person)
-                    .bind(comment_id)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .unwrap();
-                    assert_eq!(
-                        shown,
-                        show_notification(&facts, actor, content_visible),
-                        "{kind} group, {actor:?}, post deleted {post_deleted}, comment \
-                         {comment:?}, parent {parent:?}"
-                    );
+                    for state in [None, Some("following"), Some("muted")] {
+                        set_subscription(&mut tx, post, *person, state).await;
+                        let shown: bool = sqlx::query_scalar(concat!(
+                            "select ",
+                            sql_notification_visible!(),
+                            " from posts p join groups g on g.id = p.group_id \
+                             left join group_members vm on vm.group_id = g.id and vm.user_id = $2 \
+                             left join post_subscriptions s on s.post_id = p.id and s.user_id = $2 \
+                             left join comments c on c.id = $3 \
+                             left join comments pc on pc.id = c.parent_id \
+                             where p.id = $1"
+                        ))
+                        .bind(post)
+                        .bind(person)
+                        .bind(comment_id)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap();
+                        let muted = state == Some("muted");
+                        assert_eq!(
+                            shown,
+                            show_notification(&facts, actor, content_visible, muted),
+                            "{kind} group, deleted {deleted}, {actor:?}, post deleted \
+                             {post_deleted}, comment {comment:?}, parent {parent:?}, {state:?}"
+                        );
+                    }
                 }
             }
             tx.rollback().await.unwrap();
@@ -2609,6 +4157,343 @@ mod group_tests {
                     seen, expected,
                     "history from {history_from:?}, message {seq}"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod moderation_tests {
+    //! Reporting follows reading, and moderating follows who answers for the content. Group
+    //! tables have one row per kind of group and one letter per group role (admin, moderator,
+    //! member, not a member): `Y` allowed, `N` not found (404), `F` forbidden (403).
+
+    use super::*;
+
+    const EVERYONE: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
+    const GROUP_ROLES: [Option<GroupRole>; 4] = [
+        Some(GroupRole::Admin),
+        Some(GroupRole::Moderator),
+        Some(GroupRole::Member),
+        None,
+    ];
+    const KINDS: [(GroupPrivacy, bool, &str); 4] = [
+        (GroupPrivacy::Open, false, "open"),
+        (GroupPrivacy::Closed, false, "closed"),
+        (GroupPrivacy::Secret, false, "secret"),
+        (GroupPrivacy::Open, true, "company"),
+    ];
+
+    fn letter(decision: Decision) -> char {
+        match decision {
+            Ok(()) => 'Y',
+            Err(Denied::NotFound) => 'N',
+            Err(Denied::Forbidden(_)) => 'F',
+            Err(other) => panic!("reporting and moderating never answer {other:?}"),
+        }
+    }
+
+    /// `rule`'s letters for each kind of group (archived or not, with either posting mode,
+    /// whatever the organisation role: none of them changes the answer), one per group role.
+    fn table(rule: impl Fn(&GroupFacts, &Actor) -> Decision) -> Vec<(&'static str, String)> {
+        KINDS
+            .iter()
+            .map(|&(privacy, is_company, name)| {
+                let mut answers = Vec::new();
+                for archived in [false, true] {
+                    for posting in [GroupPosting::Members, GroupPosting::Admins] {
+                        for org_role in EVERYONE {
+                            let group = GroupFacts {
+                                privacy,
+                                posting,
+                                is_company,
+                                archived,
+                                deleted: false,
+                            };
+                            let letters: String = GROUP_ROLES
+                                .iter()
+                                .map(|&group_role| {
+                                    letter(rule(
+                                        &group,
+                                        &Actor {
+                                            org_role,
+                                            group_role,
+                                        },
+                                    ))
+                                })
+                                .collect();
+                            answers.push(letters);
+                        }
+                    }
+                }
+                answers.dedup();
+                assert_eq!(answers.len(), 1, "{name}: {answers:?}");
+                (name, answers.remove(0))
+            })
+            .collect()
+    }
+
+    fn expected(rows: [(&'static str, &str); 4]) -> Vec<(&'static str, String)> {
+        rows.iter()
+            .map(|(kind, letters)| (*kind, letters.split_whitespace().collect()))
+            .collect()
+    }
+
+    #[test]
+    fn people_report_posts_they_can_read_but_not_their_own() {
+        assert_eq!(
+            table(|group, actor| report_post(group, actor, false)),
+            expected([
+                ("open", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+            ])
+        );
+        assert_eq!(
+            table(|group, actor| report_post(group, actor, true)),
+            expected([
+                ("open", "F F F F"),
+                ("closed", "F F F N"),
+                ("secret", "F F F N"),
+                ("company", "F F F F"),
+            ])
+        );
+    }
+
+    #[test]
+    fn people_report_comments_they_can_read_but_not_their_own() {
+        assert_eq!(
+            table(|group, actor| report_comment(group, actor, false)),
+            expected([
+                ("open", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+            ])
+        );
+        assert_eq!(
+            table(|group, actor| report_comment(group, actor, true)),
+            expected([
+                ("open", "F F F F"),
+                ("closed", "F F F N"),
+                ("secret", "F F F N"),
+                ("company", "F F F F"),
+            ])
+        );
+    }
+
+    #[test]
+    fn members_report_messages_in_their_history_but_not_their_own() {
+        let members = [Some(ChatRole::Admin), Some(ChatRole::Member), None];
+        let mut answers = Vec::new();
+        for member in members {
+            for sees in [true, false] {
+                for is_author in [false, true] {
+                    answers.push(letter(report_message(member, sees, is_author)));
+                }
+            }
+        }
+        // Per member: (sees, not author), (sees, author), (unseen, not author), (unseen, author).
+        assert_eq!(
+            answers.iter().collect::<String>(),
+            ["YFNN", "YFNN", "NNNN"].concat()
+        );
+    }
+
+    #[test]
+    fn owners_and_admins_moderate_the_organisation_and_group_moderators_their_groups() {
+        let scopes: Vec<(ModerationScope, ModerationScope)> = EVERYONE
+            .into_iter()
+            .map(|role| (moderation_scope(role, false), moderation_scope(role, true)))
+            .collect();
+
+        assert_eq!(
+            scopes,
+            [
+                (ModerationScope::Organisation, ModerationScope::Organisation),
+                (ModerationScope::Organisation, ModerationScope::Organisation),
+                (ModerationScope::None, ModerationScope::Groups),
+            ]
+        );
+        assert_eq!(letter(list_cases(ModerationScope::Organisation)), 'Y');
+        assert_eq!(letter(list_cases(ModerationScope::Groups)), 'Y');
+        assert_eq!(letter(list_cases(ModerationScope::None)), 'F');
+    }
+
+    /// One letter per group role (admin, moderator, member, not a member), for each
+    /// organisation role (owner, admin, member).
+    fn moderators(kind: ContentKind, is_author: bool) -> [String; 3] {
+        moderators_of(kind, is_author, false)
+    }
+
+    /// As [`moderators`], for a group that's deleted or not.
+    fn moderators_of(kind: ContentKind, is_author: bool, group_deleted: bool) -> [String; 3] {
+        EVERYONE.map(|org_role| {
+            GROUP_ROLES
+                .iter()
+                .map(|&group_role| {
+                    letter(moderate_case(
+                        kind,
+                        org_role,
+                        group_role,
+                        is_author,
+                        group_deleted,
+                    ))
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_deleted_groups_cases_stay_with_org_admins_and_leave_its_moderators() {
+        // Its moderators can't see the group while it's deleted; a restore gives them back.
+        for kind in [ContentKind::Post, ContentKind::Comment] {
+            assert_eq!(
+                moderators_of(kind, false, true),
+                ["YYYY", "YYYY", "NNNN"],
+                "{kind:?}"
+            );
+            assert_eq!(
+                moderators_of(kind, true, true),
+                ["NNNN", "NNNN", "NNNN"],
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn posts_and_comments_are_moderated_by_org_admins_and_the_groups_admins_and_moderators() {
+        for kind in [ContentKind::Post, ContentKind::Comment] {
+            assert_eq!(
+                moderators(kind, false),
+                ["YYYY", "YYYY", "YYNN"],
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_messages_are_moderated_by_org_owners_and_admins_only() {
+        assert_eq!(
+            moderators(ContentKind::Message, false),
+            ["YYYY", "YYYY", "NNNN"]
+        );
+    }
+
+    #[test]
+    fn nobody_moderates_their_own_content() {
+        for kind in [
+            ContentKind::Post,
+            ContentKind::Comment,
+            ContentKind::Message,
+        ] {
+            assert_eq!(moderators(kind, true), ["NNNN", "NNNN", "NNNN"], "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn moderators_see_a_cases_group_as_they_see_the_group() {
+        assert_eq!(
+            table(|group, actor| if see_case_group(group, actor) {
+                Ok(())
+            } else {
+                Err(Denied::NotFound)
+            }),
+            expected([
+                ("open", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("secret", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+            ])
+        );
+    }
+
+    #[test]
+    fn lists_show_what_was_reported_except_chat_messages_whose_opening_is_audited() {
+        for kind in [
+            ContentKind::Post,
+            ContentKind::Comment,
+            ContentKind::Message,
+        ] {
+            let message = kind == ContentKind::Message;
+            assert_eq!(list_shows_case_content(kind), !message, "{kind:?}");
+            assert_eq!(audit_case_view(kind), message, "{kind:?}");
+        }
+    }
+
+    /// `sql_moderates_any_case!`, which lists and counts the cases of organisation owners and
+    /// admins, agrees with [`moderate_case`] for them, in every kind of content, as author or not.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_organisation_moderators_agrees_with_the_rules(db: sqlx::PgPool) {
+        for kind in [
+            ContentKind::Post,
+            ContentKind::Comment,
+            ContentKind::Message,
+        ] {
+            for org_role in [OrgRole::Owner, OrgRole::Admin] {
+                for is_author in [false, true] {
+                    let answer: bool = sqlx::query_scalar(concat!(
+                        "select ",
+                        sql_moderates_any_case!("$1"),
+                        " from (select case when $2 then $1::uuid else uuidv7() end \
+                                as author_id) mc"
+                    ))
+                    .bind(uuid::Uuid::now_v7())
+                    .bind(is_author)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        answer,
+                        moderate_case(kind, org_role, None, is_author, false).is_ok(),
+                        "{kind:?}, {org_role:?}, author {is_author}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// `sql_moderates_group_case!`, which lists a group moderator's cases, agrees with
+    /// [`moderate_case`] for people whose organisation role is member, in every group role and
+    /// kind of content, as author or not.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_group_moderators_agrees_with_the_rules(db: sqlx::PgPool) {
+        for kind in [
+            ContentKind::Post,
+            ContentKind::Comment,
+            ContentKind::Message,
+        ] {
+            for group_role in GROUP_ROLES {
+                for (is_author, deleted) in [(false, false), (true, false), (false, true)] {
+                    let role = group_role.map(GroupRole::as_str);
+                    let answer: bool = sqlx::query_scalar(concat!(
+                        "select coalesce((select ",
+                        sql_moderates_group_case!(),
+                        " from (select $1::text as content_kind, \
+                                       case when $3 then $4::uuid else uuidv7() end as author_id) mc \
+                          join (select $4::uuid as user_id, $2::text as role) gm \
+                            on gm.role is not null \
+                          cross join (select case when $5 then now() end as deleted_at) mg), \
+                          false)"
+                    ))
+                    .bind(kind.as_str())
+                    .bind(role)
+                    .bind(is_author)
+                    .bind(uuid::Uuid::now_v7())
+                    .bind(deleted)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        answer,
+                        moderate_case(kind, OrgRole::Member, group_role, is_author, deleted)
+                            .is_ok(),
+                        "{kind:?}, {group_role:?}, author {is_author}, deleted {deleted}"
+                    );
+                }
             }
         }
     }

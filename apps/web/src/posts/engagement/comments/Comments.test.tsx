@@ -27,7 +27,14 @@ import {
   sessionFor,
   summaryOf
 } from '../../../test/fixtures';
-import {json, type MockRequest, type MockRoutes, noContent, problem} from '../../../test/mockApi';
+import {
+  json,
+  type MockRequest,
+  type MockRoutes,
+  noContent,
+  problem,
+  reportRoutes
+} from '../../../test/mockApi';
 import {renderComponent} from '../../../test/renderComponent';
 import {writeOverFetches} from '../cacheWrites';
 import {commentAnchorId} from './anchors';
@@ -608,44 +615,97 @@ describe('Comments', () => {
     });
   });
 
-  it('offers only what the server allows on each comment', async () => {
-    const {user} = renderComments({
+  it('offers only what the server allows on each comment, and Report on others’', async () => {
+    const {user, queryClient} = renderComments({
       [LIST]: () =>
         json(
           commentsPageFixture([
             commentFixture(1, {
+              author: summaryOf(owner),
               viewer: {canEdit: true, canDelete: true, canReply: true, canReact: true}
             }),
             commentFixture(2, {author: summaryOf(admin), viewer: {canDelete: true}}),
-            commentFixture(3, {author: summaryOf(owner)})
+            commentFixture(3)
           ])
         )
     });
     const [mine, moderated, readOnly] = within(await commentList()).getAllByRole('listitem');
+    await waitFor(() => expect(queryClient.getQueryData(sessionQueryKey)).toBeDefined());
+    const menuItems = () =>
+      within(screen.getByRole('menu'))
+        .getAllByRole('menuitem')
+        .map(item => item.textContent);
 
-    await user.click(within(mine!).getByRole('button', {name: 'Actions for the comment by Theo Mensah'}));
-    let menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      'Edit',
-      'Delete…'
-    ]);
+    await user.click(
+      within(mine!).getByRole('button', {name: 'Actions for the comment by Maya Lindqvist'})
+    );
+    await screen.findByRole('menu');
+    expect(menuItems()).toEqual(['Edit', 'Delete…']);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-    expect(within(mine!).getByRole('button', {name: 'Reply to Theo Mensah'})).toBeDefined();
+    expect(within(mine!).getByRole('button', {name: 'Reply to Maya Lindqvist'})).toBeDefined();
     expect(within(mine!).getByRole('button', {name: 'Like'})).toBeDefined();
 
     await user.click(
       within(moderated!).getByRole('button', {name: 'Actions for the comment by Priya Raman'})
     );
-    menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      'Delete…'
-    ]);
+    await screen.findByRole('menu');
+    expect(menuItems()).toEqual(['Delete…', 'Report…']);
     await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(within(moderated!).queryByRole('button', {name: /^Reply/})).toBeNull();
     expect(within(moderated!).queryByRole('button', {name: 'Like'})).toBeNull();
 
-    expect(within(readOnly!).queryByRole('button')).toBeNull();
+    // Nothing the server allows, but it can be reported: the menu is there for that alone.
+    expect(within(readOnly!).getAllByRole('button').map(button => button.ariaLabel)).toEqual([
+      'Actions for the comment by Theo Mensah'
+    ]);
+    await user.click(within(readOnly!).getByRole('button'));
+    await screen.findByRole('menu');
+    expect(menuItems()).toEqual(['Report…']);
+  });
+
+  it('reports someone else’s comment, and returns to its menu', async () => {
+    const {api, user} = renderComments({
+      [LIST]: () => json(commentsPageFixture([commentFixture(1)])),
+      ...reportRoutes()
+    });
+    const list = await commentList();
+
+    await user.click(
+      within(list).getByRole('button', {name: 'Actions for the comment by Theo Mensah'})
+    );
+    await user.click(await screen.findByRole('menuitem', {name: 'Report…'}));
+    const dialog = await screen.findByRole('dialog', {name: 'Report this comment?'});
+    await user.click(within(dialog).getByRole('radio', {name: 'Misinformation'}));
+    await user.click(within(dialog).getByRole('button', {name: 'Report'}));
+
+    expect(await screen.findByText('Report sent')).toBeDefined();
+    expect(api.calls('POST /api/v1/comments/:id/report').map(call => [call.params.id, call.body])).toEqual([
+      [commentId(1), {reason: 'misinformation'}]
+    ]);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(list).getByRole('button', {name: 'Actions for the comment by Theo Mensah'})
+      )
+    );
+  });
+
+  it('calls a reply a reply when reporting it', async () => {
+    const top = commentFixture(1, {author: summaryOf(owner), replyCount: 1});
+    const {user} = renderComments({
+      [LIST]: () => json(commentsPageFixture([top])),
+      [REPLIES]: () => json({items: [commentFixture(2, {parentId: top.id})], nextCursor: null})
+    });
+    await user.click(await screen.findByRole('button', {name: 'View 1 reply'}));
+    const replies = await screen.findByRole('list', {name: 'Replies to Maya Lindqvist'});
+
+    await user.click(
+      within(replies).getByRole('button', {name: 'Actions for the reply by Theo Mensah'})
+    );
+    await user.click(await screen.findByRole('menuitem', {name: 'Report…'}));
+
+    expect(await screen.findByRole('dialog', {name: 'Report this reply?'})).toBeDefined();
   });
 
   it('deletes a comment only after the reader confirms, with its replies', async () => {
@@ -661,7 +721,7 @@ describe('Comments', () => {
     });
     const list = await commentList();
 
-    await user.click(within(list).getByRole('button', {name: /^Actions for the comment/}));
+    await user.click(within(list).getAllByRole('button', {name: /^Actions for the comment/})[0]!);
     await user.click(await screen.findByRole('menuitem', {name: 'Delete…'}));
     const dialog = await screen.findByRole('alertdialog', {name: 'Delete this comment?'});
     expect(dialog.textContent).toContain('Its replies will be deleted too. You can’t undo this.');
@@ -685,7 +745,7 @@ describe('Comments', () => {
     });
     const list = await commentList();
 
-    await user.click(within(list).getByRole('button', {name: /^Actions for the comment/}));
+    await user.click(within(list).getAllByRole('button', {name: /^Actions for the comment/})[0]!);
     await user.click(await screen.findByRole('menuitem', {name: 'Delete…'}));
     const dialog = await screen.findByRole('alertdialog', {name: 'Delete this comment?'});
     await user.click(within(dialog).getByRole('button', {name: 'Delete'}));

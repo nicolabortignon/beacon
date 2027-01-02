@@ -3,8 +3,10 @@
 // whose state each test sets.
 
 import { act, cleanup, renderHook } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeServer } from '../test/fakeServer';
+import { LIVE_FALLBACK_POLL_MS, LiveContext } from './live/context';
 import { UNREAD_COUNTS_REFRESH_MS, createNotificationsStore } from './notifications';
 import { useUnreadCounts, useUnreadCountsUpdates } from './useUnreadCounts';
 
@@ -29,13 +31,17 @@ function moveApp(next: 'active' | 'inactive' | 'background') {
   });
 }
 
-function setup() {
+function setup({ live = false }: { live?: boolean } = {}) {
   const server = fakeServer();
   const store = createNotificationsStore();
-  const hook = renderHook(() => {
-    useUnreadCountsUpdates(server.api, store);
-    return useUnreadCounts(store);
-  });
+  const wrapper = ({ children }: { children: ReactNode }) => createElement(LiveContext.Provider, { value: { client: null, status: live ? 'open' : 'idle' } }, children);
+  const hook = renderHook(
+    () => {
+      useUnreadCountsUpdates(server.api, store);
+      return useUnreadCounts(store);
+    },
+    { wrapper },
+  );
   return { ...server, store, hook, counts: () => server.to('/me/unread-counts') };
 }
 
@@ -65,6 +71,15 @@ describe('useUnreadCountsUpdates', () => {
     await counts()[1]!.answer(200, { notifications: 3, chat: 0 });
     moveApp('background');
     act(() => vi.advanceTimersByTime(UNREAD_COUNTS_REFRESH_MS));
+    expect(counts()).toHaveLength(2);
+  });
+
+  it('checks every five minutes instead while the realtime stream is live', async () => {
+    const { counts } = setup({ live: true });
+    await counts()[0]!.answer(200, { notifications: 0, chat: 0 });
+    act(() => vi.advanceTimersByTime(UNREAD_COUNTS_REFRESH_MS));
+    expect(counts()).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(LIVE_FALLBACK_POLL_MS - UNREAD_COUNTS_REFRESH_MS));
     expect(counts()).toHaveLength(2);
   });
 

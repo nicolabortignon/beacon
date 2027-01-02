@@ -36,6 +36,11 @@ const KNOWN_CODES: Readonly<Record<ApiErrorCode, true>> = {
   announcement_exists: true,
   announcement_limit: true,
   announcement_ended: true,
+  last_owner: true,
+  saved_limit: true,
+  content_removed: true,
+  case_resolved: true,
+  required_group: true,
 };
 const ERROR_CODES: ReadonlySet<string> = new Set(Object.keys(KNOWN_CODES));
 
@@ -117,9 +122,15 @@ export interface RequestOptions<T> {
    */
   readonly headers?: Readonly<Record<string, string>>;
   readonly signal?: AbortSignal;
-  /** Checks a success body; returning `undefined` turns the result into `invalid-response`. */
-  readonly parse?: (data: unknown) => T | undefined;
+  /**
+   * Checks a success body; returning `undefined` turns the result into `invalid-response`. It's told
+   * the status too, for endpoints whose answers differ only by it (a report: `201` new, `200` already made).
+   */
+  readonly parse?: ParseAnswer<T>;
 }
+
+/** Reads a success body (and its status) into what the caller wants, or undefined when it's malformed. */
+export type ParseAnswer<T> = (data: unknown, status: number) => T | undefined;
 
 /** An answer to a request made outside `request`, with its body already read. */
 export interface ApiAnswer {
@@ -143,7 +154,7 @@ export interface ApiClient {
    * Reads the answer to such a transfer exactly as `request` reads its own: the body checked by
    * `parse`, problem+json errors, `Retry-After`, and a rejected token ending the session.
    */
-  readResponse<T>(answer: ApiAnswer, parse?: (data: unknown) => T | undefined): ApiResult<T>;
+  readResponse<T>(answer: ApiAnswer, parse?: ParseAnswer<T>): ApiResult<T>;
 }
 
 export function createApiClient(options: ApiClientOptions): ApiClient {
@@ -155,12 +166,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   if (token !== null) authHeaders.Authorization = `Bearer ${token}`;
   if (userAgent !== undefined) authHeaders['User-Agent'] = userAgent;
 
-  function readResponse<T>({ status, headers, text }: ApiAnswer, parse?: (data: unknown) => T | undefined): ApiResult<T> {
+  function readResponse<T>({ status, headers, text }: ApiAnswer, parse?: ParseAnswer<T>): ApiResult<T> {
     if (status >= 200 && status < 300) {
       const data = text === '' ? undefined : parseJson(text);
       if (text !== '' && data === undefined) return failure({ kind: 'invalid-response', status });
       if (parse === undefined) return { ok: true, data: data as T };
-      const parsed = parse(data);
+      const parsed = parse(data, status);
       return parsed === undefined ? failure({ kind: 'invalid-response', status }) : { ok: true, data: parsed };
     }
 

@@ -48,7 +48,10 @@ export interface GroupViewer {
   canJoin: boolean;
   /** Closed groups, for everyone but org owners and admins. */
   canRequest: boolean;
+  /** `false` while the group is required for the caller (`isRequired`). */
   canLeave: boolean;
+  /** The organisation requires the caller to be in this group: they can't leave it until an owner or admin stops requiring it. */
+  isRequired: boolean;
 }
 
 export interface Group extends GroupSummary {
@@ -68,6 +71,8 @@ export interface GroupMember {
   user: UserSummary;
   role: GroupRole;
   joinedAt: string;
+  /** The organisation requires them to be in the group, so they can't be removed; `null` unless the caller manages its members. */
+  isRequired: boolean | null;
 }
 
 export interface JoinRequest {
@@ -86,6 +91,12 @@ export interface PostViewer {
   canReact: boolean;
   /** The post's author and the group's admins and moderators. */
   canSeeSeenBy: boolean;
+  /** In the reader's Saved list. Private to them, like `following` and `muted` (see PostSettings). */
+  saved: boolean;
+  /** The reader is told about new comments. Never true while muted. */
+  following: boolean;
+  /** The post tells the reader nothing, even mentions. */
+  muted: boolean;
 }
 
 export interface Post {
@@ -216,6 +227,167 @@ export interface HashtagList {
 /** `GET /hashtags/{tag}/posts` */
 export interface HashtagPostsPage extends Page<Post> {
   tag: string;
+}
+
+/**
+ * Whether a group is archived or deleted, as the admin console filters it. Without a state the
+ * console lists active and archived groups, never deleted ones.
+ */
+export type GroupState = 'active' | 'archived' | 'deleted';
+
+/** A group as the admin console lists it (`GET /admin/groups`, Fomalhaut). */
+export interface AdminGroup {
+  id: string;
+  /** `null` for a secret group the reader isn't in: they see that it exists, not what it's called. */
+  name: string | null;
+  privacy: GroupPrivacy;
+  isCompany: boolean;
+  /** Made-up groups from sample data. */
+  isSample: boolean;
+  /** A secret group the reader isn't in: no name, member count or last post, and only an admin to appoint. */
+  isHidden: boolean;
+  archivedAt: string | null;
+  /** When it was deleted; `null` unless it's deleted. Nobody sees a deleted group anywhere else until it's restored. */
+  deletedAt: string | null;
+  /** Who deleted it; `null` unless it's deleted (or their account is gone). */
+  deletedBy: UserSummary | null;
+  createdAt: string;
+  /** Active members; `null` for hidden groups (joining and leaving aren't all audited). */
+  memberCount: number | null;
+  /** Active admins (in a real group, sample people don't count). 0: nobody runs the group. */
+  adminCount: number;
+  /** When the latest post was written; `null` without posts, and for hidden groups. */
+  lastPostAt: string | null;
+  /** The reader's role in the group, or `null` when they aren't a member. */
+  viewerRole: GroupRole | null;
+  /** The group is required (Gacrux), hidden groups included. */
+  isRequired: boolean;
+  /** Who it's required for; `null` when it isn't required, and for hidden groups. */
+  requirement: AdminGroupRequirement | null;
+  viewer: AdminGroupViewer;
+}
+
+/** Who a group is required for: everyone (now and later), or the people on its list. */
+export type RequiredScope = 'everyone' | 'people';
+
+/** Who a group is required for, as the console lists it. */
+export interface AdminGroupRequirement {
+  scope: RequiredScope;
+  /** How many people are on the list (deactivated people on it included); `null` for everyone. */
+  peopleCount: number | null;
+}
+
+/** What the reader may do to a group from the console. The server decides. */
+export interface AdminGroupViewer {
+  canAppointAdmin: boolean;
+  /** Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`). `false` while it's required. */
+  canArchive: boolean;
+  /** The privacies it may move to, most open first; empty when none. */
+  privacyOptions: GroupPrivacy[];
+  /** Make it required, or change who it's required for. */
+  canRequire: boolean;
+  /** Stop requiring it (while it's required, hidden groups included). */
+  canStopRequiring: boolean;
+  /** Delete it (`POST /admin/groups/{id}/delete`): a group the reader can see, never the company group. */
+  canDelete: boolean;
+  /** Restore it (`POST /admin/groups/{id}/restore`): a deleted group the reader can see. */
+  canRestore: boolean;
+}
+
+/** `GET /admin/groups`: by name; secret groups the reader isn't in come last, by creation. */
+export interface AdminGroupsPage extends Page<AdminGroup> {
+  /** Groups without an active admin, across the organisation, whatever the filters. */
+  withoutAdmin: number;
+}
+
+/** The admin console's filters for `GET /admin/groups`. */
+export interface AdminGroupsFilters {
+  q?: string;
+  privacy?: GroupPrivacy;
+  state?: GroupState;
+  /** `true`: only groups without an active admin. */
+  needsAdmin?: boolean;
+  /** `true`: only required groups. */
+  required?: boolean;
+}
+
+/** `POST /admin/groups/{id}/admins` */
+export interface AppointGroupAdminRequest {
+  /** An active member; leave out, in a group without an active admin, to appoint the member there longest. */
+  userId?: string;
+}
+
+/** `PUT /admin/groups/{id}/privacy` */
+export interface ChangeGroupPrivacyRequest {
+  privacy: GroupPrivacy;
+}
+
+/**
+ * `POST /admin/groups/{id}/delete` (Fomalhaut part 2). Deleting is soft: the group is hidden from
+ * everyone until it's restored (`POST /admin/groups/{id}/restore`, no body).
+ */
+export interface DeleteGroupRequest {
+  /** The group's name, typed to confirm: compared trimmed, in Unicode NFC and ignoring case (`confirmsGroupName`). */
+  confirmName: string;
+}
+
+/** Longest `confirmName` the server compares, in characters. */
+const MAX_CONFIRM_NAME = 200;
+
+/**
+ * What a typed name and the group's name are trimmed of, exactly as the server trims them
+ * (`is_trimmed` in `groups_admin.rs`): Unicode White_Space and the byte order mark U+FEFF.
+ * `String.prototype.trim` alone would differ: it keeps U+0085, which the server trims.
+ */
+const TRIMMED =
+  '[\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A' +
+  '\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]';
+const TRIM = new RegExp(`^${TRIMMED}+|${TRIMMED}+$`, 'g');
+
+/** Trimmed (`TRIMMED`), in NFC, then lower case, then NFC again (lower-casing can undo NFC). */
+function foldName(text: string): string {
+  return text.replace(TRIM, '').normalize('NFC').toLowerCase().normalize('NFC');
+}
+
+/**
+ * Whether `typed` confirms the group name `name`, as the server decides for `confirmName`: the
+ * same once each is trimmed (`TRIMMED`), in Unicode NFC and in lower case.
+ */
+export function confirmsGroupName(typed: string, name: string): boolean {
+  return [...typed].length <= MAX_CONFIRM_NAME && foldName(typed) === foldName(name);
+}
+
+/** The most people a group can be required for by name; for more, require it for everyone. */
+export const MAX_REQUIRED_PEOPLE = 500;
+
+/** `PUT /admin/groups/{id}/requirement` and its preview. */
+export interface SetGroupRequirementRequest {
+  scope: RequiredScope;
+  /** With `people`: 1 to 500 people (repeats count once), each active or on the list already, of the group's kind; left out with `everyone`. */
+  userIds?: string[];
+}
+
+/** `PUT /admin/groups/{id}/requirement`: the group as the console shows it now. */
+export interface SetGroupRequirementResponse {
+  group: AdminGroup;
+  /** People it added as members. */
+  added: number;
+}
+
+/** `POST /admin/groups/{id}/requirement/preview`: what a requirement would do. */
+export interface GroupRequirementPreview {
+  /** People it would cover now: active, and of the group's kind (sample people for a sample group, real people otherwise). */
+  inScope: number;
+  /** Of them, people who aren't members yet: the ones it would add. */
+  toAdd: number;
+}
+
+/** `GET /admin/groups/{id}/requirement` */
+export interface GroupRequirement {
+  /** `null` when the group isn't required. */
+  scope: RequiredScope | null;
+  /** The list, by name, deactivated people on it included; empty for everyone. */
+  people: UserSummary[];
 }
 
 /** Post body limits, enforced by the server and mirrored by composers. */

@@ -52,7 +52,17 @@ describe('security settings', () => {
     expect(items[1]!.textContent).toContain('Active 18 hours ago · 198.51.100.7');
     expect(items[2]!.textContent).toContain('Active 2 days ago · Signed in 5 Dec 2026');
     expect(within(items[0]!).queryByRole('button')).toBeNull();
-    await waitFor(() => expect(document.title).toBe('Security · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Security · Northwind'));
+  });
+
+  it('says that its own sign-out button is for this device', async () => {
+    // Just under "If you don't recognise one, sign it out", a bare "Sign out" read as signing out
+    // a device you don't recognise.
+    renderSecurity();
+    await deviceList();
+
+    expect(screen.getByRole('button', {name: 'Sign out of this device'})).toBeDefined();
+    expect(screen.queryByRole('button', {name: 'Sign out'})).toBeNull();
   });
 
   it('signs out one other device', async () => {
@@ -109,7 +119,7 @@ describe('security settings', () => {
     const {user, router} = renderSecurity();
     await deviceList();
 
-    await user.click(screen.getByRole('button', {name: 'Sign out'}));
+    await user.click(screen.getByRole('button', {name: 'Sign out of this device'}));
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
     expect(router.state.location.pathname).toBe('/sign-in');
@@ -127,6 +137,26 @@ describe('security settings', () => {
         'Beacon app on iOS wasn’t signed out. Beacon ran into a problem. Try again in a moment.'
       )
     ).toBeDefined();
+  });
+
+  it('signs the device out when the reader tries again from the toast', async () => {
+    const {user, api} = renderSecurity();
+    await deviceList();
+    let failing = true;
+    api.on('DELETE /api/v1/me/sessions/:id', () =>
+      failing ? new Response('Bad gateway', {status: 502}) : noContent()
+    );
+
+    await user.click(screen.getByRole('button', {name: 'Sign out of Beacon app on iOS'}));
+    await screen.findByText(/^Beacon app on iOS wasn’t signed out\./);
+    failing = false;
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    expect(await screen.findByText('Signed out of Beacon app on iOS.')).toBeDefined();
+    expect(api.calls('DELETE /api/v1/me/sessions/:id').map(call => call.path)).toEqual([
+      `/api/v1/me/sessions/${otherSessions[1]!.id}`,
+      `/api/v1/me/sessions/${otherSessions[1]!.id}`
+    ]);
   });
 
   it('offers to try again when the devices cannot be loaded', async () => {

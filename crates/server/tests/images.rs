@@ -14,7 +14,7 @@ use beacon_media::{ImageFormat, ImageLimits, probe};
 use beacon_server::AppState;
 use beacon_server::media::store::LocalStore;
 use beacon_server::media::{Media, PROCESSING_BUDGET};
-use common::accounts::{TestApp, test_media};
+use common::accounts::{TestApp, test_media, test_worker};
 use common::body_bytes;
 use common::groups::{answer, group_uri, send_in_background};
 use common::media::{
@@ -282,7 +282,8 @@ async fn media_rows(app: &TestApp) -> i64 {
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn the_processing_budget_outlasts_an_upload_whose_client_went_away(db: PgPool) {
     let root = tempfile::tempdir().unwrap();
-    let media = Media::new(LocalStore::open(root.path()).unwrap(), 16 * 1024 * 1024);
+    let media = Media::new(LocalStore::open(root.path()).unwrap(), 16 * 1024 * 1024)
+        .with_worker(test_worker());
     let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
     let _owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;

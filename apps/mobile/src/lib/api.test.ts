@@ -74,6 +74,14 @@ describe('createApiClient', () => {
     expect(await api.request('GET', '/users', { parse })).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
   });
 
+  it('tells parse the success status, for endpoints whose answers differ only by it', async () => {
+    const parse = (data: unknown, status: number) => ({ data, created: status === 201 });
+    const created = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 201, body: { id: 'r1' } }) });
+    expect(await created.request('POST', '/posts/p1/report', { parse })).toEqual({ ok: true, data: { data: { id: 'r1' }, created: true } });
+    const existing = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 200, body: { id: 'r1' } }) });
+    expect(await existing.request('POST', '/posts/p1/report', { parse })).toEqual({ ok: true, data: { data: { id: 'r1' }, created: false } });
+  });
+
   it('maps problem+json to a typed error with the code, detail and field errors', async () => {
     const fetch = fakeFetch({
       status: 422,
@@ -119,6 +127,19 @@ describe('createApiClient', () => {
       const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status, body: { code, title: 'Refused' } }) });
       expect(await api.request('POST', '/uploads')).toMatchObject({ ok: false, error: { kind: 'http', status, code } });
     }
+  });
+
+  it('knows the code leaving a required group answers with', async () => {
+    const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 409, body: { code: 'required_group', title: 'Conflict' } }) });
+    expect(await api.request('DELETE', '/groups/g-1/members/u-1')).toMatchObject({
+      ok: false,
+      error: { kind: 'http', status: 409, code: 'required_group' },
+    });
+  });
+
+  it('knows the code saving a post answers with at the limit', async () => {
+    const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 409, body: { code: 'saved_limit', title: 'Conflict' } }) });
+    expect(await api.request('PUT', '/posts/p-1/save')).toMatchObject({ ok: false, error: { kind: 'http', status: 409, code: 'saved_limit' } });
   });
 
   it('keeps the status but no code for unknown codes and non-JSON error pages', async () => {

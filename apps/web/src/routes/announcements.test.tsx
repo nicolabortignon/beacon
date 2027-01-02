@@ -43,16 +43,16 @@ describe('the list of announcements', () => {
       within(items[0]!).getByRole('link', {name: 'Announcement number 3'}).getAttribute('href')
     ).toBe(`/announcements/${authorsAnnouncementFixture(3).id}`);
     expect(screen.getByRole('heading', {level: 1, name: 'Announcements'})).toBeDefined();
-    await waitFor(() => expect(document.title).toBe('Announcements · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Announcements · Northwind'));
   });
 
   it('is one of the Admin pages, for owners and admins', async () => {
     renderList([]);
 
-    const nav = await screen.findByRole('navigation', {name: 'Admin'});
+    const tabs = await screen.findByRole('tablist', {name: 'Admin'});
     expect(
-      within(nav).getByRole('link', {name: 'Announcements'}).getAttribute('aria-current')
-    ).toBe('page');
+      within(tabs).getByRole('tab', {name: 'Announcements'}).getAttribute('aria-selected')
+    ).toBe('true');
   });
 
   it('isn’t for members', async () => {

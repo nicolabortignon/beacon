@@ -14,6 +14,8 @@ image-webp.workspace = true
 infer.workspace = true
 jpeg-encoder.workspace = true
 png.workspace = true
+# The worker's limits on itself (setrlimit, and PR_SET_NO_NEW_PRIVS on Linux), without unsafe code.
+rustix = { workspace = true, features = ["process", "thread"] }
 thiserror.workspace = true
 thumbhash.workspace = true
 zune-jpeg.workspace = true

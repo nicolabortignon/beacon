@@ -32,5 +32,16 @@ export function postPlaceholders(): Pick<
 
 /** A post's viewer flags: all off, apart from those `flags` turns on. */
 export function postViewer(flags: Partial<PostViewer> = {}): PostViewer {
-  return { canEdit: false, canDelete: false, canPin: false, canComment: false, canReact: false, canSeeSeenBy: false, ...flags };
+  return {
+    canEdit: false,
+    canDelete: false,
+    canPin: false,
+    canComment: false,
+    canReact: false,
+    canSeeSeenBy: false,
+    saved: false,
+    following: false,
+    muted: false,
+    ...flags,
+  };
 }

@@ -4,10 +4,10 @@
 // mayPublishAnnouncement); the server decides again, and the form says why when it refuses.
 
 import { ANNOUNCEMENT_LIMITS, type Announcement } from '@beacon/core';
-import { Button, InlineAlert, Switch, Text, TextField, useTheme } from '@beacon/ui-native';
+import { Button, InlineAlert, SwitchRow, Text, TextField, useShowToast, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Alert, View, type TextInput } from 'react-native';
+import { Alert, View, type TextInput } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { StackScroll } from '@/components/Screen';
 import {
@@ -44,9 +44,9 @@ export default function NewAnnouncementScreen() {
 function PublishForm({ postId }: { postId: string }) {
   const api = useApi();
   const router = useRouter();
-  const theme = useTheme();
-  const { colors, spacing } = theme;
+  const { spacing } = useTheme();
   const { signedIn } = useSession();
+  const showToast = useShowToast();
   const [draft, setDraft] = useState<PublishDraft>(NEW_ANNOUNCEMENT_DRAFT);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<PublishField>>({});
   // Keyed, so the same refusal twice in a row is read out again.
@@ -98,7 +98,7 @@ function PublishForm({ postId }: { postId: string }) {
       // The post menu needs the company group; publishing makes Home check its announcements again.
       announcementsStore.learnCompanyGroup(result.data.group.id);
       announcementsStore.invalidate();
-      AccessibilityInfo.announceForAccessibilityWithOptions('Announcement published.', { queue: true });
+      showToast('positive', 'Announcement published.');
       // Left meanwhile: it's published, and the reader stays where they went.
       setPublished(result.data);
       return;
@@ -130,20 +130,12 @@ function PublishForm({ postId }: { postId: string }) {
           returnKeyType="done"
           onSubmitEditing={() => void submit()}
         />
-        <View style={{ gap: spacing[100] }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200], minHeight: theme.minTouchTarget }}>
-            <Text variant="ui" style={{ flex: 1, color: colors.neutralContent }} accessibilityElementsHidden importantForAccessibility="no">
-              Ask everyone to acknowledge
-            </Text>
-            <Switch
-              value={draft.requiresAcknowledgement}
-              onValueChange={(requiresAcknowledgement) => setDraft((current) => ({ ...current, requiresAcknowledgement }))}
-              accessibilityLabel="Ask everyone to acknowledge"
-              accessibilityHint={acknowledgementChoiceDescription(draft.requiresAcknowledgement)}
-            />
-          </View>
-          <Text variant="meta">{acknowledgementChoiceDescription(draft.requiresAcknowledgement)}</Text>
-        </View>
+        <SwitchRow
+          label="Ask everyone to acknowledge"
+          description={acknowledgementChoiceDescription(draft.requiresAcknowledgement)}
+          isSelected={draft.requiresAcknowledgement}
+          onChange={(requiresAcknowledgement) => setDraft((current) => ({ ...current, requiresAcknowledgement }))}
+        />
       </View>
       {/* Next to the button, where the person is when it appears. */}
       {alert !== null ? (

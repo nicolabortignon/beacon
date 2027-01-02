@@ -1,4 +1,4 @@
-import type {UserProfile, UserSummary} from '@beacon/core';
+import type {UserProfile} from '@beacon/core';
 import {
   Badge,
   Button,
@@ -8,22 +8,27 @@ import {
   LabeledValue,
   Link,
   LinkButton,
-  ProgressCircle,
   Text
 } from '@react-spectrum/s2';
+import BookmarkIcon from '@react-spectrum/s2/icons/Bookmark';
 import EditIcon from '@react-spectrum/s2/icons/Edit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams} from '@tanstack/react-router';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
-import {PageLayout, PageSection} from '../app/PageLayout';
+import {PageSection} from '../app/PageLayout';
+import {MessageButton} from '../chat/MessageButton';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatLocalTime} from '../lib/format';
 import {problemOf} from '../lib/http';
-import {personHref} from '../lib/links';
 import {profileQuery, roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
+import {PersonLink} from '../people/PersonLink';
+import {ReportingLine} from '../people/ReportingLine';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {ProfilePageSkeleton} from '../ui/PageSkeletons';
 
 const ROLE_LABELS = {owner: 'Owner', admin: 'Admin'} as const;
 
@@ -52,9 +57,7 @@ const tags = style({display: 'flex', alignItems: 'center', gap: 8, marginTop: 8}
 
 // Metadata: Geist Mono at a fixed 12px.
 const mono = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 
@@ -77,8 +80,6 @@ const peopleList = style({
   gap: 12
 });
 
-const personRow = style({display: 'flex', alignItems: 'center', gap: 12});
-
 const muted = style({font: 'body', color: 'gray-700', margin: 0});
 
 /** A person's profile: who they are, how to reach them and where they sit in the organisation. */
@@ -86,18 +87,12 @@ export function PersonPage() {
   const {id} = useParams({from: '/shell/people/$id'});
   const profile = useQuery(profileQuery(id));
 
-  if (profile.isPending) {
-    return (
-      <PageLayout title="Profile" heading="Loading profile…">
-        <ProgressCircle isIndeterminate aria-label="Loading profile" />
-      </PageLayout>
-    );
-  }
+  if (profile.isPending) return <ProfilePageSkeleton personId={id} />;
   if (profile.isError) {
     const notFound = problemOf(profile.error)?.status === 404;
     return (
       <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-        <title>{`${notFound ? 'Person not found' : 'Profile unavailable'} · Beacon`}</title>
+        <DocumentTitle page={notFound ? 'Person not found' : 'Profile unavailable'} />
         <IllustratedMessage>
           <PageHeading>
             {notFound ? 'This person isn’t in the directory' : 'This profile couldn’t be loaded'}
@@ -131,7 +126,7 @@ function Profile({person}: {person: UserProfile}) {
   const role = person.orgRole === 'member' ? null : ROLE_LABELS[person.orgRole];
   return (
     <div className={page}>
-      <title>{`${person.displayName} · Beacon`}</title>
+      <DocumentTitle page={person.displayName} />
       <div className={profileHeader}>
         <Initials name={person.displayName} id={person.id} size="L" />
         <div className={style({flexGrow: 1, minWidth: 0})}>
@@ -149,11 +144,19 @@ function Profile({person}: {person: UserProfile}) {
           )}
         </div>
         {isMe && (
-          <LinkButton href="/settings/profile" variant="secondary">
-            <EditIcon />
-            <Text>Edit profile</Text>
-          </LinkButton>
+          <div className={style({display: 'flex', flexWrap: 'wrap', gap: 8})}>
+            <LinkButton href="/settings/profile" variant="secondary">
+              <EditIcon />
+              <Text>Edit profile</Text>
+            </LinkButton>
+            {/* Only they see it: their saved posts are theirs alone. */}
+            <LinkButton href="/saved" variant="secondary">
+              <BookmarkIcon />
+              <Text>Saved posts</Text>
+            </LinkButton>
+          </div>
         )}
+        {!isMe && person.status === 'active' && <MessageButton person={person} />}
       </div>
 
       {person.bio && (
@@ -183,6 +186,7 @@ function Profile({person}: {person: UserProfile}) {
       </PageSection>
 
       <PageSection heading="Reporting line">
+        <ReportingLine person={person} />
         <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
           <h3 className={subheading}>Manager</h3>
           {person.manager ? (
@@ -211,20 +215,6 @@ function Profile({person}: {person: UserProfile}) {
         </div>
         {person.status === 'active' && <ShowInOrgChart id={person.id} />}
       </PageSection>
-    </div>
-  );
-}
-
-function PersonLink({person}: {person: UserSummary}) {
-  return (
-    <div className={personRow}>
-      <Initials name={person.displayName} id={person.id} />
-      <div className={style({display: 'flex', flexDirection: 'column'})}>
-        <Link href={personHref(person.id)} isStandalone isQuiet>
-          {person.displayName}
-        </Link>
-        {roleLine(person) && <span className={mono}>{roleLine(person)}</span>}
-      </div>
     </div>
   );
 }

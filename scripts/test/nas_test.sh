@@ -564,7 +564,7 @@ assert_ok "deploy/.env.example leaves the password empty, so Compose's guard sto
   grep -qx 'POSTGRES_PASSWORD=' "$ROOT/deploy/.env.example"
 for f in deploy/compose.yaml deploy/nas/compose.yaml; do
   for setting in BEACON_PUBLIC_URL BEACON_TRUSTED_PROXIES BEACON_UPLOAD_MAX_MB BEACON_LINK_PREVIEWS \
-    BEACON_LINK_PREVIEW_DENY; do
+    BEACON_LINK_PREVIEW_DENY BEACON_MEDIA_WORKER_MEMORY_MB; do
     assert_ok "$f passes $setting on, empty by default" grep -qF "$setting: \${$setting:-}" "$ROOT/$f"
   done
 done
@@ -598,6 +598,29 @@ fi
 for p in $patch_paths; do
   assert_ok "the Docker builder copies $p before cargo chef cook" \
     grep -Eq "^COPY (--[^ ]+ )*(${p%%/*}|$p)/? " <<< "$before_cook"
+done
+# Every binary of beacon-server ships in the image, next to the server: it runs the media worker
+# (Gienah) from its own directory, so a worker left out of the image would stop it starting.
+server_bins="$(awk '/^\[\[bin\]\]/ { in_bin = 1; next } in_bin && /^name *=/ { sub(/^name *= *"/, ""); sub(/".*/, ""); print; in_bin = 0 }' "$ROOT/crates/server/Cargo.toml")"
+assert_ok "crates/server/Cargo.toml's binaries can be read" test -n "$server_bins"
+assert_ok "...the media worker among them" grep -qx beacon-media-worker <<< "$server_bins"
+for bin in $server_bins; do
+  assert_ok "the Docker builder installs $bin with mode 0755" \
+    grep -qF "install -D -m 0755 \"target/\$target/release/$bin\" /out/$bin" <<< "$builder_stage"
+  assert_ok "...and the image has it in /app, next to beacon-server" \
+    grep -qx "COPY --from=builder /out/$bin /app/$bin" <<< "$runtime_stage"
+done
+assert_fails "the image doesn't set BEACON_MEDIA_WORKER: the server finds the worker next to itself" \
+  grep -Eq 'BEACON_MEDIA_WORKER[:=]' "$ROOT/deploy/Dockerfile"
+for f in deploy/compose.yaml deploy/nas/compose.yaml; do
+  beacon_service="$(sed -n '/^  beacon:/,/^  [a-z]/p' "$ROOT/$f")"
+  assert_fails "$f doesn't point BEACON_MEDIA_WORKER elsewhere either" grep -Eq 'BEACON_MEDIA_WORKER[:=]' <<< "$beacon_service"
+  # The server must be its container's PID 1: an init process in its place (docker-init) would
+  # hold the server's environment, database URL and all, where a media worker could read it, and
+  # the server refuses to start beside one.
+  assert_fails "$f runs beacon without an init process" grep -Eq '^ +init: *true' <<< "$beacon_service"
+  # Said outright, so a Docker daemon with "init": true as its default can't add one.
+  assert_ok "$f turns the init process off for beacon" grep -Eq '^ +init: *false' <<< "$beacon_service"
 done
 # Recovery hints start Beacon without its dependencies: `compose up -d beacon` also brings up
 # postgres, and Compose 2.32 and later would recreate it on the volume compose.yaml names, empty if

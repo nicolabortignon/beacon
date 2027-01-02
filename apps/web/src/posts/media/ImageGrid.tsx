@@ -2,6 +2,7 @@ import type {Attachment} from '@beacon/core';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {CSSProperties} from 'react';
 import {Button} from 'react-aria-components';
+import {metaFont} from '../../ui/meta' with {type: 'macro'};
 import {
   type GridCell,
   gridLayout,
@@ -74,9 +75,7 @@ const gifBadge = style({
   borderRadius: 'sm',
   backgroundColor: 'transparent-black-700',
   color: 'white',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   pointerEvents: 'none'
 });
 
@@ -87,8 +86,9 @@ const moreOverlay = style({
   alignItems: 'center',
   justifyContent: 'center',
   backgroundColor: 'transparent-black-600',
-  color: 'white',
   font: 'heading',
+  // After `font`, which sets its own colour.
+  color: 'white',
   pointerEvents: 'none'
 });
 

@@ -1,5 +1,5 @@
-import { useTheme } from '@beacon/ui-native';
-import { ActivityIndicator, Pressable, Text as NativeText } from 'react-native';
+import { ProgressCircle, useTheme } from '@beacon/ui-native';
+import { Pressable, Text as NativeText, View } from 'react-native';
 
 export interface HeaderButtonProps {
   /** A verb in sentence case: "Post", "Save", "Cancel". */
@@ -8,7 +8,7 @@ export interface HeaderButtonProps {
   /** The screen's one high-emphasis action, in accent blue. */
   primary?: boolean;
   disabled?: boolean;
-  /** Shows a spinner and ignores presses. */
+  /** Shows a progress circle and ignores presses. */
   busy?: boolean;
   accessibilityHint?: string;
 }
@@ -38,7 +38,10 @@ export function HeaderButton({ label, onPress, primary = false, disabled = false
     >
       {({ pressed }) =>
         busy ? (
-          <ActivityIndicator color={colors.neutralSubduedContent} />
+          // The button says it's busy; screen readers skip the circle.
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <ProgressCircle size="S" />
+          </View>
         ) : (
           <NativeText style={[theme.textStyle('ui', primary ? 700 : 500), { color: color(pressed) }]}>{label}</NativeText>
         )

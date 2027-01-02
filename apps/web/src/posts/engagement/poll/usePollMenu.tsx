@@ -5,7 +5,7 @@ import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {type Key, type ReactElement, type ReactNode, useState} from 'react';
 import {engagementApi} from '../../../lib/engagementApi';
 import {errorMessage} from '../../../lib/errors';
-import {toast} from '../../../lib/toast';
+import {toast, tryAgain} from '../../../lib/toast';
 import {writeOverFetches} from '../cacheWrites';
 import {patchCachedPost, postFilters} from '../postCache';
 import {isPollClosed} from './pollFormat';
@@ -44,7 +44,8 @@ export function usePollMenu(post: Post): PollMenu {
           group_archived: 'The group has been archived, so its polls can’t change.',
           forbidden: 'You can’t close this poll.',
           not_found: 'It may have been deleted.'
-        })}`
+        })}`,
+        tryAgain(error, () => close.mutate())
       )
   });
 

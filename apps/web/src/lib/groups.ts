@@ -151,24 +151,32 @@ export const GROUP_ROLE_LABELS: Record<GroupRole, string> = {
 };
 
 /**
- * Whether to offer "Remove" on a member, from the caller's role in the group and the member's.
- * This is the one place the web app works out a permission itself (the plan's rules table: group
- * admins can remove anyone, moderators can remove members only); the server has the final say.
- * Nobody is removed from the company group, and people leave a group rather than remove
- * themselves.
+ * "Remove" on a member, from the caller's role in the group and the member's: `available`,
+ * `required` (they may remove such members, but the organisation requires this one to be in the
+ * group, so it's offered as unavailable, with why), or `none`. This is the one place the web app
+ * works out a permission itself (the plan's rules table: group admins can remove anyone,
+ * moderators can remove members only); the server has the final say. Nobody is removed from the
+ * company group, and people leave a group rather than remove themselves.
  */
-export function canRemoveMember({
+export function memberRemoval({
   group,
   member,
   viewerId
 }: {
   group: Pick<GroupSummary, 'isCompany' | 'viewerRole'>;
-  member: Pick<GroupMember, 'role'> & {user: {id: string}};
+  member: Pick<GroupMember, 'role'> & Partial<Pick<GroupMember, 'isRequired'>> & {user: {id: string}};
   viewerId: string | undefined;
-}): boolean {
-  if (group.isCompany || member.user.id === viewerId) return false;
-  if (group.viewerRole === 'admin') return true;
-  return group.viewerRole === 'moderator' && member.role === 'member';
+}): 'available' | 'required' | 'none' {
+  if (group.isCompany || member.user.id === viewerId) return 'none';
+  const byRole =
+    group.viewerRole === 'admin' || (group.viewerRole === 'moderator' && member.role === 'member');
+  if (!byRole) return 'none';
+  return member.isRequired === true ? 'required' : 'available';
+}
+
+/** Whether to offer "Remove" on a member (`memberRemoval`): never for someone required. */
+export function canRemoveMember(options: Parameters<typeof memberRemoval>[0]): boolean {
+  return memberRemoval(options) === 'available';
 }
 
 /** The short form of a group that posts carry. */

@@ -13,7 +13,10 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'invite.revoked': 'Revoked an invite',
   'invite.accepted': 'Accepted an invite',
   'session.revoked': 'Signed out a device',
-  'user.updated': 'Updated their profile',
+  'user.updated': 'Updated a profile',
+  'user.role_changed': 'Changed someone’s role',
+  'user.deactivated': 'Deactivated someone',
+  'user.reactivated': 'Reactivated someone',
   'group.created': 'Created a group',
   'group.updated': 'Changed a group’s settings',
   'group.archived': 'Archived a group',
@@ -24,6 +27,12 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'group.role_changed': 'Changed someone’s group role',
   'group.request_approved': 'Approved a request to join',
   'group.request_declined': 'Declined a request to join',
+  'group.admin_appointed': 'Appointed a group admin',
+  'group.deleted': 'Deleted a group',
+  'group.restored': 'Restored a group',
+  'group.required_set': 'Made a group required',
+  'group.required_changed': 'Changed who a group is required for',
+  'group.required_cleared': 'Stopped requiring a group',
   'post.removed': 'Removed a post',
   'post.pinned': 'Pinned a post',
   'post.unpinned': 'Unpinned a post',
@@ -33,7 +42,12 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'sample_data.removed': 'Removed sample data',
   'announcement.published': 'Published an announcement',
   'announcement.ended': 'Ended an announcement',
-  'announcement.unpublished': 'Unpublished an announcement'
+  'announcement.unpublished': 'Unpublished an announcement',
+  'moderation.removed': 'Removed reported content',
+  'moderation.dismissed': 'Dismissed a report',
+  'moderation.message_viewed': 'Viewed a reported chat message',
+  'people.imported': 'Imported people',
+  'instance.updated': 'Updated the organisation'
 };
 
 /**
@@ -42,6 +56,17 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
  */
 export function actionLabel(action: string): string {
   return Object.hasOwn(ACTION_LABELS, action) ? ACTION_LABELS[action as AuditAction] : action;
+}
+
+/**
+ * What an entry says someone did: its action's label, except for someone Beacon added to a
+ * required group when they became active (`group.member_added` with `via: "requirement"`).
+ */
+export function entryLabel(entry: Pick<AuditEntry, 'action' | 'details'>): string {
+  if (entry.action === 'group.member_added' && entry.details.via === 'requirement') {
+    return 'Added to a required group';
+  }
+  return actionLabel(entry.action);
 }
 
 /**
@@ -54,8 +79,9 @@ export const ACTION_KINDS = [
   {id: 'comment.', label: 'Comments'},
   {id: 'announcement.', label: 'Announcements'},
   {id: 'invite.', label: 'Invites'},
-  {id: 'user.,session.', label: 'Profiles and devices'},
-  {id: 'setup.,sample_data.', label: 'The organisation'}
+  {id: 'user.,session.,people.', label: 'People and devices'},
+  {id: 'moderation.', label: 'Moderation'},
+  {id: 'setup.,sample_data.,instance.', label: 'The organisation'}
 ] as const;
 
 /** Whether `value` is one of the action filters on offer: a kind, or a single action. */

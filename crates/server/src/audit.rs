@@ -24,12 +24,19 @@ pub enum Action {
     SessionRevoked,
     /// A person changed their profile (the details list the changed fields, not their values).
     UserUpdated,
+    /// An owner or admin changed someone's organisation role (from, to).
+    UserRoleChanged,
+    /// An owner or admin deactivated someone (with how many sessions and invites ended).
+    UserDeactivated,
+    /// An owner or admin reactivated someone.
+    UserReactivated,
     GroupCreated,
     /// A group's settings changed (the details list the changed fields).
     GroupUpdated,
     GroupArchived,
     GroupUnarchived,
-    /// An admin or moderator added someone (joining by oneself isn't logged).
+    /// An admin or moderator added someone (joining by oneself isn't logged), or Beacon added
+    /// someone who became active to a group required for them (`via: "requirement"`).
     GroupMemberAdded,
     /// An organisation owner or admin joined a closed group without asking, the one way of
     /// joining by oneself that is logged (with their organisation role, and the pending request
@@ -40,6 +47,22 @@ pub enum Action {
     GroupRoleChanged,
     GroupRequestApproved,
     GroupRequestDeclined,
+    /// An organisation owner or admin appointed a group admin from the admin console: a member
+    /// they named, or the member there longest (`automatic`), in a group nobody ran.
+    GroupAdminAppointed,
+    /// An organisation owner or admin deleted a group from the admin console (with its name): it's
+    /// hidden from everyone until it's restored.
+    GroupDeleted,
+    /// An organisation owner or admin restored a deleted group (with its name).
+    GroupRestored,
+    /// An organisation owner or admin made a group required (Gacrux): for everyone, or for a list
+    /// of people, with how many members that added.
+    GroupRequiredSet,
+    /// An organisation owner or admin changed who a group is required for, with who was put on
+    /// or taken off its list and how many members that added.
+    GroupRequiredChanged,
+    /// An organisation owner or admin stopped requiring a group.
+    GroupRequiredCleared,
     /// Someone other than its author deleted a post.
     PostRemoved,
     PostPinned,
@@ -58,18 +81,35 @@ pub enum Action {
     AnnouncementEnded,
     /// An announcement was un-published, taken back (with its report at that moment).
     AnnouncementUnpublished,
+    /// A moderator removed reported content, resolving its case (with what it was, where, who
+    /// wrote it, how many reports and the moderator's note).
+    ModerationRemoved,
+    /// A moderator dismissed a case's reports: no action (with the same facts).
+    ModerationDismissed,
+    /// An organisation owner or admin opened a reported chat message's case, the one message of
+    /// the conversation they see (with the message and its author). Every opening is logged.
+    ModerationMessageViewed,
+    /// An owner or admin imported people from a file (with how many were created, updated and
+    /// left unchanged, and how many invite links were sent).
+    PeopleImported,
+    /// An owner or admin changed how the organisation appears: its name or its logo (the
+    /// details name the field, with what it was and what it became; a logo by its media ID).
+    InstanceUpdated,
 }
 
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 40] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
         Self::InviteAccepted,
         Self::SessionRevoked,
         Self::UserUpdated,
+        Self::UserRoleChanged,
+        Self::UserDeactivated,
+        Self::UserReactivated,
         Self::GroupCreated,
         Self::GroupUpdated,
         Self::GroupArchived,
@@ -80,6 +120,12 @@ impl Action {
         Self::GroupRoleChanged,
         Self::GroupRequestApproved,
         Self::GroupRequestDeclined,
+        Self::GroupAdminAppointed,
+        Self::GroupDeleted,
+        Self::GroupRestored,
+        Self::GroupRequiredSet,
+        Self::GroupRequiredChanged,
+        Self::GroupRequiredCleared,
         Self::PostRemoved,
         Self::PostPinned,
         Self::PostUnpinned,
@@ -90,6 +136,11 @@ impl Action {
         Self::AnnouncementPublished,
         Self::AnnouncementEnded,
         Self::AnnouncementUnpublished,
+        Self::ModerationRemoved,
+        Self::ModerationDismissed,
+        Self::ModerationMessageViewed,
+        Self::PeopleImported,
+        Self::InstanceUpdated,
     ];
 
     /// The action named `name` (`group.member_added`), if there is one.
@@ -98,14 +149,21 @@ impl Action {
     }
 
     /// What the action's entries are about, their `target_type`: `instance` (the organisation
-    /// itself, for setup and sample data), `invite`, `session`, `user`, `group`, `post`,
-    /// `comment` or `announcement`.
+    /// itself, for setup, sample data, imports and its name and logo), `invite`, `session`, `user`, `group`, `post`,
+    /// `comment`, `announcement` or `moderation_case`.
     pub fn target_type(self) -> &'static str {
         match self {
-            Self::SetupCompleted | Self::SampleDataAdded | Self::SampleDataRemoved => "instance",
+            Self::SetupCompleted
+            | Self::SampleDataAdded
+            | Self::SampleDataRemoved
+            | Self::PeopleImported
+            | Self::InstanceUpdated => "instance",
             Self::InviteCreated | Self::InviteRevoked | Self::InviteAccepted => "invite",
             Self::SessionRevoked => "session",
-            Self::UserUpdated => "user",
+            Self::UserUpdated
+            | Self::UserRoleChanged
+            | Self::UserDeactivated
+            | Self::UserReactivated => "user",
             Self::GroupCreated
             | Self::GroupUpdated
             | Self::GroupArchived
@@ -115,12 +173,21 @@ impl Action {
             | Self::GroupMemberRemoved
             | Self::GroupRoleChanged
             | Self::GroupRequestApproved
-            | Self::GroupRequestDeclined => "group",
+            | Self::GroupRequestDeclined
+            | Self::GroupAdminAppointed
+            | Self::GroupDeleted
+            | Self::GroupRestored
+            | Self::GroupRequiredSet
+            | Self::GroupRequiredChanged
+            | Self::GroupRequiredCleared => "group",
             Self::PostRemoved | Self::PostPinned | Self::PostUnpinned | Self::PollClosed => "post",
             Self::CommentRemoved => "comment",
             Self::AnnouncementPublished
             | Self::AnnouncementEnded
             | Self::AnnouncementUnpublished => "announcement",
+            Self::ModerationRemoved | Self::ModerationDismissed | Self::ModerationMessageViewed => {
+                "moderation_case"
+            }
         }
     }
 
@@ -132,6 +199,9 @@ impl Action {
             Self::InviteAccepted => "invite.accepted",
             Self::SessionRevoked => "session.revoked",
             Self::UserUpdated => "user.updated",
+            Self::UserRoleChanged => "user.role_changed",
+            Self::UserDeactivated => "user.deactivated",
+            Self::UserReactivated => "user.reactivated",
             Self::GroupCreated => "group.created",
             Self::GroupUpdated => "group.updated",
             Self::GroupArchived => "group.archived",
@@ -142,6 +212,12 @@ impl Action {
             Self::GroupRoleChanged => "group.role_changed",
             Self::GroupRequestApproved => "group.request_approved",
             Self::GroupRequestDeclined => "group.request_declined",
+            Self::GroupAdminAppointed => "group.admin_appointed",
+            Self::GroupDeleted => "group.deleted",
+            Self::GroupRestored => "group.restored",
+            Self::GroupRequiredSet => "group.required_set",
+            Self::GroupRequiredChanged => "group.required_changed",
+            Self::GroupRequiredCleared => "group.required_cleared",
             Self::PostRemoved => "post.removed",
             Self::PostPinned => "post.pinned",
             Self::PostUnpinned => "post.unpinned",
@@ -152,6 +228,11 @@ impl Action {
             Self::AnnouncementPublished => "announcement.published",
             Self::AnnouncementEnded => "announcement.ended",
             Self::AnnouncementUnpublished => "announcement.unpublished",
+            Self::ModerationRemoved => "moderation.removed",
+            Self::ModerationDismissed => "moderation.dismissed",
+            Self::ModerationMessageViewed => "moderation.message_viewed",
+            Self::PeopleImported => "people.imported",
+            Self::InstanceUpdated => "instance.updated",
         }
     }
 }
@@ -197,7 +278,8 @@ impl PartialSchema for TargetType {
             .enum_values(Some(target_types()))
             .description(Some(
                 "The kind of thing an entry is about. `instance` is the organisation itself \
-                 (setup and sample data).",
+                 (setup and sample data); `moderation_case` is the reports about one post, \
+                 comment or chat message.",
             ))
             .into()
     }
@@ -218,6 +300,52 @@ pub struct Entry {
     /// Facts about the change. Never secrets, and for profile edits only field names.
     pub details: Value,
     pub ip: Option<IpAddr>,
+}
+
+/// Appends `entries`, in order, in one statement (imports write thousands).
+pub async fn record_all(conn: &mut PgConnection, entries: &[Entry]) -> Result<(), sqlx::Error> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut ids = Vec::with_capacity(entries.len());
+    let mut actors = Vec::with_capacity(entries.len());
+    let mut actions = Vec::with_capacity(entries.len());
+    let mut types = Vec::with_capacity(entries.len());
+    let mut targets = Vec::with_capacity(entries.len());
+    let mut details = Vec::with_capacity(entries.len());
+    let mut ips = Vec::with_capacity(entries.len());
+    for entry in entries {
+        debug_assert!(
+            Action::ALL.contains(&entry.action),
+            "add {:?} to audit::Action::ALL",
+            entry.action
+        );
+        ids.push(Uuid::now_v7());
+        actors.push(entry.actor);
+        actions.push(entry.action.as_str());
+        types.push(entry.action.target_type());
+        targets.push(entry.target_id);
+        details.push(entry.details.to_string());
+        ips.push(entry.ip.map(|ip| ip.to_string()));
+    }
+    sqlx::query(
+        "insert into audit_log (id, actor_user_id, action, target_type, target_id, details, ip) \
+         select e.id, e.actor, e.action, e.target_type, e.target, e.details::jsonb, e.ip::inet \
+         from unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::uuid[], $6::text[], \
+                     $7::text[]) with ordinality as e(id, actor, action, target_type, target, \
+                     details, ip, n) \
+         order by e.n",
+    )
+    .bind(ids)
+    .bind(actors)
+    .bind(actions)
+    .bind(types)
+    .bind(targets)
+    .bind(details)
+    .bind(ips)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Appends an entry.
@@ -265,8 +393,10 @@ mod tests {
         for action in Action::ALL {
             let (kind, _) = action.as_str().split_once('.').unwrap();
             let expected = match kind {
-                "setup" | "sample_data" => "instance",
+                // About the organisation as a whole.
+                "setup" | "sample_data" | "people" => "instance",
                 "poll" => "post",
+                "moderation" => "moderation_case",
                 other => other,
             };
             assert_eq!(action.target_type(), expected, "{action:?}");
@@ -281,7 +411,8 @@ mod tests {
                 "group",
                 "post",
                 "comment",
-                "announcement"
+                "announcement",
+                "moderation_case"
             ]
         );
     }

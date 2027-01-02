@@ -1,14 +1,15 @@
-// The reader's pending announcements against React and the network (announcements.ts). Until the
-// realtime stream arrives on mobile (Alkaid), they're fetched when Home opens, when it comes back into
-// view, every minute while it's on screen and the app is in the foreground, when the app comes back
-// from the background, and whenever the store is invalidated (after each acknowledgement settles,
-// after publishing, ending or unpublishing, and later on `announcement.*` events).
+// The reader's pending announcements against React and the network (announcements.ts). They're fetched
+// when Home opens, when it comes back into view, when the app comes back from the background, whenever
+// the store is invalidated (the realtime stream's `announcement.*` events, after each acknowledgement
+// settles, after publishing, ending or unpublishing), and every minute while Home is on screen and the
+// app in the foreground (every five while the stream is live).
 
 import type { Announcement } from '@beacon/core';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import type { ApiClient, ApiError } from './api';
+import { useLivePollInterval } from './live/context';
 import {
   PENDING_ANNOUNCEMENTS_REFRESH_MS,
   announcementsStore,
@@ -86,9 +87,6 @@ export function usePendingAnnouncementsUpdates(api: ApiClient, store: Announceme
     useCallback(() => {
       if (focusedBefore.current) void fetchPending();
       focusedBefore.current = true;
-      const timer = setInterval(() => {
-        if (AppState.currentState === 'active') void fetchPending();
-      }, PENDING_ANNOUNCEMENTS_REFRESH_MS);
       let wasInBackground = AppState.currentState === 'background';
       const subscription = AppState.addEventListener('change', (next) => {
         if (next === 'background') wasInBackground = true;
@@ -98,10 +96,18 @@ export function usePendingAnnouncementsUpdates(api: ApiClient, store: Announceme
         }
       });
       return () => {
-        clearInterval(timer);
         subscription.remove();
       };
     }, [fetchPending]),
+  );
+  const pollMs = useLivePollInterval(PENDING_ANNOUNCEMENTS_REFRESH_MS);
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setInterval(() => {
+        if (AppState.currentState === 'active') void fetchPending();
+      }, pollMs);
+      return () => clearInterval(timer);
+    }, [fetchPending, pollMs]),
   );
 
   // The announcements were this person's.

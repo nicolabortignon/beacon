@@ -5,9 +5,9 @@
 // sent before it's sent (the post composer's checks, with the comment limit). A comment put back after
 // a try that may have created it goes again under that try's key; a changed version asks first.
 
-import { Avatar, ListItem, MAX_CONTENT_WIDTH, Text, useTheme } from '@beacon/ui-native';
+import { Avatar, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useEffect, useMemo, useState, type ComponentRef, type Dispatch, type RefObject } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text as NativeText, TextInput, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text as NativeText, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
 import { COMMENT_RULES, checkBody } from '@/lib/composer/limits';
@@ -17,8 +17,9 @@ import { commentToSend, replyingToLabel, type CommentBarAction, type CommentBarS
 import { EARLIER_COMMENT_WARNING } from '@/lib/engagement/commentSubmission';
 import type { ActionResult } from '@/lib/engagement/useCommentThread';
 import { useMentionSuggestions } from '@/lib/engagement/useMentionSuggestions';
-import { announce, showFailure } from '@/lib/feedback';
+import { announce } from '@/lib/feedback';
 import { useApi } from '@/lib/session';
+import { useShowFailure } from '@/lib/toast';
 import { useKeyboardVisible } from '@/lib/useKeyboardVisible';
 
 export interface CommentBarProps {
@@ -42,6 +43,8 @@ export function CommentBar({ bar, dispatch, inputRef, onSend, onSaveEdit, autoFo
   const { colors, spacing } = theme;
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
+  const showToast = useShowToast();
+  const showFailure = useShowFailure();
   const [saving, setSaving] = useState(false);
   const [rejected, setRejected] = useState<BodyRejection | null>(restoredRejection);
   useEffect(() => setRejected(restoredRejection), [restoredRejection]);
@@ -91,14 +94,15 @@ export function CommentBar({ bar, dispatch, inputRef, onSend, onSaveEdit, autoFo
     setSaving(false);
     if (result.ok) {
       dispatch({ type: 'sent' });
-      announce('Comment saved.');
+      showToast('positive', mode.comment.parentId === null ? 'Comment updated.' : 'Reply updated.');
       return;
     }
+    // The bar keeps the changes, so Save sends them again: the toast needs no "Try again".
     const failure = sendFailure(result.error, check.body);
     if (failure.rejected !== null) {
       setRejected(failure.rejected);
       announce(failure.rejected.message);
-    } else showFailure('Couldn’t save the comment', result.error);
+    } else showFailure('Your changes weren’t saved', result.error);
   };
 
   const banner = mode.kind === 'reply' ? replyingToLabel(mode.target) : mode.kind === 'edit' ? 'Editing your comment' : null;
@@ -212,7 +216,13 @@ export function CommentBar({ bar, dispatch, inputRef, onSend, onSaveEdit, autoFo
               backgroundColor: pressed ? colors.gray[200] : 'transparent',
             })}
           >
-            {saving ? <ActivityIndicator color={colors.neutralSubduedContent} /> : <EngagementIcon name="send" color={canSend ? colors.accentContent : colors.disabledContent} size={22} />}
+            {saving ? (
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <ProgressCircle size="S" />
+              </View>
+            ) : (
+              <EngagementIcon name="send" color={canSend ? colors.accentContent : colors.disabledContent} size={22} />
+            )}
           </Pressable>
         </View>
         {problem !== null || check.counter !== null ? (

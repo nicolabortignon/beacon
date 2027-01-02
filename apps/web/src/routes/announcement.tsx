@@ -23,6 +23,7 @@ import {
   metadata,
   rowTime
 } from '../announcements/shared';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PAGE_HEADING_ID, PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {
@@ -35,7 +36,7 @@ import {errorMessage} from '../lib/errors';
 import {formatDateTime} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {postHref} from '../lib/links';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {PeopleList} from '../posts/engagement/PeopleList';
 
 const column = style({display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0});
@@ -65,9 +66,7 @@ export function AnnouncementPage() {
     const notFound = problemOf(announcement.error)?.status === 404;
     return (
       <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-        <title>
-          {`${notFound ? 'Announcement not found' : 'Announcement unavailable'} · Beacon`}
-        </title>
+        <DocumentTitle page={notFound ? 'Announcement not found' : 'Announcement unavailable'} />
         <IllustratedMessage>
           <PageHeading>
             {notFound
@@ -233,7 +232,8 @@ function Actions({announcement}: {announcement: Announcement}) {
     onError: error =>
       toast(
         'negative',
-        `The announcement wasn’t ended. ${errorMessage(error, {not_found: GONE})}`
+        `The announcement wasn’t ended. ${errorMessage(error, {not_found: GONE})}`,
+        tryAgain(error, () => end.mutate())
       )
   });
 
@@ -248,7 +248,8 @@ function Actions({announcement}: {announcement: Announcement}) {
     onError: error =>
       toast(
         'negative',
-        `The announcement wasn’t unpublished. ${errorMessage(error, {not_found: GONE})}`
+        `The announcement wasn’t unpublished. ${errorMessage(error, {not_found: GONE})}`,
+        tryAgain(error, () => unpublish.mutate())
       )
   });
 

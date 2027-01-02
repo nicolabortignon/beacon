@@ -341,6 +341,7 @@ export function parseGroupViewer(data: unknown): Schemas['GroupViewer'] {
     canJoin: flags.canJoin === true,
     canRequest: flags.canRequest === true,
     canLeave: flags.canLeave === true,
+    isRequired: flags.isRequired === true,
   };
 }
 
@@ -366,7 +367,13 @@ export function parseGroupMember(data: unknown): Schemas['GroupMember'] | undefi
   if (!isRecord(data)) return undefined;
   const user = parseUserSummary(data.user);
   if (user === undefined) return undefined;
-  return { user, role: parseRole(data.role), joinedAt: typeof data.joinedAt === 'string' ? data.joinedAt : '' };
+  return {
+    user,
+    role: parseRole(data.role),
+    joinedAt: typeof data.joinedAt === 'string' ? data.joinedAt : '',
+    // Shown only to those who manage the group's members; anything else is "not said".
+    isRequired: typeof data.isRequired === 'boolean' ? data.isRequired : null,
+  };
 }
 
 export function parseJoinRequest(data: unknown): Schemas['JoinRequest'] | undefined {
@@ -386,6 +393,10 @@ export function parsePostViewer(data: unknown): Schemas['PostViewer'] {
     canComment: flags.canComment === true,
     canReact: flags.canReact === true,
     canSeeSeenBy: flags.canSeeSeenBy === true,
+    // The person's own settings (Alpheratz); a server without them reads as none.
+    saved: flags.saved === true,
+    following: flags.following === true,
+    muted: flags.muted === true,
   };
 }
 

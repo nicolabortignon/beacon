@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { AccessibilityInfo, View, type StyleProp, type ViewStyle } from 'react-native';
-import { combinedLabel, statusColors, type StatusVariant } from './componentModel';
-import { Glyph, type GlyphName } from './Glyph';
+import { combinedLabel, statusColors, statusGlyph, type StatusVariant } from './componentModel';
+import { Glyph } from './Glyph';
 import { Text } from './Text';
 import { useTheme } from './theme';
 
@@ -20,19 +20,11 @@ export interface InlineAlertProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const GLYPHS: Record<StatusVariant, GlyphName | null> = {
-  neutral: null,
-  informative: 'info',
-  positive: 'checkCircle',
-  notice: 'alert',
-  negative: 'alert',
-};
-
 /** Spectrum 2 style inline alert: a bordered message about the current view. */
 export function InlineAlert({ variant = 'neutral', title, children, announce = true, announceKey, action, style }: InlineAlertProps) {
   const theme = useTheme();
   const { visual } = statusColors(theme.colors, variant);
-  const glyph = GLYPHS[variant];
+  const glyph = statusGlyph(variant);
   const message = combinedLabel([title, children]);
 
   // Text that appears on its own isn't read out, so announce it; queued, so VoiceOver finishes

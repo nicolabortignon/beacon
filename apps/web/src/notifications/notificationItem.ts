@@ -3,15 +3,18 @@ import {
   notificationSummary,
   type ListedNotification
 } from '@beacon/core';
-import {commentHref, postHref} from '../lib/links';
+import {commentHref, groupHref, postHref} from '../lib/links';
 import type {NotificationItem} from '../ui/NotificationList';
 
 /**
- * Where a notification leads: its post, or its comment in place on the post's page. A kind this
- * app doesn't know opens the post.
+ * Where a notification leads: its post, or its comment in place on the post's page; or the group,
+ * for a notification about the group itself ("Ana made you an admin of Design"). A kind this app
+ * doesn't know opens the post, or the group when it isn't about a post.
  */
 function hrefOf(notification: ListedNotification): NotificationItem['href'] {
-  const {postId, commentId, replyId} = notificationDestination(notification);
+  const destination = notificationDestination(notification);
+  if (destination.kind === 'group') return groupHref(destination.groupId);
+  const {postId, commentId, replyId} = destination;
   if (commentId === null) return postHref(postId);
   return commentHref(postId, commentId, replyId ?? undefined);
 }
@@ -25,6 +28,7 @@ export function notificationItem(notification: ListedNotification): Notification
   return {
     id: notification.id,
     ...notificationSummary(notification),
+    actorId: notification.actor.id,
     excerpt: notification.excerpt ?? undefined,
     createdAt: notification.createdAt,
     isUnread: notification.readAt === null,

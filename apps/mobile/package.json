@@ -1,6 +1,6 @@
 {
   "name": "@beacon/mobile",
-  "version": "0.0.25",
+  "version": "0.0.49",
   "private": true,
   "description": "Beacon for iOS and Android (Expo).",
   "main": "expo-router/entry",
@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@beacon/core": "*",
+    "@beacon/realtime": "*",
     "@beacon/tokens": "*",
     "@beacon/ui-native": "*",
     "@react-native-community/datetimepicker": "9.2.1",

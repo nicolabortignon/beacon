@@ -1,0 +1,227 @@
+import {screen, within} from '@testing-library/react';
+import {RouterProvider} from 'react-aria-components';
+import {describe, expect, it, vi} from 'vitest';
+import {personHref} from '../../lib/links';
+import {renderComponent} from '../../test/renderComponent';
+import {type ConversationItem, ConversationList} from './ConversationList';
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+const direct: ConversationItem = {
+  id: 'c1',
+  name: 'Ada Lovelace',
+  avatarId: 'ada',
+  excerpt: 'See you at 3',
+  lastActivityAt: minutesAgo(5),
+  unreadCount: 3,
+  href: personHref('c1')
+};
+
+const team: ConversationItem = {
+  id: 'c2',
+  name: 'Design team',
+  excerpt: 'Ben: the new icons are in',
+  lastActivityAt: minutesAgo(3 * 60),
+  unreadCount: 0,
+  href: personHref('c2')
+};
+
+const busy: ConversationItem = {
+  id: 'c3',
+  name: 'Launch',
+  lastActivityAt: minutesAgo(2 * 24 * 60),
+  unreadCount: 100,
+  href: personHref('c3')
+};
+
+// A group of 20: the reader, and 19 others, of whom the server lists the first 5.
+const allHands: ConversationItem = {
+  id: 'c4',
+  name: 'All hands',
+  members: [
+    {id: 'priya', name: 'Priya Raman'},
+    {id: 'theo', name: 'Theo Mensah'},
+    {id: 'ada', name: 'Ada Lovelace'},
+    {id: 'ben', name: 'Ben Okafor'},
+    {id: 'cy', name: 'Cy Twombly'}
+  ],
+  memberCount: 20,
+  excerpt: 'Priya Raman: slides are up',
+  lastActivityAt: minutesAgo(10),
+  unreadCount: 2,
+  href: personHref('c4')
+};
+
+// A group of 3: the reader and the two others, who both show.
+const trio: ConversationItem = {
+  id: 'c5',
+  name: 'Priya Raman and Theo Mensah',
+  members: [
+    {id: 'priya', name: 'Priya Raman'},
+    {id: 'theo', name: 'Theo Mensah'}
+  ],
+  memberCount: 3,
+  lastActivityAt: minutesAgo(30),
+  unreadCount: 0,
+  href: personHref('c5')
+};
+
+function renderList(items: ConversationItem[], onAction = vi.fn(), navigate = vi.fn()) {
+  const result = renderComponent(
+    <RouterProvider navigate={navigate}>
+      <ConversationList items={items} onAction={onAction} />
+    </RouterProvider>
+  );
+  return {...result, onAction, navigate};
+}
+
+const list = () => screen.getByRole('grid', {name: 'Conversations'});
+const rows = () => within(list()).getAllByRole('row');
+
+describe('ConversationList', () => {
+  it('names each row with the conversation, its unread count, when, then the last message', () => {
+    renderList([direct, team, busy]);
+
+    expect(rows().map(row => row.getAttribute('aria-label'))).toEqual([
+      'Ada Lovelace, 3 unread, 5 minutes ago. See you at 3',
+      'Design team, 3 hours ago. Ben: the new icons are in',
+      'Launch, 99+ unread, 2 days ago'
+    ]);
+  });
+
+  it('shows the name in bold while unread, the last message and the time', () => {
+    renderList([direct, team]);
+    const [unread, read] = rows();
+
+    expect(unread!.querySelector('strong')?.textContent).toBe('Ada Lovelace');
+    expect(read!.querySelector('strong')).toBeNull();
+    expect(within(read!).getByText('Design team')).toBeDefined();
+    expect(within(unread!).getByText('See you at 3')).toBeDefined();
+    const time = unread!.querySelector('time');
+    expect(time?.getAttribute('dateTime')).toBe(direct.lastActivityAt);
+    expect(time?.textContent).toBe('5 minutes ago');
+  });
+
+  it('shows the unread count in a badge screen readers skip, 99+ from 100', () => {
+    renderList([direct, team, busy]);
+    const [unread, read, many] = rows();
+
+    const badge = within(unread!).getByText('3');
+    expect(badge.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(within(many!).getByText('99+')).toBeDefined();
+    expect(within(read!).queryByText('0')).toBeNull();
+  });
+
+  it('says a deleted last message was removed, in place of its excerpt, in the row’s name too', () => {
+    const removed: ConversationItem = {
+      ...team,
+      excerpt: undefined,
+      lastMessageDeletion: {deletedAt: minutesAgo(1), removedByModerator: true}
+    };
+    const deleted: ConversationItem = {
+      ...direct,
+      excerpt: undefined,
+      lastMessageDeletion: {deletedAt: minutesAgo(1), removedByModerator: false}
+    };
+    renderList([deleted, removed]);
+    const [byAuthor, byModerator] = rows();
+
+    expect(rows().map(row => row.getAttribute('aria-label'))).toEqual([
+      'Ada Lovelace, 3 unread, 5 minutes ago. This message was deleted',
+      'Design team, 3 hours ago. Removed by a moderator'
+    ]);
+    expect(within(byModerator!).getByText('Removed by a moderator')).toBeDefined();
+    expect(within(byAuthor!).getByText('This message was deleted')).toBeDefined();
+  });
+
+  it('says a group’s size, then that its last message was removed, beside its initials', () => {
+    const removed: ConversationItem = {
+      ...allHands,
+      excerpt: undefined,
+      unreadCount: 0,
+      lastMessageDeletion: {deletedAt: minutesAgo(1), removedByModerator: true}
+    };
+    renderList([removed]);
+    const [row] = rows();
+
+    expect(row!.getAttribute('aria-label')).toBe(
+      'All hands, 20 people, 10 minutes ago. Removed by a moderator'
+    );
+    expect(within(row!).getByText('Removed by a moderator')).toBeDefined();
+    expect(within(row!).getByText('+17')).toBeDefined();
+  });
+
+  it('shows the excerpt when the last message isn’t deleted', () => {
+    renderList([{...team, lastMessageDeletion: {deletedAt: null, removedByModerator: false}}]);
+
+    expect(within(rows()[0]!).getByText('Ben: the new icons are in')).toBeDefined();
+  });
+
+  it('shows initials, coloured for a person, hidden from screen readers', () => {
+    renderList([direct, team]);
+    const [person, group] = rows();
+
+    const initials = within(person!).getByText('AL');
+    expect(initials.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(initials.dataset.hue).toBeDefined();
+    expect(within(group!).getByText('DT').dataset.hue).toBeUndefined();
+  });
+
+  it('shows a group’s first two members overlapping, with "+N" for the others from its count', () => {
+    renderList([allHands, trio]);
+    const [many, few] = rows();
+
+    const initials = within(many!).getAllByText(/^[A-Z]$/);
+    expect(initials.map(circle => circle.textContent)).toEqual(['P', 'T']);
+    expect(initials.every(circle => circle.dataset.hue !== undefined)).toBe(true);
+    // 20 people: the reader, 2 shown, and 17 more, though only 5 are listed.
+    expect(within(many!).getByText('+17')).toBeDefined();
+    expect(within(few!).getAllByText(/^[A-Z]$/).map(circle => circle.textContent)).toEqual([
+      'P',
+      'T'
+    ]);
+    expect(within(few!).queryByText(/^\+\d+$/)).toBeNull();
+  });
+
+  it('hides a group’s initials from screen readers, and says its size after its name', () => {
+    renderList([allHands]);
+    const [row] = rows();
+
+    const group = within(row!).getByText('+17').parentElement!;
+    expect(group.getAttribute('aria-hidden')).toBe('true');
+    expect(within(group).getByText('P')).toBeDefined();
+    expect(row!.getAttribute('aria-label')).toBe(
+      'All hands, 20 people, 2 unread, 10 minutes ago. Priya Raman: slides are up'
+    );
+  });
+
+  it('shows a one-to-one’s two initials as before, and a group with no one listed in grey', () => {
+    const empty: ConversationItem = {...trio, id: 'c6', name: 'Old team', members: [], memberCount: 1};
+    renderList([direct, empty]);
+    const [person, group] = rows();
+
+    expect(within(person!).getByText('AL').dataset.hue).toBeDefined();
+    expect(within(person!).queryByText(/^\+\d+$/)).toBeNull();
+    expect(within(group!).getByText('OT').dataset.hue).toBeUndefined();
+  });
+
+  it('opens a conversation by click or keyboard, and tells the page which', async () => {
+    const {user, onAction, navigate} = renderList([direct, team]);
+
+    await user.click(within(rows()[1]!).getByText('Design team'));
+    expect(navigate.mock.calls[0]?.[0]).toBe(team.href);
+    expect(onAction).toHaveBeenLastCalledWith('c2');
+
+    await user.keyboard('{ArrowUp}{Enter}');
+    expect(navigate.mock.calls[1]?.[0]).toBe(direct.href);
+    expect(onAction).toHaveBeenLastCalledWith('c1');
+  });
+
+  it('says so when there are no conversations, or shows a spinner while they load', () => {
+    const {rerender} = renderComponent(<ConversationList items={[]} />);
+    expect(within(list()).getByText('No conversations yet')).toBeDefined();
+
+    rerender(<ConversationList items={[]} loadingState="loading" />);
+    expect(screen.getByRole('progressbar', {name: 'Loading…'})).toBeDefined();
+  });
+});

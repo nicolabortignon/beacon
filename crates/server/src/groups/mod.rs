@@ -26,9 +26,9 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
-use crate::policy::{self, Actor, GroupFacts, sql_can_see_group};
+use crate::policy::{self, Actor, GroupFacts, sql_can_see_group, sql_group_live, sql_required_for};
 use crate::realtime::{self, Change, Scope};
-use crate::users::{OrgRole, User};
+use crate::users::{self, OrgRole, User};
 use crate::{AppState, validate};
 
 /// Longest group name, in characters.
@@ -208,8 +208,12 @@ pub struct GroupViewer {
     pub can_join: bool,
     /// Ask to join: closed groups, for everyone but organisation owners and admins.
     pub can_request: bool,
-    /// Leaving can still fail with `last_admin` when they're the group's only admin.
+    /// Leaving can still fail with `last_admin` when they're the group's only admin. `false`
+    /// while the group is required for them (`isRequired`).
     pub can_leave: bool,
+    /// The organisation requires the caller to be in this group (Gacrux), so they can't leave it
+    /// until an owner or admin stops requiring it.
+    pub is_required: bool,
 }
 
 /// A group, with what the caller may do in it.
@@ -246,6 +250,8 @@ pub(crate) struct GroupRow {
     pub posting: GroupPosting,
     pub is_company: bool,
     pub archived_at: Option<OffsetDateTime>,
+    /// Deleted from the console: nobody sees it ([`policy::see_group`]).
+    pub deleted: bool,
     pub last_post_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
     /// Filled in by [`count_members`].
@@ -255,6 +261,13 @@ pub(crate) struct GroupRow {
     /// Single groups only: whether the caller has a pending join request.
     #[sqlx(default)]
     pub pending_request: bool,
+    /// Single groups only: whether the group is required, for anyone.
+    #[sqlx(default)]
+    pub required: bool,
+    /// Single groups only: whether its requirement covers the caller
+    /// ([`policy::required_for`]).
+    #[sqlx(default)]
+    pub viewer_required: bool,
     /// The discover list only: the name as sorted (by Postgres's `lower`).
     #[sqlx(default)]
     pub sort_name: String,
@@ -265,7 +278,8 @@ pub(crate) struct GroupRow {
 macro_rules! group_columns {
     () => {
         "g.id, g.name, g.description, g.privacy, g.posting, g.is_company, g.archived_at, \
-         g.last_post_at, g.created_at, vm.role as viewer_role"
+         g.deleted_at is not null as deleted, g.last_post_at, g.created_at, \
+         vm.role as viewer_role"
     };
 }
 
@@ -301,7 +315,13 @@ macro_rules! select_group {
             "select ",
             group_columns!(),
             ", exists (select 1 from group_join_requests r where r.group_id = g.id \
-               and r.user_id = $1 and r.status = 'pending') as pending_request \
+               and r.user_id = $1 and r.status = 'pending') as pending_request, \
+             exists (select 1 from group_requirements rq where rq.group_id = g.id) as required, ",
+            sql_required_for!(
+                "$1",
+                "coalesce((select vu.is_sample from users vu where vu.id = $1), false)"
+            ),
+            " as viewer_required \
              from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
              where g.id = $2"
         )
@@ -315,6 +335,7 @@ impl GroupRow {
             posting: self.posting,
             is_company: self.is_company,
             archived: self.archived_at.is_some(),
+            deleted: self.deleted,
         }
     }
 
@@ -353,13 +374,17 @@ impl GroupRow {
                 policy::unarchive(&facts, &actor)
             } else {
                 policy::archive(&facts, &actor)
+                    .and_then(|()| policy::archive_required_group(self.required))
             }
             .is_ok(),
             can_manage_members: policy::manage_members(&facts, &actor).is_ok(),
             can_change_roles: policy::change_roles(&facts, &actor).is_ok(),
             can_join: policy::join(&facts, &actor).is_ok(),
             can_request: policy::request_to_join(&facts, &actor).is_ok(),
-            can_leave: policy::leave(&facts, &actor).is_ok(),
+            can_leave: policy::leave(&facts, &actor)
+                .and_then(|()| policy::stay_in_required_group(self.viewer_required, true))
+                .is_ok(),
+            is_required: self.viewer_required,
         };
         let description = self.description.clone();
         let created_at = self.created_at;
@@ -624,6 +649,7 @@ impl Cursor for NameCursor {}
 /// the company group first, then by latest post (newest first, groups without posts last), then
 /// by name. `scope=discover`: open and closed groups the caller isn't in and that aren't
 /// archived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.
+/// Deleted groups are never listed.
 #[utoipa::path(
     get,
     path = "/v1/groups",
@@ -648,7 +674,9 @@ pub(crate) async fn list(
         "select ",
         group_columns!(),
         " from groups g join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
-         order by g.is_company desc, g.last_post_at desc nulls last, lower(g.name), g.id \
+         where ",
+        sql_group_live!(),
+        " order by g.is_company desc, g.last_post_at desc nulls last, lower(g.name), g.id \
          limit $2"
     ))
     .bind(auth.user.id)
@@ -691,7 +719,8 @@ async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPag
         group_columns!(),
         ", lower(g.name) as sort_name \
          from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
-         where vm.user_id is null and g.archived_at is null and g.privacy in ('open', 'closed') \
+         where vm.user_id is null and g.archived_at is null and g.deleted_at is null \
+           and g.privacy in ('open', 'closed') \
            and ($2::text is null or lower(g.name) like $3 or $2 <% lower(g.name)) \
            and (lower(g.name), g.id) > (coalesce($4::text, ''), coalesce($5::uuid, '00000000-0000-0000-0000-000000000000')) \
          order by lower(g.name), g.id limit $6"
@@ -937,12 +966,7 @@ pub(crate) async fn update(
     let privacy = update.privacy.unwrap_or(current.privacy);
     let posting = update.posting.unwrap_or(current.posting);
     if privacy.audience() > current.privacy.audience() {
-        let has_posts: bool = sqlx::query_scalar(
-            "select exists (select 1 from posts where group_id = $1 and deleted_at is null)",
-        )
-        .bind(current.id)
-        .fetch_one(&mut *tx)
-        .await?;
+        let has_posts = has_posts(&mut tx, current.id).await?;
         policy::change_privacy(&facts, &actor, privacy, has_posts)?;
     } else {
         policy::change_privacy(&facts, &actor, privacy, false)?;
@@ -984,16 +1008,7 @@ pub(crate) async fn update(
         .execute(&mut *tx)
         .await?;
         if privacy == GroupPrivacy::Secret && current.privacy != GroupPrivacy::Secret {
-            // People who asked to join can no longer see the group, so their requests end.
-            sqlx::query(
-                "update group_join_requests \
-                 set status = 'cancelled', decided_at = now(), decided_by = $2 \
-                 where group_id = $1 and status = 'pending'",
-            )
-            .bind(current.id)
-            .bind(auth.user.id)
-            .execute(&mut *tx)
-            .await?;
+            cancel_join_requests(&mut tx, current.id, auth.user.id).await?;
         }
         audit::record(
             &mut tx,
@@ -1019,8 +1034,9 @@ pub(crate) async fn update(
 ///
 /// Archives a group: everyone who could read it still can, but nobody can post in it, edit its
 /// posts, join it or ask to join until it's unarchived. For the group's admins, and the
-/// organisation's owners and admins as oversight. The company group can't be archived.
-/// Archiving an archived group changes nothing.
+/// organisation's owners and admins as oversight. The company group can't be archived, nor a
+/// required group until an owner or admin stops requiring it (`required_group`). Archiving an
+/// archived group changes nothing.
 #[utoipa::path(
     post,
     path = "/v1/groups/{id}/archive",
@@ -1033,7 +1049,7 @@ pub(crate) async fn update(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`company_group`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`company_group`, or `required_group`: the group is required.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn archive(
@@ -1070,9 +1086,20 @@ pub(crate) async fn unarchive(
 
 async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json<Group>, ApiError> {
     let mut tx = auth.db.begin().await?;
-    let (current, facts, actor) = lock_visible(&mut tx, &auth, id).await?;
+    let (current, facts, _) = lock_visible(&mut tx, &auth, id).await?;
+    // Organisation owners and admins archive as oversight, so their role counts as it is now,
+    // once the group's lock is theirs, not as their session saw it: demoting or deactivating
+    // them waits until this commits, and a demotion that came first is seen.
+    let org_role = users::current_role_held(&mut tx, auth.user.id)
+        .await?
+        .ok_or(ApiError::Forbidden(
+            "Only active people can archive or unarchive groups.",
+        ))?;
+    let actor = current.actor(org_role)?;
     if archive {
         policy::archive(&facts, &actor)?;
+        // Read under the lock, which every change to a requirement holds.
+        policy::archive_required_group(current.required)?;
     } else {
         policy::unarchive(&facts, &actor)?;
     }
@@ -1104,9 +1131,38 @@ async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json
     let group = load(&mut tx, current.id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?
-        .into_group(auth.user.org_role)?;
+        .into_group(org_role)?;
     tx.commit().await?;
     Ok(Json(group))
+}
+
+/// Whether `group` has posts that aren't deleted: a group with posts can't become less private.
+pub(crate) async fn has_posts(conn: &mut PgConnection, group: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from posts where group_id = $1 and deleted_at is null)",
+    )
+    .bind(group)
+    .fetch_one(conn)
+    .await
+}
+
+/// Cancels `group`'s pending requests to join, as decided `by` whoever made it secret: the
+/// people who asked can no longer see it.
+pub(crate) async fn cancel_join_requests(
+    conn: &mut PgConnection,
+    group: Uuid,
+    by: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update group_join_requests \
+         set status = 'cancelled', decided_at = now(), decided_by = $2 \
+         where group_id = $1 and status = 'pending'",
+    )
+    .bind(group)
+    .bind(by)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]

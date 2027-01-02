@@ -14,8 +14,12 @@ import {
 import {AppRoot, AppShell} from './app/AppShell';
 import {announcementQuery} from './lib/announcements';
 import {auditFiltersFrom} from './lib/auditLog';
+import {conversationQuery} from './lib/chat';
 import {groupQuery} from './lib/groups';
+import {groupsFiltersFrom} from './lib/groupsAdmin';
+import {moderationCaseQuery, moderationSearchFrom} from './lib/moderation';
 import {profileQuery} from './lib/people';
+import {peopleFiltersFrom} from './lib/peopleAdmin';
 import {
   loadSession,
   safeReturnPath,
@@ -25,9 +29,9 @@ import {
 } from './lib/session';
 import {LiveUpdates} from './live';
 import {LiveUnreadCounts} from './notifications/LiveUnreadCounts';
-import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
 import {NotFoundPage} from './routes/not-found';
+import {GroupPageSkeleton, PostPageSkeleton, ProfilePageSkeleton} from './ui/PageSkeletons';
 
 /**
  * Each page is its own chunk, loaded when it's first visited, so the first load carries only the
@@ -40,9 +44,12 @@ const pages = {
   search: lazyRouteComponent(() => import('./routes/search'), 'SearchPage'),
   groups: lazyRouteComponent(() => import('./routes/groups'), 'GroupsPage'),
   group: lazyRouteComponent(() => import('./routes/group'), 'GroupPage'),
+  chat: lazyRouteComponent(() => import('./routes/chat'), 'ChatPage'),
+  conversation: lazyRouteComponent(() => import('./routes/chat-conversation'), 'ConversationPage'),
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
   person: lazyRouteComponent(() => import('./routes/person'), 'PersonPage'),
   me: lazyRouteComponent(() => import('./routes/me'), 'MePage'),
+  saved: lazyRouteComponent(() => import('./routes/saved'), 'SavedPage'),
   settings: lazyRouteComponent(() => import('./routes/settings'), 'SettingsLayout'),
   profileSettings: lazyRouteComponent(
     () => import('./routes/settings-profile'),
@@ -58,6 +65,15 @@ const pages = {
   ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  adminGroups: lazyRouteComponent(() => import('./routes/admin-groups'), 'AdminGroupsPage'),
+  adminOrganisation: lazyRouteComponent(
+    () => import('./routes/admin-organisation'),
+    'AdminOrganisationPage'
+  ),
+  adminPeopleImport: lazyRouteComponent(
+    () => import('./routes/admin-people-import'),
+    'AdminPeopleImportPage'
+  ),
   adminSampleData: lazyRouteComponent(
     () => import('./routes/admin-sample-data'),
     'AdminSampleDataPage'
@@ -66,6 +82,11 @@ const pages = {
   announcements: lazyRouteComponent(() => import('./routes/announcements'), 'AnnouncementsPage'),
   announcement: lazyRouteComponent(() => import('./routes/announcement'), 'AnnouncementPage'),
   adminAudit: lazyRouteComponent(() => import('./routes/admin-audit'), 'AdminAuditPage'),
+  moderation: lazyRouteComponent(() => import('./routes/moderation'), 'ModerationPage'),
+  moderationCase: lazyRouteComponent(
+    () => import('./routes/moderation-case'),
+    'ModerationCasePage'
+  ),
   changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
@@ -77,7 +98,11 @@ export async function preloadPages(): Promise<void> {
   await Promise.all(Object.values(pages).map(page => page.preload?.()));
 }
 
-/** Shown in place of a page whose chunk (or data) takes more than a second to arrive. */
+/**
+ * Shown in place of a page whose chunk (or data) takes more than a second to arrive, when its
+ * layout isn't known here (playbook §4.2: a spinner for an unknown wait). Pages whose layout is
+ * known show their own skeleton instead (`pendingComponent`).
+ */
 function PagePending() {
   return (
     <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
@@ -146,7 +171,8 @@ const postRoute = createRoute({
     const comment = idParam(search.comment);
     return {comment, reply: comment ? idParam(search.reply) : undefined};
   },
-  component: pages.post
+  component: pages.post,
+  pendingComponent: PostPageSkeleton
 });
 
 const hashtagRoute = createRoute({
@@ -209,19 +235,34 @@ const groupRoute = createRoute({
   // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
   // are left to the page, which explains them.
   loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(groupQuery(id)),
-  component: pages.group
+  component: pages.group,
+  pendingComponent: GroupPageSkeleton
 });
 
+/** The reader's conversations (Atria). */
 const chatRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'chat',
-  component: () => (
-    <ComingSoon
-      title="Chat"
-      heading="Chat is on its way"
-      description="Your conversations with colleagues and groups will appear here."
-    />
-  )
+  component: pages.chat
+});
+
+/**
+ * One conversation: the one page that fills the window (see AppShell), its messages scrolling
+ * inside it. An address that isn't a conversation's ID has no page.
+ */
+const conversationRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'chat/$id',
+  staticData: {fillsWindow: true},
+  beforeLoad: ({params}) => {
+    if (!UUID.test(params.id)) throw notFound();
+  },
+  // Loaded before the page shows, so its heading (the focus target) is there on arrival, and the
+  // unread line is placed from the reader's marker as it is now. Errors are left to the page.
+  loader: ({context: {queryClient}, params: {id}}) =>
+    queryClient.prefetchQuery(conversationQuery(id)),
+  component: pages.conversation,
+  notFoundComponent: NotFoundPage
 });
 
 const notificationsRoute = createRoute({
@@ -248,6 +289,13 @@ const meRoute = createRoute({
   component: pages.me
 });
 
+// The reader's saved posts (Alpheratz), from the account menu, the Me page and their own profile.
+const savedRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'saved',
+  component: pages.saved
+});
+
 const peopleRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'people',
@@ -270,8 +318,15 @@ const personRoute = createRoute({
   // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
   // are left to the page, which explains them.
   loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(profileQuery(id)),
-  component: pages.person
+  component: pages.person,
+  pendingComponent: ProfilePending
 });
+
+/** The profile's skeleton, told whose profile it is: the reader's own has other buttons. */
+function ProfilePending() {
+  const {id} = personRoute.useParams();
+  return <ProfilePageSkeleton personId={id} />;
+}
 
 const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -320,10 +375,27 @@ const adminIndexRoute = createRoute({
   }
 });
 
+/** Everyone in the organisation, filtered by what its address says (see peopleFiltersFrom). */
 const adminPeopleRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'people',
+  validateSearch: peopleFiltersFrom,
   component: pages.adminPeople
+});
+
+/** Importing people from a CSV file: choose, preview, import, download the links. */
+const adminPeopleImportRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'people/import',
+  component: pages.adminPeopleImport
+});
+
+/** Every group, filtered by what its address says (see groupsFiltersFrom). */
+const adminGroupsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'groups',
+  validateSearch: groupsFiltersFrom,
+  component: pages.adminGroups
 });
 
 /** Company announcements, live and ended, each linking to its report. */
@@ -331,6 +403,13 @@ const adminAnnouncementsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'announcements',
   component: pages.announcements
+});
+
+/** The organisation's name and logo. */
+const adminOrganisationRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'organisation',
+  component: pages.adminOrganisation
 });
 
 const adminSampleDataRoute = createRoute({
@@ -345,6 +424,32 @@ const adminAuditRoute = createRoute({
   path: 'audit',
   validateSearch: auditFiltersFrom,
   component: pages.adminAudit
+});
+
+/** Admin's Reports tab is the moderation queue, which group moderators use too. */
+const adminReportsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'reports',
+  beforeLoad: () => {
+    throw redirect({to: '/moderation', replace: true});
+  }
+});
+
+/** The moderation queue (Eltanin): open or resolved cases, by what its address says. */
+const moderationRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'moderation',
+  validateSearch: moderationSearchFrom,
+  component: pages.moderation
+});
+
+/** One case. Loaded before the page shows, so its heading is there on arrival. */
+const moderationCaseRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'moderation/$caseId',
+  loader: ({context: {queryClient}, params: {caseId}}) =>
+    queryClient.prefetchQuery(moderationCaseQuery(caseId)),
+  component: pages.moderationCase
 });
 
 /** What's new: every release in CHANGELOG.md, with the running version marked. */
@@ -410,9 +515,11 @@ const routeTree = rootRoute.addChildren([
     groupsRoute,
     groupRoute,
     chatRoute,
+    conversationRoute,
     notificationsRoute,
     announcementRoute,
     meRoute,
+    savedRoute,
     peopleRoute,
     personRoute,
     settingsRoute.addChildren([
@@ -424,10 +531,16 @@ const routeTree = rootRoute.addChildren([
     adminRoute.addChildren([
       adminIndexRoute,
       adminPeopleRoute,
+      adminPeopleImportRoute,
+      adminGroupsRoute,
       adminAnnouncementsRoute,
+      adminOrganisationRoute,
       adminAuditRoute,
+      adminReportsRoute,
       adminSampleDataRoute
     ]),
+    moderationRoute,
+    moderationCaseRoute,
     changelogRoute,
     unknownPageRoute
   ]),

@@ -1,10 +1,12 @@
-import {Button} from '@react-spectrum/s2';
-import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {Badge, Button} from '@react-spectrum/s2';
+import {css, focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useId, useLayoutEffect, useRef} from 'react';
 import {Link, type LinkProps} from 'react-aria-components';
 import {PAGE_HEADING_ID} from '../app/PageHeading';
 import {formatRelativeTime} from '../lib/format';
 import {announce} from './announce';
+import {hitArea} from './hitArea' with {type: 'macro'};
+import {metaFont} from './meta' with {type: 'macro'};
 import {useNow} from './useNow';
 
 /** An announcement, as its banner shows it. Plain props: the banner knows nothing of the API. */
@@ -53,21 +55,11 @@ const banner = style({
 const header = style({display: 'flex', flexDirection: 'column', gap: 4});
 
 // Metadata: Geist Mono at a fixed 12px.
-const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
-  color: 'gray-700',
-  margin: 0
-});
-
 const metaLine = style({
   display: 'flex',
   flexWrap: 'wrap',
   columnGap: 4,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0
 });
@@ -77,19 +69,42 @@ const title = style({font: 'title-lg', color: 'heading', margin: 0, overflowWrap
 // S2's Link sets its own font when standalone, so the title is a React Aria link styled here.
 const titleLink = style({
   ...focusRing(),
+  // The box the hit area is centred on.
+  position: 'relative',
   borderRadius: 'sm',
   color: {default: 'heading', forcedColors: 'LinkText'},
   textDecoration: {default: 'none', isHovered: 'underline', isFocusVisible: 'underline'}
 });
 
+// A title-lg line is 23.4px, so what can be pressed is made at least 24px square, and 44px on touch
+// screens (ui/hitArea.ts). The badge above and the metadata below are 4px away, and neither can be
+// pressed; a title that wraps is tall enough already.
+const titleTarget = css(hitArea(24, 44));
+
 const excerptText = style({font: 'body', margin: 0, lineClamp: 3, overflowWrap: 'anywhere'});
 
 /**
  * An announcement pinned above the feed until the reader acknowledges it: an "Announcement"
- * label, the title (the one link, to the full post), who posted it, where and when, the start of
+ * badge, the title (the one link, to the full post), who posted it, where and when, the start of
  * what it says, and Acknowledge (Dismiss when it doesn't ask to be acknowledged; no button on the
  * reader's own). It's S2's primary (neutral) button, never the accent:
  * the page has its own accent action.
+ *
+ * A custom container (playbook §5.2):
+ * - **S2 gap.** S2 1.9.0's `Card` can't take the focus management the banner needs. A standalone
+ *   `Card` renders a plain `div` that takes no `tabIndex` and no role, so it can't be the `article`
+ *   the strip below moves focus to when the banner before it goes; it's also a preview, 112–400px
+ *   wide. A `Card href` is a link, which mustn't contain the Acknowledge button.
+ * - **Composes.** S2 `Badge` (`neutral`, `subtle`, size `M`) for the kind, S2 `Button` for
+ *   Acknowledge, and a React Aria `Link` for the title (S2's standalone `Link` sets its own font).
+ * - **Tokens.** `layer-1` with a 1px `gray-200` border (one separation method), `lg` radius, 16
+ *   padding, gaps of 12 and 4; `title-lg` title, `body` excerpt, the meta line in Geist Mono 12/16
+ *   `gray-700` (Beacon's meta rule); a `focus-ring` outline.
+ * - **Behaviour.** An `article` named by its title and described by its excerpt. Focusable from
+ *   script only (`tabIndex={-1}`), with a focus ring then; Tab goes to the title link, then
+ *   Acknowledge. Screen readers hear "Announcement" (the badge's text), then the title.
+ * - **Exit.** An S2 container that takes programmatic focus and holds actions, or `Card` gaining
+ *   both.
  */
 export function AnnouncementBanner({
   id,
@@ -115,9 +130,17 @@ export function AnnouncementBanner({
       data-announcement-id={id}
       className={banner}>
       <div className={header}>
-        <p className={metadata}>Announcement</p>
+        {/* Size M: its label is 14px, in Switzer by Beacon's type rule. S2's default, S, sets 12px
+            in the sans, which the rule keeps for Geist Mono. */}
+        <Badge
+          variant="neutral"
+          fillStyle="subtle"
+          size="M"
+          styles={style({alignSelf: 'start'})}>
+          Announcement
+        </Badge>
         <h2 id={titleId} className={title}>
-          <Link href={href} className={renderProps => titleLink(renderProps)}>
+          <Link href={href} className={renderProps => `${titleLink(renderProps)} ${titleTarget}`}>
             {titleText}
           </Link>
         </h2>

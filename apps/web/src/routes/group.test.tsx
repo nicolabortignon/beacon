@@ -57,7 +57,35 @@ describe('group page', () => {
     // Inside the group, posts don't repeat its name.
     expect(within(feed).queryByRole('link', {name: 'Design'})).toBeNull();
     expect(api.calls('GET /api/v1/groups/:id/posts')[0]?.url.searchParams.get('limit')).toBe('20');
-    await waitFor(() => expect(document.title).toBe('Design · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Design · Northwind'));
+  });
+
+  it('shows the group’s shape while it loads, then the group', async () => {
+    let arrive = () => {};
+    const arrived = new Promise<void>(resolve => (arrive = resolve));
+    renderGroup(design, {
+      'GET /api/v1/groups/:id': async () => {
+        await arrived;
+        return json(design);
+      }
+    });
+
+    // The router shows it once the group has taken a second.
+    const heading = await screen.findByRole(
+      'heading',
+      {level: 1, name: 'Loading group…'},
+      {timeout: 3000}
+    );
+    expect(within(heading).getByRole('status').textContent).toBe('Loading group…');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(document.title).toBe('Group · Northwind');
+
+    arrive();
+
+    await groupHeading('Design');
+    expect(screen.getByRole('tab', {name: 'Posts'})).toBeDefined();
+    expect(screen.queryByText('Loading group…')).toBeNull();
   });
 
   it('shows pinned posts first', async () => {
@@ -311,6 +339,25 @@ describe('group page', () => {
 
     const dialog = await screen.findByRole('alertdialog', {name: 'Leave Board?'});
     expect(within(dialog).getByText(message)).toBeDefined();
+  });
+
+  it('shows Leave as unavailable, with why, to someone the organisation requires there', async () => {
+    const safety = groupFixture(10, {name: 'Safety', viewer: {canLeave: false, isRequired: true}});
+    const {user, api} = renderGroup(safety, {
+      'DELETE /api/v1/groups/:id/members/:userId': () => noContent()
+    });
+
+    const menu = await openMoreActions(user);
+    await user.click(within(menu).getByRole('menuitem', {name: 'Leave group…'}));
+
+    expect(
+      await screen.findByText(
+        'Your organisation requires you to be in Safety. You can leave once an owner or admin stops requiring it.'
+      )
+    ).toBeDefined();
+    expect(screen.getByRole('heading', {name: 'Required group'})).toBeDefined();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(api.calls('DELETE /api/v1/groups/:id/members/:userId')).toHaveLength(0);
   });
 
   it('leaves a group after confirming', async () => {
@@ -604,8 +651,12 @@ describe('group page', () => {
 });
 
 describe('group members', () => {
-  function asMember(user: typeof owner, role: GroupMember['role']): GroupMember {
-    return {user: summaryOf(user), role, joinedAt: '2026-12-01T09:00:00Z'};
+  function asMember(
+    user: typeof owner,
+    role: GroupMember['role'],
+    isRequired: boolean | null = null
+  ): GroupMember {
+    return {user: summaryOf(user), role, joinedAt: '2026-12-01T09:00:00Z', isRequired};
   }
 
   const members = [
@@ -647,6 +698,33 @@ describe('group members', () => {
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
       'Remove from group…'
     ]);
+  });
+
+  it('shows admins who is required, and Remove as unavailable for them, with why', async () => {
+    const mine = groupFixture(6, {name: 'Ops', viewerRole: 'admin', viewer: viewerAs.admin});
+    const {user, api} = renderGroup(
+      mine,
+      {
+        ...membersRoute([asMember(owner, 'admin', false), asMember(member, 'member', true)]),
+        'DELETE /api/v1/groups/:id/members/:userId': () => noContent()
+      },
+      `/groups/${mine.id}?tab=members`
+    );
+
+    const list = await screen.findByRole('list', {name: 'Members'});
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows[1]?.textContent).toContain('Required');
+    expect(rows[0]?.textContent).not.toContain('Required');
+    await user.click(within(list).getByRole('button', {name: 'Actions for Theo Mensah'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Remove from group…'}));
+
+    expect(
+      await screen.findByText(
+        'The organisation requires Theo Mensah to be in Ops. An owner or admin can stop requiring it.'
+      )
+    ).toBeDefined();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(api.calls('DELETE /api/v1/groups/:id/members/:userId')).toHaveLength(0);
   });
 
   it('lets an admin change a member’s role', async () => {
@@ -750,17 +828,86 @@ describe('group members', () => {
 
     await user.click(await screen.findByRole('button', {name: 'Add people'}));
     const dialog = await screen.findByRole('dialog', {name: 'Add people to Ops'});
-    await user.type(within(dialog).getByRole('searchbox', {name: 'Find people'}), 'coll');
-    await user.click(await within(dialog).findByRole('option', {name: /Colleague 100/}));
+    const field = within(dialog).getByRole('searchbox', {name: 'Find people'});
+    const matches = within(dialog).getByRole('grid', {name: 'Matching people'});
+    await user.type(field, 'coll');
+    const match = await within(matches).findByRole('row', {name: /Colleague 100/});
+    expect(within(match).getByText('Analyst · Finance')).toBeDefined();
+    await user.click(within(match).getByText('Colleague 100'));
     const chosen = await within(dialog).findByRole('grid', {name: 'People to add (1)'});
     expect(within(chosen).getByText('Colleague 100')).toBeDefined();
-    // Chosen people leave the matches.
-    expect(within(dialog).queryByRole('option', {name: /Colleague 100/})).toBeNull();
+    // Choosing empties the field, and chosen people leave the matches.
+    expect((field as HTMLInputElement).value).toBe('');
+    await user.type(field, 'coll');
+    expect(await within(matches).findByText('No one else matches “coll”.')).toBeDefined();
     await user.click(within(dialog).getByRole('button', {name: 'Add'}));
 
     expect(await screen.findByText('Added 1 person to Ops.')).toBeDefined();
     expect(api.calls('POST /api/v1/groups/:id/members')[0]?.body).toEqual({
       userIds: [colleague!.id]
     });
+  });
+
+  it('adds several people at once, and says who was in the group already', async () => {
+    const mine = groupFixture(6, {name: 'Ops', viewerRole: 'admin', viewer: viewerAs.admin});
+    const [first, second] = colleagues(2);
+    const {user, api} = renderGroup(
+      mine,
+      {
+        ...membersRoute(),
+        'GET /api/v1/users': ({url}) =>
+          json({
+            items: [first, second].filter(person =>
+              person!.displayName.endsWith(url.searchParams.get('q') ?? '')
+            ),
+            nextCursor: null
+          }),
+        'POST /api/v1/groups/:id/members': () => json({added: 1})
+      },
+      `/groups/${mine.id}?tab=members`
+    );
+
+    await user.click(await screen.findByRole('button', {name: 'Add people'}));
+    const dialog = await screen.findByRole('dialog', {name: 'Add people to Ops'});
+    const field = within(dialog).getByRole('searchbox', {name: 'Find people'});
+    const matches = within(dialog).getByRole('grid', {name: 'Matching people'});
+    for (const number of ['100', '101']) {
+      await user.type(field, number);
+      await within(matches).findByRole('row', {name: new RegExp(`Colleague ${number}`)});
+      await user.keyboard('{Enter}');
+    }
+    expect(await within(dialog).findByRole('grid', {name: 'People to add (2)'})).toBeDefined();
+    await user.click(within(dialog).getByRole('button', {name: 'Add 2 people'}));
+
+    expect(await screen.findByText('Added 1 person to Ops. 1 was already in it.')).toBeDefined();
+    expect(api.calls('POST /api/v1/groups/:id/members')[0]?.body).toEqual({
+      userIds: [first!.id, second!.id]
+    });
+  });
+
+  it('says why people couldn’t be added, and stays open', async () => {
+    const mine = groupFixture(6, {name: 'Ops', viewerRole: 'admin', viewer: viewerAs.admin});
+    const [colleague] = colleagues(1);
+    const {user} = renderGroup(
+      mine,
+      {
+        ...membersRoute(),
+        'GET /api/v1/users': () => json({items: [colleague], nextCursor: null}),
+        'POST /api/v1/groups/:id/members': () => problem(409, 'group_archived')
+      },
+      `/groups/${mine.id}?tab=members`
+    );
+
+    await user.click(await screen.findByRole('button', {name: 'Add people'}));
+    const dialog = await screen.findByRole('dialog', {name: 'Add people to Ops'});
+    await user.type(within(dialog).getByRole('searchbox', {name: 'Find people'}), 'coll');
+    const matches = within(dialog).getByRole('grid', {name: 'Matching people'});
+    await user.click(await within(matches).findByText('Colleague 100'));
+    await user.click(within(dialog).getByRole('button', {name: 'Add'}));
+
+    expect(
+      await within(dialog).findByText('This group is archived, so nobody can be added.')
+    ).toBeDefined();
+    expect(screen.getByRole('dialog', {name: 'Add people to Ops'})).toBeDefined();
   });
 });

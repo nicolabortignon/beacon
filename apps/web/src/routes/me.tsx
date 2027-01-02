@@ -6,9 +6,11 @@ import {
   SideNavItemLink,
   Text
 } from '@react-spectrum/s2';
+import BookmarkIcon from '@react-spectrum/s2/icons/Bookmark';
 import ContrastIcon from '@react-spectrum/s2/icons/Contrast';
 import DeviceDesktopMobileIcon from '@react-spectrum/s2/icons/DeviceDesktopMobile';
 import PeopleIcon from '@react-spectrum/s2/icons/People';
+import ReportAbuseIcon from '@react-spectrum/s2/icons/ReportAbuse';
 import SettingsIcon from '@react-spectrum/s2/icons/Settings';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import UserEditIcon from '@react-spectrum/s2/icons/UserEdit';
@@ -18,8 +20,11 @@ import {Initials} from '../app/Initials';
 import {PageLayout} from '../app/PageLayout';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {personHref} from '../lib/links';
+import {moderatesAnything, useModerationOverview} from '../lib/moderation';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {LabelWithUnread, UnreadBadge} from '../ui/unread';
 
 const who = style({display: 'flex', alignItems: 'center', gap: 16});
 
@@ -29,38 +34,48 @@ const jobTitle = style({font: 'body', color: 'body', margin: 0});
 
 // Metadata: Geist Mono at a fixed 12px.
 const email = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0,
   marginTop: 4
 });
 
+// A count beside a link (Reports' open cases), where the side navigation shows it.
+const badge = style({gridArea: 'badge', display: 'flex', marginStart: 8});
+
 interface MeLink {
   href: NonNullable<LinkProps['href']>;
   label: string;
   Icon: typeof UserIcon;
+  /** Reports' open cases. */
+  open?: number;
 }
 
 /**
  * The Me tab on narrow screens, like the mobile app's Me screen: who is signed in, links to what
- * the side navigation and the account menu offer on wide screens, and signing out.
+ * the side navigation and the account menu offer on wide screens (and their saved posts), and
+ * signing out.
  */
 export function MePage() {
   const user = useCurrentUser();
   const signOut = useSignOut();
+  const overview = useModerationOverview().data;
   // As the account menu does: a post still waiting for its uploads asks first.
   const signOutNow = () => signOutWhenReady(() => signOut.mutate());
 
   const links: MeLink[] = [];
   if (user) links.push({href: personHref(user.id), label: 'Profile', Icon: UserIcon});
   links.push(
+    {href: '/saved', label: 'Saved', Icon: BookmarkIcon},
     {href: '/settings/profile', label: 'Edit profile', Icon: UserEditIcon},
     {href: '/people', label: 'People', Icon: PeopleIcon},
     {href: '/settings/security', label: 'Signed-in devices', Icon: DeviceDesktopMobileIcon},
     {href: '/settings/options', label: 'Options', Icon: ContrastIcon}
   );
+  if (moderatesAnything(overview)) {
+    const open = overview.openCases;
+    links.push({href: '/moderation', label: 'Reports', Icon: ReportAbuseIcon, open});
+  }
   if (isAdminRole(user?.orgRole)) {
     links.push({href: '/admin/people', label: 'Admin', Icon: SettingsIcon});
   }
@@ -80,12 +95,15 @@ export function MePage() {
       )}
       <nav aria-label="Your account">
         <SideNav aria-label="Your account" selectedRoute="">
-          {links.map(({href, label, Icon}) => (
+          {links.map(({href, label, Icon, open = 0}) => (
             <SideNavItem key={href} id={href} href={href} textValue={label}>
               <SideNavItemContent>
                 <SideNavItemLink>
                   <Icon />
-                  <Text>{label}</Text>
+                  <Text>
+                    <LabelWithUnread label={label} count={open} counts="open" />
+                  </Text>
+                  <UnreadBadge count={open} className={badge} />
                 </SideNavItemLink>
               </SideNavItemContent>
             </SideNavItem>

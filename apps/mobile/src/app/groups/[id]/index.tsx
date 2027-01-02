@@ -1,8 +1,8 @@
 import type { Group, GroupMember } from '@beacon/core';
-import { ActionButton, Avatar, Badge, Button, ListGroup, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, SegmentedControl, Text, useTheme } from '@beacon/ui-native';
+import { ActionButton, Avatar, Badge, Button, ListGroup, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, SegmentedControl, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactElement } from 'react';
-import { AccessibilityInfo, Alert, FlatList, ScrollView, View } from 'react-native';
+import { Alert, FlatList, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { EmptyState } from '@/components/EmptyState';
@@ -49,11 +49,12 @@ import {
   removeMember,
   unarchiveGroup,
 } from '@/lib/groupsApi';
-import { failureDialog } from '@/lib/messages';
 import { canLoadMoreItems, createListReducer, initialListState, type ListRequest } from '@/lib/pagedList';
 import { jobLine } from '@/lib/profile';
+import { useLiveSignal } from '@/lib/live/context';
 import { useApi, useSession } from '@/lib/session';
 import { formatDate, parseTime } from '@/lib/time';
+import { useShowFailure } from '@/lib/toast';
 import { useFeed } from '@/lib/useFeed';
 import { useNow } from '@/lib/useNow';
 
@@ -82,15 +83,8 @@ const membersReducer = createListReducer<GroupMember>((member) => member.user.id
 /** The post in a row of the Posts tab, for reporting which posts the person has seen. */
 const tabRowPost = (row: TabRow) => (row.kind === 'feed' ? feedRowPost(row.row) : null);
 
-const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
-
 /** Beacon's own "not found": the group is gone, or secret to the person. A proxy's 404 isn't. */
 const isNotFound = (error: ApiError) => isProblem(error, 'not_found');
-
-function showFailure(title: string, error: ApiError) {
-  const dialog = failureDialog(title, error);
-  if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
-}
 
 /** A group: header with join, ask or leave; Posts, About and Members. */
 export default function GroupScreen() {
@@ -103,6 +97,8 @@ export default function GroupScreen() {
   const insets = useSafeAreaInsets();
   const now = useNow();
   const showSheet = useActionSheet();
+  const showToast = useShowToast();
+  const showFailure = useShowFailure();
   const openPostMenu = usePostMenu();
   const reportViews = usePostViewability(tabRowPost);
   const list = useRef<FlatList<TabRow>>(null);
@@ -217,6 +213,16 @@ export default function GroupScreen() {
     }, [viewerKnown, checkSession]),
   );
 
+  // The reader's membership here changed elsewhere (added, removed, approved, another role), as the
+  // realtime stream says: the group loads again, and its posts with it if their access changed. After
+  // `resync`, the group loads again; its posts look for themselves.
+  useLiveSignal((signal) => {
+    if (signal.type === 'membership-changed' && signal.groupId === id) {
+      loadGroup();
+      refreshMembers();
+    } else if (signal.type === 'resync') loadGroup();
+  });
+
   // Pending requests, counted for admins and moderators.
   const canManage = group?.viewer.canManageMembers === true;
   const [requestCount, setRequestCount] = useState<number | null>(null);
@@ -233,7 +239,7 @@ export default function GroupScreen() {
 
   // Stable between renders, so the header and the list's rows aren't redone for unrelated changes.
   const screenOptions = useMemo(() => ({ title: group?.name ?? '' }), [group?.name]);
-  const listExtraData = useMemo(() => ({ now, group, me }), [now, group, me]);
+  const listExtraData = useMemo(() => ({ now, group, me, focusPostId: feed.focusPostId }), [now, group, me, feed.focusPostId]);
 
   if (group === null) {
     if (state.status === 'error') {
@@ -263,13 +269,13 @@ export default function GroupScreen() {
     const result = await joinGroup(api, group.id);
     setBusy(false);
     if (!result.ok) {
-      showFailure(joinFailureTitle(group), result.error);
+      showFailure(joinFailureTitle(group), result.error, join);
       return;
     }
     // The posts load again once the new role shows (postsAccess).
     changed(result.data.group);
     refreshMembers();
-    announce(result.data.group.viewerRole !== null ? `You’ve joined ${group.name}.` : 'Request sent. A group admin or moderator will answer it.');
+    showToast('positive', result.data.group.viewerRole !== null ? `You joined ${group.name}.` : `Request sent. An admin or moderator of ${group.name} will review it.`);
   };
 
   const cancelRequest = async () => {
@@ -278,31 +284,31 @@ export default function GroupScreen() {
     // Already answered or cancelled counts as done; the group says what's true now.
     if (!result.ok && !isNotFound(result.error)) {
       setBusy(false);
-      showFailure('Couldn’t cancel your request', result.error);
+      showFailure('The request wasn’t cancelled', result.error, cancelRequest);
       return;
     }
     const fresh = await loadGroup();
     setBusy(false);
     if (fresh.ok) appEvents.emit({ type: 'group-changed', group: fresh.data });
-    announce('Request cancelled.');
+    showToast('positive', 'Request cancelled.');
   };
 
   const leave = async () => {
     if (me === null) {
       // Not offered until the person is known; said, rather than ignored, if it ever is.
-      Alert.alert('Couldn’t leave the group', 'Beacon hasn’t confirmed your account yet. Check your connection, then try again.', undefined, { cancelable: true });
+      showToast('negative', 'You didn’t leave the group. Beacon hasn’t confirmed your account yet. Check your connection, then try again.');
       checkSession();
       return;
     }
     const result = await removeMember(api, group.id, me.id);
     if (!result.ok) {
-      showFailure('Couldn’t leave the group', result.error);
+      showFailure('You didn’t leave the group', result.error, leave);
       return;
     }
     // Home and hashtag feeds drop the group's posts. This screen's posts load again once the
     // reloaded group shows the person's new role (they may now be for members only).
     appEvents.emit({ type: 'group-left', groupId: group.id });
-    announce(`You left ${group.name}.`);
+    showToast('positive', `You left ${group.name}.`);
     refreshMembers();
     const fresh = await loadGroup();
     // A secret group disappears for people who leave it. Any other failure keeps the screen.
@@ -323,11 +329,11 @@ export default function GroupScreen() {
   const setArchived = async (archived: boolean) => {
     const result = archived ? await archiveGroup(api, group.id) : await unarchiveGroup(api, group.id);
     if (!result.ok) {
-      showFailure(archived ? 'Couldn’t archive the group' : 'Couldn’t unarchive the group', result.error);
+      showFailure(archived ? 'The group wasn’t archived' : 'The group wasn’t unarchived', result.error, () => setArchived(archived));
       return;
     }
     changed(result.data);
-    announce(archived ? 'Group archived.' : 'Group unarchived.');
+    showToast('positive', `${group.name} ${archived ? 'archived' : 'unarchived'}.`);
   };
 
   const confirmArchive = () =>
@@ -373,22 +379,22 @@ export default function GroupScreen() {
       case 'set-role': {
         const result = await changeMemberRole(api, group.id, member.user.id, action.role);
         if (!result.ok) {
-          showFailure(`Couldn’t change ${name}’s role`, result.error);
+          showFailure('The role wasn’t changed', result.error, () => runMemberAction(member, action));
           return;
         }
         dispatchMembers({ type: 'replace', item: result.data });
-        announce(`${name} is now ${roleWithArticle(action.role)}.`);
+        showToast('positive', `${name} is now ${roleWithArticle(action.role)}.`);
         return;
       }
       case 'step-down': {
         // The server refuses it for the group's last admin (last_admin), and says why.
         const result = await changeMemberRole(api, group.id, member.user.id, action.role);
         if (!result.ok) {
-          showFailure('Couldn’t change your role', result.error);
+          showFailure('The role wasn’t changed', result.error, () => runMemberAction(member, action));
           return;
         }
         dispatchMembers({ type: 'replace', item: result.data });
-        announce(`You’re now ${roleWithArticle(action.role)}.`);
+        showToast('positive', `You’re now ${roleWithArticle(action.role)}.`);
         // What the person may do here has changed.
         loadGroup();
         return;
@@ -396,30 +402,28 @@ export default function GroupScreen() {
       case 'leave':
         confirmLeave();
         return;
-      case 'remove':
+      case 'remove': {
+        const removeFromGroup = async () => {
+          const result = await removeMember(api, group.id, member.user.id);
+          if (!result.ok && !isNotFound(result.error)) {
+            showFailure(`${name} wasn’t removed`, result.error, removeFromGroup);
+            return;
+          }
+          dispatchMembers({ type: 'remove', key: member.user.id });
+          showToast('positive', `${name} removed from ${group.name}.`);
+          loadGroup();
+        };
         Alert.alert(
           `Remove ${name} from ${group.name}?`,
           removeMemberMessage(group.privacy),
           [
             { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Remove',
-              style: 'destructive',
-              onPress: async () => {
-                const result = await removeMember(api, group.id, member.user.id);
-                if (!result.ok && !isNotFound(result.error)) {
-                  showFailure(`Couldn’t remove ${name}`, result.error);
-                  return;
-                }
-                dispatchMembers({ type: 'remove', key: member.user.id });
-                announce(`${name} was removed from the group.`);
-                loadGroup();
-              },
-            },
+            { text: 'Remove', style: 'destructive', onPress: removeFromGroup },
           ],
           { cancelable: true },
         );
         return;
+      }
     }
   };
 
@@ -595,7 +599,14 @@ export default function GroupScreen() {
         keyExtractor={(row) => row.key}
         renderItem={({ item }) =>
           item.kind === 'feed' ? (
-            <FeedRowView row={item.row} showGroup={false} now={now} onPressMore={openPostMenu} />
+            <FeedRowView
+              row={item.row}
+              showGroup={false}
+              now={now}
+              onPressMore={openPostMenu}
+              takeFocus={item.row.kind === 'post' && item.row.post.id === feed.focusPostId}
+              onTookFocus={feed.tookFocus}
+            />
           ) : item.kind === 'about' ? (
             <AboutGroup group={group} />
           ) : (

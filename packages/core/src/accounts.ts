@@ -6,10 +6,16 @@
  * All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
  */
 
+import type { OrgLogo } from './organisation';
+
 export type ClientKind = 'web' | 'mobile';
 export type OrgRole = 'owner' | 'admin' | 'member';
 export type InviteRole = Exclude<OrgRole, 'owner'>;
-export type UserStatus = 'active' | 'deactivated';
+/**
+ * `invited`: asked to join, not joined yet. Invited people appear only in the admin console
+ * (Enif); everywhere else lists active people.
+ */
+export type UserStatus = 'active' | 'invited' | 'deactivated';
 
 export interface UserSummary {
   id: string;
@@ -65,10 +71,12 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
-/** `GET /setup` */
+/** `GET /setup`: anyone may ask, signed in or not. */
 export interface SetupStatus {
   needsSetup: boolean;
   orgName: string | null;
+  /** The organisation's logo, or null: show Beacon's wordmark instead (see `orgBrand`). */
+  orgLogo: OrgLogo | null;
 }
 
 /** `POST /setup` */
@@ -134,6 +142,8 @@ export type PreferencesUpdate = Partial<Preferences>;
 export interface CreateInviteRequest {
   email: string;
   orgRole?: InviteRole;
+  /** The name to suggest when they accept, where they can change it. */
+  displayName?: string;
 }
 
 export interface CreateInviteResponse {
@@ -150,6 +160,124 @@ export interface InviteList {
 export interface InvitePreview {
   orgName: string;
   email: string;
+  /** The name given when they were invited, to suggest; `null` if none was. */
+  displayName: string | null;
+}
+
+/** An invited person's latest invite, in the admin console. */
+export interface PersonInvite {
+  id: string;
+  invitedBy: UserSummary;
+  createdAt: string;
+  expiresAt: string;
+  /**
+   * False once the link no longer works: expired, its sender was deactivated, or its sender no
+   * longer holds a role that may send it (an admin link from someone no longer an owner).
+   */
+  usable: boolean;
+}
+
+/** A person as the admin console lists them (`GET /admin/people`, Enif). */
+export interface AdminPerson {
+  id: string;
+  email: string;
+  /** `null` for an invited person whose name isn't known yet. */
+  displayName: string | null;
+  jobTitle: string | null;
+  department: string | null;
+  orgRole: OrgRole;
+  status: UserStatus;
+  /** When they joined, or for invited people, when they were first invited. */
+  createdAt: string;
+  deactivatedAt: string | null;
+  /** When they last used Beacon, from their signed-in devices; `null` if not known. */
+  lastActiveAt: string | null;
+  /** Made-up people from sample data: listed, never changed. */
+  isSample: boolean;
+  /** An invited person's latest invite; `null` for everyone else. */
+  invite: PersonInvite | null;
+}
+
+/** `GET /admin/people`: by name (people without a name yet by their email address). */
+export interface AdminPeoplePage extends Page<AdminPerson> {
+  /** Active owners (sample people never count). The organisation always keeps one. */
+  activeOwners: number;
+}
+
+/** `PUT /admin/people/{id}/role` */
+export interface ChangeOrgRoleRequest {
+  orgRole: OrgRole;
+}
+
+/** The admin console's filters for `GET /admin/people`. */
+export interface AdminPeopleFilters {
+  q?: string;
+  status?: UserStatus;
+  role?: OrgRole;
+}
+
+/** A column an import reads (`email` is required). */
+export type ImportColumn =
+  | 'email'
+  | 'name'
+  | 'title'
+  | 'department'
+  | 'location'
+  | 'managerEmail'
+  | 'role';
+
+/** What importing a row does. */
+export type ImportOutcome = 'create' | 'update' | 'unchanged' | 'problem';
+
+/** Something in a row to fix before the file can be imported. */
+export interface ImportProblem {
+  /** The cell at fault; `null` for the row as a whole. */
+  column: ImportColumn | null;
+  message: string;
+}
+
+/** A row of an imported file, and what importing it does. */
+export interface ImportRow {
+  /** The file's line where the row starts (the header is line 1). */
+  line: number;
+  email: string;
+  /** The name it gives, or the person's own. */
+  name: string | null;
+  outcome: ImportOutcome;
+  /** What it sets on someone new, or changes on someone already in Beacon. */
+  changes: ImportColumn[];
+  /** Whether they get a new invite link: everyone new, and invited people whose link changes. */
+  newLink: boolean;
+  problems: ImportProblem[];
+  /** What the row says that's left as it is, and why. */
+  notes: string[];
+}
+
+export interface ImportCounts {
+  create: number;
+  update: number;
+  unchanged: number;
+  problem: number;
+}
+
+/** `POST /admin/people/import/preview` and `POST /admin/people/import` */
+export interface ImportPeopleRequest {
+  /** The CSV file's text: UTF-8, at most 1 MiB. */
+  csv: string;
+}
+
+/** What importing a file would do (`POST /admin/people/import/preview`). */
+export interface ImportPreview {
+  rows: ImportRow[];
+  counts: ImportCounts;
+}
+
+/** What an import did (`POST /admin/people/import`). */
+export interface ImportResult extends ImportPreview {
+  /** Invite links sent: one per new person, and per invited person given a new link. */
+  invitesSent: number;
+  /** The result file: email, name, result, invite link, link expires. The links are nowhere else. */
+  resultCsv: string;
 }
 
 /** `POST /invites/{token}/accept` */
@@ -190,7 +318,16 @@ export type ApiErrorCode =
   // Altair: company announcements
   | 'announcement_exists'
   | 'announcement_limit'
-  | 'announcement_ended';
+  | 'announcement_ended'
+  // Enif: the admin console for people
+  | 'last_owner'
+  // Alpheratz: saved posts
+  | 'saved_limit'
+  // Eltanin: reporting content and moderation
+  | 'content_removed'
+  | 'case_resolved'
+  // Gacrux: required groups
+  | 'required_group';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

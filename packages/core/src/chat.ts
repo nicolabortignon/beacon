@@ -39,17 +39,29 @@ export interface ConversationMessage {
   id: string;
   conversationId: string;
   author: UserSummary;
+  /** Beacon Markdown; `''` once the message is deleted. */
   body: string;
   createdAt: string;
+  /**
+   * When it was deleted, or `null`. A deleted message stays in its place as a tombstone, with its
+   * author and time: show that it was removed, never an empty bubble.
+   */
+  deletedAt: string | null;
+  /** A moderator removed it after someone reported it: "Removed by a moderator". */
+  removedByModerator: boolean;
 }
 
 /** A conversation's newest message, for the list. */
 export interface ConversationMessagePreview {
   id: string;
   author: UserSummary;
-  /** Plain text, at most 140 characters; render as text. `null` when there's no text. */
+  /** Plain text, at most 140 characters; render as text. `null` when there's no text, or it was deleted. */
   excerpt: string | null;
   createdAt: string;
+  /** When it was deleted, or `null`: it's still the last message, shown as removed. */
+  deletedAt: string | null;
+  /** A moderator removed it: "Removed by a moderator". */
+  removedByModerator: boolean;
 }
 
 /** What the caller may do in a conversation. */
@@ -73,7 +85,7 @@ export interface Conversation {
   /** Everyone in it, the caller included. */
   memberCount: number;
   lastMessage: ConversationMessagePreview | null;
-  /** Messages from others after the caller's last read one, up to 100, which stands for "99+". */
+  /** Messages from others after the caller's last read one, up to 100, which stands for "99+". Deleted ones don't count. */
   unreadCount: number;
   /** The newest message the caller has read; "New messages" come after it. `null` when none. */
   lastReadMessageId: string | null;
@@ -190,7 +202,7 @@ export function cannotSendReason(
   if (conversation.viewer.canSend) return null;
   const other = conversation.kind === 'direct' ? conversation.members[0] : undefined;
   if (other && !other.active) {
-    return `${other.user.displayName}'s account is deactivated, so they can't receive messages.`;
+    return `${other.user.displayName}’s account is deactivated, so they can’t receive messages.`;
   }
-  return "You can't send messages in this conversation.";
+  return 'You can’t send messages in this conversation.';
 }

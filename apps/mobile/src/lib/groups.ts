@@ -5,6 +5,7 @@
 // leaving their organisation role. Copy is British English. Pure, so it can be unit-tested in Node.
 
 import type { Group, GroupMember, GroupPosting, GroupPrivacy, GroupRef, GroupRole, GroupSummary, OrgRole, Post } from '@beacon/core';
+import type { PostSettingsAction } from './postSettings';
 import { formatTimeAgo, parseTime } from './time';
 
 export const PRIVACY_OPTIONS: readonly GroupPrivacy[] = ['open', 'closed', 'secret'];
@@ -102,9 +103,9 @@ export function pendingRequestNote(group: Pick<Group, 'viewer'>): string | null 
     : 'You’ve asked to join. A group admin or moderator will answer your request.';
 }
 
-/** The alert's title when the header's Join group or Ask to join fails. */
+/** What didn't happen when the header's Join group or Ask to join fails, starting its toast (as on the web). */
 export function joinFailureTitle(group: Pick<Group, 'viewer'>): string {
-  return membershipAction(group) === 'join' ? 'Couldn’t join the group' : 'Couldn’t ask to join';
+  return membershipAction(group) === 'join' ? 'You didn’t join' : 'Your request wasn’t sent';
 }
 
 /** What would show a closed group's posts, when the server refuses them to the person. */
@@ -187,17 +188,28 @@ export function removeMemberMessage(privacy: GroupPrivacy): string {
 
 // Posts
 
-export type PostMenuAction = 'edit' | 'pin' | 'unpin' | 'announce' | 'delete';
+export type PostMenuAction = PostSettingsAction | 'edit' | 'pin' | 'unpin' | 'announce' | 'report' | 'delete';
 
 /**
- * A post's "More" sheet, from its viewer flags, and "Make an announcement…" when the reader may
- * publish it (`mayPublishAnnouncement`, in announcements.ts), before Delete as on the web.
+ * A post's "More" sheet, from its viewer flags: first the person's own settings, which everyone who
+ * can read the post has (save, follow, mute, or their opposites; while it's muted only Unmute speaks
+ * for notifications, since following would unmute it too), then what they may manage, with "Make an
+ * announcement…" when the reader may publish it (`mayPublishAnnouncement`, in announcements.ts),
+ * before Delete as on the web, and Report on others' posts (`mayReport`, in reports.ts) just before
+ * Delete, which stays last.
  */
-export function postMenuActions(post: Pick<Post, 'viewer' | 'pinned'>, { mayAnnounce = false }: { readonly mayAnnounce?: boolean } = {}): PostMenuAction[] {
-  const actions: PostMenuAction[] = [];
+export function postMenuActions(
+  post: Pick<Post, 'viewer' | 'pinned'>,
+  { mayAnnounce = false, mayReport = false }: { readonly mayAnnounce?: boolean; readonly mayReport?: boolean } = {},
+): PostMenuAction[] {
+  const { saved, following, muted } = post.viewer;
+  const actions: PostMenuAction[] = [saved ? 'unsave' : 'save'];
+  if (!muted) actions.push(following ? 'unfollow' : 'follow');
+  actions.push(muted ? 'unmute' : 'mute');
   if (post.viewer.canEdit) actions.push('edit');
   if (post.viewer.canPin) actions.push(post.pinned ? 'unpin' : 'pin');
   if (mayAnnounce) actions.push('announce');
+  if (mayReport) actions.push('report');
   if (post.viewer.canDelete) actions.push('delete');
   return actions;
 }
@@ -206,11 +218,12 @@ export function postMenuActions(post: Pick<Post, 'viewer' | 'pinned'>, { mayAnno
 
 /**
  * Whether to offer "Remove from group", following the plan's rules table: group admins can remove
- * anyone, moderators can remove members only. Nobody is removed from the company group, and people
- * leave rather than remove themselves.
+ * anyone, moderators can remove members only. Nobody is removed from the company group, nor anyone
+ * the organisation requires to be in the group (`isRequired`), and people leave rather than remove
+ * themselves.
  */
 export function canRemoveMember(group: Pick<GroupSummary, 'isCompany' | 'viewerRole'>, member: GroupMember, viewerId: string | null): boolean {
-  if (group.isCompany || member.user.id === viewerId) return false;
+  if (group.isCompany || member.user.id === viewerId || member.isRequired === true) return false;
   if (group.viewerRole === 'admin') return true;
   return group.viewerRole === 'moderator' && member.role === 'member';
 }

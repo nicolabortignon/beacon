@@ -1,6 +1,7 @@
 import {baseColor, focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode} from 'react';
 import {Link, type LinkProps} from 'react-aria-components';
+import {metaFont} from './meta' with {type: 'macro'};
 import {LabelWithUnread, UnreadBadge} from './unread';
 
 export interface TabBarItem {
@@ -113,9 +114,7 @@ const badgePlace = style({
 // Geist Mono at 12px, the native tab bar's label style. Bold keeps the same width in a monospaced
 // face, so selecting a tab doesn't shift its neighbours.
 const label = style<{isCurrent: boolean}>({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   fontWeight: {
     default: 'medium',
     isCurrent: 'bold'

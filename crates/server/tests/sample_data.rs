@@ -1716,6 +1716,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "deleted",
     ),
     (
+        "chat_messages (deleted_by) -> users, on delete no action",
+        "sample people never moderate",
+    ),
+    (
         "comment_mentions (user_id) -> users, on delete no action",
         "deleted; the text stays",
     ),
@@ -1734,6 +1738,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "comments (deleted_by) -> users, on delete no action",
         "sample people never delete",
+    ),
+    (
+        "content_reports (reporter_id) -> users, on delete cascade",
+        "sample people never report",
     ),
     (
         "conversation_members (user_id) -> users, on delete no action",
@@ -1764,8 +1772,21 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "deleted",
     ),
     (
+        "group_required_people (user_id) -> users, on delete cascade",
+        "only on sample groups' lists (a requirement never crosses the sample line), deleted \
+         with the people",
+    ),
+    (
+        "group_requirements (set_by) -> users, on delete set null",
+        "never (sample people can't sign in to require a group)",
+    ),
+    (
         "groups (created_by) -> users, on delete no action",
         "only sample groups, deleted first",
+    ),
+    (
+        "groups (deleted_by) -> users, on delete set null",
+        "sample people never delete groups (they can't sign in)",
     ),
     (
         "identities (user_id) -> users, on delete cascade",
@@ -1776,8 +1797,20 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "sample people never invite",
     ),
     (
+        "invites (user_id) -> users, on delete set null",
+        "sample people are never invited",
+    ),
+    (
         "media (owner_id) -> users, on delete no action",
         "sample people never upload",
+    ),
+    (
+        "moderation_cases (author_id) -> users, on delete cascade",
+        "cases about what sample people wrote go with them",
+    ),
+    (
+        "moderation_cases (resolved_by) -> users, on delete no action",
+        "sample people never moderate",
     ),
     (
         "notifications (actor_id) -> users, on delete cascade",
@@ -1812,10 +1845,18 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "sample people never edit",
     ),
     (
+        "post_subscriptions (user_id) -> users, on delete cascade",
+        "deleted with the people",
+    ),
+    (
         "post_views (user_id) -> users, on delete no action",
         "deleted",
     ),
     ("posts (author_id) -> users, on delete no action", "deleted"),
+    (
+        "saved_posts (user_id) -> users, on delete cascade",
+        "sample people never save; deleted with the people",
+    ),
     (
         "posts (deleted_by) -> users, on delete no action",
         "sample people never delete",
@@ -1845,11 +1886,31 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "group_members (group_id) -> groups, on delete cascade",
         "deleted with the group",
     ),
+    (
+        "group_requirements (group_id) -> groups, on delete cascade",
+        "deleted with the group",
+    ),
+    (
+        "group_required_people (group_id) -> group_requirements, on delete cascade",
+        "deleted with the requirement, which goes with the group",
+    ),
     ("posts (group_id) -> groups, on delete no action", "deleted"),
+    (
+        "notifications (group_id) -> groups, on delete cascade",
+        "deleted with the group",
+    ),
+    (
+        "moderation_cases (group_id) -> groups, on delete cascade",
+        "cases about what was in sample groups go with them",
+    ),
     // Into the posts that go.
     (
         "notifications (post_id) -> posts, on delete cascade",
         "deleted with the posts",
+    ),
+    (
+        "moderation_cases (post_id) -> posts, on delete cascade",
+        "cases about the posts, and their comments, go with them",
     ),
     (
         "announcements (post_id) -> posts, on delete no action",
@@ -1882,6 +1943,14 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "deleted",
     ),
     (
+        "post_subscriptions (post_id) -> posts, on delete cascade",
+        "deleted with the posts, real people's too",
+    ),
+    (
+        "saved_posts (post_id) -> posts, on delete cascade",
+        "deleted with the posts: real people's saves of sample posts go",
+    ),
+    (
         "post_views (post_id) -> posts, on delete no action",
         "deleted",
     ),
@@ -1911,6 +1980,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "notifications (comment_id, post_id) -> comments, on delete cascade",
         "deleted with the comments",
     ),
+    (
+        "moderation_cases (comment_id) -> comments, on delete cascade",
+        "cases about the comments go with them",
+    ),
     // Into the polls that go.
     (
         "poll_options (post_id) -> polls, on delete no action",
@@ -1933,7 +2006,30 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "conversation_members (conversation_id) -> conversations, on delete cascade",
         "deleted first",
     ),
+    // Into the messages that go.
+    (
+        "moderation_cases (message_id) -> chat_messages, on delete set null",
+        "a real person's message in a sample conversation keeps its case, the message gone; \
+         sample people's go with them",
+    ),
+    // Into cases, which go with what they're about.
+    (
+        "content_reports (case_id) -> moderation_cases, on delete cascade",
+        "deleted with their cases",
+    ),
+    (
+        "content_reports (snapshot_id) -> content_snapshots, on delete cascade",
+        "deleted with their cases",
+    ),
+    (
+        "content_snapshots (case_id) -> moderation_cases, on delete cascade",
+        "deleted with their cases",
+    ),
     // Into media, which removal only detaches.
+    (
+        "instance (logo_media_id) -> media, on delete no action",
+        "the organisation's logo is never sample media",
+    ),
     (
         "link_previews (image_media_id) -> media, on delete no action",
         "media rows stay",

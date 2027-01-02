@@ -5,7 +5,7 @@
 // has no admin area.
 
 import { acknowledgementWords, type AcknowledgementEntry, type AcknowledgementStatus, type Announcement, type AnnouncementReport } from '@beacon/core';
-import { Button, ListGroup, ListItem, Meter, ProgressCircle, SegmentedControl, Text, useTheme } from '@beacon/ui-native';
+import { Button, ListGroup, ListItem, Meter, ProgressCircle, SegmentedControl, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { AccessibilityInfo, Alert, View } from 'react-native';
@@ -21,14 +21,10 @@ import type { ApiError } from '@/lib/api';
 import { usePagedList } from '@/lib/engagement/usePagedList';
 import { useApi } from '@/lib/session';
 import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
+import { failureText, tryAgain } from '@/lib/toast';
 import { useNow } from '@/lib/useNow';
 
 const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
-
-/** Nothing opens when the session ended: sign-in is already showing. */
-function showDialog(dialog: { readonly title: string; readonly message: string } | null) {
-  if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
-}
 
 const isGone = (error: ApiError) => error.kind === 'http' && error.status === 404;
 
@@ -77,9 +73,19 @@ export default function AnnouncementScreen() {
   const title: TitleRef = useRef(null);
   const focusTitle = useFocusTitle(title);
 
+  // Only the latest load's answer is used (reloads can overlap), and none once the screen has gone.
+  const loads = useRef(0);
+  useEffect(
+    () => () => {
+      loads.current += 1;
+    },
+    [],
+  );
   const load = useCallback(
     async (signal?: AbortSignal) => {
+      const mine = ++loads.current;
       const result = await getAnnouncement(api, id, signal);
+      if (mine !== loads.current) return;
       if (result.ok) setState({ status: 'loaded', announcement: result.data });
       // A failed reload keeps the report on screen, unless the announcement has gone.
       else if (result.error.kind !== 'aborted') {
@@ -95,6 +101,9 @@ export default function AnnouncementScreen() {
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+  // Announcements changed (the realtime stream says one was published, ended or acknowledged, or the
+  // reader changed one): the report loads again, so it says when it has ended.
+  useEffect(() => announcementsStore.onInvalidate(() => void load()), [load]);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -192,16 +201,23 @@ function Actions({
   const api = useApi();
   const router = useRouter();
   const { spacing } = useTheme();
+  const showToast = useShowToast();
   const [busy, setBusy] = useState<'end' | 'unpublish' | null>(null);
   const { canEnd, canUnpublish } = announcement.viewer;
   if (!canEnd && !canUnpublish) return null;
+
+  /** Nothing shows once the session has ended: sign-in is already showing. */
+  const showFailure = (what: string, error: ApiError, retry: () => void) => {
+    const message = failureText(actionFailureDialog(what, error));
+    if (message !== null) showToast('negative', message, tryAgain(error, retry));
+  };
 
   const end = async () => {
     setBusy('end');
     const result = await endAnnouncement(api, announcement.id);
     setBusy(null);
     if (!result.ok) {
-      showDialog(actionFailureDialog('The announcement wasn’t ended', result.error));
+      showFailure('The announcement wasn’t ended', result.error, end);
       return;
     }
     onChanged(result.data);
@@ -215,11 +231,11 @@ function Actions({
     const result = await unpublishAnnouncement(api, announcement.id);
     setBusy(null);
     if (!result.ok) {
-      showDialog(actionFailureDialog('The announcement wasn’t unpublished', result.error));
+      showFailure('The announcement wasn’t unpublished', result.error, unpublish);
       return;
     }
     announcementsStore.invalidate();
-    announce('Announcement unpublished.');
+    showToast('positive', 'Announcement unpublished.');
     // Its report is gone: back to the list of announcements, which checks again (or to a new one).
     router.dismissTo('/announcements');
   };

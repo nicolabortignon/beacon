@@ -17,16 +17,17 @@ import CheckmarkCircleIcon from '@react-spectrum/s2/icons/CheckmarkCircle';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useId, useRef, useState} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
+import {VisuallyHidden} from 'react-aria-components';
 import {engagementApi} from '../../../lib/engagementApi';
 import {errorMessage} from '../../../lib/errors';
 import {formatRelativeTime, plural} from '../../../lib/format';
 import {problemOf} from '../../../lib/http';
 import {PeopleList} from '../PeopleList';
 import {announce} from '../../../ui/announce';
+import {MetaButton} from '../../../ui/MetaButton';
 import {writeOverFetches} from '../cacheWrites';
 import {patchCachedPost, postFilters} from '../postCache';
-import {metadataButton, metadataText, visuallyHidden} from '../styles';
+import {metadataText} from '../styles';
 import {useNow} from '../useNow';
 import {isPollClosed, pollSummary, votePercent} from './pollFormat';
 
@@ -287,7 +288,7 @@ function Results({postId, poll: current}: {postId: string; poll: Poll}) {
                       aria-hidden="true"
                       styles={iconStyle({size: 'S', color: 'neutral'})}
                     />
-                    <span className={visuallyHidden}>, your vote</span>
+                    <VisuallyHidden elementType="span">, your vote</VisuallyHidden>
                   </>
                 )}
               </span>
@@ -310,11 +311,7 @@ function Voters({postId, option}: {postId: string; option: PollOption}) {
   if (option.voteCount === 0) return <span className={metadataText}>{count}</span>;
   return (
     <DialogTrigger>
-      <AriaButton
-        aria-label={`${count} for ${option.text}`}
-        className={renderProps => metadataButton(renderProps)}>
-        {count}
-      </AriaButton>
+      <MetaButton aria-label={`${count} for ${option.text}`}>{count}</MetaButton>
       <Dialog isDismissible size="M">
         <Heading slot="title">{`Who voted for “${option.text}”`}</Heading>
         <Content>

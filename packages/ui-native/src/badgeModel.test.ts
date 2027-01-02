@@ -9,23 +9,11 @@ import {
   tabBarBadgeOptions,
   unreadLabel,
 } from './badgeModel';
+import { contrastRatio as contrast } from './contrast';
 import { buildTheme } from './themeModel';
 
 const schemes = ['light', 'dark'] as const;
 const theme = buildTheme('light', {}, { minTouchTarget: 44, systemMono: 'Menlo' });
-
-// WCAG 2.x contrast ratio of two `rgb(r, g, b)` colours.
-function luminance(rgb: string): number {
-  const [r, g, b] = (rgb.match(/\d+/g) ?? []).map((part) => {
-    const s = Number(part) / 255;
-    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
-}
-function contrast(a: string, b: string): number {
-  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
-}
 
 describe('formatBadgeCount', () => {
   it('shows counts up to 99 as they are', () => {

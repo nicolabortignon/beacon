@@ -94,10 +94,13 @@ export interface SeenChangedData {
 
 export type GroupRole = 'admin' | 'moderator' | 'member';
 
-/** `membership.changed`: your membership of a group, or your request to join it, changed. */
+/**
+ * `membership.changed`: your membership of a group, or your request to join it, changed; or the
+ * group was deleted (`role: null`, gone for everyone) or restored (your role again).
+ */
 export interface MembershipChangedData {
   groupId: string;
-  /** Your role now, or `null` when you aren't a member. Refetch the group. */
+  /** Your role now, or `null` when you aren't a member or the group was deleted. Refetch the group. */
   role: GroupRole | null;
 }
 
@@ -128,7 +131,10 @@ export type NotificationKind =
   | 'comment_mention'
   | 'post_comment'
   | 'comment_reply'
-  | 'poll_closed';
+  | 'poll_closed'
+  | 'followed_post_comment'
+  | 'group_admin_appointed'
+  | 'required_group_added';
 
 /**
  * `notification.created`: you have a new notification. It carries nothing of its content:
@@ -154,8 +160,13 @@ export interface ConversationMessage {
   id: string;
   conversationId: string;
   author: UserSummary;
+  /** `''` once the message is deleted. */
   body: string;
   createdAt: string;
+  /** When it was deleted (it stays as a tombstone in its place), or `null`. */
+  deletedAt: string | null;
+  /** A moderator removed it. */
+  removedByModerator: boolean;
 }
 
 /**
@@ -166,6 +177,18 @@ export interface ConversationMessage {
 export interface MessageCreatedData {
   conversationId: string;
   message: ConversationMessage;
+}
+
+/**
+ * `message.deleted`: a chat message was deleted for everyone. Keep it in its place as a tombstone
+ * ("Removed by a moderator" when `removedByModerator`), with its author and time, as
+ * `GET /conversations/{id}/messages` now shows it. Reaches the same people as `message.created`.
+ */
+export interface MessageDeletedData {
+  conversationId: string;
+  messageId: string;
+  deletedAt: string;
+  removedByModerator: boolean;
 }
 
 /** `conversation.updated`: a group was renamed, or its people or their roles changed; refetch it. */
@@ -208,6 +231,7 @@ export interface RealtimeEventMap {
   'announcement.acknowledged': AnnouncementAcknowledgedData;
   'notification.created': NotificationCreatedData;
   'message.created': MessageCreatedData;
+  'message.deleted': MessageDeletedData;
   'conversation.updated': ConversationUpdatedData;
   'conversation.membership.changed': ConversationMembershipChangedData;
 }
@@ -250,6 +274,7 @@ export const REALTIME_EVENT_TYPES = [
   'announcement.acknowledged',
   'notification.created',
   'message.created',
+  'message.deleted',
   'conversation.updated',
   'conversation.membership.changed',
 ] as const satisfies readonly RealtimeEventType[];

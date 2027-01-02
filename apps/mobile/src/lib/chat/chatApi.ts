@@ -1,0 +1,229 @@
+// Typed calls for chat (Arcturus), compiled against the server's OpenAPI contract as generated into
+// @beacon/api (../contract.ts). Every answer is parsed before screens see it: a malformed answer
+// becomes an `invalid-response` error instead of a crash while rendering, and one malformed
+// conversation or message in a list is dropped rather than hiding the rest.
+
+import {
+  CHAT_ROLES,
+  CONVERSATION_KINDS,
+  IDEMPOTENCY_KEY_HEADER,
+  type ChatRole,
+  type Conversation,
+  type ConversationKind,
+  type ConversationMember,
+  type ConversationMembers,
+  type ConversationMessage,
+  type ConversationMessagePreview,
+  type ConversationMessagesPage,
+  type ConversationViewer,
+  type ConversationsPage,
+  type UnreadCounts,
+} from '@beacon/core';
+import { parseUserSummary } from '../accountsApi';
+import { isRecord, type ApiClient, type ApiResult } from '../api';
+import { contractPath, type QueryParams, type RequestJson } from '../contract';
+import { parseUnreadCounts } from '../notificationsApi';
+import { nullableText, parseList, wholeNumber } from '../parsing';
+
+/** Conversations asked for at a time (the server's default; it allows up to 50). */
+export const CONVERSATIONS_PAGE_SIZE = 20;
+
+/** Messages asked for at a time (the server's default; it allows up to 50). */
+export const MESSAGES_PAGE_SIZE = 20;
+
+type ConversationsQuery = QueryParams<'/conversations', 'get'>;
+type MessagesQuery = QueryParams<'/conversations/{id}/messages', 'get'>;
+
+/** `GET /conversations`: the person's conversations, latest activity first. `cursor` null for the first page. */
+export function listConversations(
+  api: ApiClient,
+  query: { readonly cursor?: ConversationsQuery['cursor'] | null; readonly limit?: ConversationsQuery['limit'] },
+  signal?: AbortSignal,
+): Promise<ApiResult<ConversationsPage>> {
+  return api.request('GET', contractPath('/conversations'), {
+    query: { cursor: query.cursor, limit: query.limit ?? CONVERSATIONS_PAGE_SIZE },
+    signal,
+    parse: parseConversationsPage,
+  });
+}
+
+/** `GET /conversations/{id}`: `404` when there's no such conversation the caller is in. */
+export function getConversation(api: ApiClient, id: string, signal?: AbortSignal): Promise<ApiResult<Conversation>> {
+  return api.request('GET', contractPath('/conversations/{id}', { id }), { signal, parse: parseConversation });
+}
+
+/** `POST /conversations/direct`: the pair's one-to-one, made if it didn't exist (`201`) or as it is (`200`). */
+export function startDirectConversation(api: ApiClient, userId: string): Promise<ApiResult<Conversation>> {
+  const body: RequestJson<'/conversations/direct', 'post'> = { userId };
+  return api.request('POST', contractPath('/conversations/direct'), { body, parse: parseConversation });
+}
+
+/** `POST /conversations`: a new group, the caller its admin. A blank name is left out. */
+export function createConversation(api: ApiClient, memberIds: readonly string[], name: string | null): Promise<ApiResult<Conversation>> {
+  const trimmed = name?.trim() ?? '';
+  const body: RequestJson<'/conversations', 'post'> = { memberIds: [...memberIds], name: trimmed === '' ? null : trimmed };
+  return api.request('POST', contractPath('/conversations'), { body, parse: parseConversation });
+}
+
+/** `GET /conversations/{id}/members`: everyone in it, admins first, then by name. */
+export function listConversationMembers(api: ApiClient, id: string, signal?: AbortSignal): Promise<ApiResult<ConversationMembers>> {
+  return api.request('GET', contractPath('/conversations/{id}/members', { id }), {
+    signal,
+    parse: (data) => {
+      if (!isRecord(data)) return undefined;
+      const items = parseList(data.items, parseConversationMember);
+      return items === undefined ? undefined : { items };
+    },
+  });
+}
+
+/** `DELETE /conversations/{id}/members/{userId}` with the caller's own ID: leaves a group. */
+export function leaveConversation(api: ApiClient, id: string, myId: string): Promise<ApiResult<void>> {
+  return api.request('DELETE', contractPath('/conversations/{id}/members/{userId}', { id, userId: myId }));
+}
+
+/** `GET /conversations/{id}/messages`: the newest page without `before`, oldest first within it. */
+export function listMessages(
+  api: ApiClient,
+  id: string,
+  query: { readonly before?: MessagesQuery['before'] | null; readonly limit?: MessagesQuery['limit'] },
+  signal?: AbortSignal,
+): Promise<ApiResult<ConversationMessagesPage>> {
+  return api.request('GET', contractPath('/conversations/{id}/messages', { id }), {
+    query: { before: query.before, limit: query.limit ?? MESSAGES_PAGE_SIZE },
+    signal,
+    parse: parseMessagesPage,
+  });
+}
+
+/**
+ * `POST /conversations/{id}/messages`. Sending the same `Idempotency-Key` again with the same body (a
+ * retry after a lost answer) returns the message already sent, not a second one.
+ */
+export function sendMessage(api: ApiClient, id: string, body: string, idempotencyKey: string): Promise<ApiResult<ConversationMessage>> {
+  const request: RequestJson<'/conversations/{id}/messages', 'post'> = { body };
+  return api.request('POST', contractPath('/conversations/{id}/messages', { id }), {
+    body: request,
+    headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+    parse: parseConversationMessage,
+  });
+}
+
+/** `POST /conversations/{id}/read`: read up to and including `upTo` (the newest shown). The counts after. */
+export function markConversationRead(api: ApiClient, id: string, upTo: string): Promise<ApiResult<UnreadCounts>> {
+  const body: RequestJson<'/conversations/{id}/read', 'post'> = { upTo };
+  return api.request('POST', contractPath('/conversations/{id}/read', { id }), { body, parse: parseUnreadCounts });
+}
+
+// Parsing
+
+function isKind(value: unknown): value is ConversationKind {
+  return typeof value === 'string' && (CONVERSATION_KINDS as readonly string[]).includes(value);
+}
+
+function isRole(value: unknown): value is ChatRole {
+  return typeof value === 'string' && (CHAT_ROLES as readonly string[]).includes(value);
+}
+
+export function parseConversationMember(data: unknown): ConversationMember | undefined {
+  if (!isRecord(data) || !isRole(data.role) || typeof data.joinedAt !== 'string' || typeof data.active !== 'boolean') return undefined;
+  const user = parseUserSummary(data.user);
+  return user === undefined ? undefined : { user, role: data.role, joinedAt: data.joinedAt, active: data.active };
+}
+
+export function parseConversationMessage(data: unknown): ConversationMessage | undefined {
+  if (
+    !isRecord(data) ||
+    typeof data.id !== 'string' ||
+    typeof data.conversationId !== 'string' ||
+    typeof data.body !== 'string' ||
+    typeof data.createdAt !== 'string'
+  ) {
+    return undefined;
+  }
+  const author = parseUserSummary(data.author);
+  // A tombstone's fields (Eltanin); a message without them is one that's there.
+  const deletedAt = nullableText(data.deletedAt);
+  const removedByModerator = data.removedByModerator ?? false;
+  if (author === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
+  return { id: data.id, conversationId: data.conversationId, author, body: data.body, createdAt: data.createdAt, deletedAt, removedByModerator };
+}
+
+function parsePreview(data: unknown): ConversationMessagePreview | null | undefined {
+  if (data === null || data === undefined) return null;
+  if (!isRecord(data) || typeof data.id !== 'string' || typeof data.createdAt !== 'string') return undefined;
+  const author = parseUserSummary(data.author);
+  const excerpt = nullableText(data.excerpt);
+  // As on messages (Eltanin): a preview without them is of a message that's there.
+  const deletedAt = nullableText(data.deletedAt);
+  const removedByModerator = data.removedByModerator ?? false;
+  if (author === undefined || excerpt === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
+  return { id: data.id, author, excerpt, createdAt: data.createdAt, deletedAt, removedByModerator };
+}
+
+function parseViewer(data: unknown): ConversationViewer | undefined {
+  if (!isRecord(data)) return undefined;
+  const { canSend, canRename, canManageMembers, canLeave } = data;
+  if (typeof canSend !== 'boolean' || typeof canRename !== 'boolean' || typeof canManageMembers !== 'boolean' || typeof canLeave !== 'boolean') {
+    return undefined;
+  }
+  return { canSend, canRename, canManageMembers, canLeave };
+}
+
+/** A conversation. Malformed members are dropped; anything else malformed drops the conversation. */
+export function parseConversation(data: unknown): Conversation | undefined {
+  if (
+    !isRecord(data) ||
+    typeof data.id !== 'string' ||
+    !isKind(data.kind) ||
+    typeof data.createdAt !== 'string' ||
+    typeof data.lastActivityAt !== 'string'
+  ) {
+    return undefined;
+  }
+  const name = nullableText(data.name);
+  const members = parseList(data.members, parseConversationMember);
+  const memberCount = wholeNumber(data.memberCount);
+  const lastMessage = parsePreview(data.lastMessage);
+  const unreadCount = wholeNumber(data.unreadCount);
+  const lastReadMessageId = nullableText(data.lastReadMessageId);
+  const viewer = parseViewer(data.viewer);
+  if (
+    name === undefined ||
+    members === undefined ||
+    memberCount === undefined ||
+    lastMessage === undefined ||
+    unreadCount === undefined ||
+    lastReadMessageId === undefined ||
+    viewer === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    id: data.id,
+    kind: data.kind,
+    name,
+    members,
+    memberCount,
+    lastMessage,
+    unreadCount,
+    lastReadMessageId,
+    createdAt: data.createdAt,
+    lastActivityAt: data.lastActivityAt,
+    viewer,
+  };
+}
+
+function parseConversationsPage(data: unknown): ConversationsPage | undefined {
+  if (!isRecord(data)) return undefined;
+  const items = parseList(data.items, parseConversation);
+  const nextCursor = nullableText(data.nextCursor);
+  return items === undefined || nextCursor === undefined ? undefined : { items, nextCursor };
+}
+
+function parseMessagesPage(data: unknown): ConversationMessagesPage | undefined {
+  if (!isRecord(data)) return undefined;
+  const items = parseList(data.items, parseConversationMessage);
+  const olderCursor = nullableText(data.olderCursor);
+  return items === undefined || olderCursor === undefined ? undefined : { items, olderCursor };
+}

@@ -27,20 +27,19 @@ import {
   Tooltip,
   TooltipTrigger
 } from '@react-spectrum/s2';
-import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {queryOptions, useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {PageLayout} from '../app/PageLayout';
 import {accountsApi} from '../lib/accounts';
 import {
   ACTION_KINDS,
   ACTION_LABELS,
   type AuditFilters,
-  actionLabel,
   auditLogQuery,
   detailsText,
+  entryLabel,
   SYSTEM_ACTOR
 } from '../lib/auditLog';
 import {errorMessage} from '../lib/errors';
@@ -48,6 +47,8 @@ import {formatDateTime, formatFullDateTime} from '../lib/format';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {profileQuery, roleLine} from '../lib/people';
 import {useShowMore} from '../lib/useShowMore';
+import {MetaButton} from '../ui/MetaButton';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** Typing pauses this long before people are searched for the Person filter. */
 export const PERSON_SEARCH_DELAY_MS = 300;
@@ -57,28 +58,13 @@ const SYSTEM_NAME = 'Beacon';
 
 // Metadata: Geist Mono at a fixed 12px.
 const mono = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]'
+  ...metaFont()
 });
 
-// The time opens the entry; it looks like the metadata it is.
-const timeButton = style({
-  ...focusRing(),
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
-  color: {default: 'gray-700', isHovered: 'gray-900', forcedColors: 'ButtonText'},
-  textDecoration: {default: 'none', isHovered: 'underline', isFocusVisible: 'underline'},
-  backgroundColor: 'transparent',
-  borderStyle: 'none',
-  borderRadius: 'sm',
-  padding: 0,
-  minHeight: 24,
-  textAlign: 'start',
-  cursor: 'default',
-  disableTapHighlight: true
-});
+// The time opens the entry; it looks like the metadata it is. The table cell clips MetaButton's
+// wider hit area, so the button itself is at least 24 pixels tall (on touch screens the whole row,
+// at least 50 pixels tall, opens the entry too).
+const timeButton = style({minHeight: 24});
 
 // Filters sit side by side while they fit, then wrap.
 const filterBar = style({
@@ -217,7 +203,7 @@ export function AdminAuditPage() {
                   <Cell>
                     <Actor actor={entry.actor} />
                   </Cell>
-                  <Cell>{actionLabel(entry.action)}</Cell>
+                  <Cell>{entryLabel(entry)}</Cell>
                   <Cell>
                     <Target entry={entry} />
                   </Cell>
@@ -398,12 +384,9 @@ function EntryTime({entry, onOpen}: {entry: AuditEntry; onOpen: () => void}) {
   const short = formatDateTime(entry.createdAt);
   return (
     <TooltipTrigger placement="bottom">
-      <AriaButton
-        className={renderProps => timeButton(renderProps)}
-        aria-label={`${short}, show details`}
-        onPress={onOpen}>
+      <MetaButton styles={timeButton} aria-label={`${short}, show details`} onPress={onOpen}>
         <time dateTime={entry.createdAt}>{short}</time>
-      </AriaButton>
+      </MetaButton>
       <Tooltip>{formatFullDateTime(entry.createdAt)}</Tooltip>
     </TooltipTrigger>
   );
@@ -419,6 +402,10 @@ function Target({entry}: {entry: AuditEntry}): ReactNode {
   const {targetType, targetId, targetLabel, action} = entry;
   switch (targetType) {
     case 'group':
+      // A deleted group's page is gone until it's restored: its name, without a link.
+      if (entry.targetDeleted) {
+        return targetLabel ? `${targetLabel} (deleted group)` : 'A deleted group';
+      }
       return targetId && targetLabel ? (
         <Link href={groupHref(targetId)}>{targetLabel}</Link>
       ) : (
@@ -443,6 +430,8 @@ function Target({entry}: {entry: AuditEntry}): ReactNode {
       return targetLabel ? `Announcement: ${targetLabel}` : 'An announcement';
     case 'comment':
       return 'A comment';
+    case 'moderation_case':
+      return 'A report';
     case 'session':
       return 'A signed-in device';
     case 'instance':
@@ -457,7 +446,7 @@ function Target({entry}: {entry: AuditEntry}): ReactNode {
 function EntryDetails({entry}: {entry: AuditEntry}) {
   return (
     <Dialog isDismissible>
-      <Heading slot="title">{actionLabel(entry.action)}</Heading>
+      <Heading slot="title">{entryLabel(entry)}</Heading>
       <Content>
         <dl className={facts}>
           <dt className={factName}>When</dt>

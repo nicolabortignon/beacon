@@ -1,11 +1,12 @@
 // A post in a feed: its group (on feeds that mix groups), author, time, labels and body, with a
-// "More" action sheet built from the post's viewer flags, then its photos, files and link preview or
-// its poll, and its engagement footer (reactions, comments, seen by).
+// "More" action sheet (the person's own settings, then what the post's viewer flags allow), then its
+// photos, files and link preview or its poll, and its engagement footer (reactions, comments, seen
+// by).
 
 import { parseBeaconMarkdown, type Post } from '@beacon/core';
-import { ActionButton, Avatar, Text, useTheme } from '@beacon/ui-native';
+import { ActionButton, Avatar, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, Linking, Pressable, View } from 'react-native';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
@@ -13,48 +14,63 @@ import { PollView } from '@/components/engagement/PollView';
 import { PostEngagement } from '@/components/engagement/PostEngagement';
 import { Icon } from '@/components/Icon';
 import { PostMedia } from '@/components/media/PostMedia';
+import { useReportSheet } from '@/components/moderation/ReportSheet';
 import { announcementsStore, mayPublishAnnouncement } from '@/lib/announcements';
-import type { ApiError } from '@/lib/api';
 import { appEvents } from '@/lib/events';
 import { postMenuActions, type PostMenuAction } from '@/lib/groups';
 import { deletePost, pinPost, unpinPost } from '@/lib/groupsApi';
-import { failureDialog } from '@/lib/messages';
+import { POST_SETTINGS_COPY, changePostSetting, postSettingsMarker, type PostSettingsAction } from '@/lib/postSettings';
+import { mayReport } from '@/lib/reports';
 import { useApi, useSession } from '@/lib/session';
 import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
+import { useShowFailure } from '@/lib/toast';
 
-const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+type ManageAction = Exclude<PostMenuAction, PostSettingsAction>;
 
-/** Nothing opens when the session ended: sign-in is already showing. */
-function showFailure(title: string, error: ApiError) {
-  const dialog = failureDialog(title, error);
-  if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
-}
-
-const ACTION_LABELS: Readonly<Record<PostMenuAction, string>> = {
+const MANAGE_LABELS: Readonly<Record<ManageAction, string>> = {
   edit: 'Edit post',
   pin: 'Pin post',
   unpin: 'Unpin post',
   announce: 'Make an announcement…',
+  report: 'Report post',
   delete: 'Delete post',
 };
 
-const ACTION_HINTS: Readonly<Record<PostMenuAction, string>> = {
+const MANAGE_HINTS: Readonly<Record<ManageAction, string>> = {
   edit: 'Opens the post for editing',
   pin: 'Shows it at the top of the group’s posts',
   unpin: 'Returns it to its place among the group’s posts',
   announce: 'Pins it at the top of everyone’s Home until they acknowledge it',
+  report: 'Asks why, then tells the moderators',
   delete: 'Asks you to confirm first',
 };
 
+function isSettingsAction(action: PostMenuAction): action is PostSettingsAction {
+  return action in POST_SETTINGS_COPY;
+}
+
+/** Each action's label, named by what pressing it does ("Save post" or "Remove from saved"). */
+function actionLabel(action: PostMenuAction): string {
+  return isSettingsAction(action) ? POST_SETTINGS_COPY[action].label : MANAGE_LABELS[action];
+}
+
+function actionHint(action: PostMenuAction): string {
+  return isSettingsAction(action) ? POST_SETTINGS_COPY[action].hint : MANAGE_HINTS[action];
+}
+
 /**
- * Opens a post's action sheet: edit, pin or unpin, delete, as its viewer flags allow, and "Make an
- * announcement…" on the reader's own posts in the company group when they may publish.
+ * Opens a post's action sheet: the person's own settings (save, follow, mute, or their opposites),
+ * then edit, pin or unpin and delete, as its viewer flags allow, "Make an announcement…" on the
+ * reader's own posts in the company group when they may publish, and "Report post" on others' posts.
  */
 export function usePostMenu(): (post: Post) => void {
   const api = useApi();
   const router = useRouter();
   const showSheet = useActionSheet();
+  const openReport = useReportSheet();
   const userId = useSession().user?.id ?? null;
+  const showToast = useShowToast();
+  const showFailure = useShowFailure();
 
   return useCallback(
     (post: Post) => {
@@ -63,21 +79,26 @@ export function usePostMenu(): (post: Post) => void {
         // Already gone counts as done.
         if (result.ok || (result.error.kind === 'http' && result.error.status === 404)) {
           appEvents.emit({ type: 'post-removed', postId: post.id });
-          announce('Post deleted.');
+          showToast('positive', 'Post deleted.');
         } else {
-          showFailure('Couldn’t delete the post', result.error);
+          showFailure('The post wasn’t deleted', result.error, remove);
         }
       };
       const setPinned = async (pinned: boolean) => {
         const result = pinned ? await pinPost(api, post.id) : await unpinPost(api, post.id);
         if (result.ok) {
           appEvents.emit({ type: 'post-updated', post: result.data });
-          announce(pinned ? 'Post pinned.' : 'Post unpinned.');
+          showToast('positive', pinned ? 'Post pinned.' : 'Post unpinned.');
         } else {
-          showFailure(pinned ? 'Couldn’t pin the post' : 'Couldn’t unpin the post', result.error);
+          showFailure(pinned ? 'The post wasn’t pinned' : 'The post wasn’t unpinned', result.error, () => setPinned(pinned));
         }
       };
       const run = (action: PostMenuAction) => {
+        if (isSettingsAction(action)) {
+          // Shown at once on every screen listing the post, confirmed once the server has it.
+          void changePostSetting({ api, emit: appEvents.emit, announce: (message) => showToast('positive', message), fail: showFailure }, post, action);
+          return;
+        }
         switch (action) {
           case 'edit':
             router.push({ pathname: '/compose', params: { postId: post.id } });
@@ -88,6 +109,9 @@ export function usePostMenu(): (post: Post) => void {
             return;
           case 'announce':
             router.push({ pathname: '/announcements/new', params: { postId: post.id } });
+            return;
+          case 'report':
+            openReport({ kind: 'post', id: post.id });
             return;
           case 'delete':
             Alert.alert(
@@ -107,16 +131,16 @@ export function usePostMenu(): (post: Post) => void {
       const mayAnnounce = mayPublishAnnouncement(post, userId, announcementsStore.snapshot());
       showSheet({
         title: `Post by ${post.author.displayName}`,
-        actions: postMenuActions(post, { mayAnnounce }).map((action) => ({
+        actions: postMenuActions(post, { mayAnnounce, mayReport: mayReport({ authorId: post.author.id }, userId) }).map((action) => ({
           key: action,
-          label: ACTION_LABELS[action],
+          label: actionLabel(action),
           destructive: action === 'delete',
-          accessibilityHint: ACTION_HINTS[action],
+          accessibilityHint: actionHint(action),
           onPress: () => run(action),
         })),
       });
     },
-    [api, router, showSheet, userId],
+    [api, router, showSheet, openReport, userId, showToast, showFailure],
   );
 }
 
@@ -127,9 +151,16 @@ export interface PostCardProps {
   /** For relative times; the list updates it every minute. */
   now: number;
   onPressMore: (post: Post) => void;
+  /** Screen readers move to the post (its author, who and when), once it has scrolled into place. */
+  takeFocus?: boolean;
+  /** Called once focus has been moved, so it isn't moved again. */
+  onTookFocus?: () => void;
 }
 
-export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMore }: PostCardProps) {
+/** Long enough for a list scrolled to the top to settle before screen readers move. */
+const FOCUS_AFTER_SCROLL_MS = 500;
+
+export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMore, takeFocus = false, onTookFocus }: PostCardProps) {
   const theme = useTheme();
   const { colors, spacing, cornerRadius } = theme;
   const router = useRouter();
@@ -141,16 +172,33 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
   // "Make an announcement…" is only ever on the reader's own posts, which they can always delete, so
   // the button is there whenever it would be offered.
   const hasActions = postMenuActions(post).length > 0;
+  // "Muted", for the reader only: why the post's comments and mentions don't reach them.
+  const marker = postSettingsMarker(post.viewer);
 
-  const openLink = useCallback((href: string) => {
-    Linking.openURL(href).catch(() => Alert.alert('Couldn’t open the link', href, undefined, { cancelable: true }));
-  }, []);
+  const showToast = useShowToast();
+  const openLink = useCallback(
+    (href: string) => {
+      Linking.openURL(href).catch(() => showToast('negative', 'Couldn’t open the link'));
+    },
+    [showToast],
+  );
   const openPerson = useCallback((userId: string) => router.push({ pathname: '/people/[id]', params: { id: userId } }), [router]);
   const openHashtag = useCallback((tag: string) => router.push({ pathname: '/hashtags/[tag]', params: { tag } }), [router]);
 
+  // The author's link says who wrote it, and when: screen readers start there.
+  const authorLink = useRef<ComponentRef<typeof Pressable>>(null);
+  useEffect(() => {
+    if (!takeFocus) return;
+    const timer = setTimeout(() => {
+      if (authorLink.current !== null) AccessibilityInfo.sendAccessibilityEvent(authorLink.current, 'focus');
+      onTookFocus?.();
+    }, FOCUS_AFTER_SCROLL_MS);
+    return () => clearTimeout(timer);
+  }, [takeFocus, onTookFocus]);
+
   return (
     <View style={{ backgroundColor: colors.backgroundLayer1, borderRadius: cornerRadius.large, borderCurve: 'continuous', padding: spacing[300], gap: spacing[200] }}>
-      {showGroup || post.pinned ? (
+      {showGroup || post.pinned || marker !== null ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing[200], marginTop: -spacing[100], marginBottom: -spacing[100] }}>
           {showGroup ? (
             <Pressable
@@ -176,20 +224,27 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
               </Text>
             </Pressable>
           ) : null}
-          {post.pinned ? (
-            <View
-              accessible
-              accessibilityLabel="Pinned post"
-              style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[75], minHeight: theme.minTouchTarget, marginLeft: showGroup ? 'auto' : 0 }}
-            >
-              <Icon name="pin" color={colors.neutralSubduedContent} size={16} />
-              <Text variant="meta">Pinned</Text>
+          {post.pinned || marker !== null ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: spacing[200], marginLeft: showGroup ? 'auto' : 0 }}>
+              {post.pinned ? (
+                <View accessible accessibilityLabel="Pinned post" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[75], minHeight: theme.minTouchTarget }}>
+                  <Icon name="pin" color={colors.neutralSubduedContent} size={16} />
+                  <Text variant="meta">Pinned</Text>
+                </View>
+              ) : null}
+              {marker !== null ? (
+                <View accessible accessibilityLabel={marker.spoken} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[75], minHeight: theme.minTouchTarget }}>
+                  <Icon name={marker.icon} color={colors.neutralSubduedContent} size={16} />
+                  <Text variant="meta">{marker.text}</Text>
+                </View>
+              ) : null}
             </View>
           ) : null}
         </View>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing[200] }}>
         <Pressable
+          ref={authorLink}
           accessibilityRole="link"
           accessibilityLabel={[post.author.displayName, spokenTime, edited ? 'edited' : null].filter((part) => part !== null).join(', ')}
           accessibilityHint="Opens their profile"

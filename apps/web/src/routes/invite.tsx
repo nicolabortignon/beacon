@@ -143,7 +143,7 @@ function SignOutFirst({
   });
   return (
     <AuthLayout
-      title={`Join ${invite.orgName}`}
+      title="Join"
       heading={`Join ${invite.orgName}`}
       intro={
         `You’re signed in as ${user.displayName} (${user.email}). To accept this invite for ` +
@@ -189,7 +189,8 @@ function AcceptInvite({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [displayName, setDisplayName] = useState('');
+  // The name they were invited with, if any, to keep or change.
+  const [displayName, setDisplayName] = useState(invite.displayName ?? '');
   const [password, setPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<{
@@ -246,7 +247,7 @@ function AcceptInvite({
 
   return (
     <AuthLayout
-      title={`Join ${invite.orgName}`}
+      title="Join"
       heading={`Join ${invite.orgName}`}
       intro={
         `You’ve been invited to ${invite.orgName} on Beacon. Choose the name colleagues will ` +

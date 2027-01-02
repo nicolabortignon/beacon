@@ -1,23 +1,19 @@
-import {
-  Button,
-  ButtonGroup,
-  Content,
-  IllustratedMessage,
-  LinkButton,
-  ProgressCircle
-} from '@react-spectrum/s2';
+import {Button, ButtonGroup, Content, IllustratedMessage, LinkButton} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams, useSearch} from '@tanstack/react-router';
 import {useMemo} from 'react';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
 import {groupHref} from '../lib/links';
 import {postQuery} from '../lib/posts';
+import {isRemovedByModerator, RemovedPost} from '../moderation/RemovedPost';
 import {useReportViewOnOpen} from '../posts/engagement/useViewReport';
 import {PostCard} from '../posts/PostCard';
+import {LoadingHeadingText, PostPagePlaceholders} from '../ui/PageSkeletons';
 
 /**
  * A single post, as reached from its time link or a shared address. With `?comment=` (and
@@ -35,18 +31,25 @@ export function PostPage() {
   useReportViewOnOpen(post.data);
 
   if (post.isPending) {
+    // As PostPageSkeleton, but in this PageLayout, so the heading (focused after navigating)
+    // stays the same element when the post arrives.
     return (
-      <PageLayout title="Post" heading="Loading post…" isNarrow>
-        <ProgressCircle isIndeterminate aria-label="Loading post" />
+      <PageLayout
+        title="Post"
+        heading={<LoadingHeadingText status="Loading post…" placeholder="Post by someone" />}
+        isNarrow>
+        <PostPagePlaceholders />
       </PageLayout>
     );
   }
   if (post.isError) {
+    // A moderator's removal answers 410 to those who could read the post (Eltanin).
+    if (isRemovedByModerator(post.error)) return <RemovedPost />;
     // Deleted posts and posts in groups the reader can't see both answer 404.
     const notFound = problemOf(post.error)?.status === 404;
     return (
       <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-        <title>{`${notFound ? 'Post not found' : 'Post unavailable'} · Beacon`}</title>
+        <DocumentTitle page={notFound ? 'Post not found' : 'Post unavailable'} />
         <IllustratedMessage>
           <PageHeading>
             {notFound ? 'This post isn’t available' : 'This post couldn’t be loaded'}

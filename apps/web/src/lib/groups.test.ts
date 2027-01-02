@@ -1,7 +1,7 @@
 import {CLIENT_HEADER, type GroupRole} from '@beacon/core';
 import {describe, expect, it, vi} from 'vitest';
 import {json, noContent} from '../test/mockApi';
-import {canRemoveMember, groupsApi} from './groups';
+import {canRemoveMember, groupsApi, memberRemoval} from './groups';
 
 /** Answers every request with `response`, and keeps the requests. */
 function answerWith(response: () => Response) {
@@ -92,5 +92,26 @@ describe('canRemoveMember (the plan’s rules table)', () => {
 
   it('never offers it on yourself: you leave instead', () => {
     expect(offer('admin', 'admin', {userId: ME})).toBe(false);
+  });
+
+  it('offers it as unavailable for someone the organisation requires, to whoever could remove them', () => {
+    const removal = (viewerRole: GroupRole, isRequired: boolean | null) =>
+      memberRemoval({
+        group: {isCompany: false, viewerRole},
+        member: {role: 'member', user: {id: THEM}, isRequired},
+        viewerId: ME
+      });
+    expect(removal('admin', true)).toBe('required');
+    expect(removal('moderator', true)).toBe('required');
+    expect(removal('admin', false)).toBe('available');
+    expect(removal('admin', null)).toBe('available');
+    expect(removal('member', true)).toBe('none');
+    expect(
+      canRemoveMember({
+        group: {isCompany: false, viewerRole: 'admin'},
+        member: {role: 'member', user: {id: THEM}, isRequired: true},
+        viewerId: ME
+      })
+    ).toBe(false);
   });
 });

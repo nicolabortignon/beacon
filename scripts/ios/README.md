@@ -26,7 +26,7 @@ source scripts/dev/env.sh
 scripts/ios/testflight.sh                      # version and build number from app.json
 scripts/ios/testflight.sh --build-number 14    # upload the same version again with a new build number
 scripts/ios/testflight.sh --compile-only       # just check that the Release build compiles, unsigned
-node scripts/ios/asc.mjs builds com.beacon.app # the latest uploads and whether Apple has processed them
+node scripts/ios/asc.mjs builds com.w1t.beacon # the latest uploads and whether Apple has processed them
 ```
 
 **Version and build numbers**

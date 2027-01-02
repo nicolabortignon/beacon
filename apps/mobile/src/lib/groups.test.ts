@@ -31,6 +31,7 @@ const NO_FLAGS: GroupViewer = {
   canJoin: false,
   canRequest: false,
   canLeave: false,
+  isRequired: false,
 };
 
 const group = (viewer: Partial<GroupViewer> = {}, overrides: Partial<Group> = {}): Group => ({
@@ -50,10 +51,11 @@ const group = (viewer: Partial<GroupViewer> = {}, overrides: Partial<Group> = {}
   ...overrides,
 });
 
-const member = (id: string, role: GroupRole): GroupMember => ({
+const member = (id: string, role: GroupRole, isRequired: boolean | null = null): GroupMember => ({
   user: { id, displayName: `Person ${id}`, jobTitle: null, department: null },
   role,
   joinedAt: '',
+  isRequired,
 });
 
 describe('the group header', () => {
@@ -78,8 +80,8 @@ describe('the group header', () => {
     expect(membershipAction(waiting)).toBe('join');
     expect(groupMenuActions(waiting, true)).toEqual(['cancel-request']);
     expect(groupMenuActions(group({ pendingRequest: true }), true)).toEqual([]);
-    expect(joinFailureTitle(outside)).toBe('Couldn’t join the group');
-    expect(joinFailureTitle(group({ canRequest: true }))).toBe('Couldn’t ask to join');
+    expect(joinFailureTitle(outside)).toBe('You didn’t join');
+    expect(joinFailureTitle(group({ canRequest: true }))).toBe('Your request wasn’t sent');
   });
 
   it('notes a pending request, saying whether there’s any need to wait', () => {
@@ -136,18 +138,33 @@ describe('posting', () => {
 describe('post actions', () => {
   const post = (flags: Partial<Post['viewer']>, pinned = false) => ({ viewer: postViewer(flags), pinned });
 
-  it('follow the post’s viewer flags', () => {
-    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: false }))).toEqual([]);
-    expect(postMenuActions(post({ canEdit: true, canDelete: true, canPin: false }))).toEqual(['edit', 'delete']);
-    expect(postMenuActions(post({ canEdit: false, canDelete: true, canPin: true }))).toEqual(['pin', 'delete']);
-    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: true }, true))).toEqual(['unpin']);
+  const own = ['save', 'follow', 'mute'];
+
+  it('follow the post’s viewer flags, after the person’s own settings', () => {
+    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: false }))).toEqual(own);
+    expect(postMenuActions(post({ canEdit: true, canDelete: true, canPin: false }))).toEqual([...own, 'edit', 'delete']);
+    expect(postMenuActions(post({ canEdit: false, canDelete: true, canPin: true }))).toEqual([...own, 'pin', 'delete']);
+    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: true }, true))).toEqual([...own, 'unpin']);
+  });
+
+  it('name the person’s own settings by what pressing them does', () => {
+    expect(postMenuActions(post({ saved: true, following: true }))).toEqual(['unsave', 'unfollow', 'mute']);
+    // While muted, only Unmute speaks for notifications: following would unmute it too.
+    expect(postMenuActions(post({ muted: true }))).toEqual(['save', 'unmute']);
   });
 
   it('offer making it an announcement, before deleting, when the reader may publish it', () => {
-    const own = post({ canEdit: true, canDelete: true, canPin: true });
-    expect(postMenuActions(own, { mayAnnounce: true })).toEqual(['edit', 'pin', 'announce', 'delete']);
-    expect(postMenuActions(own, { mayAnnounce: false })).toEqual(['edit', 'pin', 'delete']);
-    expect(postMenuActions(post({}), { mayAnnounce: true })).toEqual(['announce']);
+    const theirs = post({ canEdit: true, canDelete: true, canPin: true });
+    expect(postMenuActions(theirs, { mayAnnounce: true })).toEqual([...own, 'edit', 'pin', 'announce', 'delete']);
+    expect(postMenuActions(theirs, { mayAnnounce: false })).toEqual([...own, 'edit', 'pin', 'delete']);
+    expect(postMenuActions(post({}), { mayAnnounce: true })).toEqual([...own, 'announce']);
+  });
+
+  it('offer reporting it, before deleting, when the reader may report it', () => {
+    const moderated = post({ canPin: true, canDelete: true });
+    expect(postMenuActions(moderated, { mayReport: true })).toEqual([...own, 'pin', 'report', 'delete']);
+    expect(postMenuActions(moderated, { mayReport: false })).toEqual([...own, 'pin', 'delete']);
+    expect(postMenuActions(post({}), { mayReport: true })).toEqual([...own, 'report']);
   });
 });
 
@@ -164,6 +181,15 @@ describe('removing members (the plan’s rules table)', () => {
     expect(canRemoveMember(moderator, member('u-2', 'member'), 'u-1')).toBe(true);
     expect(canRemoveMember(moderator, member('u-2', 'moderator'), 'u-1')).toBe(false);
     expect(canRemoveMember(moderator, member('u-2', 'admin'), 'u-1')).toBe(false);
+  });
+
+  it('never offers it for someone the organisation requires to be in the group', () => {
+    const admin = { isCompany: false, viewerRole: 'admin' as const };
+    expect(canRemoveMember(admin, member('u-2', 'member', true), 'u-1')).toBe(false);
+    expect(canRemoveMember(admin, member('u-2', 'member', false), 'u-1')).toBe(true);
+    expect(memberActions(group({ canChangeRoles: true }, { viewerRole: 'admin' }), member('u-2', 'member', true), 'u-1')).not.toContainEqual({
+      kind: 'remove',
+    });
   });
 
   it('never offers it to members, non-members, or in the company group', () => {

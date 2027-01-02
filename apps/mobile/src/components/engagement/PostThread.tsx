@@ -1,18 +1,19 @@
 // The body of a post's screen once the post has loaded: the post, then its comments ("View earlier
 // comments" above, replies under each comment on request), and the comment bar docked at the
 // bottom, above the keyboard. A long press on a comment opens an action sheet (React, Reply, Copy
-// text, Edit, Delete, as its viewer flags allow). People who can't comment see why instead of the bar,
-// except while editing a comment of theirs, which authors who left an open group can still do. Opened
-// from a link to a comment (a notification), it loads the thread until that comment is there, scrolls
-// to it and moves screen readers to it, unless the reader has started scrolling, typing or pressing
-// things first.
+// text, Edit, Delete, as its viewer flags allow, and Report on others' comments). People who can't
+// comment see why instead of the bar, except while editing a comment of theirs, which authors who
+// left an open group can still do. Opened from a link to a comment (a notification), it loads the
+// thread until that comment is there, scrolls to it and moves screen readers to it, unless the
+// reader has started scrolling, typing or pressing things first.
 
 import type { Comment, Post, ReactionType } from '@beacon/core';
-import { MAX_CONTENT_WIDTH, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { MAX_CONTENT_WIDTH, ProgressCircle, Text, useShowToast, useTheme, useToastBottomInset } from '@beacon/ui-native';
 import * as Clipboard from 'expo-clipboard';
+import { useIsFocused } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
-import { Alert, FlatList, KeyboardAvoidingView, Platform, TextInput, View } from 'react-native';
+import { Alert, FlatList, KeyboardAvoidingView, Platform, TextInput, View, type LayoutChangeEvent } from 'react-native';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { CommentBar } from '@/components/engagement/CommentBar';
 import { CommentRow, EarlierCommentsRow, PendingCommentRow, RepliesControlRow } from '@/components/engagement/CommentRows';
@@ -20,6 +21,7 @@ import { CommentsClosedNotice } from '@/components/engagement/CommentsClosedNoti
 import { PostScreenContext } from '@/components/engagement/PostScreenContext';
 import { ReactionPicker } from '@/components/engagement/ReactionPicker';
 import { useActionSheet } from '@/components/ActionSheetHost';
+import { useReportSheet } from '@/components/moderation/ReportSheet';
 import { PostCard } from '@/components/PostCard';
 import { serializeSegments } from '@/lib/composer/segments';
 import type { BodyRejection } from '@/lib/composer/submission';
@@ -46,8 +48,11 @@ import { useCommentThread } from '@/lib/engagement/useCommentThread';
 import type { ReactionControls } from '@/lib/engagement/useReaction';
 import { useReportOpened } from '@/lib/engagement/useViewReporting';
 import { appEvents } from '@/lib/events';
-import { announce, showFailure } from '@/lib/feedback';
+import { announce } from '@/lib/feedback';
+import { mayReport } from '@/lib/reports';
 import { useApi, useSession } from '@/lib/session';
+import { systemConfirmsCopy, useShowFailure } from '@/lib/toast';
+import { useKeyboardHeight } from '@/lib/useKeyboardVisible';
 
 interface PickerRequest {
   readonly subject: string;
@@ -74,8 +79,19 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
   const { colors, spacing } = useTheme();
   const headerHeight = useHeaderHeight();
   const showSheet = useActionSheet();
+  const openReport = useReportSheet();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const list = useRef<FlatList<ThreadRow>>(null);
+  const showToast = useShowToast();
+  const showFailure = useShowFailure();
+
+  // While the screen is on show, its toasts sit above the comment bar (or the notice in its place),
+  // and on iOS above the keyboard the bar rides on: Android makes room for the keyboard itself.
+  const [dockedHeight, setDockedHeight] = useState<number | null>(null);
+  const keyboardHeight = useKeyboardHeight();
+  const focused = useIsFocused();
+  useToastBottomInset(focused && dockedHeight !== null ? dockedHeight + keyboardHeight : null);
+  const measureDocked = useCallback((event: LayoutChangeEvent) => setDockedHeight(event.nativeEvent.layout.height), []);
 
   // Opening the post's page counts as seeing it.
   useReportOpened({ id: post.id, authorId: post.author.id });
@@ -137,15 +153,25 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
     [selfId, focusBar],
   );
 
-  const copy = useCallback((text: string) => {
-    Clipboard.setStringAsync(text).then(
-      () => announce('Copied.'),
-      () => Alert.alert('Couldn’t copy the text', undefined, undefined, { cancelable: true }),
-    );
-  }, []);
+  const copy = useCallback(
+    (text: string) => {
+      Clipboard.setStringAsync(text).then(
+        // Android 13 and later show what was copied themselves.
+        () => (systemConfirmsCopy(Platform.OS, Platform.Version) ? announce('Copied.') : showToast('positive', 'Copied.')),
+        () => showToast('negative', 'Couldn’t copy the text'),
+      );
+    },
+    [showToast],
+  );
 
   const confirmDelete = useCallback(
-    (comment: Comment) =>
+    (comment: Comment) => {
+      const reply = comment.parentId !== null;
+      const deleteComment = async () => {
+        const result = await remove(comment);
+        if (result.ok) showToast('positive', reply ? 'Reply deleted.' : 'Comment deleted.');
+        else showFailure(reply ? 'The reply wasn’t deleted' : 'The comment wasn’t deleted', result.error, deleteComment);
+      };
       Alert.alert(
         'Delete this comment?',
         comment.parentId === null && comment.replyCount > 0
@@ -153,20 +179,13 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
           : 'It will be removed for everyone, and this can’t be undone.',
         [
           { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Delete',
-            style: 'destructive',
-            onPress: async () => {
-              const result = await remove(comment);
-              if (result.ok) announce('Comment deleted.');
-              else showFailure('Couldn’t delete the comment', result.error);
-            },
-          },
+          { text: 'Delete', style: 'destructive', onPress: deleteComment },
         ],
         // Back closes it on Android, as Cancel does.
         { cancelable: true },
-      ),
-    [remove],
+      );
+    },
+    [remove, showToast, showFailure],
   );
 
   const openActions = useCallback(
@@ -186,6 +205,9 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
             dispatchBar({ type: 'edit', comment });
             focusBar();
             return;
+          case 'report':
+            openReport({ kind: 'comment', id: comment.id });
+            return;
           case 'delete':
             confirmDelete(comment);
             return;
@@ -193,7 +215,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
       };
       showSheet({
         title: `Comment by ${comment.author.displayName}`,
-        actions: commentActions(comment).map((action) => ({
+        actions: commentActions(comment, { mayReport: mayReport({ authorId: comment.author.id }, selfId) }).map((action) => ({
           key: action,
           label: COMMENT_ACTION_LABELS[action],
           destructive: action === 'delete',
@@ -202,7 +224,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
         })),
       });
     },
-    [pick, reply, copy, focusBar, confirmDelete, showSheet],
+    [pick, reply, copy, focusBar, confirmDelete, showSheet, openReport, selfId],
   );
 
   /**
@@ -369,7 +391,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
         </Text>
         {!state.loaded && state.status === 'loading' ? (
           <View style={{ paddingVertical: spacing[300], alignItems: 'center' }}>
-            <ProgressCircle label="Loading comments" />
+            <ProgressCircle label="Loading comments" size="S" />
           </View>
         ) : !state.loaded && state.status === 'error' && state.error !== null ? (
           <ErrorNotice error={state.error} onRetry={retry} />
@@ -415,21 +437,23 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
             alignSelf: 'center',
           }}
         />
-        {commentBarVisible(canComment, bar) ? (
-          <CommentBar
-            bar={bar}
-            dispatch={dispatchBar}
-            inputRef={input}
-            onSend={send}
-            onSaveEdit={saveEdit}
-            // Someone who can't comment gets the bar only to edit, so it's new then: it takes the caret itself.
-            autoFocus={focusComment || bar.mode.kind === 'edit'}
-            onFocus={takeOver}
-            rejected={restoredRejection}
-          />
-        ) : (
-          <CommentsClosedNotice post={post} />
-        )}
+        <View onLayout={measureDocked}>
+          {commentBarVisible(canComment, bar) ? (
+            <CommentBar
+              bar={bar}
+              dispatch={dispatchBar}
+              inputRef={input}
+              onSend={send}
+              onSaveEdit={saveEdit}
+              // Someone who can't comment gets the bar only to edit, so it's new then: it takes the caret itself.
+              autoFocus={focusComment || bar.mode.kind === 'edit'}
+              onFocus={takeOver}
+              rejected={restoredRejection}
+            />
+          ) : (
+            <CommentsClosedNotice post={post} />
+          )}
+        </View>
         {picker !== null ? (
           <ReactionPicker visible={pickerVisible} current={picker.current} onChoose={picker.choose} onClose={() => setPickerVisible(false)} subject={picker.subject} />
         ) : null}

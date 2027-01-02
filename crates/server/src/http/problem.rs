@@ -97,6 +97,18 @@ pub enum ErrorCode {
     AnnouncementLimit,
     /// The announcement has ended: it's no longer pinned and takes no more acknowledgements.
     AnnouncementEnded,
+    /// The organisation would be left without an active owner: make someone else an owner
+    /// first.
+    LastOwner,
+    /// The person has saved the most posts Beacon keeps: remove some from Saved first.
+    SavedLimit,
+    /// A moderator removed this content: show that it was removed, not what it said.
+    ContentRemoved,
+    /// The reports were already decided (dismissed, or the content removed).
+    CaseResolved,
+    /// The organisation requires this group: the people it's required for can't leave it or be
+    /// removed, and it can't be archived, until an owner or admin stops requiring it.
+    RequiredGroup,
 }
 
 /// One rejected field of a request.
@@ -251,6 +263,17 @@ pub enum ApiError {
     AnnouncementLimit,
     #[error("announcement ended")]
     AnnouncementEnded,
+    #[error("last owner")]
+    LastOwner,
+    #[error("saved limit")]
+    SavedLimit,
+    /// A moderator removed it: 410 `content_removed`, saying what it was (`post`).
+    #[error("content removed")]
+    ContentRemoved(&'static str),
+    #[error("case resolved")]
+    CaseResolved,
+    #[error("required group")]
+    RequiredGroup(&'static str),
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
@@ -375,6 +398,20 @@ impl ApiError {
                     "This announcement has ended, so it's no longer pinned and needs no \
                      acknowledgement.",
                 ),
+            Self::LastOwner => problem(StatusCode::CONFLICT, C::LastOwner).with_detail(
+                "The organisation needs at least one owner. Make someone else an owner first.",
+            ),
+            Self::RequiredGroup(detail) => {
+                problem(StatusCode::CONFLICT, C::RequiredGroup).with_detail(*detail)
+            }
+            Self::SavedLimit => problem(StatusCode::CONFLICT, C::SavedLimit).with_detail(
+                "You've saved 5,000 posts, the most Beacon keeps. Remove some from Saved first.",
+            ),
+            Self::ContentRemoved(what) => problem(StatusCode::GONE, C::ContentRemoved)
+                .with_detail(format!("A moderator removed this {what}.")),
+            Self::CaseResolved => problem(StatusCode::CONFLICT, C::CaseResolved).with_detail(
+                "These reports have already been decided. Refresh to see what was decided.",
+            ),
             Self::UnsupportedMediaType => Problem::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
                 .with_detail(
                     "Send the request body as JSON, with `Content-Type: application/json`.",

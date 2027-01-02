@@ -9,15 +9,19 @@ import {
   TabPanel,
   Tabs
 } from '@react-spectrum/s2';
-import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {css, focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {Button} from 'react-aria-components';
 import {engagementApi, type ReactionTarget} from '../../lib/engagementApi';
+import {hitArea} from '../../ui/hitArea' with {type: 'macro'};
+import {metaFont} from '../../ui/meta' with {type: 'macro'};
 import {PeopleList} from './PeopleList';
 import {describeReactions, REACTION_LABELS, topReactions} from './reactions';
 import {emojiText, metadataText} from './styles';
 
 const summaryButton = style({
   ...focusRing(),
+  // The box the hit area is centred on.
+  position: 'relative',
   display: 'inline-flex',
   alignItems: 'center',
   gap: 4,
@@ -29,10 +33,17 @@ const summaryButton = style({
   cursor: 'default'
 });
 
+// The pill is 20px high, and what can be pressed is at least 24px square (ui/hitArea.ts). On touch
+// screens it's 44px under a post, where nothing else to press is within 12px of the pill (Like is
+// 14px below). Under a comment (size S) the pill comes 4px after Reply or the reaction picker, so
+// there it's 40px: a pill is at least 33px wide, so the area stays clear of them.
+const pillTarget = {
+  M: css(hitArea(24, 44)),
+  S: css(hitArea(24, 40))
+};
+
 const count = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: {default: 'gray-700', forcedColors: 'ButtonText'}
 });
 
@@ -54,7 +65,9 @@ export function ReactionSummaryButton({target, summary, size = 'M'}: ReactionSum
   if (summary.total === 0) return null;
   return (
     <DialogTrigger>
-      <Button aria-label={describeReactions(summary)} className={renderProps => summaryButton(renderProps)}>
+      <Button
+        aria-label={describeReactions(summary)}
+        className={renderProps => `${summaryButton(renderProps)} ${pillTarget[size]}`}>
         <span aria-hidden="true" className={emojiText({size})}>
           {topReactions(summary).map(type => REACTION_EMOJI[type])}
         </span>
