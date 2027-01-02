@@ -1,5 +1,7 @@
 import {initialsHueFor} from '@beacon/tokens';
 import {Provider} from '@react-spectrum/s2';
+// The style macro, called as a plain function, names the classes a macro call would make.
+import {style} from '@react-spectrum/s2/style';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {ReactNode} from 'react';
@@ -250,6 +252,22 @@ describe('ChatThread', () => {
 
     expect(items()[0]!.querySelector('b')).toBeNull();
     expect(items()[0]!.textContent).toContain('One\nTwo <b>three</b>');
+  });
+
+  it('caps a bubble at 85% of the thread, and at the readable measure on a wide one', () => {
+    renderThread();
+    // The classes a style sets, without the marker each style() call adds for itself.
+    const classesOf = (styles: string) =>
+      styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+    const capped = classesOf(style({maxWidth: '[min(85%, 66ch)]'}));
+    const bubbles = [screen.getByText('Lunch?'), screen.getByText('Yes')].map(
+      text => text.closest('[id]') as HTMLElement
+    );
+
+    expect(capped.length).toBeGreaterThan(0);
+    for (const bubble of bubbles) {
+      expect(bubble.className.split(' ')).toEqual(expect.arrayContaining(capped));
+    }
   });
 
   it('renders message bodies with renderBody when given', () => {
