@@ -23,6 +23,8 @@ const STILL_PLACED: &str =
     "An image you removed is still in the text. Take it out of the text too.";
 const UNAVAILABLE: &str =
     "This upload isn't available: it may be on another post or deleted. Upload the file again.";
+/// The last migration before posts had `image_text` (0026).
+const BEFORE_IMAGE_TEXT: i64 = 25;
 
 fn only_in_posts() -> Value {
     json!([{"field": "body", "message": "Images can only be placed in posts."}])
@@ -456,4 +458,240 @@ async fn an_edit_of_the_text_places_only_the_posts_own_images(db: PgPool) {
         ids_of(&edited["attachments"]),
         [desk["id"].clone(), unattached["id"].clone()]
     );
+}
+
+/// The IDs of the posts `viewer` finds searching for `q`.
+async fn found(app: &TestApp, viewer: &Person, q: &str) -> Vec<Value> {
+    let q: String = form_urlencoded::byte_serialize(q.as_bytes()).collect();
+    let page = app
+        .read(viewer, &format!("/api/v1/search?type=posts&q={q}"))
+        .await;
+    page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|result| result["post"]["id"].clone())
+        .collect()
+}
+
+async fn image_text_of(app: &TestApp, post: &Value) -> String {
+    sqlx::query_scalar("select image_text from posts where id = $1")
+        .bind(Uuid::parse_str(post["id"].as_str().unwrap()).unwrap())
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn search_finds_posts_by_what_their_images_say(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let lobby = image_upload(&app, &ada).await;
+    let mural = image_upload(&app, &ada).await;
+    let (status, post) = answer(
+        app.send(posting(
+            &ada,
+            &group,
+            json!({"body": format!("Office news\n{}", placed("The walrus sculpture", &lobby)),
+            "attachments": [
+                {"id": mural["id"], "altText": "A pelican mural"},
+                {"id": lobby["id"], "altText": "The walrus sculpture"},
+            ]}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{post}");
+
+    assert_eq!(
+        image_text_of(&app, &post).await,
+        "The walrus sculpture\nA pelican mural",
+        "placed images in body order, then the list's descriptions, each once"
+    );
+    assert_eq!(found(&app, &grace, "walruses").await, [post["id"].clone()]);
+    assert_eq!(found(&app, &grace, "pelican").await, [post["id"].clone()]);
+    assert_eq!(found(&app, &grace, "office").await, [post["id"].clone()]);
+    // The snippet is the post's text, where nothing matched.
+    let page = app.read(&grace, "/api/v1/search?type=posts&q=walrus").await;
+    assert_eq!(
+        page["items"][0]["snippet"],
+        json!({"text": "Office news", "highlights": []})
+    );
+
+    // Taken out of the text and the list, the image isn't found any more.
+    let (status, edited) = answer(
+        app.send(ada.patch(
+            &post_uri(&post, ""),
+            json!({"body": "Office news", "attachments": [{"id": mural["id"], "altText": "A pelican mural"}]}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert!(found(&app, &grace, "walrus").await.is_empty());
+    assert_eq!(found(&app, &grace, "pelican").await, [post["id"].clone()]);
+    // Describing an image anew, with nothing else changed, is indexed too.
+    let (status, edited) = answer(
+        app.send(ada.patch(
+            &post_uri(&post, ""),
+            json!({"attachments": [{"id": mural["id"], "altText": "A flamingo mural"}]}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert!(found(&app, &grace, "pelican").await.is_empty());
+    assert_eq!(found(&app, &grace, "flamingo").await, [post["id"].clone()]);
+    // A placed image's description alone is found too, when the list has none.
+    let body = format!("Office news\n{}", placed("A heron statue", &mural));
+    let (status, edited) = answer(
+        app.send(ada.patch(
+            &post_uri(&post, ""),
+            json!({"body": body, "attachments": [{"id": mural["id"]}]}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(image_text_of(&app, &post).await, "A heron statue");
+    assert_eq!(found(&app, &grace, "herons").await, [post["id"].clone()]);
+    assert!(found(&app, &grace, "flamingo").await.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_migration_indexes_the_descriptions_posts_already_have(pool: PgPool) {
+    let migrator = &beacon_server::db::MIGRATOR;
+    migrator.run_to(BEFORE_IMAGE_TEXT, &pool).await.unwrap();
+    let ada: Uuid = sqlx::query_scalar(
+        "insert into users (email, display_name, org_role) \
+         values ('ada@example.com', 'Ada', 'owner') returning id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let group: Uuid = sqlx::query_scalar(
+        "insert into groups (name, privacy, created_by) values ('G', 'open', $1) returning id",
+    )
+    .bind(ada)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut posts = Vec::new();
+    for body in ["Office photos", "No attachments"] {
+        let post: Uuid = sqlx::query_scalar(
+            "insert into posts (group_id, author_id, body, plain_text) values ($1, $2, $3, $3) \
+             returning id",
+        )
+        .bind(group)
+        .bind(ada)
+        .bind(body)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        posts.push(post);
+    }
+    for (position, alt_text) in [
+        (1, "A standing desk"),
+        (3, ""),
+        (0, "The lobby"),
+        (2, "The lobby"),
+    ] {
+        sqlx::query(
+            "with m as ( \
+                 insert into media (owner_id, kind, name, content_type, size, storage_key) \
+                 values ($1, 'image', 'p.jpg', 'image/jpeg', 1, 'k') returning id) \
+             insert into post_attachments (post_id, media_id, position, alt_text) \
+             select $2, m.id, $3, $4 from m",
+        )
+        .bind(ada)
+        .bind(posts[0])
+        .bind(position as i16)
+        .bind(alt_text)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    migrator.run(&pool).await.unwrap();
+
+    let texts: Vec<String> =
+        sqlx::query_scalar("select image_text from posts where id = any($1) order by body desc")
+            .bind(&posts)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(texts, ["The lobby\nA standing desk", ""]);
+    for (q, expected) in [
+        ("desks", vec![posts[0]]),
+        ("photo", vec![posts[0]]),
+        ("lobby", vec![posts[0]]),
+    ] {
+        let matched: Vec<Uuid> = sqlx::query_scalar(
+            "select id from posts where search_vector @@ websearch_to_tsquery('english', $1)",
+        )
+        .bind(q)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(matched, expected, "{q}");
+    }
+    let indexed: bool = sqlx::query_scalar(
+        "select indexdef like '%gin (search_vector)%deleted_at IS NULL%' \
+         from pg_indexes where indexname = 'posts_search_idx'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(indexed, "the partial index is back");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn excerpts_leave_placed_images_out(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let bo = app.person("Bo", "member").await;
+    let company = app.company_group(&owner).await;
+    let lobby = image_upload(&app, &owner).await;
+    let body = format!(
+        "Hi @[Bo](user:{})\n{}\nThe office is open",
+        bo.id,
+        placed("The lobby", &lobby)
+    );
+    let (status, post) = answer(
+        app.send(posting(
+            &owner,
+            &company,
+            json!({"body": body, "attachments": [{"id": lobby["id"]}]}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{post}");
+
+    let notifications = app.read(&bo, "/api/v1/me/notifications?limit=50").await;
+    let (status, announcement) = answer(
+        app.send(
+            owner
+                .post("/api/v1/announcements")
+                .json(json!({"postId": post["id"], "title": "New office"})),
+        )
+        .await,
+    )
+    .await;
+
+    let mentioned = notifications["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["kind"] == "post_mention")
+        .expect("Bo was told about the mention");
+    assert_eq!(mentioned["excerpt"], "Hi @Bo · The office is open");
+    assert_eq!(status, StatusCode::CREATED, "{announcement}");
+    assert_eq!(announcement["excerpt"], "Hi @Bo · The office is open");
 }

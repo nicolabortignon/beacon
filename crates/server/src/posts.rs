@@ -578,6 +578,23 @@ fn check_placed_kept(
     }
 }
 
+/// What a post's images say, for search (`posts.image_text`): the descriptions of the images its
+/// body places, in body order, then its attachments' `descriptions`, in display order; each
+/// distinct one once, empty ones left out, one per line.
+fn image_text<'a>(
+    images: &'a [PlacedImage],
+    descriptions: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let mut seen = HashSet::new();
+    let texts: Vec<&str> = images
+        .iter()
+        .map(|image| image.alt.as_str())
+        .chain(descriptions)
+        .filter(|text| !text.is_empty() && seen.insert(*text))
+        .collect();
+    texts.join("\n")
+}
+
 /// Checks a Beacon Markdown body of at most `max` characters, the body of one `noun` (a comment
 /// or a chat message), returning it as stored (trimmed, with Windows line endings normalised)
 /// and what it contains. Posts and comments follow the same rules but for their length, and
@@ -1032,9 +1049,10 @@ pub(crate) async fn create(
         preview_off,
     );
     let inserted: Option<Uuid> = sqlx::query_scalar(
-        "insert into posts (id, group_id, author_id, body, plain_text, idempotency_key, \
-             link_preview_url, link_preview_off) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (author_id, idempotency_key) do nothing \
+        "insert into posts (id, group_id, author_id, body, plain_text, image_text, \
+             idempotency_key, link_preview_url, link_preview_off) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+         on conflict (author_id, idempotency_key) do nothing \
          returning id",
     )
     .bind(Uuid::now_v7())
@@ -1042,6 +1060,10 @@ pub(crate) async fn create(
     .bind(auth.user.id)
     .bind(&body)
     .bind(search::stored_text(&extracted.plain_text))
+    .bind(image_text(
+        &extracted.images,
+        listed.iter().map(|attachment| attachment.alt_text.as_str()),
+    ))
     .bind(key.as_deref())
     .bind(&preview_url)
     .bind(preview_off)
@@ -1258,6 +1280,19 @@ pub(crate) async fn update(
     }
     if let Some(wanted) = &wanted {
         edited |= attach::replace(&mut tx, current.id, wanted).await?;
+    }
+    if body_sent || wanted.is_some() {
+        // What the images say may have changed with either.
+        sqlx::query("update posts set image_text = $2 where id = $1 and image_text <> $2")
+            .bind(current.id)
+            .bind(image_text(
+                &extracted.images,
+                attachments
+                    .iter()
+                    .map(|attachment| attachment.alt_text.as_str()),
+            ))
+            .execute(&mut *tx)
+            .await?;
     }
     if edited {
         sqlx::query("update posts set edited_at = now() where id = $1")
@@ -1894,6 +1929,33 @@ mod tests {
         // Placements that never showed an image (in a post written before the checks) don't
         // hold the list back.
         assert!(check_placed_kept(&placing(&[chart, report]), &before, &[]).is_ok());
+    }
+
+    #[test]
+    fn image_text_is_what_the_images_say_each_once() {
+        let images = [
+            PlacedImage {
+                attachment: Uuid::now_v7(),
+                alt: "The lobby".to_owned(),
+            },
+            PlacedImage {
+                attachment: Uuid::now_v7(),
+                alt: String::new(),
+            },
+            PlacedImage {
+                attachment: Uuid::now_v7(),
+                alt: "A chart".to_owned(),
+            },
+        ];
+
+        assert_eq!(
+            image_text(
+                &images,
+                ["A chart", "", "The desk", "The lobby", "the desk"]
+            ),
+            "The lobby\nA chart\nThe desk\nthe desk"
+        );
+        assert_eq!(image_text(&[], ["", ""]), "");
     }
 
     #[test]
