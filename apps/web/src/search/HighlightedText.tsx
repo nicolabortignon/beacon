@@ -2,9 +2,12 @@ import {type HighlightedText as Highlighted, highlightSegments} from '@beacon/co
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {Fragment} from 'react';
 
-// A subtle yellow that follows the colour scheme; the system's own highlight in forced colours.
+// Yellow 400, which follows the colour scheme: bright in light, a brown that still stands out from
+// the dark surface (1.4:1 against it, where yellow-subtle's 1.1:1 almost vanished), with the text
+// above 7:1 on it in both. Bold as well, so a match never relies on colour alone. The system's own
+// highlight in forced colours.
 const mark = style({
-  backgroundColor: {default: 'yellow-subtle', forcedColors: 'Mark'},
+  backgroundColor: {default: 'yellow-400', forcedColors: 'Mark'},
   color: 'auto',
   fontWeight: 'bold',
   borderRadius: 'sm'

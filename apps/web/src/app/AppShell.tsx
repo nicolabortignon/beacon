@@ -57,6 +57,7 @@ import {
   useUnreadCounts
 } from '../ui/unread';
 import {useMediaQuery} from '../ui/useMediaQuery';
+import {WIDE_FRAME} from './frame';
 import {Initials} from './Initials';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
@@ -151,9 +152,6 @@ function tabOf(pathname: string, ownId: string | undefined): string | null {
   return TABS.some(tab => tab.id === section) ? section : null;
 }
 
-/** S2's `md` breakpoint (768px), where the grid below switches layout too. */
-const WIDE_SCREEN = '(min-width: 48rem)';
-
 /**
  * Root route. S2's Provider follows the system colour scheme (no `colorScheme` prop). Its locale
  * is fixed to British English, the language of Beacon's copy; otherwise S2 would take the
@@ -167,7 +165,7 @@ const WIDE_SCREEN = '(min-width: 48rem)';
  */
 export function AppRoot() {
   const router = useRouter();
-  const isWide = useMediaQuery(WIDE_SCREEN, true);
+  const isWide = useMediaQuery(WIDE_FRAME, true);
   const colorScheme = useColorSchemePreference();
   useEffect(
     () =>
@@ -181,7 +179,7 @@ export function AppRoot() {
       {/* The person's theme choice; none for System, which follows the device. */}
       <Provider locale="en-GB" colorScheme={colorScheme}>
         <Outlet />
-        {/* On phones, toasts (errors stay until dismissed) would cover the tab bar. */}
+        {/* Along the bottom, toasts (errors stay until dismissed) would cover the tab bar. */}
         <ToastContainer placement={isWide ? 'bottom' : 'top'} />
       </Provider>
     </RouterProvider>
@@ -191,23 +189,23 @@ export function AppRoot() {
 // Pages grow with their content and the window scrolls (docs/ui/layout-rules.md, rule 1). The one
 // exception, a page that fills the window (a chat conversation, whose messages scroll inside it),
 // gets a grid exactly the window's height, with the page's row taking what the header, footer and
-// tab bar leave.
+// tab bar leave. The wide frame, with its side navigation column, starts at `lg` (WIDE_FRAME).
 const shell = style<{isWindowHigh: boolean}>({
   display: 'grid',
   gridTemplateAreas: {
     default: ['header', 'main', 'footer', 'tabs'],
-    md: ['header header', 'nav main', 'nav footer']
+    lg: ['header header', 'nav main', 'nav footer']
   },
   gridTemplateColumns: {
     default: ['1fr'],
-    md: ['auto', '1fr']
+    lg: ['auto', '1fr']
   },
   gridTemplateRows: {
     default: ['auto', '1fr', 'auto', 'auto'],
-    md: ['auto', '1fr', 'auto'],
+    lg: ['auto', '1fr', 'auto'],
     isWindowHigh: {
       default: ['auto', 'minmax(0, 1fr)', 'auto', 'auto'],
-      md: ['auto', 'minmax(0, 1fr)', 'auto']
+      lg: ['auto', 'minmax(0, 1fr)', 'auto']
     }
   },
   minHeight: {default: 'screen', isWindowHigh: 0},
@@ -223,8 +221,9 @@ const skipLink = style({
   paddingY: 8,
   borderRadius: 'full',
   backgroundColor: 'neutral',
-  color: 'gray-25',
   font: 'ui',
+  // After `font`, which sets a colour of its own.
+  color: 'gray-25',
   fontWeight: 'bold',
   textDecoration: 'none',
   transform: {
@@ -253,7 +252,7 @@ const brand = style({
   gap: 8,
   flexShrink: 0,
   // Line the search field up with the content column next to the navigation.
-  width: {md: 208}
+  width: {lg: 208}
 });
 
 const wordmark = style({font: 'title-lg', color: 'heading'});
@@ -310,8 +309,8 @@ const mainPanel = style<{isWindowHigh: boolean}>({
   flexDirection: 'column',
   minWidth: 0,
   minHeight: {default: 'auto', isWindowHigh: 0},
-  borderRadius: {default: 'none', md: 'lg'},
-  marginEnd: {default: 0, md: 16}
+  borderRadius: {default: 'none', lg: 'lg'},
+  marginEnd: {default: 0, lg: 16}
 });
 
 /**
@@ -342,14 +341,15 @@ function HeaderSearch() {
 
 /**
  * The app frame: a header with search, the main navigation, the current page in `main`, and the
- * server version underneath. From 768px the navigation is a side column and the header has the
- * notifications link and the account menu; below that, a tab bar along the bottom replaces them.
- * Unread chats and notifications show as badges, from `useUnreadCounts`.
+ * server version underneath. From 1024px (WIDE_FRAME) the navigation is a side column and the
+ * header has the notifications link and the account menu; below that (phones, and tablets held
+ * upright), a tab bar along the bottom replaces them and the page has the whole width. Unread
+ * chats and notifications show as badges, from `useUnreadCounts`.
  */
 export function AppShell() {
   const pathname = useLocation({select: location => location.pathname});
   const section = sectionOf(pathname);
-  const isWide = useMediaQuery(WIDE_SCREEN, true);
+  const isWide = useMediaQuery(WIDE_FRAME, true);
   const ownId = useCurrentUser()?.id;
   const unread = useUnreadCounts();
   const tabs = TABS.map(tab => ({...tab, badge: unreadIn(tab.id, unread)}));
