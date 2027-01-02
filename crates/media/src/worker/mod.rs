@@ -26,10 +26,11 @@ pub use job::{Job, Limits, Operation};
 pub use limits::{OPEN_FILES, shield_server, shielded};
 pub use protocol::{
     CheckReport, Expected, ExpectedVariant, IMAGE_VARIANTS, LOGO_VARIANTS, MAGIC, MAX_PLACEHOLDER,
-    MAX_TEXT, ProtocolError, Response, STILL_BYTES_PER_PIXEL, answer_limit, decode, write,
+    MAX_TEXT, PHOTO_VARIANTS, ProtocolError, Response, STILL_BYTES_PER_PIXEL, answer_limit, decode,
+    write,
 };
 
-use crate::{ImageLimits, probe, process_image, process_logo};
+use crate::{ImageLimits, probe, process_image, process_logo, process_photo};
 
 /// The worker's exit codes, other than 0 for an answer written (a refusal included).
 pub mod exit {
@@ -111,6 +112,13 @@ pub fn run(job: &Job, input: &[u8], started: Instant) -> Response {
                 ..ImageLimits::default()
             };
             process_logo(input, format, &limits).map(Response::Processed)
+        }
+        Operation::Photo { format, deadline } => {
+            let limits = ImageLimits {
+                deadline: Some(started + deadline),
+                ..ImageLimits::default()
+            };
+            process_photo(input, format, &limits).map(Response::Processed)
         }
         Operation::Check => Ok(Response::Checked(limits::report(&job.limits))),
     };
@@ -226,6 +234,70 @@ mod tests {
             run(&job(gif_logo, b"GIF89a"), b"GIF89a", Instant::now()),
             Response::Refused(MediaError::Unreadable { .. })
         ));
+    }
+
+    /// A `width` × `height` PNG, opaque, of a gradient.
+    fn gradient_png(width: u32, height: u32) -> Vec<u8> {
+        let pixels: Vec<u8> = (0..width * height)
+            .flat_map(|i| {
+                let (x, y) = (i % width, i / width);
+                [(x % 256) as u8, (y % 256) as u8, 128]
+            })
+            .collect();
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+        writer.finish().unwrap();
+        out
+    }
+
+    #[test]
+    fn a_photo_answers_what_process_photo_gives_and_the_server_reads_it_back() {
+        let png = gradient_png(300, 200);
+        let photo = Operation::Photo {
+            format: ImageFormat::Png,
+            deadline: Duration::from_secs(60),
+        };
+        let Response::Processed(processed) = run(&job(photo, &png), &png, Instant::now()) else {
+            panic!("the photo is processed");
+        };
+        let in_process = process_photo(&png, ImageFormat::Png, &ImageLimits::default()).unwrap();
+        assert_eq!(processed, in_process);
+        let mut out = Vec::new();
+        write(&Response::Processed(processed.clone()), &mut out).unwrap();
+        assert!(out.len() as u64 <= answer_limit(300, 200, 1, png.len() as u64, &PHOTO_VARIANTS));
+        assert_eq!(
+            decode(out.clone(), Expected::Processed(&PHOTO_VARIANTS)),
+            Ok(Response::Processed(processed))
+        );
+        // A photo's variants are neither an image's nor a logo's.
+        assert!(decode(out.clone(), Expected::Processed(&IMAGE_VARIANTS)).is_err());
+        assert!(decode(out, Expected::Processed(&LOGO_VARIANTS)).is_err());
+
+        let small = gradient_png(100, 400);
+        assert_eq!(
+            run(&job(photo, &small), &small, Instant::now()),
+            Response::Refused(MediaError::TooSmall {
+                width: 100,
+                height: 400,
+                min_side: 128
+            })
+        );
+    }
+
+    #[test]
+    fn a_photo_of_noise_stays_within_its_limit() {
+        for (width, height) in [(1600, 1200), (600, 600)] {
+            let png = noise_png(width, height, 3);
+            let photo = process_photo(&png, ImageFormat::Png, &ImageLimits::default()).unwrap();
+            let mut answer = Vec::new();
+            write(&Response::Processed(photo), &mut answer).unwrap();
+            let limit = answer_limit(width, height, 1, png.len() as u64, &PHOTO_VARIANTS);
+            assert!((answer.len() as u64) <= limit, "{} > {limit}", answer.len());
+        }
     }
 
     #[test]

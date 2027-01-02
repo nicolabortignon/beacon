@@ -105,11 +105,12 @@ fn refused_on(field: &str, error: MediaError) -> ApiError {
             "This image takes too long to process. Try a smaller one.".to_owned()
         }
         // The library's messages are the plan's: "This image is too large. Resize it to under 64
-        // megapixels and try again.", "This image couldn't be read. Try another file." and the
-        // two for GIFs.
+        // megapixels and try again.", "This image couldn't be read. Try another file.", the
+        // two for GIFs and a photo's "Choose a photo at least 128 pixels wide and tall."
         MediaError::TooLarge { .. }
         | MediaError::TooManyFrames { .. }
         | MediaError::AnimationTooLarge { .. }
+        | MediaError::TooSmall { .. }
         | MediaError::Unreadable { .. } => error.to_string(),
         MediaError::Internal { reason } => {
             tracing::error!(%reason, "the image pipeline failed on an image");

@@ -11,8 +11,9 @@
 //!   no metadata left except the ICC colour profile, plus a ThumbHash placeholder.
 //! - [`process_logo`] makes an organisation's logo: two transparent squares, the image fitted
 //!   and centred in each.
-//! - [`worker`] runs [`probe`], [`process_image`] and [`process_logo`] in a process of their own,
-//!   under limits: the server never parses an image's structure itself.
+//! - [`process_photo`] makes a profile photo: two opaque squares cropped from the image's centre.
+//! - [`worker`] runs [`probe`], [`process_image`], [`process_logo`] and [`process_photo`] in a
+//!   process of their own, under limits: the server never parses an image's structure itself.
 //!
 //! Everything is pure Rust, and this crate has no `unsafe` code. [`process_image`] is CPU-bound
 //! and single-threaded: call it from a blocking thread.
@@ -28,6 +29,7 @@ mod exif;
 mod file_name;
 mod icc;
 mod logo;
+mod photo;
 mod pixels;
 mod placeholder;
 mod probe;
@@ -39,6 +41,7 @@ pub mod worker;
 pub use error::MediaError;
 pub use file_name::sanitise_file_name;
 pub use logo::{LOGO_SIDES, logo_memory_estimate, process_logo};
+pub use photo::{MIN_PHOTO_SIDE, PHOTO_SIDES, photo_memory_estimate, process_photo};
 pub use probe::{Dimensions, probe};
 pub use process::process_image;
 pub use sniff::{Sniffed, sniff};
@@ -198,16 +201,17 @@ impl std::fmt::Debug for Variant {
 /// A cleaned image, ready to store. The uploaded bytes themselves are never kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcessedImage {
-    /// Width of the `full` variant, after the EXIF orientation was applied.
+    /// Width of the first variant (`full`, or a logo's or photo's `large`), after the EXIF
+    /// orientation was applied.
     pub width: u32,
-    /// Height of the `full` variant, after the EXIF orientation was applied.
+    /// Height of the first variant, after the EXIF orientation was applied.
     pub height: u32,
     /// Whether `full` is an animated GIF.
     pub animated: bool,
     /// A ThumbHash of the image, in standard base64 with padding, for a blurred placeholder while
     /// the image loads.
     pub placeholder: String,
-    /// `full`, `large` and `thumb`, in that order.
+    /// `full`, `large` and `thumb`, in that order; a logo or a photo has only `large` and `thumb`.
     pub variants: Vec<Variant>,
 }
 
@@ -217,6 +221,6 @@ impl ProcessedImage {
         self.variants
             .iter()
             .find(|variant| variant.name == name)
-            .expect("process_image returns every variant")
+            .expect("the image was processed with this variant")
     }
 }
