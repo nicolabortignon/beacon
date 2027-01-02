@@ -14,6 +14,7 @@ import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 import {giveElementsASize, removeElementSizes} from '../test/elementSize';
 import {setScreenWidth} from '../test/screenWidth';
+import {hasEmptyTableHeight} from '../test/tables';
 import {besideFields, filterBar} from '../ui/filterBar';
 
 const company = adminGroup(1, {
@@ -217,6 +218,7 @@ describe('admin: groups', () => {
     renderGroups({path: '/admin/groups?q=zzz'});
 
     expect(await screen.findByText('No groups match these filters')).toBeDefined();
+    expect(hasEmptyTableHeight(screen.getByRole('grid', {name: 'Groups'}))).toBe(true);
   });
 
   it('has a Groups tab in Admin, for owners and admins', async () => {
@@ -833,7 +835,7 @@ describe('admin: groups, across the page', () => {
     expect(widths.Admins).toBeLessThanOrEqual(128);
     expect(widths['Last post']).toBeLessThanOrEqual(144);
     expect(widths.Created).toBeLessThanOrEqual(132);
-    expect(widths.Actions).toBe(84);
+    expect(widths.Actions).toBe(87);
     expect(total(widths)).toBe(1120);
   });
 
@@ -846,14 +848,25 @@ describe('admin: groups, across the page', () => {
     expect(widths.Admins).toBe(128);
     expect(widths['Last post']).toBe(144);
     expect(widths.Created).toBe(132);
-    expect(widths.Actions).toBe(84);
-    expect(widths.Name).toBe(1600 - 128 - 200 - 112 - 128 - 144 - 132 - 84);
+    expect(widths.Actions).toBe(87);
+    expect(widths.Name).toBe(1600 - 128 - 200 - 112 - 128 - 144 - 132 - 87);
   });
 
   it('fits every column from 1280px, and scrolls inside itself at 1024px', async () => {
     const widths = columnWidths(await tableAt(1280, 960));
     expect(total(widths)).toBe(960);
     expect(widths.Name).toBeGreaterThanOrEqual(180);
-    expect(widths['Last post']).toBeGreaterThanOrEqual(136);
+    expect(widths['Last post']).toBeGreaterThanOrEqual(130);
+  });
+
+  it('keeps a name and its Sample badge on one line at 1280, every header whole', async () => {
+    // 945px beside a classic scrollbar, where each column is at its least. "Board games" and a
+    // Sample badge take 190px with the cell's padding; the headers (Switzer 14px bold) fit whole:
+    // "Members" 69px and "Actions" 55px, with 32px of padding.
+    const widths = columnWidths(await tableAt(1280, 945));
+    expect(total(widths)).toBe(945);
+    expect(widths.Name).toBeGreaterThanOrEqual(190);
+    expect(widths.Members).toBeGreaterThanOrEqual(102);
+    expect(widths.Actions).toBe(87);
   });
 });

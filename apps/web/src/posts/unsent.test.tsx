@@ -385,7 +385,7 @@ describe('idempotency keys', () => {
     await user.click(await composer());
     await user.keyboard(`Launch day!${sendShortcut}`);
 
-    expect(await screen.findByText('Posted in Design.')).toBeDefined();
+    expect(await screen.findByText('Posted in Design')).toBeDefined();
     expect(keysSent(api)).toHaveLength(2);
     expect(keysSent(api)[1]).not.toBe(keysSent(api)[0]);
   });

@@ -359,6 +359,28 @@ async fn adding_builds_a_sample_organisation_nobody_can_sign_in_to(db: PgPool) {
         .await,
         50
     );
+    // Each group says when its latest post was written, as posting keeps it: the company group
+    // too, whose card said "No posts yet" over a dozen sample posts.
+    assert_eq!(
+        scalar(
+            db,
+            "select count(*) from groups g where (g.is_sample or g.is_company) \
+             and g.last_post_at is distinct from \
+                 (select max(p.created_at) from posts p where p.group_id = g.id)"
+        )
+        .await,
+        0,
+        "every group's last_post_at is its latest post's"
+    );
+    assert_eq!(
+        scalar(
+            db,
+            "select count(*) from groups where is_company and last_post_at is not null"
+        )
+        .await,
+        1,
+        "the company group has sample posts, so a last one"
+    );
     let someone: String =
         sqlx::query_scalar("select email::text from users where is_sample order by id limit 1")
             .fetch_one(db)

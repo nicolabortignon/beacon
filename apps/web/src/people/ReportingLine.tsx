@@ -4,6 +4,7 @@ import {useQuery} from '@tanstack/react-query';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
 import {personHref} from '../lib/links';
+import {breadcrumbsBox} from '../ui/breadcrumbs';
 import {orgChartChainQuery} from './orgChartApi';
 
 type Person = Pick<UserSummary, 'id' | 'displayName'>;
@@ -37,14 +38,19 @@ export function ReportingLine({person}: {person: UserProfile}) {
   return (
     <>
       {/* Drawn again when the chain arrives: managers added in front of the ones shown would
-          otherwise be put after them. */}
-      <Breadcrumbs key={trail.length} aria-label="Reporting line, from the top">
-        {trail.map(({id, displayName}, index) => (
-          <Breadcrumb key={id} id={id} href={index < trail.length - 1 ? personHref(id) : undefined}>
-            {displayName}
-          </Breadcrumb>
-        ))}
-      </Breadcrumbs>
+          otherwise be put after them. The box keeps them from widening the page. */}
+      <div className={breadcrumbsBox}>
+        <Breadcrumbs key={trail.length} aria-label="Reporting line, from the top">
+          {trail.map(({id, displayName}, index) => (
+            <Breadcrumb
+              key={id}
+              id={id}
+              href={index < trail.length - 1 ? personHref(id) : undefined}>
+              {displayName}
+            </Breadcrumb>
+          ))}
+        </Breadcrumbs>
+      </div>
       {failed && (
         <InlineAlert variant="negative">
           <Heading>The rest of the reporting line couldn’t be loaded</Heading>

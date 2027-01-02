@@ -44,6 +44,7 @@ import {roleLine} from '../lib/people';
 import {CaseDecision} from '../moderation/CaseDecision';
 import {ReasonBadges} from '../moderation/caseLabels';
 import {CaseSnapshot} from '../moderation/CaseSnapshot';
+import {breadcrumbsBox} from '../ui/breadcrumbs';
 import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
@@ -234,7 +235,7 @@ function CaseView({moderationCase}: {moderationCase: ModerationCase}) {
     <PageLayout
       title={title}
       breadcrumbs={
-        <nav aria-label="Breadcrumbs">
+        <nav aria-label="Breadcrumbs" className={breadcrumbsBox}>
           <Breadcrumbs size="M">
             <Breadcrumb id="reports" href="/moderation">
               Reports

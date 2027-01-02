@@ -19,8 +19,9 @@ export function niceStep(raw: number): number {
 /**
  * Ticks from zero up to the first clean value at or above `max`, about `count` of them (zero
  * included). Bytes are made clean in the binary unit the largest value is shown in (0, 50, 100,
- * 150 MiB, not 0, 52,428,800…); counts never step by less than one; percentages never go past
- * 100.
+ * 150 MiB, not 0, 52,428,800…); counts never step by less than one; percentages never step by
+ * less than 0.1, the one decimal place they're shown with below 10% (steps of 0.02 read "0%, 0%,
+ * 0%, 0.1%"), and never go past 100.
  */
 export function ticksFor(max: number, kind: ValueKind, count = 4): number[] {
   const top = Math.max(max, 0);
@@ -31,6 +32,7 @@ export function ticksFor(max: number, kind: ValueKind, count = 4): number[] {
   const scaled = top / unit;
   let step = niceStep(scaled / (count - 1) || 1);
   if (kind === 'count') step = Math.max(1, step);
+  if (kind === 'percent') step = Math.max(0.1, step);
   let ticks: number[] = [];
   for (let value = 0; ticks.length === 0 || ticks[ticks.length - 1]! < scaled; value += step) {
     ticks.push(value);

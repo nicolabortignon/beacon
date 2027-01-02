@@ -93,16 +93,29 @@ export function PostComposer({groups, showPicker = false}: PostComposerProps) {
   const [groupId, setGroupId] = useState<string | null>(
     groups.length === 1 ? (groups[0]?.id ?? null) : null
   );
+  // Posting without a group says so on the picker, as its error, and focus goes there.
+  const [isGroupMissing, setGroupMissing] = useState(false);
+  const picker = useRef<{focus(): void; UNSAFE_getDOMNode(): HTMLButtonElement | null}>(null);
   const group = groups.find(candidate => candidate.id === groupId) ?? null;
+  const askForGroup = useCallback(() => {
+    setGroupMissing(true);
+    picker.current?.focus();
+  }, []);
   return (
     <section aria-label="New post" className={sectionStyle}>
       {showPicker && (
         <Picker
+          ref={picker}
           label="Post in"
           placeholder="Choose a group"
           items={groups}
           selectedKey={groupId}
-          onSelectionChange={key => setGroupId(key === null ? null : String(key))}
+          onSelectionChange={key => {
+            setGroupId(key === null ? null : String(key));
+            setGroupMissing(false);
+          }}
+          isInvalid={isGroupMissing && group === null}
+          errorMessage="Choose a group to post in."
           styles={style({width: 'full', maxWidth: 320})}>
           {item => (
             <PickerItem id={item.id} textValue={item.name}>
@@ -112,13 +125,13 @@ export function PostComposer({groups, showPicker = false}: PostComposerProps) {
           )}
         </Picker>
       )}
-      <NewPostEditor group={group} />
+      <NewPostEditor group={group} onNoGroup={showPicker ? askForGroup : undefined} />
     </section>
   );
 }
 
 /** The editor, or its stand-in until the editor has loaded. */
-function NewPostEditor({group}: {group: GroupRef | null}) {
+function NewPostEditor({group, onNoGroup}: {group: GroupRef | null; onNoGroup?: () => void}) {
   const [composer, setComposer] = useState(loaded);
   const [failed, setFailed] = useState(false);
   const [text, setText] = useState('');
@@ -145,7 +158,14 @@ function NewPostEditor({group}: {group: GroupRef | null}) {
   useEffect(() => (composer || failed ? undefined : whenIdle(load)), [composer, failed, load]);
 
   if (composer) {
-    return <composer.NewPostFrame group={group} initialText={text} autoFocus={autoFocus} />;
+    return (
+      <composer.NewPostFrame
+        group={group}
+        initialText={text}
+        autoFocus={autoFocus}
+        onNoGroup={onNoGroup}
+      />
+    );
   }
   return (
     <>
