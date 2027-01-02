@@ -535,13 +535,17 @@ impl WorkerError {
         }
     }
 
-    /// Whether the server is at fault rather than the image: the worker can't be started, or
-    /// isn't contained.
+    /// Whether the server is at fault rather than the image: the worker can't be started, isn't
+    /// contained, or refused to start (bad arguments, or limits or inherited descriptors it
+    /// wouldn't accept), which it does before reading any input, so no image can cause it.
     pub fn is_servers_fault(&self) -> bool {
-        matches!(
-            self,
-            Self::Spawn { .. } | Self::Pipe(_) | Self::Uncontained(_)
-        )
+        match self {
+            Self::Spawn { .. } | Self::Pipe(_) | Self::Uncontained(_) => true,
+            Self::Failed { status, .. } => status.code().is_some_and(|code| {
+                code == i32::from(worker::exit::USAGE) || code == i32::from(worker::exit::LIMITS)
+            }),
+            _ => false,
+        }
     }
 }
 
@@ -659,6 +663,17 @@ mod tests {
             "{error:?}"
         );
         assert!(gone(error.stderr()));
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_refuses_to_start_is_the_servers_fault() {
+        // Bad arguments, or limits or inherited descriptors it refused: all before it reads any
+        // input, so no image can cause them, and blaming the file would hide a server problem.
+        for code in [worker::exit::USAGE, worker::exit::LIMITS] {
+            let script = Script::new(&format!("exit {code}"));
+            let error = probe(&script.worker(), bytes(10)).await.unwrap_err();
+            assert!(error.is_servers_fault(), "exit {code}: {error:?}");
+        }
     }
 
     #[tokio::test]
