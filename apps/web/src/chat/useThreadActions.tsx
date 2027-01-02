@@ -9,9 +9,10 @@ import {
 } from '@beacon/core';
 import {DialogContainer} from '@react-spectrum/s2';
 import {useQueryClient} from '@tanstack/react-query';
-import {type ReactNode, useRef, useState} from 'react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 import {chatApi, chatKeys, type MessagesData} from '../lib/chat';
 import {toast} from '../lib/toast';
+import {announce} from '../ui/announce';
 import {ReportDialog} from '../moderation/ReportDialog';
 import {WhoReactedDialog} from '../posts/engagement/ReactionSummary';
 import {
@@ -82,7 +83,8 @@ export interface ThreadActions {
  * Atria's side of Bellatrix's message actions for one open conversation: what the reader may do
  * with each message (`messageActions`, asked as the clock moves, and Eltanin's `canReport`), the
  * composer's reply and edit modes, and the "Who reacted" and report dialogs. A reply or an edit
- * of a message that's been deleted meanwhile stops by itself.
+ * of a message that's been deleted meanwhile stops by itself; a reply says so ("The message you
+ * were replying to was deleted.") and keeps its text.
  */
 export function useThreadActions({
   conversation,
@@ -111,6 +113,15 @@ export function useThreadActions({
   };
   const replySource = live(replyToId);
   const editSource = live(editing?.messageId);
+
+  // The message being answered was deleted (by its author elsewhere, or a moderator): the reply
+  // stops, what was written stays in the field, and screen readers hear why the bar went.
+  const isReplyGone = replyToId !== null && replySource === undefined;
+  useEffect(() => {
+    if (!isReplyGone) return;
+    setReplyToId(null);
+    announce('The message you were replying to was deleted.');
+  }, [isReplyGone]);
 
   function actionsOf(message: ConversationMessage): ChatMessageActions {
     return {
@@ -175,7 +186,11 @@ export function useThreadActions({
       },
       onReact: (messageId, type) => reactToMessage(queryClient, id, messageId, type),
       onEdit: startEdit,
-      onDelete: messageId => void deleteMessage(queryClient, id, messageId),
+      onDelete: messageId => {
+        // The reader's own doing, announced as such: the reply to it just stops.
+        if (messageId === replyToId) setReplyToId(null);
+        void deleteMessage(queryClient, id, messageId);
+      },
       onCopyText: text => void copyText(text),
       onShowReactions: setWhoReacted,
       onReport: messageId => {

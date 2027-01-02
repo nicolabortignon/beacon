@@ -12,6 +12,8 @@ import {
 } from '../test/chatFixtures';
 import {summaryOf} from '../test/fixtures';
 import {json, type MockRequest, type MockRoutes, noContent, problem} from '../test/mockApi';
+import {lastAnnouncement} from '../test/announcements';
+import {latestSocket} from '../test/fakeWebSocket';
 import {renderApp} from '../test/renderApp';
 
 // Bellatrix, part 5: reacting to, replying to, editing and deleting messages in a conversation.
@@ -145,6 +147,46 @@ describe('replying', () => {
     expect(
       within(items[2]!).getByRole('button', {name: 'Replying to Theo Mensah: Lunch at noon?'})
     ).toBeDefined();
+  });
+
+  it('says so when the message being answered is deleted, and keeps what was written', async () => {
+    const {user} = renderConversation();
+    const [theirs] = await messageItems();
+    await user.click(within(theirs!).getByRole('button', {name: 'Actions for the message by Theo Mensah'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Reply'}));
+    await waitFor(() => expect(document.activeElement).toBe(composer()));
+    await user.type(composer(), 'Yes please');
+    const socket = latestSocket();
+    socket.ready();
+
+    socket.send('message.deleted', {
+      conversationId: directFixture().id,
+      messageId: messageId(1),
+      deletedAt: messageTime(9),
+      removedByModerator: false
+    });
+
+    await waitFor(() =>
+      expect(lastAnnouncement()).toBe('The message you were replying to was deleted.')
+    );
+    expect(screen.queryByText('Replying to Theo Mensah')).toBeNull();
+    expect(composer().value).toBe('Yes please');
+  });
+
+  it('says nothing more when the reader deletes the message they were answering', async () => {
+    const {user} = renderConversation(thread(), {[DELETE]: () => noContent()});
+    const [, own] = await messageItems();
+    await user.click(within(own!).getByRole('button', {name: 'Actions for your message'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Reply'}));
+    await waitFor(() => expect(screen.getByText('Replying to yourself')).toBeDefined());
+
+    await user.click(within(own!).getByRole('button', {name: 'Actions for your message'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Delete…'}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Delete message?'});
+    await user.click(within(dialog).getByRole('button', {name: 'Delete'}));
+
+    await waitFor(() => expect(screen.queryByText('Replying to yourself')).toBeNull());
+    await waitFor(() => expect(lastAnnouncement()).toBe('Message deleted'));
   });
 
   it('cancels the reply with Escape', async () => {
