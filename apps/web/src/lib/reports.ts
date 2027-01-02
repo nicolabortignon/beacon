@@ -1,0 +1,45 @@
+import type {CreateReportRequest, Report, ReportTarget} from '@beacon/core';
+import {useMutation} from '@tanstack/react-query';
+import {api, contractResponse} from './api';
+
+/** What sending a report came to: the report, and whether it had been made already. */
+export interface ReportOutcome {
+  report: Report;
+  /**
+   * The reader had reported this already and the report is still open: the server answered `200`
+   * with that report, unchanged, instead of `201` with a new one.
+   */
+  alreadyReported: boolean;
+}
+
+/**
+ * Reporting a post, a comment or a chat message to its moderators (Eltanin). The typed client
+ * names the same three paths as core's `reportPath`.
+ */
+export const reportsApi = {
+  send: async (target: ReportTarget, body: CreateReportRequest): Promise<ReportOutcome> => {
+    const {data, status} = await contractResponse(post(target, body));
+    return {report: data, alreadyReported: status === 200};
+  }
+};
+
+function post(target: ReportTarget, body: CreateReportRequest) {
+  switch (target.kind) {
+    case 'post':
+      return api.POST('/api/v1/posts/{id}/report', {params: {path: {id: target.id}}, body});
+    case 'comment':
+      return api.POST('/api/v1/comments/{id}/report', {params: {path: {id: target.id}}, body});
+    case 'message':
+      return api.POST('/api/v1/conversations/{id}/messages/{messageId}/report', {
+        params: {path: {id: target.conversationId, messageId: target.id}},
+        body
+      });
+  }
+}
+
+/** Sends a report about `target`. Nothing cached changes: only moderators see reports. */
+export function useReport(target: ReportTarget) {
+  return useMutation({
+    mutationFn: (body: CreateReportRequest) => reportsApi.send(target, body)
+  });
+}

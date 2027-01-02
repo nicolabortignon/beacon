@@ -27,6 +27,16 @@ api.use({
 export async function contractData<T>(
   call: Promise<{data?: T; error?: unknown; response: Response}>
 ): Promise<T> {
+  return (await contractResponse(call)).data;
+}
+
+/**
+ * As `contractData`, with the answer's status, for the few answers whose status says something
+ * the data doesn't: a report that was already made answers `200`, a new one `201`.
+ */
+export async function contractResponse<T>(
+  call: Promise<{data?: T; error?: unknown; response: Response}>
+): Promise<{data: T; status: number}> {
   const {data, error, response} = await call;
   if (!response.ok) {
     throw new ApiProblemError(
@@ -37,5 +47,5 @@ export async function contractData<T>(
         : undefined
     );
   }
-  return data as T;
+  return {data: data as T, status: response.status};
 }
