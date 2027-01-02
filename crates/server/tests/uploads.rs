@@ -18,7 +18,7 @@ use axum::http::{StatusCode, header};
 use beacon_server::media::store::{BoxFuture, ByteReader, LocalStore, MediaStore};
 use beacon_server::media::{MIN_FREE_SPACE, Media, UPLOAD_STEP};
 use beacon_server::{AppState, cleanup};
-use common::accounts::{Call, TestApp, UPLOAD_MAX_BYTES, test_media};
+use common::accounts::{Call, TestApp, UPLOAD_MAX_BYTES, test_media, test_worker};
 use common::groups::{Person, answer, code, send_in_background};
 use common::media::{
     BOUNDARY, HTML, PDF, Part, SVG, multipart_body, multipart_content_type, phone_photo,
@@ -145,7 +145,7 @@ fn tripping_media(root: &Path, stall: Option<Arc<Notify>>) -> Media {
         store: LocalStore::open(root).unwrap(),
         stall,
     };
-    Media::new(store, UPLOAD_MAX_BYTES)
+    Media::new(store, UPLOAD_MAX_BYTES).with_worker(test_worker())
 }
 
 /// An upload whose body is only what the test writes to the returned writer, declaring `length`
@@ -637,6 +637,7 @@ async fn an_upload_of_unknown_length_holds_a_step_of_room_not_the_largest_upload
     let root = tempfile::tempdir().unwrap();
     // Uploads of up to ten steps.
     let media = Media::new(LocalStore::open(root.path()).unwrap(), 10 * UPLOAD_STEP)
+        .with_worker(test_worker())
         .with_free_space(|| Ok(u64::MAX));
     let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
     let _owner = app.organisation().await;
@@ -758,8 +759,9 @@ async fn a_step_that_does_not_fit_mid_upload_is_refused_and_leaves_nothing_behin
             Ok(MIN_FREE_SPACE + 12 * MIB - spooled)
         }
     };
-    let media =
-        Media::new(LocalStore::open(root.path()).unwrap(), 32 * MIB).with_free_space(free_space);
+    let media = Media::new(LocalStore::open(root.path()).unwrap(), 32 * MIB)
+        .with_worker(test_worker())
+        .with_free_space(free_space);
     let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
     let _owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
