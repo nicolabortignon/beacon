@@ -337,14 +337,15 @@ pub(crate) async fn create(
 }
 
 /// The caller's organisation role now, not as their session saw it when the request began: they
-/// may have been demoted or deactivated while it waited for a lock. `Forbidden(message)` if they
-/// can no longer manage invites.
+/// may have been demoted or deactivated while it waited for a lock. Their row stays locked `for
+/// share` until the transaction ends, so a demotion can't come between this check and the commit.
+/// `Forbidden(message)` if they can no longer manage invites.
 async fn current_role(
     conn: &mut PgConnection,
     auth: &AuthSession,
     message: &'static str,
 ) -> Result<OrgRole, ApiError> {
-    users::current_role(conn, auth.user.id)
+    users::current_role_held(conn, auth.user.id)
         .await?
         .filter(|role| policy::can_manage_invites(*role))
         .ok_or(ApiError::Forbidden(message))
@@ -591,6 +592,8 @@ pub(crate) async fn revoke(
     }
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
     let mut tx = auth.db.begin().await?;
+    // The caller before the invite, as role changes lock the person before their invites.
+    let actor = current_role(&mut tx, &auth, "Only owners and admins can revoke invites.").await?;
     let pending: Option<(String, Option<Uuid>)> = sqlx::query_as(
         "select org_role, user_id from invites \
          where id = $1 and accepted_at is null and revoked_at is null and expires_at > now() \
@@ -603,7 +606,6 @@ pub(crate) async fn revoke(
         return Err(ApiError::NotFound);
     };
     let invite_role = InviteRole::try_from(role).map_err(anyhow::Error::msg)?;
-    let actor = current_role(&mut tx, &auth, "Only owners and admins can revoke invites.").await?;
     if !policy::can_revoke_invite(actor, invite_role) {
         return Err(ApiError::Forbidden(
             "Only owners can revoke invites for admins.",

@@ -2502,6 +2502,7 @@ mod group_tests {
             (Denied::PinLimit, StatusCode::CONFLICT, "pin_limit"),
             (Denied::PollClosed, StatusCode::CONFLICT, "poll_closed"),
             (Denied::SavedLimit, StatusCode::CONFLICT, "saved_limit"),
+            (Denied::LastOwner, StatusCode::CONFLICT, "last_owner"),
         ];
         for (denied, status, code) in answers {
             let problem = ApiError::from(denied).problem();

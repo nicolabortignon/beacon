@@ -1336,23 +1336,13 @@ async fn members_change_nobody(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn inviting_and_revoking_ask_the_role_after_waiting(db: PgPool) {
+async fn inviting_asks_the_role_after_waiting_for_the_address(db: PgPool) {
     let app = TestApp::new(db);
-    let owner = app.organisation().await;
+    app.organisation().await;
     let ada = app.person("Ada Admin", "admin").await;
-    let created = invite(&app, &owner, "ivy@example.com", json!({})).await;
-    let ivy = invited_id(&app, "ivy@example.com").await;
-    let invite_id: Uuid = created["invite"]["id"].as_str().unwrap().parse().unwrap();
-
-    // Inviting waits for the address; revoking waits for the invite.
     let mut held = app.db.begin().await.unwrap();
     sqlx::query("select pg_advisory_xact_lock(hashtextextended(lower($1), 0))")
         .bind("new@example.com")
-        .execute(&mut *held)
-        .await
-        .unwrap();
-    sqlx::query("select 1 from invites where id = $1 for update")
-        .bind(invite_id)
         .execute(&mut *held)
         .await
         .unwrap();
@@ -1361,18 +1351,84 @@ async fn inviting_and_revoking_ask_the_role_after_waiting(db: PgPool) {
         ada.post("/api/v1/invites")
             .json(json!({"email": "new@example.com"})),
     );
-    let revoking = send_in_background(&app, ada.delete(&format!("/api/v1/invites/{invite_id}")));
-    until_waiting_for_locks(&app, 2).await;
+    until_waiting_for_locks(&app, 1).await;
     set_role(&app, ada.id, "member").await;
     held.rollback().await.unwrap();
 
-    for request in [inviting, revoking] {
+    let (status, problem) = inviting.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+    assert!(app.audit("invite.created").await.is_empty());
+}
+
+/// Changes `id`'s organisation role to `role` from a connection of its own, in the background.
+fn set_role_in_background(
+    app: &TestApp,
+    id: Uuid,
+    role: &'static str,
+) -> tokio::task::JoinHandle<()> {
+    let db = app.db.clone();
+    tokio::spawn(async move {
+        sqlx::query("update users set org_role = $2 where id = $1")
+            .bind(id)
+            .bind(role)
+            .execute(&db)
+            .await
+            .unwrap();
+    })
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn demoting_someone_waits_for_the_invites_they_are_sending_or_revoking(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    // Ivy's link expired, so inviting her again goes ahead; Mo's is open, to revoke.
+    invite(&app, &owner, "ivy@example.com", json!({})).await;
+    let ivy = invited_id(&app, "ivy@example.com").await;
+    expire_invites_of(&app, ivy).await;
+    let ivys: Uuid = sqlx::query_scalar("select id from invites where user_id = $1")
+        .bind(ivy)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    let created = invite(&app, &owner, "mo@example.com", json!({})).await;
+    let mos: Uuid = created["invite"]["id"].as_str().unwrap().parse().unwrap();
+
+    let calls = [
+        (
+            ivys,
+            ada.post("/api/v1/invites")
+                .json(json!({"email": "ivy@example.com"})),
+            StatusCode::CREATED,
+        ),
+        (
+            mos,
+            ada.delete(&format!("/api/v1/invites/{mos}")),
+            StatusCode::NO_CONTENT,
+        ),
+    ];
+    for (invite_id, call, answer) in calls {
+        set_role(&app, ada.id, "admin").await;
+        // Each request reads Ada's role, then waits for an invite held here.
+        let mut held = app.db.begin().await.unwrap();
+        sqlx::query("select 1 from invites where id = $1 for update")
+            .bind(invite_id)
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        let request = send_in_background(&app, call);
+        until_waiting_for_locks(&app, 1).await;
+        // Demoting her now waits until the request, allowed when it read her role, is done.
+        let demoting = set_role_in_background(&app, ada.id, "member");
+        until_waiting_for_locks(&app, 2).await;
+        held.rollback().await.unwrap();
+
         let (status, problem) = request.await.unwrap();
-        assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+        assert_eq!(status, answer, "{problem}");
+        demoting.await.unwrap();
+        assert_eq!(status_of(&app, ada.id).await.1, "member");
     }
-    assert_eq!(status_of(&app, ivy).await.0, "invited");
-    assert_eq!(app.audit("invite.created").await.len(), 1);
-    assert!(app.audit("invite.revoked").await.is_empty());
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

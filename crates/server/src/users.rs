@@ -214,12 +214,40 @@ pub(crate) async fn current_role(
     conn: &mut PgConnection,
     user: Uuid,
 ) -> Result<Option<OrgRole>, ApiError> {
-    let role: Option<String> = sqlx::query_scalar(
+    read_role(
+        conn,
+        user,
         "select org_role from users where id = $1 and status = 'active' and not is_sample",
     )
-    .bind(user)
-    .fetch_optional(conn)
-    .await?;
+    .await
+}
+
+/// [`current_role`], holding `user`'s row `for share` until the transaction ends, so that changing
+/// their role or status (which locks the row `for no key update`) waits until it commits: what
+/// they're allowed stays true until then. Take it before any invite rows, as role changes and
+/// deactivation lock the person before the invites they sent.
+pub(crate) async fn current_role_held(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<OrgRole>, ApiError> {
+    read_role(
+        conn,
+        user,
+        "select org_role from users where id = $1 and status = 'active' and not is_sample \
+         for share",
+    )
+    .await
+}
+
+async fn read_role(
+    conn: &mut PgConnection,
+    user: Uuid,
+    sql: &'static str,
+) -> Result<Option<OrgRole>, ApiError> {
+    let role: Option<String> = sqlx::query_scalar(sql)
+        .bind(user)
+        .fetch_optional(conn)
+        .await?;
     role.map(|role| OrgRole::try_from(role).map_err(|error| anyhow::anyhow!(error).into()))
         .transpose()
 }
