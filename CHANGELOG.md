@@ -7,6 +7,9 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+### Added
+- An avatar group among the mobile app's building blocks, as in Spectrum 2: a few people's avatars in an overlapping row, each outlined in the colour behind it, with "+3" after them when there are more people than avatars shown. Screen readers hear the group once, as "Ada, Ben and 3 others", rather than each avatar. It flips for right-to-left languages. Group conversations, and later who has seen a message, will use it. Avatars smaller than 28 points, as in the smallest groups, show one initial so it fits.
+
 ## [0.0.32] - 2027-01-02
 
 Fixes from a visual check of the web app at every screen width, in light and dark: readable post headings and lists, clearer comments and search, nothing pushed off a phone's screen, and the whole width for pages on tablets.
