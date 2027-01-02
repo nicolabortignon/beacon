@@ -9,7 +9,7 @@
  */
 
 import type { Page, UserSummary } from './accounts';
-import type { Poll, PollInput, ReactionSummary } from './engagement';
+import type { Poll, PollInput, PostReactionSummary } from './engagement';
 import type { Attachment, AttachmentInput, LinkPreview } from './media';
 
 export type GroupPrivacy = 'open' | 'closed' | 'secret';
@@ -119,11 +119,13 @@ export interface Post {
   linkPreviewOff: boolean;
   /** The body is the poll's question. */
   poll: Poll | null;
-  reactions: ReactionSummary;
+  reactions: PostReactionSummary;
   /** Visible comments, replies included. */
   commentCount: number;
   /** People other than the author who have seen the post. */
   seenCount: number;
+  /** The last people to see it: at most 3, newest first, as "Seen by" lists them. Empty unless `viewer.canSeeSeenBy`. */
+  recentlySeenBy: UserSummary[];
   viewer: PostViewer;
 }
 
