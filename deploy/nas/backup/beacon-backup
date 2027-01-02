@@ -1,0 +1,800 @@
+#!/usr/bin/env bash
+#
+# beacon-backup: full backups of the Beacon staging stack (the database and the media), and the
+# restores that use them. It runs in the stack's `backup` and `restore` containers
+# (deploy/nas/compose.yaml), which mount it read-only from the stack's backup/ folder. The backup
+# service runs `schedule`; beaconctl runs the rest (full-backup, verify-backup, restore-backup,
+# undo-restore, discard-restore-leftovers). See docs/ops/nas.md (Backups) and
+# docs/plans/2027-01-02-hadar-backups.md.
+#
+# Usage: beacon-backup <command> [arguments]
+#   schedule [--not-before <epoch>]
+#                            take a backup every day at BEACON_BACKUP_TIME (UTC), as the service does
+#   run                      take a backup now; prints its name
+#   verify <name>            check a backup against its checksums
+#   prune                    remove the backups the retention doesn't keep
+#   list                     the backups, newest first
+#   restore-prepare <name>   restore a backup's database into the database beacon_restore and copy
+#                            its media into objects.restoring, and check both; Beacon keeps running
+#   restore-switch <stamp>   put what restore-prepare staged in use (Beacon must be stopped); the
+#                            data from before is kept as beacon_before_restore_<stamp> and
+#                            objects.before-restore-<stamp>
+#   restore-unswitch <stamp> put the data from before that restore back (Beacon must be stopped);
+#                            the restored data is kept as beacon_restored_<stamp> and
+#                            objects.restored-<stamp>
+#   restore-abort            remove what restore-prepare staged
+#   discard-leftovers [--list]
+#                            remove (or list) what restores staged or kept
+#
+# A backup is a folder in backups/full/ named after its UTC time (20270102T023000Z):
+#   database.pgdump   the database (pg_dump --format=custom)
+#   media/objects/    the media volume's objects/, hard-linked to the previous backup where unchanged
+#   tables            every table's exact row count, in the dump's own snapshot
+#   schema            PostgreSQL's version and the newest migration
+#   info              when, how long, sizes and counts (key=value)
+#   SHA256SUMS        a checksum for every other file
+# It's written as .partial-<name> and renamed once complete, so a run that fails or is killed
+# never leaves anything that looks like a backup. backups/full/status says how the last run went.
+#
+# Consistency: the backup holds the server's clean-up lock (an advisory lock, cleanup::LOCK in
+# crates/server/src/cleanup.rs) from before the database's snapshot until the media is copied, so
+# no media that's visible in the dump loses its files in between (see the plan, decision 4).
+#
+# Environment: PGHOST, PGPORT, PGUSER, PGPASSWORD (the database); BEACON_BACKUP_DIR (/backups) and
+# BEACON_MEDIA_DIR (/media), where the containers mount them; BEACON_BACKUP_TIME (02:30, UTC);
+# BEACON_BACKUP_KEEP_DAILY (7), BEACON_BACKUP_KEEP_WEEKLY (4), BEACON_BACKUP_KEEP_MONTHLY (3);
+# BEACON_BACKUP_START_DELAY (600: seconds the service waits before a backup that's due when it
+# starts), BEACON_BACKUP_RETRY (3600: seconds between attempts after a failure),
+# BEACON_BACKUP_LOCK_WAIT (3600: seconds a run waits while a deploy or restore holds the lock).
+#
+# Exit codes: 0 done, 1 failed, 64 usage error. restore-switch and restore-unswitch: 3 when they
+# failed and changed nothing, 2 when they failed partway and a person is needed.
+set -euo pipefail
+umask 077
+export LC_ALL=C
+
+SELF="${BASH_SOURCE[0]}"
+BACKUP_DIR="${BEACON_BACKUP_DIR:-/backups}"
+ROOT="$BACKUP_DIR/full"
+MEDIA_DIR="${BEACON_MEDIA_DIR:-/media}"
+BACKUP_TIME="${BEACON_BACKUP_TIME:-02:30}"
+KEEP_DAILY="${BEACON_BACKUP_KEEP_DAILY:-7}"
+KEEP_WEEKLY="${BEACON_BACKUP_KEEP_WEEKLY:-4}"
+KEEP_MONTHLY="${BEACON_BACKUP_KEEP_MONTHLY:-3}"
+START_DELAY="${BEACON_BACKUP_START_DELAY:-600}"
+RETRY="${BEACON_BACKUP_RETRY:-3600}"
+LOCK_WAIT="${BEACON_BACKUP_LOCK_WAIT:-3600}"
+DB=beacon
+STAGE_DB=beacon_restore
+# The server's clean-up lock: cleanup::LOCK, the bytes of "beacon.c" (scripts/test/nas_test.sh
+# checks the two agree).
+CLEANUP_LOCK=7090180268063862371
+NAME_RE='^[0-9]{8}T[0-9]{6}Z$'
+STAMP_RE='^[0-9]{14}$'
+
+# Every table's exact row count, as "<schema>.<table><tab><count>", one query in one snapshot.
+TABLES_SQL="COPY (SELECT n.nspname || '.' || c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%' ORDER BY 1) TO STDOUT"
+# PostgreSQL's version and the newest migration; fails when there's no migrations table.
+SCHEMA_SQL="COPY (SELECT current_setting('server_version'), max(version) FROM _sqlx_migrations) TO STDOUT"
+
+# ---------------------------------------------------------------- output and helpers
+
+utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+log() { printf '%s %s\n' "$(utc_now)" "$*" >&2 || true; }
+die() { log "ERROR: $*"; exit 1; }
+usage() { sed -n '3,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p;}' "$SELF"; }
+usage_error() { log "ERROR: $*"; echo "Run 'beacon-backup help' for usage." >&2; exit 64; }
+
+pg() { psql -X -q -A -t -v ON_ERROR_STOP=1 "$@"; }
+pg_admin() { pg --dbname=postgres "$@"; }
+
+if command -v sha256sum > /dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
+if stat -c %s / > /dev/null 2>&1; then GNU_STAT=1; else GNU_STAT=0; fi
+
+if [ "$GNU_STAT" = 1 ]; then META_FORMAT=(-c '%n %s %Y'); else META_FORMAT=(-f '%N %z %m'); fi
+# meta_of <folder> <list>: "<path> <size> <mtime>" for each listed file (relative to the folder)
+# that's still there, sorted. A file that's gone meanwhile is left out: callers check.
+meta_of() {
+  if [ -s "$2" ]; then (cd "$1" && xargs stat "${META_FORMAT[@]}" < "$2" 2> /dev/null || true); fi | sort
+}
+owner_of() { if [ "$GNU_STAT" = 1 ]; then stat -c '%u:%g' "$1"; else stat -f '%u:%g' "$1"; fi; }
+is_root() { [ "$(id -u)" = 0 ]; }
+
+# As root (in the containers), files in backups/ go to the owner of that folder, so the NAS user
+# can read and copy them; elsewhere (the tests) they stay the caller's.
+give_away() {
+  is_root || return 0
+  chown "$BACKUP_OWNER" "$@"
+}
+
+free_kb() { df -Pk "$1" | awk 'NR == 2 { print $4 }'; }
+used_kb() { du -sk "$1" | awk '{ print $1 }'; }
+
+# days_from_civil <year> <month> <day>: days since 1970-01-01 (Howard Hinnant's algorithm).
+days_from_civil() {
+  local y=$1 m=$2 d=$3 era yoe doy doe
+  [ "$m" -gt 2 ] || y=$((y - 1))
+  era=$((y / 400))
+  yoe=$((y - era * 400))
+  doy=$(((153 * ((m + 9) % 12) + 2) / 5 + d - 1))
+  doe=$((yoe * 365 + yoe / 4 - yoe / 100 + doy))
+  echo $((era * 146097 + doe - 719468))
+}
+
+# name_epoch <name>: the backup's time, in seconds since the epoch.
+name_epoch() {
+  local n="$1" days
+  days="$(days_from_civil "$((10#${n:0:4}))" "$((10#${n:4:2}))" "$((10#${n:6:2}))")"
+  echo $((days * 86400 + 10#${n:9:2} * 3600 + 10#${n:11:2} * 60 + 10#${n:13:2}))
+}
+
+# period <name> <day | week | month>: which day, week (Monday to Sunday) or month it's in.
+period() {
+  local n="$1" days
+  days="$(days_from_civil "$((10#${n:0:4}))" "$((10#${n:4:2}))" "$((10#${n:6:2}))")"
+  case "$2" in
+    day) echo "$days" ;;
+    week) echo $(((days + 3) / 7)) ;;  # 1970-01-01 was a Thursday
+    month) echo $((10#${n:0:4} * 12 + 10#${n:4:2})) ;;
+  esac
+}
+
+check_settings() {
+  [[ "$BACKUP_TIME" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ||
+    die "BEACON_BACKUP_TIME must be a time of day such as 02:30 (UTC), not '$BACKUP_TIME'"
+  local v
+  for v in "$KEEP_DAILY" "$KEEP_WEEKLY" "$KEEP_MONTHLY" "$START_DELAY" "$RETRY" "$LOCK_WAIT"; do
+    [[ "$v" =~ ^[0-9]{1,6}$ ]] || die "Backup settings must be whole numbers, not '$v'"
+  done
+  [ "$KEEP_DAILY" -ge 1 ] || die "BEACON_BACKUP_KEEP_DAILY must be at least 1, so the newest backup is always kept"
+}
+
+# The folder backups go in: private, owned like backups/.
+ensure_root() {
+  [ -d "$BACKUP_DIR" ] || die "$BACKUP_DIR isn't there (is backups/ mounted?)"
+  BACKUP_OWNER="$(owner_of "$BACKUP_DIR")"
+  if [ ! -d "$ROOT" ]; then
+    mkdir "$ROOT" || die "Can't create $ROOT"
+    give_away "$ROOT"
+  fi
+  # UGOS's shared-folder ACLs ignore umask: folders and files are chmod-ed explicitly.
+  chmod 700 "$ROOT"
+}
+
+# good_backups: the complete backups, newest first.
+good_backups() {
+  local d n
+  for d in "$ROOT"/*; do
+    n="${d##*/}"
+    if [[ "$n" =~ $NAME_RE ]] && [ -d "$d" ] && [ -f "$d/SHA256SUMS" ]; then echo "$n"; fi
+  done | sort -r
+}
+newest_good() { good_backups | head -n 1; }
+
+status_get() { if [ -f "$ROOT/status" ]; then sed -n "s/^$1=//p" "$ROOT/status" | tail -n 1; fi; }
+
+# write_status <result>: backups/full/status, atomically. A good run also names itself the last
+# good backup.
+write_status() {
+  local result="$1" last last_at
+  last="$(status_get last_success)"
+  last_at="$(status_get last_success_at)"
+  if [ "$result" = ok ]; then last="$NAME"; last_at="$(utc_now)"; fi
+  if {
+    echo "last_success=$last"
+    echo "last_success_at=$last_at"
+    echo "last_attempt_at=$ATTEMPT_AT"
+    echo "last_result=$result"
+  } > "$ROOT/.status.tmp" 2> /dev/null && chmod 600 "$ROOT/.status.tmp" && mv -f "$ROOT/.status.tmp" "$ROOT/status"; then
+    give_away "$ROOT/status" 2> /dev/null || true
+  else
+    rm -f "$ROOT/.status.tmp" 2> /dev/null || true
+    log "Warning: couldn't write $ROOT/status"
+  fi
+}
+
+# ---------------------------------------------------------------- the run
+
+NAME=""
+PARTIAL=""
+WORK=""
+ATTEMPT_AT=""
+STATUS_WRITTEN=0
+PIN_PID=""
+
+# fail <why>: the run failed. Record it (the EXIT trap removes what it wrote) and stop.
+fail() {
+  log "ERROR: $*"
+  if [ "$STATUS_WRITTEN" = 0 ] && [ -n "$ATTEMPT_AT" ]; then
+    write_status "failed: $*"
+    STATUS_WRITTEN=1
+  fi
+  exit 1
+}
+
+# pin_start: a session that holds the clean-up's lock and a REPEATABLE READ snapshot, whose table
+# counts and schema go into the backup and whose snapshot the dump uses. It stays open, holding
+# both, until pin_end. psql reads its commands from a FIFO and writes what's asked into files.
+pin_start() {
+  local waited=0 line
+  mkfifo "$WORK/pin.in"
+  pg --dbname="$DB" < "$WORK/pin.in" > "$WORK/pin.out" 2>&1 &
+  PIN_PID=$!
+  exec 7> "$WORK/pin.in"
+  # Written as one block: psql runs it in order, and stops at the first error (ON_ERROR_STOP).
+  printf '%s\n' \
+    "SELECT pg_advisory_lock($CLEANUP_LOCK);" \
+    "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;" \
+    "\\o '$WORK/schema'" \
+    "$SCHEMA_SQL;" \
+    "\\o '$WORK/tables'" \
+    "$TABLES_SQL;" \
+    "\\o '$WORK/snapshot'" \
+    "COPY (SELECT pg_export_snapshot()) TO STDOUT;" \
+    "\\o" >&7 2> /dev/null || true
+  # The snapshot's line, whole (read only succeeds once the newline is there), comes last.
+  while ! { [ -f "$WORK/snapshot" ] && IFS= read -r line < "$WORK/snapshot"; }; do
+    if ! kill -0 "$PIN_PID" 2> /dev/null; then
+      if grep -q '_sqlx_migrations' "$WORK/pin.out" 2> /dev/null; then
+        fail "The database has no migrations table: it's empty, being restored, or not Beacon's ($(tail -n 1 "$WORK/pin.out"))"
+      fi
+      fail "Couldn't take the database's snapshot: $(tail -n 2 "$WORK/pin.out" 2> /dev/null | tr '\n' ' ')"
+    fi
+    [ "$waited" -lt 3000 ] || fail "Waited 10 minutes for the clean-up's lock and the database's snapshot"
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+  SNAPSHOT="$line"
+  [[ "$SNAPSHOT" =~ ^[A-Za-z0-9-]+$ ]] || fail "The database returned an odd snapshot name: $SNAPSHOT"
+  [[ "$(cut -f2 "$WORK/schema")" =~ ^[0-9]+$ ]] || fail "The database has no migrations recorded: it's empty or not Beacon's"
+}
+
+pin_alive() { [ -n "$PIN_PID" ] && kill -0 "$PIN_PID" 2> /dev/null; }
+
+pin_end() {
+  [ -n "$PIN_PID" ] || return 0
+  printf '%s\n' 'ROLLBACK;' '\q' >&7 2> /dev/null || true
+  exec 7>&-
+  wait "$PIN_PID" 2> /dev/null || true
+  PIN_PID=""
+}
+
+on_run_exit() {
+  local rc=$?
+  trap - EXIT
+  set +e
+  if [ -n "$PIN_PID" ]; then
+    kill "$PIN_PID" 2> /dev/null
+    exec 7>&-
+    wait "$PIN_PID" 2> /dev/null
+  fi
+  [ -z "$PARTIAL" ] || rm -rf "$PARTIAL"
+  [ -z "$WORK" ] || rm -rf "$WORK"
+  if [ "$rc" != 0 ] && [ "$STATUS_WRITTEN" = 0 ] && [ -n "$ATTEMPT_AT" ]; then
+    write_status "failed: stopped unexpectedly (exit $rc)"
+  fi
+  exit "$rc"
+}
+
+# check_dump <file>: readable to the end (every block decompresses) and holds Beacon's migrations.
+check_dump() {
+  pg_restore --list "$1" > "$WORK/toc" 2> "$WORK/toc.err" ||
+    fail "The dump can't be read: $(tail -n 1 "$WORK/toc.err")"
+  grep -q 'TABLE DATA public _sqlx_migrations ' "$WORK/toc" ||
+    fail "The dump has no migrations table: it isn't Beacon's database"
+  pg_restore --file=/dev/null "$1" 2> "$WORK/read.err" ||
+    fail "The dump doesn't read back to the end: $(tail -n 1 "$WORK/read.err")"
+}
+
+# valid_media_path <path>: a path the media store can make (crates/server/src/media/store.rs):
+# plain segments of letters, digits, '-', '_' and '.', none of them hidden.
+valid_media_path() {
+  case "$1" in "" | /* | */ | *//* | .* | */.* | *[!A-Za-z0-9._/-]*) return 1 ;; esac
+}
+
+# copy_media <into> <previous backup or "">: the media volume's objects/ into <into>/media/objects.
+# A file the previous backup has with the same size and time is hard-linked from it, with its
+# checksum; anything else is copied (into a new file: never written through a link) and its
+# checksum computed. Writes <into>/.media.sums and sets MEDIA_FILES, MEDIA_BYTES, LINKED, COPIED,
+# SKIPPED.
+copy_media() {
+  local into="$1" live="$MEDIA_DIR/objects" out="$1/media/objects" prev="" path size mtime
+  MEDIA_FILES=0 MEDIA_BYTES=0 LINKED=0 COPIED=0 SKIPPED=0
+  mkdir -p "$out"
+  : > "$into/.media.sums"
+  if [ -n "$2" ] && [ -d "$ROOT/$2/media/objects" ]; then prev="$ROOT/$2/media/objects"; fi
+  if [ ! -d "$live" ]; then
+    log "The media volume has no objects/ yet: nothing to copy"
+    return 0
+  fi
+  (cd "$live" && find . -type f ! -name '.write-check-*' -print) | sed 's|^\./||' | sort > "$WORK/live.list"
+  while IFS= read -r path; do
+    valid_media_path "$path" || fail "The media volume has a file the server can't have made: objects/$path (move it out of the volume, then try again)"
+  done < "$WORK/live.list"
+  meta_of "$live" "$WORK/live.list" > "$WORK/live.meta"
+  # A listed file that stat couldn't see was deleted meanwhile (an upload taken back), or can't be
+  # read: only the first is fine.
+  cut -d' ' -f1 "$WORK/live.meta" | sort > "$WORK/seen.list"
+  comm -23 "$WORK/live.list" "$WORK/seen.list" > "$WORK/unseen.list"
+  while IFS= read -r path; do
+    [ ! -e "$live/$path" ] || fail "Can't read media file objects/$path"
+    SKIPPED=$((SKIPPED + 1))
+  done < "$WORK/unseen.list"
+  : > "$WORK/prev.meta"
+  if [ -n "$prev" ]; then
+    (cd "$prev" && find . -type f -print) | sed 's|^\./||' | sort > "$WORK/prev.list"
+    meta_of "$prev" "$WORK/prev.list" > "$WORK/prev.meta"
+  fi
+  comm -12 "$WORK/live.meta" "$WORK/prev.meta" > "$WORK/link.meta"
+  comm -23 "$WORK/live.meta" "$WORK/prev.meta" > "$WORK/copy.meta"
+  # The folders the files are in (GNU xargs runs its command even with no input: hence -s).
+  cut -d' ' -f1 "$WORK/live.meta" | awk -F/ 'NF > 1 { sub(/\/[^\/]*$/, ""); print }' | sort -u > "$WORK/dirs.list"
+  if [ -s "$WORK/dirs.list" ]; then
+    (cd "$out" && xargs mkdir -p < "$WORK/dirs.list") || fail "Can't create the media folders in the backup"
+  fi
+  while read -r path size mtime; do
+    ln "$prev/$path" "$out/$path" || fail "Can't link media file objects/$path from backup $2"
+    LINKED=$((LINKED + 1))
+    MEDIA_BYTES=$((MEDIA_BYTES + size))
+  done < "$WORK/link.meta"
+  : > "$WORK/copied.list"
+  while read -r path size mtime; do
+    if ! cp -p "$live/$path" "$out/$path" 2> "$WORK/cp.err"; then
+      if [ ! -e "$live/$path" ]; then
+        rm -f "$out/$path"
+        SKIPPED=$((SKIPPED + 1))
+        continue
+      fi
+      fail "Can't copy media file objects/$path: $(cat "$WORK/cp.err")"
+    fi
+    chmod 600 "$out/$path"
+    give_away "$out/$path"
+    echo "media/objects/$path" >> "$WORK/copied.list"
+    COPIED=$((COPIED + 1))
+    MEDIA_BYTES=$((MEDIA_BYTES + size))
+  done < "$WORK/copy.meta"
+  MEDIA_FILES=$((LINKED + COPIED))
+  # Checksums: a linked file is the previous backup's own file, so its line carries over.
+  if [ -s "$WORK/link.meta" ]; then
+    awk 'NR == FNR { want["media/objects/" $1] = 1; next }
+      { p = substr($0, 67) } (p in want) { print; delete want[p] }' \
+      "$WORK/link.meta" "$ROOT/$2/SHA256SUMS" >> "$into/.media.sums"
+    # A linked file whose line is missing there is checksummed now.
+    awk '{ print substr($0, 67) }' "$into/.media.sums" | sort > "$WORK/summed.list"
+    sed 's|^\([^ ]*\) .*|media/objects/\1|' "$WORK/link.meta" | sort | comm -23 - "$WORK/summed.list" >> "$WORK/copied.list"
+  fi
+  if [ -s "$WORK/copied.list" ]; then
+    (cd "$into" && xargs "${SHA[@]}" < "$WORK/copied.list" >> "$into/.media.sums") || fail "Can't checksum the media"
+  fi
+  [ "$(wc -l < "$into/.media.sums" | tr -d ' ')" = "$MEDIA_FILES" ] || fail "The media checksums don't add up to the files copied"
+  find "$1/media" -type d -exec chmod 700 {} +
+  if is_root; then find "$1/media" -type d -exec chown "$BACKUP_OWNER" {} +; fi
+}
+
+# need_space: refuse to start with less free than twice the last dump plus 1 GiB.
+need_space() {
+  local newest last_kb=0 free
+  newest="$(newest_good)"
+  if [ -n "$newest" ] && [ -f "$ROOT/$newest/database.pgdump" ]; then
+    last_kb=$(($(wc -c < "$ROOT/$newest/database.pgdump") / 1024))
+  fi
+  free="$(free_kb "$ROOT")"
+  [ -z "$free" ] || [ "$free" -ge $((last_kb * 2 + 1048576)) ] ||
+    fail "Only $((free / 1024)) MiB free for backups; a backup needs at least $(((last_kb * 2 + 1048576) / 1024)) MiB (twice the last dump plus 1 GiB)"
+}
+
+cmd_run() {
+  [ $# -eq 0 ] || usage_error "run takes no arguments"
+  check_settings
+  ensure_root
+  ATTEMPT_AT="$(utc_now)"
+  trap on_run_exit EXIT
+  trap 'exit 143' TERM INT HUP
+  # A psql that died mustn't kill this with SIGPIPE: writes to it fail instead.
+  trap '' PIPE
+  # Nightly work gives way to Beacon.
+  renice -n 10 -p $$ > /dev/null 2>&1 || true
+  if command -v ionice > /dev/null 2>&1; then ionice -c 2 -n 7 -p $$ > /dev/null 2>&1 || true; fi
+
+  # A deploy or a restore holds this while it runs (beaconctl): wait for it to finish.
+  [ -e "$ROOT/.lock" ] || { : > "$ROOT/.lock"; give_away "$ROOT/.lock"; }
+  exec 9< "$ROOT/.lock"
+  if ! flock -n 9; then
+    log "A deploy or restore is running: waiting up to ${LOCK_WAIT}s for it to finish"
+    flock -w "$LOCK_WAIT" 9 || fail "A deploy or restore held the backup lock for ${LOCK_WAIT}s"
+  fi
+  if [ -e "$MEDIA_DIR/.restoring-from" ] || [ -e "$MEDIA_DIR/objects.restoring" ]; then
+    fail "A restore staged media and didn't finish (objects.restoring in the media volume): finish it (beaconctl restore-backup <name>) or remove it (beaconctl discard-restore-leftovers --yes)"
+  fi
+  # Holding the lock: whatever a killed run or prune left is no one's.
+  rm -rf "$ROOT"/.partial-* "$ROOT"/.deleting-* 2> /dev/null || true
+  need_space
+
+  NAME="$(date -u +%Y%m%dT%H%M%SZ)"
+  while [ -e "$ROOT/$NAME" ]; do sleep 1; NAME="$(date -u +%Y%m%dT%H%M%SZ)"; done
+  local started prev
+  started="$(date +%s)"
+  prev="$(newest_good)"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/beacon-backup.XXXXXX")"
+  PARTIAL="$ROOT/.partial-$NAME"
+  mkdir "$PARTIAL"
+  log "Backup $NAME: pausing the clean-up and taking the database's snapshot"
+  pin_start
+  log "Dumping the database (snapshot $SNAPSHOT)"
+  pg_dump --format=custom --snapshot="$SNAPSHOT" --file="$PARTIAL/database.pgdump" --dbname="$DB" 2> "$WORK/dump.err" ||
+    fail "pg_dump failed: $(tail -n 2 "$WORK/dump.err" | tr '\n' ' ')"
+  check_dump "$PARTIAL/database.pgdump"
+  cp "$WORK/tables" "$PARTIAL/tables"
+  cp "$WORK/schema" "$PARTIAL/schema"
+  log "Copying the media${prev:+ (linking what backup $prev already has)}"
+  copy_media "$PARTIAL" "$prev"
+  # The clean-up stayed paused only if the session holding its lock lasted this long.
+  pin_alive || fail "The session holding the clean-up's lock ended before the media was copied, so the copy may have missed files: trying again later"
+  pin_end
+
+  {
+    echo "name=$NAME"
+    echo "started_at=$ATTEMPT_AT"
+    echo "finished_at=$(utc_now)"
+    echo "seconds=$(($(date +%s) - started))"
+    echo "postgres=$(cut -f1 "$PARTIAL/schema")"
+    echo "migration=$(cut -f2 "$PARTIAL/schema")"
+    echo "pg_dump=$(pg_dump --version 2> /dev/null | head -n 1)"
+    echo "database_bytes=$(wc -c < "$PARTIAL/database.pgdump" | tr -d ' ')"
+    echo "tables=$(wc -l < "$PARTIAL/tables" | tr -d ' ')"
+    echo "rows=$(awk -F '\t' '{ n += $2 } END { printf "%d", n }' "$PARTIAL/tables")"
+    echo "media_files=$MEDIA_FILES"
+    echo "media_bytes=$MEDIA_BYTES"
+    echo "media_linked=$LINKED"
+    echo "media_copied=$COPIED"
+    echo "media_skipped=$SKIPPED"
+    echo "previous=${prev:-none}"
+  } > "$PARTIAL/info"
+  (cd "$PARTIAL" && "${SHA[@]}" database.pgdump tables schema info) > "$PARTIAL/.other.sums" || fail "Can't checksum the backup"
+  sort -k2 "$PARTIAL/.other.sums" "$PARTIAL/.media.sums" > "$PARTIAL/SHA256SUMS"
+  rm -f "$PARTIAL/.other.sums" "$PARTIAL/.media.sums"
+  chmod 600 "$PARTIAL/database.pgdump" "$PARTIAL/tables" "$PARTIAL/schema" "$PARTIAL/info" "$PARTIAL/SHA256SUMS"
+  give_away "$PARTIAL/database.pgdump" "$PARTIAL/tables" "$PARTIAL/schema" "$PARTIAL/info" "$PARTIAL/SHA256SUMS"
+  chmod 700 "$PARTIAL"
+  give_away "$PARTIAL"
+  sync
+  # The one step that makes it a backup.
+  mv "$PARTIAL" "$ROOT/$NAME" || fail "Can't rename $PARTIAL into place"
+  PARTIAL=""
+  write_status ok
+  STATUS_WRITTEN=1
+  log "Backup $NAME done in $(($(date +%s) - started))s: database $(($(wc -c < "$ROOT/$NAME/database.pgdump") / 1024)) KiB, $MEDIA_FILES media files ($COPIED new, $LINKED unchanged, $SKIPPED gone meanwhile)"
+  prune_backups "$NAME" || log "Warning: pruning old backups failed; they're tried again after the next backup"
+  echo "$NAME"
+}
+
+# ---------------------------------------------------------------- retention
+
+# prune_backups [names to keep...]: keep the newest backup of each of the last KEEP_DAILY days
+# that have one, of each of the last KEEP_WEEKLY weeks that have one, and of each of the last
+# KEEP_MONTHLY months that have one (as restic counts), the newest good backup and the names
+# given. Only complete backups are looked at; the rest is left alone.
+prune_backups() {
+  local list keep=" " kind count seen n p name
+  list="$(good_backups)"
+  [ -n "$list" ] || return 0
+  keep=" $(printf '%s\n' "$list" | head -n 1) "
+  for name in "$@"; do keep="$keep$name "; done
+  for kind in day:"$KEEP_DAILY" week:"$KEEP_WEEKLY" month:"$KEEP_MONTHLY"; do
+    count="${kind#*:}"
+    seen=" "
+    n=0
+    for name in $list; do
+      [ "$n" -lt "$count" ] || break
+      p="$(period "$name" "${kind%%:*}")"
+      case "$seen" in *" $p "*) continue ;; esac
+      seen="$seen$p "
+      n=$((n + 1))
+      keep="$keep$name "
+    done
+  done
+  for name in $list; do
+    case "$keep" in *" $name "*) continue ;; esac
+    # Renamed first: a backup half deleted must never count as complete.
+    mv "$ROOT/$name" "$ROOT/.deleting-$name" && rm -rf "$ROOT/.deleting-$name" || return 1
+    log "Removed old backup $name"
+  done
+}
+
+cmd_prune() {
+  [ $# -eq 0 ] || usage_error "prune takes no arguments"
+  check_settings
+  ensure_root
+  [ -e "$ROOT/.lock" ] || { : > "$ROOT/.lock"; give_away "$ROOT/.lock"; }
+  exec 9< "$ROOT/.lock"
+  flock -w "$LOCK_WAIT" 9 || die "Couldn't get the backup lock"
+  prune_backups
+}
+
+# ---------------------------------------------------------------- checks
+
+# verify_backup <name>: every file matches its checksum, and there's no file the list doesn't name.
+verify_backup() {
+  local name="$1" dir="$ROOT/$1" out
+  [[ "$name" =~ $NAME_RE ]] || die "'$name' isn't a backup's name (they look like 20270102T023000Z)"
+  [ -d "$dir" ] || die "There's no backup $name in backups/full"
+  [ -f "$dir/SHA256SUMS" ] || die "Backup $name has no checksum list: it's incomplete"
+  out="$(cd "$dir" && "${SHA[@]}" -c SHA256SUMS 2>&1)" || {
+    printf '%s\n' "$out" | grep -v ': OK$' | head -n 20 >&2
+    die "Backup $name doesn't match its checksums"
+  }
+  local extra
+  extra="$(cd "$dir" && { find . -type f ! -name SHA256SUMS -print | sed 's|^\./||' | sort |
+    comm -23 - <(awk '{ print substr($0, 67) }' SHA256SUMS | sort); } )"
+  [ -z "$extra" ] || die "Backup $name has files its checksum list doesn't name: $(printf '%s\n' "$extra" | head -n 5 | tr '\n' ' ')"
+  log "Backup $name matches its checksums ($(wc -l < "$dir/SHA256SUMS" | tr -d ' ') files)"
+}
+
+cmd_verify() {
+  [ $# -eq 1 ] || usage_error "verify needs a backup's name"
+  verify_backup "$1"
+}
+
+cmd_list() {
+  local name
+  [ -d "$ROOT" ] || return 0
+  for name in $(good_backups); do
+    printf '%s  taken %s, database %s bytes, %s media files, took %ss\n' "$name" \
+      "$(sed -n 's/^started_at=//p' "$ROOT/$name/info" 2> /dev/null)" \
+      "$(sed -n 's/^database_bytes=//p' "$ROOT/$name/info" 2> /dev/null)" \
+      "$(sed -n 's/^media_files=//p' "$ROOT/$name/info" 2> /dev/null)" \
+      "$(sed -n 's/^seconds=//p' "$ROOT/$name/info" 2> /dev/null)"
+  done
+}
+
+# ---------------------------------------------------------------- the schedule
+
+# slot_before <now>: the latest scheduled time at or before <now>.
+slot_before() {
+  local now="$1" slot
+  slot=$((now - now % 86400 + 10#${BACKUP_TIME%%:*} * 3600 + 10#${BACKUP_TIME##*:} * 60))
+  [ "$slot" -le "$now" ] || slot=$((slot - 86400))
+  echo "$slot"
+}
+
+# backup_due <now>: no good backup since the latest scheduled time.
+backup_due() {
+  local newest
+  newest="$(newest_good)"
+  [ -n "$newest" ] || return 0
+  [ "$(name_epoch "$newest")" -lt "$(slot_before "$1")" ]
+}
+
+CHILD=""
+cmd_schedule() {
+  local not_before="" now wait rc
+  case "${1:-}" in
+    --not-before) not_before="${2:-}"; [[ "$not_before" =~ ^[0-9]+$ ]] || usage_error "--not-before needs a time in seconds" ;;
+    "") ;;
+    *) usage_error "Unknown option $1" ;;
+  esac
+  check_settings
+  ensure_root
+  trap 'if [ -n "$CHILD" ]; then kill -TERM "$CHILD" 2> /dev/null; wait "$CHILD" 2> /dev/null; fi; log "Stopped"; exit 0' TERM INT
+  if [ -z "$not_before" ]; then
+    not_before=$(($(date +%s) + START_DELAY))
+    log "Backups every day at $BACKUP_TIME UTC into backups/full (keeping $KEEP_DAILY daily, $KEEP_WEEKLY weekly, $KEEP_MONTHLY monthly); newest: $(newest_good | grep . || echo none)"
+  fi
+  while :; do
+    now="$(date +%s)"
+    if backup_due "$now"; then
+      if [ "$now" -ge "$not_before" ]; then
+        bash "$SELF" run > /dev/null &
+        CHILD=$!
+        rc=0
+        wait "$CHILD" || rc=$?
+        CHILD=""
+        # Afresh, so a new script is picked up: after a failure, the next try waits RETRY seconds.
+        if [ "$rc" = 0 ]; then exec bash "$SELF" schedule --not-before 0; fi
+        log "The backup failed; trying again in $((RETRY / 60)) min"
+        exec bash "$SELF" schedule --not-before $(($(date +%s) + RETRY))
+      fi
+      wait=$((not_before - now))
+    else
+      wait=$(($(slot_before "$now") + 86400 - now))
+    fi
+    # In steps of at most 5 minutes: clock changes, or a NAS that slept.
+    [ "$wait" -le 300 ] || wait=300
+    [ "$wait" -ge 1 ] || wait=1
+    sleep "$wait" &
+    CHILD=$!
+    wait "$CHILD" 2> /dev/null || true
+    CHILD=""
+  done
+}
+
+# ---------------------------------------------------------------- restores
+
+# db_state <name>: "t" when the database exists and can be used, "f" when it's invalid (a DROP was
+# interrupted), "" when there's none.
+db_state() { pg_admin --command "SELECT datconnlimit <> -2 FROM pg_database WHERE datname = '$1'"; }
+
+end_sessions() {
+  pg_admin --command "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname IN ('$DB', '$STAGE_DB') AND pid <> pg_backend_pid()" > /dev/null
+}
+
+# renames <old> <new> [<old> <new>...]: rename databases, all or none (one transaction).
+renames() {
+  [ $# -ge 2 ] && [ $(($# % 2)) = 0 ] || { log "ERROR: renames needs pairs of names"; return 2; }
+  {
+    echo "BEGIN;"
+    while [ $# -ge 2 ]; do echo "ALTER DATABASE $1 RENAME TO $2;"; shift 2; done
+    echo "COMMIT;"
+  } | pg_admin
+}
+
+cmd_restore_prepare() {
+  [ $# -eq 1 ] || usage_error "restore-prepare needs a backup's name"
+  local name="$1" dir="$ROOT/$1" need free files expected
+  verify_backup "$name"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/beacon-restore.XXXXXX")"
+  trap 'rm -rf "$WORK"' EXIT
+  log "Restoring backup $name's database into the database $STAGE_DB"
+  pg_admin --command "DROP DATABASE IF EXISTS $STAGE_DB WITH (FORCE)" > /dev/null || die "Couldn't remove an earlier $STAGE_DB"
+  pg_admin --command "CREATE DATABASE $STAGE_DB" > /dev/null || die "Couldn't create the database $STAGE_DB"
+  pg_restore --dbname="$STAGE_DB" --exit-on-error --single-transaction --no-owner "$dir/database.pgdump" 2> "$WORK/restore.err" ||
+    die "pg_restore failed: $(tail -n 3 "$WORK/restore.err" | tr '\n' ' ')"
+  pg --dbname="$STAGE_DB" --command "$TABLES_SQL" > "$WORK/tables" || die "Couldn't count the restored database's rows"
+  if ! cmp -s "$WORK/tables" "$dir/tables"; then
+    diff "$dir/tables" "$WORK/tables" | head -n 10 >&2 || true
+    die "The restored database's row counts don't match the backup's (above: < the backup, > restored)"
+  fi
+  log "Database restored: every table's row count matches the backup's ($(wc -l < "$dir/tables" | tr -d ' ') tables)"
+
+  need="$(used_kb "$dir/media")"
+  free="$(free_kb "$MEDIA_DIR")"
+  [ -z "$free" ] || [ "$free" -ge $((need + need / 10 + 1048576)) ] ||
+    die "The media volume has $((free / 1024)) MiB free; restoring $((need / 1024)) MiB of media needs that plus a tenth and 1 GiB. The media from before the restore stays until you discard it, so the space is needed"
+  log "Copying backup $name's media into objects.restoring ($((need / 1024)) MiB)"
+  rm -rf "$MEDIA_DIR/objects.restoring"
+  echo "$name" > "$MEDIA_DIR/.restoring-from"
+  if [ -d "$dir/media/objects" ]; then
+    cp -pR "$dir/media/objects" "$MEDIA_DIR/objects.restoring" || die "Couldn't copy the media into objects.restoring"
+  else
+    mkdir "$MEDIA_DIR/objects.restoring"
+  fi
+  # Owned like the volume itself (Beacon's user), as the server made them.
+  if is_root; then chown -R "$(owner_of "$MEDIA_DIR")" "$MEDIA_DIR/objects.restoring"; fi
+  files="$(find "$MEDIA_DIR/objects.restoring" -type f | wc -l | tr -d ' ')"
+  expected="$(grep -c '  media/objects/' "$dir/SHA256SUMS" || true)"
+  [ "$files" = "$expected" ] || die "objects.restoring has $files files, the backup $expected"
+  log "Media staged: $files files"
+}
+
+# undo_db_swap <stamp> <had a database before>: put the database from before back after a swap.
+undo_db_swap() {
+  if [ "$2" = 1 ]; then
+    renames "$DB" "$STAGE_DB" "${DB}_before_restore_$1" "$DB"
+  else
+    renames "$DB" "$STAGE_DB"
+  fi
+}
+
+cmd_restore_switch() {
+  [ $# -eq 1 ] && [[ "$1" =~ $STAMP_RE ]] || usage_error "restore-switch needs a stamp (14 digits)"
+  local stamp="$1" before="${DB}_before_restore_$1" had=0 state
+  [ "$(db_state "$STAGE_DB")" = t ] || { log "ERROR: there's no restored database ($STAGE_DB) to switch to"; exit 3; }
+  [ -d "$MEDIA_DIR/objects.restoring" ] || { log "ERROR: there's no staged media (objects.restoring) to switch to"; exit 3; }
+  [ -z "$(db_state "$before")" ] && [ ! -e "$MEDIA_DIR/objects.before-restore-$stamp" ] ||
+    { log "ERROR: a restore with stamp $stamp already switched"; exit 3; }
+  end_sessions || true
+  state="$(db_state "$DB")" || { log "ERROR: couldn't ask PostgreSQL about the database $DB"; exit 3; }
+  case "$state" in
+    t)
+      renames "$DB" "$before" "$STAGE_DB" "$DB" || { log "ERROR: swapping the databases failed: nothing was changed"; exit 3; }
+      had=1
+      ;;
+    f)
+      # An interrupted DROP left it invalid: nothing can use it, and only DROP works on it.
+      log "The database $DB is invalid (an interrupted DROP): removing it"
+      pg_admin --command "DROP DATABASE $DB" > /dev/null || { log "ERROR: couldn't remove the invalid database $DB"; exit 3; }
+      renames "$STAGE_DB" "$DB" || { log "ERROR: renaming $STAGE_DB to $DB failed"; exit 2; }
+      ;;
+    "") renames "$STAGE_DB" "$DB" || { log "ERROR: renaming $STAGE_DB to $DB failed: nothing was changed"; exit 3; } ;;
+  esac
+  if [ "$had" = 1 ]; then log "Database switched (the one from before is now $before)"; else log "Database switched"; fi
+  if [ -e "$MEDIA_DIR/objects" ] && ! mv "$MEDIA_DIR/objects" "$MEDIA_DIR/objects.before-restore-$stamp"; then
+    log "ERROR: couldn't move the media aside: putting the database from before back"
+    if undo_db_swap "$stamp" "$had"; then exit 3; fi
+    log "ERROR: and that failed too: the database in use is the restored one, the media the one from before"
+    exit 2
+  fi
+  if ! mv "$MEDIA_DIR/objects.restoring" "$MEDIA_DIR/objects"; then
+    log "ERROR: couldn't put the restored media in place: putting the media and database from before back"
+    if { [ ! -e "$MEDIA_DIR/objects.before-restore-$stamp" ] || mv "$MEDIA_DIR/objects.before-restore-$stamp" "$MEDIA_DIR/objects"; } &&
+      undo_db_swap "$stamp" "$had"; then
+      exit 3
+    fi
+    log "ERROR: and that failed too: see the media volume (objects, objects.restoring, objects.before-restore-$stamp) and the databases ($DB, $STAGE_DB, $before)"
+    exit 2
+  fi
+  rm -f "$MEDIA_DIR/.restoring-from"
+  log "Media switched (the media from before is now objects.before-restore-$stamp)"
+}
+
+cmd_restore_unswitch() {
+  [ $# -eq 1 ] && [[ "$1" =~ $STAMP_RE ]] || usage_error "restore-unswitch needs a stamp (14 digits)"
+  local stamp="$1" before="${DB}_before_restore_$1" restored="${DB}_restored_$1"
+  [ "$(db_state "$before")" = t ] || { log "ERROR: there's no database from before restore $stamp ($before)"; exit 3; }
+  [ -z "$(db_state "$restored")" ] && [ ! -e "$MEDIA_DIR/objects.restored-$stamp" ] ||
+    { log "ERROR: restore $stamp was already undone"; exit 3; }
+  end_sessions || true
+  if [ -n "$(db_state "$DB")" ]; then
+    renames "$DB" "$restored" "$before" "$DB" || { log "ERROR: swapping the databases back failed: nothing was changed"; exit 3; }
+  else
+    renames "$before" "$DB" || { log "ERROR: renaming $before back failed: nothing was changed"; exit 3; }
+  fi
+  log "Database from before restore $stamp is back (the restored one is now $restored)"
+  [ -e "$MEDIA_DIR/objects.before-restore-$stamp" ] || { log "There's no media from before restore $stamp: the media stays as it is"; return 0; }
+  if [ -e "$MEDIA_DIR/objects" ] && ! mv "$MEDIA_DIR/objects" "$MEDIA_DIR/objects.restored-$stamp"; then
+    log "ERROR: couldn't move the restored media aside: putting the restored database back"
+    if renames "$DB" "$before" "$restored" "$DB"; then exit 3; fi
+    exit 2
+  fi
+  if ! mv "$MEDIA_DIR/objects.before-restore-$stamp" "$MEDIA_DIR/objects"; then
+    log "ERROR: couldn't put the media from before back"
+    if mv "$MEDIA_DIR/objects.restored-$stamp" "$MEDIA_DIR/objects" && renames "$DB" "$before" "$restored" "$DB"; then exit 3; fi
+    exit 2
+  fi
+  log "Media from before restore $stamp is back (the restored media is now objects.restored-$stamp)"
+}
+
+cmd_restore_abort() {
+  [ $# -eq 0 ] || usage_error "restore-abort takes no arguments"
+  pg_admin --command "DROP DATABASE IF EXISTS $STAGE_DB WITH (FORCE)" > /dev/null || die "Couldn't remove $STAGE_DB"
+  rm -rf "$MEDIA_DIR/objects.restoring" "$MEDIA_DIR/.restoring-from"
+  log "Removed what the restore staged ($STAGE_DB, objects.restoring)"
+}
+
+cmd_discard_leftovers() {
+  local list=0 dbs dirs d
+  case "${1:-}" in --list) list=1 ;; "") ;; *) usage_error "Unknown option $1" ;; esac
+  dbs="$(pg_admin --command "SELECT datname FROM pg_database WHERE datname ~ '^beacon_(restore|before_restore_[0-9]{14}|restored_[0-9]{14})\$' ORDER BY 1")" ||
+    die "Couldn't list the databases"
+  dirs="$(cd "$MEDIA_DIR" && for d in objects.restoring objects.before-restore-* objects.restored-*; do
+    [[ "$d" =~ ^objects\.(restoring|before-restore-[0-9]{14}|restored-[0-9]{14})$ ]] && [ -d "$d" ] && echo "$d"; done; true)"
+  if [ -z "$dbs$dirs" ]; then
+    log "No restore leftovers"
+    return 0
+  fi
+  for d in $dbs; do
+    if [ "$list" = 1 ]; then echo "database $d"; continue; fi
+    pg_admin --command "DROP DATABASE IF EXISTS $d WITH (FORCE)" > /dev/null || die "Couldn't remove the database $d"
+    log "Removed the database $d"
+  done
+  for d in $dirs; do
+    if [ "$list" = 1 ]; then echo "media $d ($(($(used_kb "$MEDIA_DIR/$d") / 1024)) MiB)"; continue; fi
+    rm -rf "${MEDIA_DIR:?}/$d"
+    log "Removed the media folder $d"
+  done
+  [ "$list" = 1 ] || rm -f "$MEDIA_DIR/.restoring-from"
+}
+
+# ---------------------------------------------------------------- main
+
+main() {
+  local cmd="${1:-help}"
+  [ $# -eq 0 ] || shift
+  case "$cmd" in
+    schedule) cmd_schedule "$@" ;;
+    run) cmd_run "$@" ;;
+    verify) cmd_verify "$@" ;;
+    prune) cmd_prune "$@" ;;
+    list) cmd_list "$@" ;;
+    restore-prepare) cmd_restore_prepare "$@" ;;
+    restore-switch) cmd_restore_switch "$@" ;;
+    restore-unswitch) cmd_restore_unswitch "$@" ;;
+    restore-abort) cmd_restore_abort "$@" ;;
+    discard-leftovers) cmd_discard_leftovers "$@" ;;
+    help | -h | --help) usage ;;
+    *) usage >&2; exit 64 ;;
+  esac
+}
+
+# Run, unless sourced (scripts/test/nas_test.sh sources it to test the schedule and retention).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

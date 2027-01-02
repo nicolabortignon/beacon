@@ -1,0 +1,40 @@
+# Shared by the fake psql, pg_dump and pg_restore (scripts/test/fake/pg/), which stand in for the
+# PostgreSQL client tools in the backup and restore containers (deploy/nas/backup/beacon-backup).
+# They model the databases on top of the fake Docker's (scripts/test/fake/docker), in $FAKE:
+#
+#   db                the database beacon: one line of content, as the fake Docker keeps it
+#                     ("<missing>": no such database; "<invalid>": a DROP was interrupted)
+#   dbs/<name>        any other database, the same way (no file: no such database)
+#   pin-lock, pin-held, pin-pid, pin-snapshot
+#                     the backup's session: the advisory lock it took, whether it's still open,
+#                     its process, the snapshot it exported
+#   steps             what happened, one line each, in order (the fake Docker and curl add theirs)
+#   fail-<tool>       makes that tool fail (fail-pg_dump, fail-pg_restore, fail-create, fail-rename)
+#   fail-second-rename
+#                     the next transaction of renames goes through, the one after fails
+#   pin-drop          the next pg_dump ends the backup's session, as a lost connection would
+#   truncate-pgdump   the next pg_dump's file is cut short
+#   restore-loses-rows
+#                     pg_restore loads one row less than the dump has
+#
+# A database's tables follow from its content: _sqlx_migrations has one row per "+<rev>" in it
+# (each version that started added one), content as many as it has characters; empty content
+# means no tables at all.
+F="${FAKE:?FAKE must point to the fake Docker state directory}"
+mkdir -p "$F/dbs"
+
+db_file() { if [ "$1" = beacon ]; then printf '%s' "$F/db"; else printf '%s' "$F/dbs/$1"; fi; }
+db_get() { local f; f="$(db_file "$1")"; if [ -f "$f" ]; then cat "$f"; else echo "<missing>"; fi; }
+db_set() { printf '%s\n' "$2" > "$(db_file "$1")"; }
+db_del() { if [ "$1" = beacon ]; then echo "<missing>" > "$F/db"; else rm -f "$F/dbs/$1"; fi; }
+step() { printf '%s\n' "$*" >> "$F/steps"; }
+fail_if() { if [ -e "$F/fail-$1" ]; then echo "fake $1: failed" >&2; exit 1; fi; }
+migrations_of() { printf '%s' "$1" | tr -cd '+' | wc -c | tr -d ' '; }
+tables_of() {
+  [ -n "$1" ] || return 0
+  printf 'public._sqlx_migrations\t%s\n' "$(migrations_of "$1")"
+  printf 'public.content\t%s\n' "${#1}"
+}
+dump_ok() { [ "$(head -n 1 "$1" 2> /dev/null)" = PGDMP-fake ]; }
+dump_whole() { dump_ok "$1" && [ "$(tail -n 1 "$1")" = END ]; }
+dump_content() { sed -n 's/^DB://p' "$1"; }

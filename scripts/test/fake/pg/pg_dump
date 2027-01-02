@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+#
+# A fake `pg_dump` for the backup container (see lib.sh): a custom-format dump is "PGDMP-fake",
+# the database's content and "END". It must dump the snapshot the backup's session exported,
+# while that session is open.
+set -u
+. "$(dirname "$0")/lib.sh"
+snapshot="" file="" dbname="${PGDATABASE:-beacon}" format=""
+for arg in "$@"; do
+  case "$arg" in
+    --version) echo "pg_dump (PostgreSQL) 19.1"; exit 0 ;;
+    --snapshot=*) snapshot="${arg#--snapshot=}" ;;
+    --file=*) file="${arg#--file=}" ;;
+    --dbname=*) dbname="${arg#--dbname=}" ;;
+    --format=*) format="${arg#--format=}" ;;
+    *) echo "fake pg_dump: unsupported: $arg" >&2; exit 2 ;;
+  esac
+done
+fail_if pg_dump
+[ "$format" = custom ] || { echo "fake pg_dump: expected --format=custom" >&2; exit 2; }
+if [ -z "$snapshot" ] || [ ! -e "$F/pin-held" ] || [ "$snapshot" != "$(cat "$F/pin-snapshot" 2> /dev/null)" ]; then
+  echo "pg_dump: error: query failed: ERROR:  invalid snapshot identifier: \"$snapshot\"" >&2
+  exit 1
+fi
+content="$(db_get "$dbname")"
+case "$content" in "<missing>" | "<invalid>") echo "pg_dump: error: connection failed: database \"$dbname\"" >&2; exit 1 ;; esac
+{ echo PGDMP-fake; echo "DB:$content"; [ -e "$F/truncate-pgdump" ] || echo END; } > "$file"
+rm -f "$F/truncate-pgdump"
+step "pg_dump $dbname"
+if [ -e "$F/pin-drop" ]; then
+  rm -f "$F/pin-drop"
+  kill "$(cat "$F/pin-pid")" 2> /dev/null
+fi
+exit 0

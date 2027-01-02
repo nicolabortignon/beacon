@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+#
+# A fake `psql` for the backup and restore containers (see lib.sh): the SQL that
+# deploy/nas/backup/beacon-backup sends, on the command line or on standard input. Anything else
+# exits 2 with a message, so tests notice unexpected statements.
+set -u
+. "$(dirname "$0")/lib.sh"
+dbname="${PGDATABASE:-beacon}"
+commands=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dbname=*) dbname="${1#--dbname=}" ;;
+    -d | --dbname) dbname="$2"; shift ;;
+    -c | --command) commands+=("$2"); shift ;;
+    -v | --set) shift ;;
+    -*) ;;
+  esac
+  shift
+done
+if [ "$dbname" != postgres ]; then
+  case "$(db_get "$dbname")" in
+    "<missing>") echo "psql: error: FATAL:  database \"$dbname\" does not exist" >&2; exit 2 ;;
+    "<invalid>") echo "psql: error: FATAL:  cannot connect to invalid database \"$dbname\"" >&2; exit 2 ;;
+  esac
+fi
+sql_error() { echo "psql:<stdin>: ERROR:  $*" >&2; exit 3; }
+
+run_command() {
+  local c="$1" name state
+  case "$c" in
+    "SELECT datconnlimit <> -2 FROM pg_database WHERE datname = '"*)
+      name="${c#*datname = \'}"; name="${name%\'}"
+      state="$(db_get "$name")"
+      case "$state" in "<missing>") ;; "<invalid>") echo f ;; *) echo t ;; esac
+      ;;
+    *pg_terminate_backend*) echo 0 ;;
+    "SELECT datname FROM pg_database WHERE datname ~ '^beacon_("*)
+      for f in "$F"/dbs/*; do
+        [ -f "$f" ] || continue
+        name="${f##*/}"
+        if printf '%s\n' "$name" | grep -Eq '^beacon_(restore|before_restore_[0-9]{14}|restored_[0-9]{14})$'; then echo "$name"; fi
+      done | sort
+      ;;
+    "DROP DATABASE IF EXISTS "*" WITH (FORCE)")
+      name="${c#DROP DATABASE IF EXISTS }"; name="${name% WITH (FORCE)}"
+      fail_if "drop-$name"
+      if [ "$(db_get "$name")" != "<missing>" ]; then db_del "$name"; step "drop $name"; fi
+      ;;
+    "DROP DATABASE "*)
+      name="${c#DROP DATABASE }"
+      [ "$(db_get "$name")" != "<missing>" ] || sql_error "database \"$name\" does not exist"
+      db_del "$name"; step "drop $name"
+      ;;
+    "CREATE DATABASE "*)
+      name="${c#CREATE DATABASE }"
+      fail_if create
+      [ "$(db_get "$name")" = "<missing>" ] || sql_error "database \"$name\" already exists"
+      db_set "$name" ""; step "create $name"
+      ;;
+    "COPY (SELECT n.nspname"*) tables_of "$(db_get "$dbname")" ;;
+    *) echo "fake psql: unsupported: $c" >&2; exit 2 ;;
+  esac
+}
+
+if [ "${#commands[@]}" -gt 0 ]; then
+  for c in "${commands[@]}"; do run_command "$c"; done
+  exit 0
+fi
+
+# Standard input: the backup's session (lock, snapshot, counts), or a transaction of renames.
+out=/dev/null
+renames=()
+pin=0
+finish() { if [ "$pin" = 1 ]; then rm -f "$F/pin-held"; step "pin end"; fi; }
+trap finish EXIT
+apply_renames() {  # all or none
+  local i old new done_=()
+  fail_if rename
+  # fail-second-rename: this transaction goes through, the next one fails.
+  if [ -e "$F/fail-second-rename" ]; then mv "$F/fail-second-rename" "$F/fail-rename"; fi
+  for ((i = 0; i < ${#renames[@]}; i += 2)); do
+    old="${renames[i]}" new="${renames[i + 1]}"
+    if [ "$(db_get "$old")" = "<missing>" ] || [ "$(db_get "$old")" = "<invalid>" ] || [ "$(db_get "$new")" != "<missing>" ]; then
+      for ((i = ${#done_[@]} - 2; i >= 0; i -= 2)); do
+        db_set "${done_[i]}" "$(db_get "${done_[i + 1]}")"; db_del "${done_[i + 1]}"
+      done
+      sql_error "can't rename $old to $new"
+    fi
+    db_set "$new" "$(db_get "$old")"; db_del "$old"
+    done_+=("$old" "$new")
+  done
+  for ((i = 0; i < ${#renames[@]}; i += 2)); do step "rename ${renames[i]} -> ${renames[i + 1]}"; done
+}
+while IFS= read -r line; do
+  case "$line" in
+    "SELECT pg_advisory_lock("*)
+      pin=1
+      key="${line#SELECT pg_advisory_lock(}"; echo "${key%);}" > "$F/pin-lock"
+      : > "$F/pin-held"; echo $$ > "$F/pin-pid"
+      step "pin lock ${key%);}"
+      ;;
+    "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;" | "ROLLBACK;" | "BEGIN;" | "") ;;
+    "ALTER DATABASE "*" RENAME TO "*";")
+      rest="${line#ALTER DATABASE }"; rest="${rest%;}"
+      renames+=("${rest%% RENAME TO *}" "${rest##* RENAME TO }")
+      ;;
+    "COMMIT;") apply_renames; renames=() ;;
+    "\\o '"*"'") out="${line#\\o \'}"; out="${out%\'}"; : > "$out" ;;
+    "\\o") out=/dev/null ;;
+    "COPY (SELECT current_setting('server_version')"*)
+      content="$(db_get "$dbname")"
+      if [ -z "$content" ]; then sql_error 'relation "_sqlx_migrations" does not exist'; fi
+      n="$(migrations_of "$content")"
+      if [ "$n" = 0 ]; then printf '19.1\t\\N\n' >> "$out"; else printf '19.1\t%s\n' "$n" >> "$out"; fi
+      ;;
+    "COPY (SELECT n.nspname"*) tables_of "$(db_get "$dbname")" >> "$out" ;;
+    "COPY (SELECT pg_export_snapshot()) TO STDOUT;")
+      echo "00000003-0000001B-$$" > "$F/pin-snapshot"
+      printf '00000003-0000001B-%s\n' $$ >> "$out"
+      ;;
+    "\\q") break ;;
+    *) echo "fake psql: unsupported on stdin: $line" >&2; exit 2 ;;
+  esac
+done
+exit 0
