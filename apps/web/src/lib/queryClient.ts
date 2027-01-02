@@ -1,4 +1,5 @@
 import {QueryClient} from '@tanstack/react-query';
+import {chatKeys} from './chat';
 import {isClientError} from './http';
 import {unsentPostsKey} from './unsent';
 
@@ -17,5 +18,7 @@ export function createQueryClient({maxRetries = 3}: {maxRetries?: number} = {}):
   });
   // Posts that weren't published stay until they're sent or discarded, or the reader signs out.
   queryClient.setQueryDefaults(unsentPostsKey, {gcTime: Infinity, staleTime: Infinity});
+  // So do chat messages on their way or not sent, until they're sent or the reader signs out.
+  queryClient.setQueryDefaults(chatKeys.outboxes, {gcTime: Infinity, staleTime: Infinity});
   return queryClient;
 }

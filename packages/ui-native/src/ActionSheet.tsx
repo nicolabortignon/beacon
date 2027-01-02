@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, Text as NativeText, View } from 'react-native';
 import { Button } from './Button';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { Text } from './Text';
 import { useTheme } from './theme';
 import { Tray } from './Tray';
@@ -105,9 +106,13 @@ interface ActionRowProps {
   onChoose: (action: ActionSheetAction) => void;
 }
 
-/** A full-width row at least as tall as the touch target; pressed rows turn grey like list rows. */
+/**
+ * A full-width row at least as tall as the touch target; pressed rows turn grey like list rows, and
+ * keyboard focus draws S2's ring just inside the row (the tray clips anything outside it).
+ */
 function ActionRow({ action, onChoose }: ActionRowProps) {
   const theme = useTheme();
+  const { focusVisible, focusProps } = useFocusRing();
   const destructive = action.destructive === true;
   const disabled = action.disabled === true;
   return (
@@ -118,13 +123,17 @@ function ActionRow({ action, onChoose }: ActionRowProps) {
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={() => onChoose(action)}
-      style={({ pressed }) => ({
-        justifyContent: 'center',
-        minHeight: theme.minTouchTarget,
-        paddingHorizontal: theme.spacing[400],
-        paddingVertical: theme.spacing[200],
-        backgroundColor: actionRowColors(theme.colors, { destructive, disabled, pressed }).background,
-      })}
+      {...focusProps}
+      style={({ pressed }) => [
+        {
+          justifyContent: 'center',
+          minHeight: theme.minTouchTarget,
+          paddingHorizontal: theme.spacing[400],
+          paddingVertical: theme.spacing[200],
+          backgroundColor: actionRowColors(theme.colors, { destructive, disabled, pressed }).background,
+        },
+        focusRingStyle(theme.colors, focusVisible, 'inside'),
+      ]}
     >
       {({ pressed }) => (
         // No line limit: labels wrap at large Dynamic Type sizes.
