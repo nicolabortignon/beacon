@@ -683,7 +683,7 @@ async fn excerpts_are_short_plain_text_of_what_the_content_says_now(db: PgPool) 
     };
     assert_eq!(
         excerpt_of(&markup),
-        "Notes @Bo, see the plan and <b>this</b> one two drawkcab"
+        "Notes · @Bo, see the plan and <b>this</b> · one · two drawkcab"
     );
     // Cut to at most 140 characters, the last being "…"; a space the cut leaves before it goes.
     assert_eq!(

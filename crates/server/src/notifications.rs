@@ -854,9 +854,11 @@ pub(crate) async fn mark_all_read(
 
 /// The excerpt of a body: its Beacon Markdown plain text (mentions as `@Name`, links as their
 /// text, no markup), from at most its first 2,000 characters (cut at a line break when there's
-/// one), with control characters and bidi embeddings, overrides and isolates removed, each run of
-/// whitespace as one space, and at most [`MAX_EXCERPT`] characters, the last being "…" when cut.
-/// `None` when nothing is left.
+/// one), with control characters and bidi embeddings, overrides and isolates removed, on one line
+/// as [`content::excerpt_lines`] puts it (whitespace collapsed, and its headings, paragraphs,
+/// list items and line breaks joined with " · ", or with a space after sentence punctuation or a
+/// comma), and at most [`MAX_EXCERPT`] characters, the last being "…" when cut. `None` when
+/// nothing is left.
 pub fn excerpt(body: &str) -> Option<String> {
     let source = match body.char_indices().nth(EXCERPT_SOURCE) {
         None => body,
@@ -868,43 +870,42 @@ pub fn excerpt(body: &str) -> Option<String> {
             }
         }
     };
-    shorten(&content::extract(source).plain_text, MAX_EXCERPT)
+    let extracted = content::extract(source);
+    // Hidden characters go first, so a line holding nothing else is skipped, and punctuation
+    // before one still ends its line.
+    let blocks: Vec<String> = extracted
+        .blocks
+        .iter()
+        .map(|block| block.text.chars().filter(|&c| !is_hidden(c)).collect())
+        .collect();
+    shorten(
+        content::excerpt_lines(blocks.iter().map(String::as_str), MAX_EXCERPT),
+        MAX_EXCERPT,
+    )
 }
 
-/// `text` on one line: without control characters or bidi embeddings, overrides and isolates,
-/// each run of whitespace as one space, trimmed, and cut to `max` characters, the last being "…".
-fn shorten(text: &str, max: usize) -> Option<String> {
-    let mut kept: Vec<char> = Vec::new();
-    let mut space = false;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            space = true;
-            continue;
-        }
-        if c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}') {
-            continue;
-        }
-        if space && !kept.is_empty() {
-            kept.push(' ');
-        }
-        space = false;
-        kept.push(c);
-        if kept.len() > max {
-            break;
-        }
-    }
-    if kept.is_empty() {
+/// Whether an excerpt leaves `c` out: control characters other than whitespace, which collapses
+/// instead, and bidi embeddings, overrides and isolates. Bidi marks stay: right-to-left text
+/// needs them.
+fn is_hidden(c: char) -> bool {
+    !c.is_whitespace()
+        && (c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+}
+
+/// `text`, cut to `max` characters, the last being "…". `None` when it's empty.
+fn shorten(text: String, max: usize) -> Option<String> {
+    // A space or zero-width joiner would be left dangling before the ellipsis, as would a
+    // separator.
+    const DANGLING: [char; 2] = [' ', '\u{200D}'];
+    if text.is_empty() {
         return None;
     }
-    if kept.len() > max {
-        kept.truncate(max - 1);
-        // A space or zero-width joiner would be left dangling before the ellipsis.
-        while kept.last().is_some_and(|&c| c == ' ' || c == '\u{200D}') {
-            kept.pop();
-        }
-        kept.push('…');
+    if text.chars().nth(max).is_none() {
+        return Some(text);
     }
-    Some(kept.into_iter().collect())
+    let cut: String = text.chars().take(max - 1).collect();
+    let kept = content::trim_dangling_separator(cut.trim_end_matches(DANGLING));
+    Some(format!("{}…", kept.trim_end_matches(DANGLING)))
 }
 
 // Retention.
@@ -964,7 +965,45 @@ mod tests {
                     - one\n- two <i>raw</i>";
         assert_eq!(
             excerpt(body).as_deref(),
-            Some("Plan Thanks @Ada Lovelace for this link and code quoted one two <i>raw</i>")
+            Some(
+                "Plan · Thanks @Ada Lovelace for this link and code · quoted · one · two <i>raw</i>"
+            )
+        );
+    }
+
+    #[test]
+    fn headings_list_items_and_line_breaks_are_kept_apart() {
+        assert_eq!(
+            excerpt("## Agenda\n\n- Budget\n- Hiring plan\n- AOB").as_deref(),
+            Some("Agenda · Budget · Hiring plan · AOB")
+        );
+        // Beacon Markdown shows a line break inside a paragraph, so it separates too.
+        assert_eq!(
+            excerpt("Office 3\nMain Street 5").as_deref(),
+            Some("Office 3 · Main Street 5")
+        );
+    }
+
+    #[test]
+    fn lines_ending_in_punctuation_are_followed_by_a_space() {
+        assert_eq!(
+            excerpt("Lunch at 12:30?\n\nBring a friend.\nDear all,\nsee below:\n\n- soup")
+                .as_deref(),
+            Some("Lunch at 12:30? Bring a friend. Dear all, see below: soup")
+        );
+        // Also inside closing quotes and brackets, and in full-width forms.
+        assert_eq!(
+            excerpt("She said \"yes.\"\n\n(See below.)\n\n締め切り。\n\n次へ").as_deref(),
+            Some("She said \"yes.\" (See below.) 締め切り。 次へ")
+        );
+    }
+
+    #[test]
+    fn hidden_characters_neither_make_nor_hide_a_line_break() {
+        // A line of nothing but an override is no line, and punctuation before one still counts.
+        assert_eq!(
+            excerpt("One\n\n\u{202E}\n\nTwo.\u{202C}\nThree").as_deref(),
+            Some("One · Two. Three")
         );
     }
 
@@ -988,6 +1027,22 @@ mod tests {
         // Characters, not bytes.
         let wide = "é".repeat(200);
         assert_eq!(excerpt(&wide).unwrap().chars().count(), MAX_EXCERPT);
+    }
+
+    #[test]
+    fn a_cut_never_ends_in_a_separator() {
+        // 137 characters, then " · tail": the cut falls right after the "·".
+        let first = "x".repeat(MAX_EXCERPT - 3);
+        assert_eq!(
+            excerpt(&format!("{first}\n\ntail")),
+            Some(format!("{first}…"))
+        );
+        // 136 characters, then " · tail": the cut falls right after the space that follows it.
+        let first = "x".repeat(MAX_EXCERPT - 4);
+        assert_eq!(
+            excerpt(&format!("{first}\n\ntail")),
+            Some(format!("{first}…"))
+        );
     }
 
     #[test]

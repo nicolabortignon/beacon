@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Notification and chat previews keep their lines apart.
+
+### Fixed
+- The preview text of notifications and of conversations in the chat list is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line, as in announcement banners.
+
 ## [0.0.34] - 2027-01-02
 
 Times, counts and other small print on the web now share one style, and the counts and times you can press are easier to hit.
