@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.48] - 2027-01-02
+
 Admin › Organisation: owners and admins rename the organisation and give it a logo, which the header, the sign-in screens and browser tabs then show (Fomalhaut, part 3 of 3).
 
 ### Added
