@@ -1,6 +1,7 @@
 import type {Conversation} from '@beacon/core';
-import {screen, waitFor, within} from '@testing-library/react';
+import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {conversationsQuery} from '../lib/chat';
 import {
   admin,
   conversationId,
@@ -143,6 +144,24 @@ describe('the chat split view, from 1280px', () => {
     expect(screen.getAllByRole('button', {name: 'New chat'})).toHaveLength(1);
     expect(container.querySelector('[data-fills-window]')).not.toBeNull();
     await waitFor(() => expect(document.title).toBe('Chat · Northwind'));
+  });
+
+  it('keeps asking to choose after a background refresh fails, as the list keeps its rows', async () => {
+    setScreenWidth(1280);
+    let isDown = false;
+    const conversations = [groupChatFixture(2), directFixture(1)];
+    const {queryClient} = renderChat([], {
+      [LIST]: () => (isDown ? problem(503, 'busy') : json(conversationsPageFixture(conversations)))
+    });
+    await screen.findByRole('heading', {level: 2, name: 'Choose a conversation'});
+
+    isDown = true;
+    await act(() => queryClient.refetchQueries({queryKey: conversationsQuery.queryKey}));
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(conversationsQuery.queryKey)?.status).toBe('error')
+    );
+    expect(screen.getByRole('heading', {level: 2, name: 'Choose a conversation'})).toBeDefined();
   });
 
   it('says there are none yet in the open pane, and not again in the list', async () => {

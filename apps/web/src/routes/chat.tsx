@@ -33,13 +33,14 @@ export function ChatPage() {
  * says so.
  */
 function ChooseConversation() {
-  const conversations = useInfiniteQuery(conversationsQuery);
-  const isEmpty =
-    conversations.isSuccess && listedConversations(conversations.data).length === 0;
+  // The data, not the status: after a failed background refresh the status is `error` but the
+  // list beside this pane keeps showing its rows, so this pane keeps asking too.
+  const {data} = useInfiniteQuery(conversationsQuery);
+  const isEmpty = data !== undefined && listedConversations(data).length === 0;
   return (
     <div className={centred}>
       <DocumentTitle page="Chat" />
-      {conversations.isSuccess && (
+      {data !== undefined && (
         <IllustratedMessage>
           {isEmpty ? (
             <>
