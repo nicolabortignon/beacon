@@ -7,7 +7,7 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
-A post's reaction count and faces always agree, and removing sample data is faster.
+A post's reaction count and faces always agree, removing sample data is faster, and the pages of invite and reset links no longer give their address away in `Referer`.
 
 ### Fixed
 - A post's reaction and "Seen by" counts and the faces beside them are read at the same moment, in feeds, single posts, Saved, live updates and the post that editing, pinning or unpinning answers with, so a reaction arriving mid-answer can no longer show, say, one reaction with two faces.
@@ -15,6 +15,9 @@ A post's reaction count and faces always agree, and removing sample data is fast
 
 ### Changed
 - Removing sample data takes about 2 seconds for 3,000 people instead of about 5 (new database indexes, added by an automatic migration on upgrade).
+
+### Security
+- The pages of invite and password reset links send `Referrer-Policy: no-referrer`, so the requests they make (scripts, fonts, API calls) no longer carry the link, token and all, in `Referer`, where a reverse proxy's access log would record it. Every other page keeps `strict-origin-when-cross-origin`.
 
 ## [0.0.68] - 2027-01-02
 
