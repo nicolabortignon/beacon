@@ -196,6 +196,14 @@ async fn reports_need_a_known_reason_and_a_short_plain_note(db: PgPool) {
         (json!({"reason": null}), "reason"),
         (json!({"reason": "spam", "note": "x".repeat(501)}), "note"),
         (json!({"reason": "spam", "note": "a\u{0007}b"}), "note"),
+        (
+            json!({"reason": "spam", "note": "see exe.\u{202E}txt"}),
+            "note",
+        ),
+        (
+            json!({"reason": "spam", "note": "\u{2066}isolated\u{2069}"}),
+            "note",
+        ),
         (json!({"reason": "spam", "extra": true}), "extra"),
     ] {
         let (status, problem) =
@@ -208,6 +216,19 @@ async fn reports_need_a_known_reason_and_a_short_plain_note(db: PgPool) {
         assert_eq!(problem["code"], "validation_failed");
         assert_eq!(rejected(&problem), [field], "{body}");
     }
+    let (_, problem) = answer(
+        app.send(report_post(
+            &ana,
+            &post,
+            json!({"reason": "spam", "note": "see exe.\u{202E}txt"}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(
+        problem["errors"][0]["message"], "Remove characters that change the direction of text.",
+        "as packages/core's checkReportNote says it"
+    );
     let (status, _) = code(
         app.send(report_post(
             &ana,
@@ -1587,6 +1608,7 @@ async fn decisions_take_a_short_plain_note(db: PgPool) {
     for (body, field) in [
         (json!({"note": "x".repeat(501)}), "note"),
         (json!({"note": "a\u{0000}b"}), "note"),
+        (json!({"note": "a\u{202A}b\u{202C}"}), "note"),
         (json!({"outcome": "removed"}), "outcome"),
     ] {
         for call in [

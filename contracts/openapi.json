@@ -11057,7 +11057,7 @@
               "string",
               "null"
             ],
-            "description": "What moderators should know: at most 500 characters after trimming, plain text (line\nbreaks allowed). Left out, `null` or blank: no note.",
+            "description": "What moderators should know: at most 500 characters after trimming, plain text (line\nbreaks allowed; no control characters, nor bidirectional embeddings, overrides or\nisolates). Left out, `null` or blank: no note. Only moderators see it.",
             "example": "It links to a site asking for passwords."
           },
           "reason": {
@@ -13966,7 +13966,7 @@
               "string",
               "null"
             ],
-            "description": "Why, for the record: at most 500 characters after trimming, plain text (line breaks\nallowed). Left out, `null` or blank: no note. Moderators and the audit log see it; the\nreporters and the author don't.",
+            "description": "Why, for the record: at most 500 characters after trimming, plain text (line breaks\nallowed; no control characters, nor bidirectional embeddings, overrides or isolates).\nLeft out, `null` or blank: no note. Moderators see it on the case, and so does whoever\nreads the decision's audit entry: owners and admins, the content's author included when\nthey are one. Reporters never see it.",
             "example": "Advertising, not a post for the group."
           }
         },

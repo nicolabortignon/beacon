@@ -21,7 +21,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::snapshot::{self, Content, ReportedAttachment};
-use super::{CaseStatus, ContentKind, MAX_NOTE, ReportReason};
+use super::{CaseStatus, ContentKind, ReportReason};
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
@@ -31,7 +31,6 @@ use crate::http::{ApiError, ApiJson, Problem};
 use crate::media::attach;
 use crate::policy::{self, Actor, GroupFacts};
 use crate::users::User;
-use crate::validate;
 
 /// Report something to its moderators.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -39,7 +38,8 @@ use crate::validate;
 pub struct CreateReportRequest {
     pub reason: ReportReason,
     /// What moderators should know: at most 500 characters after trimming, plain text (line
-    /// breaks allowed). Left out, `null` or blank: no note.
+    /// breaks allowed; no control characters, nor bidirectional embeddings, overrides or
+    /// isolates). Left out, `null` or blank: no note. Only moderators see it.
     #[serde(default)]
     #[schema(example = "It links to a site asking for passwords.")]
     pub note: Option<String>,
@@ -471,13 +471,7 @@ async fn file(
     target: Target<'_>,
     request: CreateReportRequest,
 ) -> Result<Response, ApiError> {
-    let note = request
-        .note
-        .as_deref()
-        .map(|note| validate::optional_text(note, MAX_NOTE))
-        .transpose()
-        .map_err(|message| ApiError::invalid("note", message))?
-        .flatten();
+    let note = super::note(request.note.as_deref())?;
     let mut tx = auth.db.begin().await?;
     let item = target.find(&mut tx, &auth.user).await?;
     if let Some(report) = open_report(&mut tx, item.content_id, auth.user.id).await? {

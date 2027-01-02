@@ -18,7 +18,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::queue::{self, CaseRow, ModerationCase};
-use super::{CaseOutcome, CaseStatus, ContentKind, MAX_NOTE};
+use super::{CaseOutcome, CaseStatus, ContentKind};
 use crate::AppState;
 use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
@@ -27,15 +27,16 @@ use crate::chat;
 use crate::comments;
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::posts;
-use crate::validate;
 
 /// A moderator's decision.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolveCaseRequest {
     /// Why, for the record: at most 500 characters after trimming, plain text (line breaks
-    /// allowed). Left out, `null` or blank: no note. Moderators and the audit log see it; the
-    /// reporters and the author don't.
+    /// allowed; no control characters, nor bidirectional embeddings, overrides or isolates).
+    /// Left out, `null` or blank: no note. Moderators see it on the case, and so does whoever
+    /// reads the decision's audit entry: owners and admins, the content's author included when
+    /// they are one. Reporters never see it.
     #[serde(default)]
     #[schema(example = "Advertising, not a post for the group.")]
     pub note: Option<String>,
@@ -43,13 +44,7 @@ pub struct ResolveCaseRequest {
 
 impl ResolveCaseRequest {
     fn note(&self) -> Result<Option<String>, ApiError> {
-        Ok(self
-            .note
-            .as_deref()
-            .map(|note| validate::optional_text(note, MAX_NOTE))
-            .transpose()
-            .map_err(|message| ApiError::invalid("note", message))?
-            .flatten())
+        super::note(self.note.as_deref())
     }
 }
 

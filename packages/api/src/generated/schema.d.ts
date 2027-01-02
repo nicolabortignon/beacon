@@ -2844,7 +2844,8 @@ export interface components {
         CreateReportRequest: {
             /**
              * @description What moderators should know: at most 500 characters after trimming, plain text (line
-             *     breaks allowed). Left out, `null` or blank: no note.
+             *     breaks allowed; no control characters, nor bidirectional embeddings, overrides or
+             *     isolates). Left out, `null` or blank: no note. Only moderators see it.
              * @example It links to a site asking for passwords.
              */
             note?: string | null;
@@ -3982,8 +3983,10 @@ export interface components {
         ResolveCaseRequest: {
             /**
              * @description Why, for the record: at most 500 characters after trimming, plain text (line breaks
-             *     allowed). Left out, `null` or blank: no note. Moderators and the audit log see it; the
-             *     reporters and the author don't.
+             *     allowed; no control characters, nor bidirectional embeddings, overrides or isolates).
+             *     Left out, `null` or blank: no note. Moderators see it on the case, and so does whoever
+             *     reads the decision's audit entry: owners and admins, the content's author included when
+             *     they are one. Reporters never see it.
              * @example Advertising, not a post for the group.
              */
             note?: string | null;
