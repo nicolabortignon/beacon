@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.60] - 2027-01-02
+
 Posts show the faces of the last people to react, and of the last people to see them for those who may see who (Canopus, part 5).
 
 ### Added
