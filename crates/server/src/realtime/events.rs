@@ -156,6 +156,10 @@ pub struct CommentDeletedData {
     pub group_id: Uuid,
     /// The post's `commentCount` now.
     pub comment_count: i64,
+    /// A moderator removed it (Eltanin): it stays in its place as a tombstone ("Removed by a
+    /// moderator", as the comment lists now show it) and its replies stay under it. Otherwise it
+    /// was deleted: it goes, and a top-level comment takes its replies with it.
+    pub removed_by_moderator: bool,
 }
 
 /// `reactions.changed`: the reactions now, without anyone's own.
@@ -340,8 +344,14 @@ pub(crate) enum Change {
     },
     #[serde(rename = "comment.updated")]
     CommentUpdated { comment_id: Uuid, post_id: Uuid },
+    /// `removed_by_moderator` defaults to false, so rows written before it existed still read.
     #[serde(rename = "comment.deleted")]
-    CommentDeleted { comment_id: Uuid, post_id: Uuid },
+    CommentDeleted {
+        comment_id: Uuid,
+        post_id: Uuid,
+        #[serde(default)]
+        removed_by_moderator: bool,
+    },
     #[serde(rename = "reactions.changed")]
     ReactionsChanged {
         post_id: Uuid,

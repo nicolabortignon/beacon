@@ -30,6 +30,7 @@ const notification = (n: number, overrides: Partial<Notification> = {}): Notific
   commentParentId: null,
   excerpt: null,
   createdAt: '2027-01-01T09:00:00Z',
+  moderation: null,
   readAt: null,
   ...overrides,
 });
@@ -317,6 +318,47 @@ describe('notificationRow', () => {
   it('carries the actor’s account ID, so the row’s avatar has their own colour rather than grey', () => {
     const maya = { id: '0190a5d2-0000-7000-8000-000000000001', displayName: 'Maya Lindqvist', jobTitle: null, department: null };
     expect(notificationRow(notification(1, { actor: maya }), now)).toMatchObject({ actorName: 'Maya Lindqvist', actorId: maya.id });
+  });
+});
+
+describe('moderation notifications', () => {
+  const now = Date.parse('2027-01-01T09:05:00Z');
+  const outcome = (overrides: Partial<Notification>) =>
+    notification(1, { kind: 'report_resolved', actor: null, postId: null, excerpt: null, moderation: { contentKind: 'post', outcome: 'removed', contentGone: false }, ...overrides });
+
+  it('tell a reporter what came of their report, naming nobody, and open nothing', () => {
+    const resolved = outcome({});
+    expect(notificationRow(resolved, now)).toEqual({
+      actorName: '',
+      actorId: undefined,
+      action: 'Your report was reviewed: the post was removed',
+      target: '',
+      excerpt: null,
+      time: '5 minutes ago',
+      isUnread: true,
+      accessibilityHint: undefined,
+    });
+    expect(notificationRoute(resolved)).toBeNull();
+  });
+
+  it('tell a reporter when there was nothing left to remove', () => {
+    const gone = outcome({ moderation: { contentKind: 'post', outcome: 'removed', contentGone: true } });
+    expect(notificationRow(gone, now)).toMatchObject({ action: 'Your report was reviewed: the post is no longer there', target: '' });
+    expect(notificationRoute(gone)).toBeNull();
+  });
+
+  it('open a dismissed report the reporter can still read', () => {
+    const dismissed = outcome({ postId: 'p-1', excerpt: 'Launch on Friday?', moderation: { contentKind: 'post', outcome: 'dismissed', contentGone: false } });
+    expect(notificationRow(dismissed, now)).toMatchObject({ action: 'Your report was reviewed: no action was needed', excerpt: 'Launch on Friday?', accessibilityHint: 'Opens the post' });
+    expect(notificationRoute(dismissed)).toEqual({ pathname: '/posts/[id]', params: { id: 'p-1' } });
+  });
+
+  it('tell an author where a moderator removed their post, or that it was in a group or a chat', () => {
+    const removed = (contentKind: 'post' | 'message', group: Notification['group']) =>
+      notificationRow(outcome({ kind: 'content_removed', group, moderation: { contentKind, outcome: 'removed', contentGone: false } }), now);
+    expect(removed('post', { id: 'g-1', name: 'Engines', privacy: 'secret' })).toMatchObject({ actorName: '', action: 'A moderator removed your post in', target: 'Engines' });
+    expect(removed('post', null)).toMatchObject({ action: 'A moderator removed your post in a group', target: '' });
+    expect(removed('message', null)).toMatchObject({ action: 'A moderator removed your message in a chat', target: '' });
   });
 });
 

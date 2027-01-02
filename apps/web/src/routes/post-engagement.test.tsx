@@ -132,11 +132,35 @@ describe('a single post, live', () => {
       commentId: first.id,
       postId: post.id,
       groupId: design.id,
-      commentCount: 1
+      commentCount: 1,
+      removedByModerator: false
     });
 
     await waitFor(() => expect(within(region).queryByText('First!')).toBeNull());
     await waitFor(() => expect(secondItem!.contains(document.activeElement)).toBe(true));
+    expect(screen.getByRole('button', {name: '1 comment'})).toBeDefined();
+  });
+
+  it('turns a comment a moderator removed into its tombstone, which takes focus', async () => {
+    const {region} = await renderLive(() => [first, second]);
+    const [firstItem] = within(
+      within(region).getByRole('list', {name: 'Comments'})
+    ).getAllByRole('listitem');
+    act(() => within(firstItem!).getAllByRole('link')[0]!.focus());
+
+    latestSocket().send('comment.deleted', {
+      commentId: first.id,
+      postId: post.id,
+      groupId: design.id,
+      commentCount: 1,
+      removedByModerator: true
+    });
+
+    await waitFor(() => expect(within(region).queryByText('First!')).toBeNull());
+    expect(within(firstItem!).getByText('Removed by a moderator')).toBeDefined();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(firstItem!.querySelector('[data-comment-tombstone]'))
+    );
     expect(screen.getByRole('button', {name: '1 comment'})).toBeDefined();
   });
 
