@@ -32,7 +32,7 @@ use super::hub::{Audience, Outgoing, Prepared, Realtime};
 use crate::chat::{self, ChatRole, ConversationMessage};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::policy::{self, Actor, GroupFacts};
-use crate::users::OrgRole;
+use crate::users::{OrgRole, UserSummary};
 use crate::{AppState, comments, notifications, polls, reactions, views};
 
 /// How often the dispatcher looks for events when nothing wakes it.
@@ -265,6 +265,8 @@ struct Facts {
     live_posts: HashSet<Uuid>,
     live_comments: HashSet<Uuid>,
     post_reactions: HashMap<Uuid, crate::engagement::ReactionSummary>,
+    /// The last people to react to the reacted posts that anyone still reacts to.
+    post_faces: HashMap<Uuid, Vec<UserSummary>>,
     comment_reactions: HashMap<Uuid, crate::engagement::ReactionSummary>,
     comment_counts: HashMap<Uuid, i64>,
     seen_counts: HashMap<Uuid, i64>,
@@ -439,6 +441,8 @@ impl Facts {
         }
         // Nobody's own reaction: the nil ID never reacted.
         facts.post_reactions = reactions::for_posts(db, &list(reacted_posts), Uuid::nil()).await?;
+        let still_reacted: Vec<Uuid> = facts.post_reactions.keys().copied().collect();
+        facts.post_faces = reactions::recent_for_posts(db, &still_reacted).await?;
         facts.comment_reactions =
             reactions::for_comments(db, &list(reacted_comments), Uuid::nil()).await?;
         facts.comment_counts = comments::counts(db, &list(counted_posts)).await?;
@@ -724,21 +728,24 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
             Some(group_id),
         ) => {
             live_post(&post_id).then_some(())?;
-            let summary = match comment_id {
+            let (summary, recent) = match comment_id {
                 Some(comment) => {
                     live_comment(&comment).then_some(())?;
-                    facts.comment_reactions.get(&comment)
+                    (facts.comment_reactions.get(&comment), None)
                 }
-                None => facts.post_reactions.get(&post_id),
-            }
-            .copied()
-            .unwrap_or_default();
+                None => (
+                    facts.post_reactions.get(&post_id),
+                    Some(facts.post_faces.get(&post_id).cloned().unwrap_or_default()),
+                ),
+            };
+            let summary = summary.copied().unwrap_or_default();
             RealtimeEvent::ReactionsChanged(ReactionsChangedData {
                 post_id,
                 comment_id,
                 group_id,
                 counts: summary.counts,
                 total: summary.total,
+                recent,
             })
         }
         (Change::PollChanged { post_id }, Some(group_id)) => {

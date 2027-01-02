@@ -12,6 +12,7 @@ use crate::chat::{ChatRole, ConversationMessage};
 use crate::engagement::ReactionCounts;
 use crate::groups::GroupRole;
 use crate::notifications::NotificationKind;
+use crate::users::UserSummary;
 
 /// One message on the realtime stream, a JSON text frame: `{id, type, data, at}`.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -169,6 +170,10 @@ pub struct ReactionsChangedData {
     pub group_id: Uuid,
     pub counts: ReactionCounts,
     pub total: i64,
+    /// A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);
+    /// `null` for a comment's reactions.
+    #[schema(required = true)]
+    pub recent: Option<Vec<UserSummary>>,
 }
 
 /// `poll.changed`: the results now.
