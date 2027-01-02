@@ -4,15 +4,18 @@
 // same rules.
 
 import {
+  attachmentSummary,
   beaconMarkdownPlainText,
   conversationTitle,
   parseBeaconMarkdown,
+  type Attachment,
   type Conversation,
   type ConversationMessage,
   type ConversationMessagePreview,
   type ConversationMessagesPage,
 } from '@beacon/core';
 import type { AvatarGroupPerson, ChatMessage, ChatMessageDeletion, ChatMessageStatus } from '@beacon/ui-native';
+import { messageAttachmentSummary } from './attachments';
 
 /** IDs are UUIDv7s, the same length in lowercase hex, so they sort in time order as text. */
 export function isNewerId(a: string, b: string | null | undefined): boolean {
@@ -33,7 +36,10 @@ export interface ConversationRow {
   readonly members: readonly AvatarGroupPerson[] | undefined;
   /** A group's number of people, the reader included, for its avatars' "+N"; undefined for a one-to-one. */
   readonly memberCount: number | undefined;
-  /** The last message: "You: …" for your own, "Ada Lovelace: …" for someone else's in a group. */
+  /**
+   * The last message: "You: …" for your own, "Ada Lovelace: …" for someone else's in a group. One of
+   * attachments only says what they are ("Attachment", "3 attachments": the list has only the count).
+   */
   readonly excerpt: string | null;
   /**
    * How the last message was deleted, when it was: the row says so ("Removed by a moderator") in
@@ -72,8 +78,9 @@ function lastMessageDeletion(conversation: Conversation): ChatMessageDeletion | 
 
 function previewText(conversation: Conversation, myId: string | null): string | null {
   const last = conversation.lastMessage;
-  const text = last?.excerpt?.trim() ?? '';
-  if (last === null || text === '' || isDeleted(last)) return null;
+  if (last === null || isDeleted(last)) return null;
+  const text = last.excerpt?.trim() || (attachmentSummary(last.attachmentCount) ?? '');
+  if (text === '') return null;
   if (last.author.id === myId) return `You: ${text}`;
   return conversation.kind === 'group' ? `${last.author.displayName}: ${text}` : text;
 }
@@ -96,14 +103,15 @@ function once(source: object, myId: string | null, convert: () => ChatMessage): 
 }
 
 /**
- * A server message as the thread takes it. The reader's own are `sent`. A deleted one says how, for
- * its tombstone, and has no text.
+ * A server message as the thread takes it. The reader's own are `sent`. One with attachments says
+ * what they are ("Photo"). A deleted one says how, for its tombstone, and has no text or attachments.
  */
 export function toChatMessage(message: ConversationMessage, myId: string | null): ChatMessage {
   return once(message, myId, () => {
     const isOwn = message.author.id === myId;
     const { deletedAt, removedByModerator } = message;
     const isDeleted = deletedAt !== null || removedByModerator;
+    const summary = isDeleted ? undefined : messageAttachmentSummary(message.attachments);
     return {
       id: message.id,
       authorId: message.author.id,
@@ -113,6 +121,7 @@ export function toChatMessage(message: ConversationMessage, myId: string | null)
       isOwn,
       ...(isOwn ? { status: 'sent' as const } : {}),
       ...(isDeleted ? { deletedAt, removedByModerator } : {}),
+      ...(summary !== undefined ? { attachmentSummary: summary } : {}),
     };
   });
 }
@@ -122,6 +131,8 @@ export interface PendingChatMessage {
   /** Its id in the thread until the server's message takes its place. */
   readonly localId: string;
   readonly body: string;
+  /** Uploads going with it, shown with it while it goes. */
+  readonly attachments?: readonly Attachment[];
   /** When it was written (ISO 8601). */
   readonly createdAt: string;
   readonly status: Extract<ChatMessageStatus, 'sending' | 'failed'>;
@@ -145,15 +156,19 @@ export function threadMessages(
   const shown = messages.map((message) => toChatMessage(message, myId));
   for (const entry of pending) {
     shown.push(
-      once(entry, myId, () => ({
-        id: entry.localId,
-        authorId: myId ?? '',
-        authorName: reader?.displayName ?? '',
-        text: messageText(entry.body),
-        sentAt: entry.createdAt,
-        isOwn: true,
-        status: entry.status,
-      })),
+      once(entry, myId, () => {
+        const summary = messageAttachmentSummary(entry.attachments ?? []);
+        return {
+          id: entry.localId,
+          authorId: myId ?? '',
+          authorName: reader?.displayName ?? '',
+          text: messageText(entry.body),
+          sentAt: entry.createdAt,
+          isOwn: true,
+          status: entry.status,
+          ...(summary !== undefined ? { attachmentSummary: summary } : {}),
+        };
+      }),
     );
   }
   return shown;
@@ -179,9 +194,9 @@ export interface MessageRemoval {
   readonly removedByModerator: boolean;
 }
 
-/** `message` deleted: a tombstone in its place, its author and time kept and its body gone. */
+/** `message` deleted: a tombstone in its place, its author and time kept and its body and attachments gone. */
 export function tombstoneOf(message: ConversationMessage, removal: MessageRemoval): ConversationMessage {
-  return { ...message, body: '', deletedAt: removal.deletedAt, removedByModerator: removal.removedByModerator };
+  return { ...message, body: '', attachments: [], deletedAt: removal.deletedAt, removedByModerator: removal.removedByModerator };
 }
 
 /**
