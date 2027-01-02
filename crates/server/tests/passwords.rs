@@ -724,6 +724,52 @@ async fn a_sign_in_with_a_password_changed_meanwhile_makes_no_session(db: PgPool
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_sign_in_that_commits_while_a_change_waits_is_signed_out_by_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let ada = ada(&app).await;
+    // A sign-in that has checked the password (holding it `for share`, as sign-in does) and made
+    // its session, but not committed yet.
+    let mut signing_in = app.db.begin().await.unwrap();
+    sqlx::query("select password_hash from password_credentials where user_id = $1 for share")
+        .bind(ada.id())
+        .execute(&mut *signing_in)
+        .await
+        .unwrap();
+    let token = beacon_server::auth::token::Token::generate();
+    sqlx::query(
+        "insert into sessions (user_id, token_hash, client, expires_at) \
+         values ($1, $2, 'mobile', now() + interval '1 day')",
+    )
+    .bind(ada.id())
+    .bind(&token.hash()[..])
+    .execute(&mut *signing_in)
+    .await
+    .unwrap();
+
+    // The change waits for it to the password, then ends the session it made.
+    let changing = send_in_background(
+        &app,
+        Call::post(CHANGE)
+            .bearer(&ada.token)
+            .json(change(PASSWORD, NEW_PASSWORD)),
+    );
+    until_waiting_for_locks(&app, 1).await;
+    signing_in.commit().await.unwrap();
+
+    let (status, body) = changing.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sessionsEnded"], 1);
+    let (status, problem) = answer(
+        app.send(Call::get("/api/v1/auth/session").bearer(token.as_str()))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(problem["code"], "password_changed");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_sign_in_waiting_for_an_unrelated_lock_on_the_password_still_works(db: PgPool) {
     let app = TestApp::new(db);
     let ada = ada(&app).await;

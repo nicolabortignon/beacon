@@ -37,7 +37,9 @@ create table password_resets (
     revoked_at timestamptz
 );
 
-create index password_resets_user_idx on password_resets (user_id)
+-- At most one open link per person: creating one revokes the earlier ones first (under the
+-- console's lock), and this makes sure no path ever leaves two.
+create unique index password_resets_one_open_idx on password_resets (user_id)
     where used_at is null and revoked_at is null;
 create index password_resets_issuer_idx on password_resets (issued_by)
     where used_at is null and revoked_at is null;

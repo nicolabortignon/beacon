@@ -396,6 +396,32 @@ async fn a_new_link_replaces_the_earlier_one(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_person_never_has_two_open_links(db: PgPool) {
+    let app = TestApp::new(db);
+    let (owner, ada) = owner_and_ada(&app).await;
+    link_for(&app, &owner, ada.id()).await;
+    link_for(&app, &owner, ada.id()).await;
+
+    let second = sqlx::query(
+        "insert into password_resets (user_id, issued_by, token_hash, expires_at) \
+         values ($1, $2, $3, now() + interval '1 day')",
+    )
+    .bind(ada.id())
+    .bind(owner.id)
+    .bind(&beacon_server::auth::token::Token::generate().hash()[..])
+    .execute(&app.db)
+    .await;
+
+    let error = second.expect_err("a second open link for one person");
+    assert_eq!(
+        error.as_database_error().and_then(|error| error.code()).as_deref(),
+        Some("23505"),
+        "{error}"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_link_stops_working_once_its_issuer_could_no_longer_create_it(db: PgPool) {
     let app = TestApp::new(db);
     let olive = app.organisation().await;

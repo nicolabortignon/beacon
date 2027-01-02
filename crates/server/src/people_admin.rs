@@ -249,7 +249,7 @@ macro_rules! sort_name {
 /// Selects [`PersonRow`]s from `users u`, followed by a `where` clause, as a literal for
 /// `concat!`. Last active is the latest use of any of their sessions Beacon still keeps (revoked
 /// and expired ones go a week after they end). A pending reset link is one that's open and
-/// unexpired.
+/// unexpired (at most one is open: `password_resets_one_open_idx`).
 macro_rules! select_people {
     () => {
         concat!(

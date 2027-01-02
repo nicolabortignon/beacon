@@ -68,7 +68,8 @@ create table password_resets (
     used_at timestamptz,
     revoked_at timestamptz
 );
-create index password_resets_user_idx on password_resets (user_id)
+-- At most one open link per person.
+create unique index password_resets_one_open_idx on password_resets (user_id)
     where used_at is null and revoked_at is null;
 create index password_resets_issuer_idx on password_resets (issued_by)
     where used_at is null and revoked_at is null;
