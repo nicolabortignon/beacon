@@ -61,14 +61,25 @@ export function hiddenCreated(group: Pick<AdminGroup, 'createdAt'>): string {
 }
 
 /** Something the reader may do to a group, from the actions menu. */
-export type GroupAction = 'appoint-admin' | 'change-privacy' | 'archive' | 'unarchive';
+export type GroupAction =
+  | 'appoint-admin'
+  | 'change-privacy'
+  | 'archive'
+  | 'unarchive'
+  | 'delete'
+  | 'restore';
 
-/** What the reader may do to `group`, as the server says (`viewer`), in the menu's order. */
+/**
+ * What the reader may do to `group`, as the server says (`viewer`), in the menu's order: deleting
+ * last. A deleted group can only be restored.
+ */
 export function groupActions(group: AdminGroup): GroupAction[] {
+  if (group.deletedAt) return group.viewer.canRestore ? ['restore'] : [];
   const actions: GroupAction[] = [];
   if (group.viewer.canAppointAdmin) actions.push('appoint-admin');
   if (group.viewer.privacyOptions.length > 0) actions.push('change-privacy');
   if (group.viewer.canArchive) actions.push(group.archivedAt ? 'unarchive' : 'archive');
+  if (group.viewer.canDelete) actions.push('delete');
   return actions;
 }
 
@@ -84,7 +95,7 @@ export function refusal(
   const problem = problemOf(error);
   if (problem?.code && messages[problem.code]) return errorMessage(error, messages);
   if (problem?.code === 'forbidden' && problem.problem?.detail) return problem.problem.detail;
-  const field = problem?.fieldErrors.userId;
+  const field = problem?.fieldErrors.userId ?? problem?.fieldErrors.confirmName;
   if (field) return field;
   return errorMessage(error, messages);
 }
@@ -122,7 +133,17 @@ export const groupsAdminApi = {
         params: {path: {id}},
         body: {privacy}
       })
-    )
+    ),
+  /** Deletes the group (soft: restorable), `confirmName` being its name as the reader typed it. */
+  deleteGroup: (id: string, confirmName: string) =>
+    contractData(
+      api.POST('/api/v1/admin/groups/{id}/delete', {
+        params: {path: {id}},
+        body: {confirmName}
+      })
+    ),
+  restoreGroup: (id: string) =>
+    contractData(api.POST('/api/v1/admin/groups/{id}/restore', {params: {path: {id}}}))
 };
 
 /** Every page of the console's groups, whatever the filters. */

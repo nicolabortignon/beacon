@@ -402,6 +402,10 @@ function Target({entry}: {entry: AuditEntry}): ReactNode {
   const {targetType, targetId, targetLabel, action} = entry;
   switch (targetType) {
     case 'group':
+      // A deleted group's page is gone until it's restored: its name, without a link.
+      if (entry.targetDeleted) {
+        return targetLabel ? `${targetLabel} (deleted group)` : 'A deleted group';
+      }
       return targetId && targetLabel ? (
         <Link href={groupHref(targetId)}>{targetLabel}</Link>
       ) : (

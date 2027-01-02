@@ -1,6 +1,6 @@
 import {ApiProblemError} from './http';
 import {describe, expect, it} from 'vitest';
-import {adminGroup, hiddenGroup} from '../test/groupsAdminFixtures';
+import {adminGroup, deletedGroup, hiddenGroup} from '../test/groupsAdminFixtures';
 import {groupActions, groupLabel, groupsFiltersFrom, refusal} from './groupsAdmin';
 
 describe('groupsFiltersFrom', () => {
@@ -24,22 +24,37 @@ describe('groupLabel', () => {
 });
 
 describe('groupActions', () => {
-  it('offers what the server allows, archiving or unarchiving by state', () => {
-    expect(groupActions(adminGroup(1))).toEqual(['appoint-admin', 'change-privacy', 'archive']);
+  it('offers what the server allows, archiving or unarchiving by state, deleting last', () => {
+    expect(groupActions(adminGroup(1))).toEqual([
+      'appoint-admin',
+      'change-privacy',
+      'archive',
+      'delete'
+    ]);
     expect(groupActions(adminGroup(1, {archivedAt: '2027-01-01T00:00:00Z'}))).toEqual([
       'appoint-admin',
       'change-privacy',
-      'unarchive'
+      'unarchive',
+      'delete'
     ]);
     expect(groupActions(hiddenGroup(2))).toEqual(['appoint-admin']);
     expect(
       groupActions(
         adminGroup(3, {
           isCompany: true,
-          viewer: {canAppointAdmin: false, canArchive: false, privacyOptions: []}
+          viewer: {canAppointAdmin: false, canArchive: false, privacyOptions: [], canDelete: false}
         })
       )
     ).toEqual([]);
+  });
+
+  it('offers only restoring a deleted group, and nothing when the reader may not', () => {
+    expect(groupActions(deletedGroup(4))).toEqual(['restore']);
+    expect(groupActions(deletedGroup(5, {viewer: {canRestore: false}}))).toEqual([]);
+    // Whatever else the flags say.
+    expect(groupActions(deletedGroup(6, {viewer: {canArchive: true, canDelete: true}}))).toEqual([
+      'restore'
+    ]);
   });
 });
 
@@ -59,6 +74,14 @@ describe('refusal', () => {
         })
       )
     ).toBe('Choose someone active in this group.');
+    expect(
+      refusal(
+        refused(422, {
+          code: 'validation_failed',
+          errors: [{field: 'confirmName', message: 'That’s not this group’s name.'}]
+        })
+      )
+    ).toBe('That’s not this group’s name.');
     expect(
       refusal(refused(409, {code: 'privacy_widening'}), {privacy_widening: 'Only more private.'})
     ).toBe('Only more private.');

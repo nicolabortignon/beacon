@@ -6,7 +6,7 @@ import type {
   GroupRole,
   User
 } from '@beacon/core';
-import {summaryOf} from './fixtures';
+import {owner, summaryOf} from './fixtures';
 import {json, type MockRoutes} from './mockApi';
 
 /** A group as the admin console lists it: `number` tells groups apart. */
@@ -67,10 +67,31 @@ export function memberOf(user: User, role: GroupRole = 'member'): GroupMember {
   return {user: summaryOf(user), role, joinedAt: '2026-12-02T09:00:00Z'};
 }
 
+/** A group `owner` deleted, as the console lists it under Deleted: it can only be restored. */
+export function deletedGroup(
+  number: number,
+  fields: Partial<Omit<AdminGroup, 'viewer'>> & {viewer?: Partial<AdminGroupViewer>} = {}
+): AdminGroup {
+  return adminGroup(number, {
+    deletedAt: '2027-01-02T10:15:00Z',
+    deletedBy: summaryOf(owner),
+    ...fields,
+    viewer: {
+      canAppointAdmin: false,
+      canArchive: false,
+      privacyOptions: [],
+      canDelete: false,
+      canRestore: true,
+      ...fields.viewer
+    }
+  });
+}
+
 /**
  * A server holding `groups`, as `GET /admin/groups` lists them (filtered by `privacy`, `state`,
- * `needsAdmin` and `q`, by name with hidden groups last, `limit` at a time), with `members` of
- * each group by ID, and changing them as the console's endpoints would.
+ * `needsAdmin` and `q`, by name with hidden groups last, `limit` at a time; deleted groups only
+ * with `state=deleted`), with `members` of each group by ID, and changing them as the console's
+ * endpoints would.
  */
 export function groupsAdminRoutes(
   start: AdminGroup[],
@@ -92,14 +113,19 @@ export function groupsAdminRoutes(
       const from = Number(url.searchParams.get('cursor') ?? 0);
       const matching = groups
         .filter(group => !privacy || group.privacy === privacy)
-        .filter(group => !state || (state === 'archived') === (group.archivedAt !== null))
+        .filter(group =>
+          state === 'deleted'
+            ? group.deletedAt !== null
+            : group.deletedAt === null &&
+              (!state || (state === 'archived') === (group.archivedAt !== null))
+        )
         .filter(group => needsAdmin === null || (needsAdmin === 'true') === (group.adminCount === 0))
         .filter(group => !q || (group.name?.toLowerCase().includes(q) ?? false))
         .sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
       return json({
         items: matching.slice(from, from + limit),
         nextCursor: from + limit < matching.length ? String(from + limit) : null,
-        withoutAdmin: groups.filter(group => group.adminCount === 0).length
+        withoutAdmin: groups.filter(group => group.adminCount === 0 && !group.deletedAt).length
       });
     },
     'GET /api/v1/groups/:id/members': ({params, url}) => {
@@ -122,7 +148,37 @@ export function groupsAdminRoutes(
       json(update(params.id!, {privacy: (body as ChangeGroupPrivacyRequest).privacy})),
     'POST /api/v1/groups/:id/archive': ({params}) =>
       json(update(params.id!, {archivedAt: '2027-01-02T12:00:00Z'})),
-    'POST /api/v1/groups/:id/unarchive': ({params}) => json(update(params.id!, {archivedAt: null}))
+    'POST /api/v1/groups/:id/unarchive': ({params}) => json(update(params.id!, {archivedAt: null})),
+    'POST /api/v1/admin/groups/:id/delete': ({params}) => {
+      const group = groups.find(candidate => candidate.id === params.id)!;
+      return json(
+        update(params.id!, {
+          deletedAt: '2027-01-02T12:00:00Z',
+          deletedBy: summaryOf(owner),
+          viewer: {
+            canAppointAdmin: false,
+            canArchive: false,
+            privacyOptions: [],
+            canDelete: false,
+            canRestore: !group.isHidden
+          }
+        })
+      );
+    },
+    'POST /api/v1/admin/groups/:id/restore': ({params}) =>
+      json(
+        update(params.id!, {
+          deletedAt: null,
+          deletedBy: null,
+          viewer: {
+            canAppointAdmin: true,
+            canArchive: true,
+            privacyOptions: ['closed', 'secret'],
+            canDelete: true,
+            canRestore: false
+          }
+        })
+      )
   };
   return {routes, groups: () => groups};
 }

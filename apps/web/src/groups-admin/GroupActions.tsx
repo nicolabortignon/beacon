@@ -1,4 +1,9 @@
-import type {AdminGroup, GroupMember, GroupPrivacy} from '@beacon/core';
+import {
+  type AdminGroup,
+  confirmsGroupName,
+  type GroupMember,
+  type GroupPrivacy
+} from '@beacon/core';
 import {
   ActionMenu,
   AlertDialog,
@@ -14,7 +19,8 @@ import {
   MenuItem,
   Radio,
   RadioGroup,
-  Text
+  Text,
+  TextField
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {queryOptions, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
@@ -38,7 +44,9 @@ const MENU_LABELS: Record<GroupAction, string> = {
   'appoint-admin': 'Appoint an admin…',
   'change-privacy': 'Change privacy…',
   archive: 'Archive…',
-  unarchive: 'Unarchive…'
+  unarchive: 'Unarchive…',
+  delete: 'Delete…',
+  restore: 'Restore…'
 };
 
 /** Typing pauses this long before the group's members are searched. */
@@ -46,6 +54,7 @@ const MEMBER_SEARCH_DELAY_MS = 300;
 
 const PRIVACY_WIDENING = 'This group has posts now, so it can only become more private.';
 const COMPANY_GROUP = 'The company group’s admins and privacy follow the organisation.';
+const COMPANY_GROUP_DELETE = 'The company group can’t be deleted.';
 
 const body = style({font: 'body', color: 'body', margin: 0});
 const stack = style({display: 'flex', flexDirection: 'column', gap: 16});
@@ -85,6 +94,8 @@ export function GroupActions({group, onSettled}: {group: AdminGroup; onSettled: 
         {(open === 'archive' || open === 'unarchive') && (
           <Archive group={group} archive={open === 'archive'} onSettled={onSettled} />
         )}
+        {open === 'delete' && <DeleteGroup group={group} onSettled={onSettled} />}
+        {open === 'restore' && <RestoreGroup group={group} onSettled={onSettled} />}
       </DialogContainer>
     </>
   );
@@ -399,6 +410,78 @@ function Archive({
       cancelLabel="Cancel"
       onPrimaryAction={() => change.mutate()}>
       Members will be able to post again, and people can join or ask to join as before.
+    </AlertDialog>
+  );
+}
+
+/**
+ * Deleting a group, once the reader has typed its name (compared as the server compares it:
+ * trimmed, in NFC, ignoring case). Deleting is soft: it can be restored from the Deleted filter.
+ */
+function DeleteGroup({group, onSettled}: {group: AdminGroup; onSettled: () => void}) {
+  const name = groupLabel(group);
+  const [typed, setTyped] = useState('');
+  const refresh = useRefresh(onSettled);
+  const remove = useMutation({
+    mutationFn: (confirmName: string) => groupsAdminApi.deleteGroup(group.id, confirmName),
+    onSuccess: () => toast('positive', `${name} deleted`),
+    onError: (error, confirmName) =>
+      toast(
+        'negative',
+        `${name} wasn’t deleted. ${refusal(error, {company_group: COMPANY_GROUP_DELETE})}`,
+        tryAgain(error, () => remove.mutate(confirmName))
+      ),
+    onSettled: refresh
+  });
+  return (
+    <AlertDialog
+      title={`Delete ${name}?`}
+      variant="destructive"
+      primaryActionLabel="Delete"
+      cancelLabel="Cancel"
+      isPrimaryActionDisabled={!confirmsGroupName(typed, group.name ?? '')}
+      onPrimaryAction={() => remove.mutate(typed)}>
+      <div className={stack}>
+        <p className={body}>
+          Nobody will see it, its posts or its members any more, anywhere in Beacon. You can
+          restore it from Admin › Groups.
+        </p>
+        <TextField
+          label="Type the group’s name to confirm"
+          description={`Type “${name}”.`}
+          value={typed}
+          onChange={setTyped}
+        />
+      </div>
+    </AlertDialog>
+  );
+}
+
+/** Restoring a deleted group, as it was. */
+function RestoreGroup({group, onSettled}: {group: AdminGroup; onSettled: () => void}) {
+  const name = groupLabel(group);
+  const refresh = useRefresh(onSettled);
+  const restore = useMutation({
+    mutationFn: () => groupsAdminApi.restoreGroup(group.id),
+    onSuccess: () => toast('positive', `${name} restored`),
+    onError: error =>
+      toast(
+        'negative',
+        `${name} wasn’t restored. ${refusal(error)}`,
+        tryAgain(error, () => restore.mutate())
+      ),
+    onSettled: refresh
+  });
+  return (
+    <AlertDialog
+      title={`Restore ${name}?`}
+      variant="confirmation"
+      primaryActionLabel="Restore"
+      cancelLabel="Cancel"
+      onPrimaryAction={() => restore.mutate()}>
+      {`Its members, posts and settings come back as they were.${
+        group.archivedAt ? ' It stays archived.' : ''
+      }`}
     </AlertDialog>
   );
 }
