@@ -854,9 +854,11 @@ pub(crate) async fn mark_all_read(
 
 /// The excerpt of a body: its Beacon Markdown plain text (mentions as `@Name`, links as their
 /// text, no markup), from at most its first 2,000 characters (cut at a line break when there's
-/// one), with control characters and bidi embeddings, overrides and isolates removed, each run of
-/// whitespace as one space, and at most [`MAX_EXCERPT`] characters, the last being "…" when cut.
-/// `None` when nothing is left.
+/// one), with control characters and bidi embeddings, overrides and isolates removed, on one line
+/// as [`content::excerpt_lines`] puts it (whitespace collapsed, and its headings, paragraphs,
+/// list items and line breaks joined with " · ", or with a space after sentence punctuation or a
+/// comma), and at most [`MAX_EXCERPT`] characters, the last being "…" when cut. `None` when
+/// nothing is left.
 pub fn excerpt(body: &str) -> Option<String> {
     let source = match body.char_indices().nth(EXCERPT_SOURCE) {
         None => body,
@@ -868,43 +870,42 @@ pub fn excerpt(body: &str) -> Option<String> {
             }
         }
     };
-    shorten(&content::extract(source).plain_text, MAX_EXCERPT)
+    let extracted = content::extract(source);
+    // Hidden characters go first, so a line holding nothing else is skipped, and punctuation
+    // before one still ends its line.
+    let blocks: Vec<String> = extracted
+        .blocks
+        .iter()
+        .map(|block| block.text.chars().filter(|&c| !is_hidden(c)).collect())
+        .collect();
+    shorten(
+        content::excerpt_lines(blocks.iter().map(String::as_str), MAX_EXCERPT),
+        MAX_EXCERPT,
+    )
 }
 
-/// `text` on one line: without control characters or bidi embeddings, overrides and isolates,
-/// each run of whitespace as one space, trimmed, and cut to `max` characters, the last being "…".
-fn shorten(text: &str, max: usize) -> Option<String> {
-    let mut kept: Vec<char> = Vec::new();
-    let mut space = false;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            space = true;
-            continue;
-        }
-        if c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}') {
-            continue;
-        }
-        if space && !kept.is_empty() {
-            kept.push(' ');
-        }
-        space = false;
-        kept.push(c);
-        if kept.len() > max {
-            break;
-        }
-    }
-    if kept.is_empty() {
+/// Whether an excerpt leaves `c` out: control characters other than whitespace, which collapses
+/// instead, and bidi embeddings, overrides and isolates. Bidi marks stay: right-to-left text
+/// needs them.
+fn is_hidden(c: char) -> bool {
+    !c.is_whitespace()
+        && (c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+}
+
+/// `text`, cut to `max` characters, the last being "…". `None` when it's empty.
+fn shorten(text: String, max: usize) -> Option<String> {
+    // A space or zero-width joiner would be left dangling before the ellipsis, as would a
+    // separator.
+    const DANGLING: [char; 2] = [' ', '\u{200D}'];
+    if text.is_empty() {
         return None;
     }
-    if kept.len() > max {
-        kept.truncate(max - 1);
-        // A space or zero-width joiner would be left dangling before the ellipsis.
-        while kept.last().is_some_and(|&c| c == ' ' || c == '\u{200D}') {
-            kept.pop();
-        }
-        kept.push('…');
+    if text.chars().nth(max).is_none() {
+        return Some(text);
     }
-    Some(kept.into_iter().collect())
+    let cut: String = text.chars().take(max - 1).collect();
+    let kept = content::trim_dangling_separator(cut.trim_end_matches(DANGLING));
+    Some(format!("{}…", kept.trim_end_matches(DANGLING)))
 }
 
 // Retention.
@@ -957,24 +958,38 @@ mod tests {
         assert!(NotificationKind::try_from("reaction".to_owned()).is_err());
     }
 
-    #[test]
-    fn excerpts_are_the_plain_text_on_one_line() {
-        let body = "# Plan\n\nThanks @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b) \
-                    for **this** [link](https://example.com) and `code`\n\n> quoted\n\n\
-                    - one\n- two <i>raw</i>";
-        assert_eq!(
-            excerpt(body).as_deref(),
-            Some("Plan Thanks @Ada Lovelace for this link and code quoted one two <i>raw</i>")
-        );
+    /// A case of `contracts/beacon-markdown/excerpts.json`: a body and its excerpt. `chatExcerpt`
+    /// in `@beacon/core` runs the same cases, because the apps make the preview of a message that
+    /// arrives live themselves.
+    #[derive(Deserialize)]
+    struct Fixture {
+        name: String,
+        input: String,
+        excerpt: Option<String>,
     }
 
     #[test]
-    fn excerpts_drop_bidi_overrides_and_isolates() {
-        assert_eq!(
-            excerpt("a \u{202E}b\u{202C} \u{2066}c\u{2069} \u{200F}d").as_deref(),
-            Some("a b c \u{200F}d"),
-            "marks stay: right-to-left text needs them"
-        );
+    fn excerpts_match_the_shared_fixtures() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/beacon-markdown/excerpts.json");
+        let json = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("can't read {}: {error}", path.display()));
+        let fixtures: Vec<Fixture> =
+            serde_json::from_str(&json).expect("excerpts.json is an array of fixtures");
+        assert!(!fixtures.is_empty());
+        let failures: Vec<String> = fixtures
+            .iter()
+            .filter_map(|fixture| {
+                let actual = excerpt(&fixture.input);
+                (actual != fixture.excerpt).then(|| {
+                    format!(
+                        "{}: {actual:?}, expected {:?}",
+                        fixture.name, fixture.excerpt
+                    )
+                })
+            })
+            .collect();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
@@ -991,6 +1006,22 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_never_ends_in_a_separator() {
+        // 137 characters, then " · tail": the cut falls right after the "·".
+        let first = "x".repeat(MAX_EXCERPT - 3);
+        assert_eq!(
+            excerpt(&format!("{first}\n\ntail")),
+            Some(format!("{first}…"))
+        );
+        // 136 characters, then " · tail": the cut falls right after the space that follows it.
+        let first = "x".repeat(MAX_EXCERPT - 4);
+        assert_eq!(
+            excerpt(&format!("{first}\n\ntail")),
+            Some(format!("{first}…"))
+        );
+    }
+
+    #[test]
     fn excerpts_read_only_the_start_of_long_bodies() {
         let first_line = "start ".repeat(100);
         let body = format!(
@@ -1002,12 +1033,5 @@ mod tests {
         // A body that's one long line is cut where the characters run out.
         let one_line = "word ".repeat(1_000);
         assert!(excerpt(&one_line).unwrap().starts_with("word word"));
-    }
-
-    #[test]
-    fn nothing_visible_is_no_excerpt() {
-        assert_eq!(excerpt(""), None);
-        assert_eq!(excerpt("  \n\t "), None);
-        assert_eq!(excerpt("\u{202E}"), None);
     }
 }

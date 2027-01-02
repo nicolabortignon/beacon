@@ -1,11 +1,11 @@
-// Message bodies: Beacon Markdown parsed once per message, and the list's excerpt made from it.
-// The parser is big, so the app frame (live chat events) loads this module only when a message
+// Message bodies: Beacon Markdown parsed once per message, and the list's excerpt of each. The
+// parser is big, so the app frame (live chat events) loads this module only when a message
 // arrives; the chat pages import it directly.
 
 import {
   type Block,
   beaconMarkdownPlainText,
-  CHAT_LIMITS,
+  chatExcerpt,
   parseBeaconMarkdown
 } from '@beacon/core';
 
@@ -28,31 +28,10 @@ export function parsedBody(source: {body: string}): ParsedBody {
   return body;
 }
 
-const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/u;
-
 /**
- * A message's excerpt as the server makes it for the list: its plain text on one line, without
- * control characters or bidi embeddings, overrides and isolates, cut to 140 characters, the last
- * being "…". Null when no text is left.
+ * A message's excerpt for the list, exactly as the server makes it (`chatExcerpt`): its lines
+ * joined with " · ", at most 140 characters. Null when no text is left.
  */
 export function excerptOf(source: {body: string}): string | null {
-  const kept: string[] = [];
-  let space = false;
-  for (const character of parsedBody(source).text) {
-    if (/\s/u.test(character)) {
-      space = true;
-      continue;
-    }
-    if (/\p{Cc}/u.test(character) || BIDI_CONTROLS.test(character)) continue;
-    if (space && kept.length > 0) kept.push(' ');
-    space = false;
-    kept.push(character);
-    if (kept.length > CHAT_LIMITS.excerptMaxLength) break;
-  }
-  if (kept.length === 0) return null;
-  if (kept.length <= CHAT_LIMITS.excerptMaxLength) return kept.join('');
-  kept.length = CHAT_LIMITS.excerptMaxLength - 1;
-  // A space or zero-width joiner would be left dangling before the ellipsis.
-  while (kept.at(-1) === ' ' || kept.at(-1) === '\u200D') kept.pop();
-  return `${kept.join('')}…`;
+  return chatExcerpt(source.body);
 }
