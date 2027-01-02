@@ -4,7 +4,7 @@
 // by).
 
 import { parseBeaconMarkdown, type Post } from '@beacon/core';
-import { ActionButton, Avatar, Text, useTheme } from '@beacon/ui-native';
+import { ActionButton, Avatar, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, Linking, Pressable, View } from 'react-native';
@@ -15,22 +15,13 @@ import { PostEngagement } from '@/components/engagement/PostEngagement';
 import { Icon } from '@/components/Icon';
 import { PostMedia } from '@/components/media/PostMedia';
 import { announcementsStore, mayPublishAnnouncement } from '@/lib/announcements';
-import type { ApiError } from '@/lib/api';
 import { appEvents } from '@/lib/events';
 import { postMenuActions, type PostMenuAction } from '@/lib/groups';
 import { deletePost, pinPost, unpinPost } from '@/lib/groupsApi';
-import { failureDialog } from '@/lib/messages';
 import { POST_SETTINGS_COPY, changePostSetting, postSettingsMarker, type PostSettingsAction } from '@/lib/postSettings';
 import { useApi, useSession } from '@/lib/session';
 import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
-
-const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
-
-/** Nothing opens when the session ended: sign-in is already showing. */
-function showFailure(title: string, error: ApiError) {
-  const dialog = failureDialog(title, error);
-  if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
-}
+import { useShowFailure } from '@/lib/toast';
 
 type ManageAction = Exclude<PostMenuAction, PostSettingsAction>;
 
@@ -73,6 +64,8 @@ export function usePostMenu(): (post: Post) => void {
   const router = useRouter();
   const showSheet = useActionSheet();
   const userId = useSession().user?.id ?? null;
+  const showToast = useShowToast();
+  const showFailure = useShowFailure();
 
   return useCallback(
     (post: Post) => {
@@ -81,24 +74,24 @@ export function usePostMenu(): (post: Post) => void {
         // Already gone counts as done.
         if (result.ok || (result.error.kind === 'http' && result.error.status === 404)) {
           appEvents.emit({ type: 'post-removed', postId: post.id });
-          announce('Post deleted.');
+          showToast('positive', 'Post deleted.');
         } else {
-          showFailure('Couldn’t delete the post', result.error);
+          showFailure('The post wasn’t deleted', result.error, remove);
         }
       };
       const setPinned = async (pinned: boolean) => {
         const result = pinned ? await pinPost(api, post.id) : await unpinPost(api, post.id);
         if (result.ok) {
           appEvents.emit({ type: 'post-updated', post: result.data });
-          announce(pinned ? 'Post pinned.' : 'Post unpinned.');
+          showToast('positive', pinned ? 'Post pinned.' : 'Post unpinned.');
         } else {
-          showFailure(pinned ? 'Couldn’t pin the post' : 'Couldn’t unpin the post', result.error);
+          showFailure(pinned ? 'The post wasn’t pinned' : 'The post wasn’t unpinned', result.error, () => setPinned(pinned));
         }
       };
       const run = (action: PostMenuAction) => {
         if (isSettingsAction(action)) {
-          // Shown at once on every screen listing the post, announced once the server has it.
-          void changePostSetting({ api, emit: appEvents.emit, announce, fail: showFailure }, post, action);
+          // Shown at once on every screen listing the post, confirmed once the server has it.
+          void changePostSetting({ api, emit: appEvents.emit, announce: (message) => showToast('positive', message), fail: showFailure }, post, action);
           return;
         }
         switch (action) {
@@ -139,7 +132,7 @@ export function usePostMenu(): (post: Post) => void {
         })),
       });
     },
-    [api, router, showSheet, userId],
+    [api, router, showSheet, userId, showToast, showFailure],
   );
 }
 
@@ -174,9 +167,13 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
   // "Muted", for the reader only: why the post's comments and mentions don't reach them.
   const marker = postSettingsMarker(post.viewer);
 
-  const openLink = useCallback((href: string) => {
-    Linking.openURL(href).catch(() => Alert.alert('Couldn’t open the link', href, undefined, { cancelable: true }));
-  }, []);
+  const showToast = useShowToast();
+  const openLink = useCallback(
+    (href: string) => {
+      Linking.openURL(href).catch(() => showToast('negative', 'Couldn’t open the link'));
+    },
+    [showToast],
+  );
   const openPerson = useCallback((userId: string) => router.push({ pathname: '/people/[id]', params: { id: userId } }), [router]);
   const openHashtag = useCallback((tag: string) => router.push({ pathname: '/hashtags/[tag]', params: { tag } }), [router]);
 

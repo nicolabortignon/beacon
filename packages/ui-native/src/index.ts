@@ -4,7 +4,7 @@ export { AnnouncementBanner, type AnnouncementBannerProps } from './Announcement
 export { ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE, ANNOUNCEMENT_DISMISSED_MESSAGE, announcementDoneMessage } from './announcementBannerModel';
 export { Avatar, type AvatarProps } from './Avatar';
 export { AvatarGroup, type AvatarGroupProps } from './AvatarGroup';
-export { avatarGroupLabel, type AvatarGroupBackground, type AvatarGroupPerson, type AvatarGroupSize } from './avatarGroupModel';
+export { avatarGroupLabel, type AvatarGroupBackground, type AvatarGroupOverflowPosition, type AvatarGroupPerson, type AvatarGroupSize } from './avatarGroupModel';
 export { Badge, type BadgeProps } from './Badge';
 export { formatBadgeCount, tabBarBadgeOptions, unreadLabel, type TabBarBadgeOptions, type TabPosition } from './badgeModel';
 export { Button, type ButtonProps } from './Button';
@@ -52,6 +52,6 @@ export { TextField, type TextFieldProps } from './TextField';
 export { MIN_TOUCH_TARGET, ThemeProvider, createTheme, useTheme, type ThemeProviderProps } from './theme';
 export type { Theme } from './themeModel';
 export { Tag, type TagProps } from './Tag';
-export { ToastProvider, useShowToast, useToastBottomInset, type ShowToast, type ToastProviderProps } from './Toast';
+export { ToastProvider, useClearToasts, useShowToast, useToastBottomInset, type ShowToast, type ToastProviderProps } from './Toast';
 export { TOAST_TIMEOUT_MS, toastAnnouncement, toastStays, type ToastOptions, type ToastVariant } from './toastModel';
 export { Tray, type TrayProps } from './Tray';

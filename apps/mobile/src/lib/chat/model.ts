@@ -11,7 +11,7 @@ import {
   type ConversationMessage,
   type ConversationMessagesPage,
 } from '@beacon/core';
-import type { ChatMessage, ChatMessageStatus } from '@beacon/ui-native';
+import type { AvatarGroupPerson, ChatMessage, ChatMessageStatus } from '@beacon/ui-native';
 
 /** IDs are UUIDv7s, the same length in lowercase hex, so they sort in time order as text. */
 export function isNewerId(a: string, b: string | null | undefined): boolean {
@@ -23,8 +23,15 @@ export interface ConversationRow {
   readonly id: string;
   /** Its name, or its people's ("Ada Lovelace and Bo Diddley"). */
   readonly name: string;
-  /** A one-to-one's other person, whose initials take their colour; undefined for a group (grey). */
+  /** A one-to-one's other person, whose initials take their colour; undefined for a group. */
   readonly avatarId: string | undefined;
+  /**
+   * A group's other members as the server lists them (up to 5, those there longest first), whose
+   * avatars the row overlaps; undefined for a one-to-one.
+   */
+  readonly members: readonly AvatarGroupPerson[] | undefined;
+  /** A group's number of people, the reader included, for its avatars' "+N"; undefined for a one-to-one. */
+  readonly memberCount: number | undefined;
   /** The last message: "You: …" for your own, "Ada Lovelace: …" for someone else's in a group. */
   readonly excerpt: string | null;
   readonly lastActivityAt: string;
@@ -32,10 +39,13 @@ export interface ConversationRow {
 }
 
 export function conversationRow(conversation: Conversation, myId: string | null): ConversationRow {
+  const isGroup = conversation.kind === 'group';
   return {
     id: conversation.id,
     name: conversationTitle(conversation),
-    avatarId: conversation.kind === 'direct' ? conversation.members[0]?.user.id : undefined,
+    avatarId: isGroup ? undefined : conversation.members[0]?.user.id,
+    members: isGroup ? conversation.members.map(({ user }) => ({ id: user.id, name: user.displayName })) : undefined,
+    memberCount: isGroup ? conversation.memberCount : undefined,
     excerpt: previewText(conversation, myId),
     lastActivityAt: conversation.lastActivityAt,
     unreadCount: conversation.unreadCount,

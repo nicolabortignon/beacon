@@ -224,6 +224,22 @@ export class ToastQueue {
   }
 }
 
+/** What ToastProvider gives the app: `useShowToast` and `useClearToasts`. */
+export interface ToastControls {
+  /** Shows a toast and returns a function that closes it. */
+  readonly showToast: (variant: ToastVariant, message: string, options?: ToastOptions) => () => void;
+  /** Closes every toast, shown or waiting, as when signing out. */
+  readonly clearToasts: () => void;
+}
+
+/** The provider's controls over its queue. */
+export function toastControls(queue: ToastQueue): ToastControls {
+  return {
+    showToast: (variant, message, options) => queue.add(variant, message, options),
+    clearToasts: () => queue.clear(),
+  };
+}
+
 export interface ToastColors {
   readonly background: string;
   /** The text, icon and close button: white on every variant, as in S2. */

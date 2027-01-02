@@ -9,11 +9,11 @@ import { StackScroll } from '@/components/Screen';
 import { getUser } from '@/lib/accountsApi';
 import type { ApiError } from '@/lib/api';
 import { startDirectConversation } from '@/lib/chat/chatApi';
-import { showFailure } from '@/lib/feedback';
 import { apiErrorMessage } from '@/lib/messages';
 import { getOrgChartChain } from '@/lib/orgChartApi';
 import { chainFailure, managersToShow, revealedAnnouncement, shouldLoadChain, type ChainState } from '@/lib/reportingLine';
 import { useApi, useSession } from '@/lib/session';
+import { useShowFailure } from '@/lib/toast';
 
 type ProfileState =
   | { readonly status: 'loading' }
@@ -27,6 +27,7 @@ export default function PersonScreen() {
   const { user: me } = useSession();
   const router = useRouter();
   const { spacing } = useTheme();
+  const showFailure = useShowFailure();
   const [state, setState] = useState<ProfileState>({ status: 'loading' });
   const [chain, setChain] = useState<ChainState>({ status: 'idle' });
   const [lineExpanded, setLineExpanded] = useState(false);
@@ -79,7 +80,7 @@ export default function PersonScreen() {
     const result = await startDirectConversation(api, person.id);
     setOpeningChat(false);
     if (!result.ok) {
-      showFailure(`A chat with ${person.displayName} couldn’t be started.`, result.error);
+      showFailure(`A chat with ${person.displayName} couldn’t be started`, result.error, () => message(person));
       return;
     }
     router.push({ pathname: '/chat/[id]', params: { id: result.data.id } });
