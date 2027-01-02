@@ -97,6 +97,8 @@ pub enum ErrorCode {
     AnnouncementLimit,
     /// The announcement has ended: it's no longer pinned and takes no more acknowledgements.
     AnnouncementEnded,
+    /// The person has saved the most posts Beacon keeps: remove some from Saved first.
+    SavedLimit,
     /// A moderator removed this content: show that it was removed, not what it said.
     ContentRemoved,
     /// The reports were already decided (dismissed, or the content removed).
@@ -255,6 +257,8 @@ pub enum ApiError {
     AnnouncementLimit,
     #[error("announcement ended")]
     AnnouncementEnded,
+    #[error("saved limit")]
+    SavedLimit,
     /// A moderator removed it: 410 `content_removed`, saying what it was (`post`).
     #[error("content removed")]
     ContentRemoved(&'static str),
@@ -384,6 +388,9 @@ impl ApiError {
                     "This announcement has ended, so it's no longer pinned and needs no \
                      acknowledgement.",
                 ),
+            Self::SavedLimit => problem(StatusCode::CONFLICT, C::SavedLimit).with_detail(
+                "You've saved 5,000 posts, the most Beacon keeps. Remove some from Saved first.",
+            ),
             Self::ContentRemoved(what) => problem(StatusCode::GONE, C::ContentRemoved)
                 .with_detail(format!("A moderator removed this {what}.")),
             Self::CaseResolved => problem(StatusCode::CONFLICT, C::CaseResolved).with_detail(

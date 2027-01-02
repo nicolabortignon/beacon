@@ -191,6 +191,8 @@ export type ApiErrorCode =
   | 'announcement_exists'
   | 'announcement_limit'
   | 'announcement_ended'
+  // Alpheratz: saved posts
+  | 'saved_limit'
   // Eltanin: reporting content and moderation
   | 'content_removed'
   | 'case_resolved';

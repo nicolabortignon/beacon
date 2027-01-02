@@ -32,7 +32,9 @@ export type IconName =
   | 'code'
   | 'link'
   | 'checkmark'
-  | 'options';
+  | 'options'
+  | 'bookmark'
+  | 'muted';
 
 export interface IconProps {
   name: IconName;
@@ -202,6 +204,14 @@ export function Icon({ name, color, size = 24, filled = false }: IconProps) {
           <Circle fill={fill} cx={7.5} cy={5.25} r={1.75} />
           <Circle fill={fill} cx={12.5} cy={10} r={1.75} />
           <Circle fill={fill} cx={9} cy={14.75} r={1.75} />
+        </>
+      )}
+      {name === 'bookmark' && <Path fill={fill} d="M5.5 3.25h9a.75.75 0 0 1 .75.75v12.75L10 13.25l-5.25 3.5V4a.75.75 0 0 1 .75-.75Z" />}
+      {name === 'muted' && (
+        // A speaker with a cross beside it: a muted post tells the person nothing.
+        <>
+          <Path fill={fill} d="M3.25 7.75h2.5l4-3.5v11.5l-4-3.5h-2.5a.5.5 0 0 1-.5-.5v-3.5a.5.5 0 0 1 .5-.5Z" />
+          <Path d="m12.75 7.75 4.5 4.5M17.25 7.75l-4.5 4.5" />
         </>
       )}
     </Svg>

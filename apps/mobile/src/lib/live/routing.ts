@@ -8,6 +8,7 @@ import type { RealtimeClient, ReactionCounts } from '@beacon/realtime';
 import type { ApiClient } from '../api';
 import { getPost, listMyGroups } from '../groupsApi';
 import { notificationsStore } from '../notifications';
+import { ownSettings as appOwnSettings, type OwnSettings } from '../postSettings';
 import { localChanges as appLocalChanges, localChangeKeys, type LocalChanges } from './localChanges';
 import { liveSignals, postHolders, withLiveCounts, type CommentChange, type LiveCounts, type LiveFeed, type LiveSignals, type PostHolders } from './signals';
 
@@ -48,6 +49,8 @@ export interface LiveRoutingOptions {
   readonly signals?: LiveSignals;
   readonly holders?: PostHolders;
   readonly changes?: LocalChanges;
+  /** The reader's own settings for posts, as shown here (Alpheratz): fetched copies may be older. */
+  readonly ownSettings?: Pick<OwnSettings, 'mark' | 'over'>;
   readonly notifications?: { invalidate(): void };
   readonly announcements?: LiveAnnouncements | null;
   /** Random numbers in [0, 1), for spreading fetches. `Math.random` by default. */
@@ -67,6 +70,7 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
   const signals = options.signals ?? liveSignals;
   const holders = options.holders ?? postHolders;
   const changes = options.changes ?? appLocalChanges;
+  const ownSettings = options.ownSettings ?? appOwnSettings;
   const notifications = options.notifications ?? notificationsStore;
   const announcements = options.announcements ?? null;
   const random = options.random ?? Math.random;
@@ -173,8 +177,9 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
 
   /**
    * A post that changed is fetched once, after a spread wait, if a screen holds it; they all take it,
-   * with any counts that arrived while it was on its way. A newer fetch of the same post calls off an
-   * older one, so an older edit can't land last.
+   * with any counts that arrived while it was on its way, and the reader's own settings if they
+   * changed them here meanwhile. A newer fetch of the same post calls off an older one, so an older
+   * edit can't land last.
    */
   function refreshPost(postId: string) {
     if (!holders.isHeld(postId)) return;
@@ -184,6 +189,8 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
       postFetches.get(postId)?.controller.abort();
       const fetch = { controller: new AbortController(), counts: [] as LiveCounts[] };
       postFetches.set(postId, fetch);
+      // The reader may be changing their settings for it meanwhile: those shown here stay.
+      const settingsMark = ownSettings.mark(postId);
       void request((signal) => {
         signal.addEventListener('abort', () => fetch.controller.abort());
         return getPost(api, postId, fetch.controller.signal);
@@ -191,7 +198,7 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
         if (postFetches.get(postId) === fetch) postFetches.delete(postId);
         // Gone or unreadable since: `post.deleted` (or the screen itself) takes it from here.
         if (isStopped || fetch.controller.signal.aborted || !result.ok) return;
-        signals.emit({ type: 'post-refreshed', post: fetch.counts.reduce(withLiveCounts, result.data) });
+        signals.emit({ type: 'post-refreshed', post: ownSettings.over(fetch.counts.reduce(withLiveCounts, result.data), settingsMark) });
       });
     });
   }

@@ -47,7 +47,8 @@ Read before working:
 
 ## Product rules
 - **Design.**
-  - Adobe Spectrum 2 throughout.
+  - Adobe Spectrum 2 throughout. Read `docs/ui/spectrum-playbook.md` before any UI work.
+  - S2 first: use an S2 component, or compose S2 components; build custom only for a documented gap (the playbook says what to document).
   - Web: use React Spectrum S2 components and its style macro; no other CSS frameworks; custom pieces go on React Aria Components.
   - Mobile: use `packages/ui-native`, themed from `packages/tokens`.
 - **Typography.**

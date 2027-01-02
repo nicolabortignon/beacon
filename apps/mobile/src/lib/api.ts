@@ -36,6 +36,7 @@ const KNOWN_CODES: Readonly<Record<ApiErrorCode, true>> = {
   announcement_exists: true,
   announcement_limit: true,
   announcement_ended: true,
+  saved_limit: true,
   content_removed: true,
   case_resolved: true,
 };

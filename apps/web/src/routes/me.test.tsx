@@ -18,13 +18,14 @@ describe('Me page', () => {
     expect(within(main).getByText(owner.email)).toBeDefined();
   });
 
-  it('links to your profile, editing it, People, your signed-in devices and your options', async () => {
+  it('links to your profile, your saved posts, editing your profile, People, your signed-in devices and your options', async () => {
     renderApp('/me', {user: member});
 
     const nav = await screen.findByRole('navigation', {name: 'Your account'});
     const links = within(nav).getAllByRole('link');
     expect(links.map(link => [link.textContent, link.getAttribute('href')])).toEqual([
       ['Profile', `/people/${member.id}`],
+      ['Saved', '/saved'],
       ['Edit profile', '/settings/profile'],
       ['People', '/people'],
       ['Signed-in devices', '/settings/security'],
