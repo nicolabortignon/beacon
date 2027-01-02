@@ -53,6 +53,7 @@ const ADMIN_PAGES = [
   {href: '/moderation', label: 'Reports', isOwnerOnly: false},
   {href: '/admin/organisation', label: 'Organisation', isOwnerOnly: false},
   {href: '/admin/audit', label: 'Audit log', isOwnerOnly: false},
+  {href: '/admin/deployment', label: 'Deployment', isOwnerOnly: false},
   {href: '/admin/sample-data', label: 'Sample data', isOwnerOnly: true}
 ] as const;
 
