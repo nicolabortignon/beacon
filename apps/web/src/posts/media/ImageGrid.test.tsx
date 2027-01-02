@@ -126,7 +126,7 @@ describe('ImageGrid', () => {
     expect(images()[0]!.getAttribute('srcset')).toBe(
       `${photo.urls.thumb} 400w, ${photo.urls.large} 1600w`
     );
-    expect(images()[0]!.getAttribute('sizes')).toBe('(min-width: 1008px) 640px, 100vw');
+    expect(images()[0]!.getAttribute('sizes')).toBe('(min-width: 1120px) 640px, 100vw');
     unmount();
 
     renderComponent(<ImageGrid images={[photo, panorama]} onOpen={() => {}} />);
@@ -134,8 +134,8 @@ describe('ImageGrid', () => {
     // at 4:3 of its cell's height, the panorama at four times. The column is a card's inside in
     // the 800px reading column: 766 pixels.
     expect(images().map(img => img.getAttribute('sizes'))).toEqual([
-      '(min-width: 1008px) 511px, 67vw',
-      '(min-width: 1008px) 1532px, 200vw'
+      '(min-width: 1120px) 511px, 67vw',
+      '(min-width: 1120px) 1532px, 200vw'
     ]);
     expect(images()[1]!.getAttribute('srcset')).toBe(
       `${panorama.urls.thumb} 400w, ${panorama.urls.large} 1600w`
