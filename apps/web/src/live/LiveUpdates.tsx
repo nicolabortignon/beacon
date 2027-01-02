@@ -2,12 +2,15 @@ import {createRealtimeClient} from '@beacon/realtime';
 import {useQueryClient} from '@tanstack/react-query';
 import {type ReactNode, useEffect, useState} from 'react';
 import {routeChatEvents} from '../chat/liveChat';
+import {routePresence} from '../chat/presence';
+import {routeTyping} from '../chat/typing';
 import {sessionQuery, useCurrentUser} from '../lib/session';
 import {LiveContext, type LiveValue} from './context';
 import {keepConnected} from './keepConnected';
+import {keepPresence} from './keepPresence';
 import {routeLiveEvents} from './routing';
 
-const OFFLINE: LiveValue = {client: null, status: 'idle'};
+const OFFLINE: LiveValue = {client: null, status: 'idle', typing: null, presence: null};
 
 /**
  * The signed-in tab's one connection to Beacon's realtime stream, for the app frame: it connects
@@ -16,7 +19,8 @@ const OFFLINE: LiveValue = {client: null, status: 'idle'};
  * time. A new person signed in means a new connection, from the start. Events keep the query
  * cache up to date (live/routing.ts, and chat/liveChat.ts for chat); components below can listen
  * too, with `useLiveEvent`, and slow their own checks down while it's live, with
- * `useLivePollInterval`.
+ * `useLivePollInterval`. It also says whether the tab is in use (keepPresence.ts), and keeps who
+ * is typing and colleagues' presence for chat (chat/typing.ts, chat/presence.ts; Betelgeuse).
  *
  * The stream is on the page's own server (same origin, with the session cookie), so nothing goes
  * to anyone else. It shows nothing: while it isn't live, the checks every minute carry on as
@@ -33,14 +37,19 @@ export function LiveUpdates({children}: {children: ReactNode}) {
       baseUrl: window.location.origin,
       auth: {kind: 'cookie'}
     });
+    const typing = routeTyping(client, {readerId});
+    const presence = routePresence(client, {readerId});
     let isGone = false;
     let hasRetried = false;
     const stops = [
       routeLiveEvents(client, queryClient, {readerId}),
       routeChatEvents(client, queryClient, {readerId}),
+      typing.stop,
+      presence.stop,
       keepConnected(client),
+      keepPresence(client),
       client.onStatus(status => {
-        setLive({client, status});
+        setLive({client, status, typing, presence});
         if (status !== 'signed-out') return;
         // The server closed the stream because the session ended: checking the session finds
         // that out, and signs the reader out here too (see watchForSignOut in lib/session.ts).
@@ -55,7 +64,7 @@ export function LiveUpdates({children}: {children: ReactNode}) {
         );
       })
     ];
-    setLive({client, status: client.status});
+    setLive({client, status: client.status, typing, presence});
     client.start();
     return () => {
       isGone = true;

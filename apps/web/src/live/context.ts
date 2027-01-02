@@ -5,6 +5,8 @@ import type {
   RealtimeStatus
 } from '@beacon/realtime';
 import {createContext, useContext, useEffect, useLayoutEffect, useRef} from 'react';
+import type {PresenceStore} from '../chat/presence';
+import type {TypingStore} from '../chat/typing';
 
 /**
  * How often the checks that the realtime stream stands in for (new posts, comments, unread counts)
@@ -16,9 +18,18 @@ export interface LiveValue {
   /** The signed-in tab's connection to the stream; null outside the app frame. */
   client: RealtimeClient | null;
   status: RealtimeStatus;
+  /** Who is typing in each conversation, from the stream (Betelgeuse); null outside the frame. */
+  typing: TypingStore | null;
+  /** Colleagues' presence, and whom the tab watches (Betelgeuse); null outside the frame. */
+  presence: PresenceStore | null;
 }
 
-export const LiveContext = createContext<LiveValue>({client: null, status: 'idle'});
+export const LiveContext = createContext<LiveValue>({
+  client: null,
+  status: 'idle',
+  typing: null,
+  presence: null
+});
 
 /** Where the connection to the realtime stream is: `open` means live. */
 export function useLiveStatus(): RealtimeStatus {

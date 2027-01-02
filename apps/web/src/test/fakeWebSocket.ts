@@ -44,15 +44,29 @@ export class FakeWebSocket {
     });
   }
 
+  /** What the app sent on it (typing and presence, Betelgeuse), oldest first, as JSON. */
+  readonly clientMessages: string[] = [];
+
+  /** The app sends a client message, as `WebSocket.send` (only while open, as the browser's). */
+  send(data: string): void;
   /** The server sends a message of `type`. */
-  send<K extends RealtimeMessageType>(
-    type: K,
-    data: RealtimeMessageMap[K],
-    id = `cursor-${++sent}`
-  ): void {
+  send<K extends RealtimeMessageType>(type: K, data: RealtimeMessageMap[K], id?: string): void;
+  send(typeOrData: string, data?: unknown, id?: string): void {
+    if (data === undefined) {
+      if (this.readyState !== FakeWebSocket.OPEN) {
+        throw new Error('The app sent on a socket that isn’t open.');
+      }
+      this.clientMessages.push(typeOrData);
+      return;
+    }
     act(() => {
-      this.onmessage?.({data: envelope(type, data, id)});
+      this.onmessage?.({data: envelope(typeOrData, data, id ?? `cursor-${++sent}`)});
     });
+  }
+
+  /** What the app sent on it, parsed: `{type, data}` each. */
+  get sentMessages(): {type: string; data: unknown}[] {
+    return this.clientMessages.map(message => JSON.parse(message) as {type: string; data: unknown});
   }
 
   /** The server (or the network) closes it with `code`. */
