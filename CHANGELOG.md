@@ -7,6 +7,19 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+On the web, owners and admins reading a group they aren't in see a note saying so, confirm before joining a secret group, and find every group named in Admin › Groups (Peacock, part 3 of 4: reading groups as an owner or admin (web)).
+
+### Added
+- An owner or admin reading a closed or secret group they aren't in sees "You're not in Board" under its name: they can read it as the organisation's owner or admin, and joining is what lets them post, comment, react or vote (a secret group's members are told), with Join beside it. In an archived group, which nobody can join, it only says they're reading.
+- Joining a secret group asks first, "Join Board?", saying its members will be told and that it's recorded in the audit log. Closed groups are joined straight away, as before.
+- A secret group's members see "Ana Lima used their admin rights to join Board" in their notifications, which opens the group.
+- The audit log says which kind of group an owner or admin joined, "Secret group" or "Closed group", under the group's name.
+
+### Changed
+- Admin › Groups names every group: secret groups are listed with their names, members and last posts, link to their pages, and every action works on them as on any other group, appointing an admin by name included. Changing a group's privacy to secret no longer warns that it will go out of sight.
+- Leaving a closed or secret group as an owner or admin says you can still open it and join again at any time, and its posts stay where you can read them, leaving only your home feed. Leaving a secret group as anyone else says someone will need to add you back.
+- With no groups left to discover, owners and admins read "You're in every group." (Discover lists secret groups for them, marked Secret.)
+
 Groups say who can see them: secret and closed groups' descriptions now include the organisation's owners and admins (Peacock, part 1 of 4).
 
 ### Changed
