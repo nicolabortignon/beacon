@@ -187,17 +187,18 @@ Also:
 - `AuditAction` gains `moderation.removed`, `moderation.dismissed`, `moderation.message_viewed`; `AuditTargetType` gains `moderation_case` (web labels in `lib/auditLog.ts`: "Removed reported content", "Dismissed a report", "Viewed a reported chat message", target "Report").
 - `packages/realtime`: `message.updated` `{conversationId, message: ConversationMessage}`.
 
-### Data model: migration `0019_moderation.sql` (provisional; the coordinator renumbers)
+### Data model: migration `0017_moderation.sql` (provisional; the coordinator renumbers)
 
 | Table | Columns |
 |---|---|
-| `moderation_cases` | `id uuid` PK (UUIDv7); `content_kind` (`post`, `comment`, `message`); `content_id uuid` (the item, kept even once it's erased); `post_id → posts on delete cascade` (posts: itself; comments: its post); `comment_id → comments on delete cascade`; `message_id → chat_messages on delete set null`; `group_id → groups on delete cascade` (posts and comments); `conversation_kind` (messages); `author_id → users on delete cascade`; `status` (`open`, `resolved`); `opened_at`, `last_reported_at`; `resolved_at`, `resolved_by → users`, `outcome` (`removed`, `dismissed`), `note` (≤ 500). Checks tie the columns to the kind and the status. Unique `(content_id) where status = 'open'`: one open case per item. Indexes: `(status, id)` for the open list, `(status, resolved_at desc, id desc)` for the resolved list, `(group_id, status, id)` for group moderators, `(author_id)` |
+| `moderation_cases` | `id uuid` PK (UUIDv7); `content_kind` (`post`, `comment`, `message`); `content_id uuid` (the item, kept even once it's erased); `post_id → posts on delete cascade` (posts: itself; comments: its post); `comment_id → comments on delete cascade`; `message_id → chat_messages on delete set null`; `group_id → groups on delete cascade` (posts and comments); `conversation_kind` (messages); `author_id → users on delete cascade`; `status` (`open`, `resolved`); `opened_at`, `last_reported_at`; `resolved_at`, `resolved_by → users`, `outcome` (`removed`, `dismissed`), `note` (≤ 500). Checks tie the columns to the kind and the status. Unique `(content_id) where status = 'open'`: one open case per item. Indexes: `(status, id)` for the open list, `(status, resolved_at desc, id desc)` for the resolved list, `(group_id, status, id)` for group moderators, `(author_id)`, and `(resolved_by) where resolved_by is not null` for removing people |
 | `content_snapshots` | `id` PK; `case_id → moderation_cases on delete cascade`; `taken_at`; `body`; `attachments jsonb`; `poll_options jsonb`; `content_created_at`, `content_edited_at`. Index `(case_id, taken_at)` |
 | `content_reports` | `id` PK; `case_id → moderation_cases on delete cascade`; `reporter_id → users on delete cascade`; `reason`; `note` (≤ 500); `snapshot_id → content_snapshots on delete cascade`; `created_at`. Unique `(case_id, reporter_id)`: one report per person per case, so one open report per person per item. Index `(reporter_id)` |
 | `posts`, `comments` | `removed_by_moderator boolean not null default false`, only with `deleted_at` |
-| `chat_messages` | `deleted_at`, `deleted_by → users`, `removed_by_moderator` (the same columns as posts; Bellatrix's author deletion will use `deleted_at` too) |
+| `chat_messages` | `deleted_at`, `deleted_by → users` (indexed where set, for removing people), `removed_by_moderator` (the same columns as posts; Bellatrix's author deletion will use `deleted_at` too) |
 
 - **Why `message_id` is `set null`:** a group conversation is deleted when its last member leaves. A reporter who leaves a conversation to get away from someone, followed by that person, mustn't erase the report: the case and its snapshot stay, with the item `gone`.
+- **The new checks** on `posts`, `comments` and `chat_messages` are added with their columns, in the same transaction, which holds those tables' locks anyway; `not valid` plus `validate constraint` would only help as a separate step, not needed at this size.
 - **Sample data:** posts, comments, groups and people are only ever hard-deleted by removing sample data, so cases about sample content go with it (cascades); a real person's message in a sample conversation keeps its case, `gone`. The removal's foreign-key test lists every new key.
 
 ### Locks
@@ -232,7 +233,7 @@ Pure functions, exhaustively unit-tested:
 ### Tasks (part 1), each test-first and committed on its own
 
 1. **Policy:** `report_post`, `report_comment`, `report_message`, `moderation_scope`, `moderate_case`, `see_case_group`, with unit tests over every role.
-2. **Migration 0019** and the sample data keys (`KNOWN_KEYS`), with the schema checks (one open case per item, one report per person per case, removal only with deletion).
+2. **Migration 0017** and the sample data keys (`KNOWN_KEYS`), with the schema checks (one open case per item, one report per person per case, removal only with deletion).
 3. **Reporting a post:** `POST /posts/{id}/report` with validation, visibility, the repeat, the snapshot (attachments, poll), the case, the rate limit. Then **comments** and **chat messages** on the same core.
 4. **Snapshots across edits:** a new snapshot only when the item changed; at most 20.
 5. **Overview and list:** scope, counts, the two orders, paging, reasons, excerpts; group moderators' scope; own content hidden; secret groups and chat messages as decided.
