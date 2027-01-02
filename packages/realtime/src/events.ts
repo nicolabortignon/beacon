@@ -272,7 +272,11 @@ export interface PersonPresence {
   active: boolean;
 }
 
-/** `presence`: the answer to `presence.watch`, each person watched in the order asked. */
+/**
+ * `presence`: the answer to `presence.watch`, each person watched in the order asked. It may also
+ * come unasked, after the socket fell too far behind to take a `presence.changed`: either way,
+ * replace what you show for everyone watched.
+ */
 export interface PresenceData {
   people: PersonPresence[];
 }

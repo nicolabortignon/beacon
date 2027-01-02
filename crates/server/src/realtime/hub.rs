@@ -9,6 +9,9 @@
 //! - Ephemeral messages (typing and presence, Betelgeuse) go through the same queues without an
 //!   `id` (the socket adds its cursor), one text for everyone who gets them, and never close a
 //!   socket: they're dropped once half its queue is taken, leaving the rest to stored events.
+//!   (The `presence` answer to a watch takes any free place.) A socket that misses a presence
+//!   message gets a fresh `presence` answer for its watch set at the next presence check with
+//!   room; typing needs no repair, since receivers forget it after 6 seconds.
 //! - Presence ([`super::presence`]) lives in the registry, under its lock; typing signals go to
 //!   the ephemeral worker ([`super::ephemeral`]) over a bounded channel, since checking them
 //!   reads the database and sockets never wait on it.
@@ -220,10 +223,10 @@ pub(crate) struct Conn {
 impl Conn {
     /// Queues an ephemeral message unless no more than `reserve` places are free, so stored
     /// events always find room first; otherwise it's dropped. It never closes the socket.
-    fn offer(&self, text: &Utf8Bytes, reserve: usize) {
-        if self.queue.capacity() > reserve {
-            let _ = self.queue.try_send(Queued::Ephemeral(text.clone()));
-        }
+    /// Returns whether it was queued.
+    fn offer(&self, text: &Utf8Bytes, reserve: usize) -> bool {
+        self.queue.capacity() > reserve
+            && self.queue.try_send(Queued::Ephemeral(text.clone())).is_ok()
     }
 
     /// Asks the socket to close for `why`, unless it's already closing.
@@ -338,9 +341,18 @@ impl Realtime {
     /// inactive at once.
     pub fn close_user(&self, user: Uuid) {
         self.close_where(Close::SessionEnded, |conn| conn.user == user);
+        self.end_presence(&[user]);
+    }
+
+    /// `users` are no longer active (deactivated, or made sample people): their sockets count for
+    /// nothing more, and they read as inactive at once. The session check calls this too, for a
+    /// socket that registered just as its person was deactivated.
+    pub(crate) fn end_presence(&self, users: &[Uuid]) {
         let mut registry = self.registry();
-        let told = registry.presence.end(user);
-        self.tell(&registry, told);
+        for user in users {
+            let told = registry.presence.end(*user);
+            self.tell(&mut registry, told);
+        }
     }
 
     /// Stops taking sockets, asks every open one to close with `1001`, and stops the dispatcher.
@@ -538,33 +550,45 @@ impl Realtime {
         let told = registry
             .presence
             .set_in_use(conn.id, in_use, Instant::now());
-        self.tell(&registry, told);
+        self.tell(&mut registry, told);
     }
 
     /// Socket `conn` now watches `users` (`presence.watch`): it gets `presence`, with whether
-    /// each reads as active now, ahead of any `presence.changed` about them.
+    /// each reads as active now, ahead of any `presence.changed` about them. The answer takes
+    /// any free place in the queue (it's one per request, and requests are rate-limited); if
+    /// there's none, it's sent at the next presence check with room.
     pub(crate) fn watch(&self, conn: &Conn, users: &[Uuid]) {
         let mut registry = self.registry();
         let people = registry
             .presence
-            .watch(conn.id, users, self.hub.limits.watch_max)
-            .into_iter()
-            .map(|(user_id, active)| PersonPresence { user_id, active })
-            .collect();
-        let text = ephemeral(
-            RealtimeEvent::Presence(PresenceData { people }),
-            OffsetDateTime::now_utc(),
-        );
-        conn.offer(&text, self.reserve());
+            .watch(conn.id, users, self.hub.limits.watch_max);
+        if conn.offer(&presence_answer(people), 0) {
+            registry.presence.mark_fresh(conn.id);
+        } else {
+            registry.presence.mark_stale(conn.id);
+        }
     }
 
-    /// Shows as inactive everyone whose sockets have been out of use for the grace.
+    /// Shows as inactive everyone whose sockets have been out of use for the grace, then sends a
+    /// fresh `presence` answer to each socket that missed a presence message and now has room.
     pub(crate) fn sweep_presence(&self) {
         let mut registry = self.registry();
         let told = registry
             .presence
             .sweep(Instant::now(), self.hub.limits.presence_grace);
-        self.tell(&registry, told);
+        self.tell(&mut registry, told);
+        let registry = &mut *registry;
+        let reserve = self.reserve();
+        for id in registry.presence.stale() {
+            let (Some(conn), Some(people)) =
+                (registry.conns.get(&id), registry.presence.snapshot(id))
+            else {
+                continue;
+            };
+            if conn.offer(&presence_answer(people), reserve) {
+                registry.presence.mark_fresh(id);
+            }
+        }
     }
 
     /// Whether `user` shares their presence (part 1's `sharePresence`, on until said otherwise).
@@ -574,11 +598,12 @@ impl Realtime {
     pub fn set_presence_shared(&self, user: Uuid, shares: bool) {
         let mut registry = self.registry();
         let told = registry.presence.set_shared(user, shares);
-        self.tell(&registry, told);
+        self.tell(&mut registry, told);
     }
 
-    /// Sends each `presence.changed` to its watchers: one text per change.
-    fn tell(&self, registry: &Registry, told: Vec<Told>) {
+    /// Sends each `presence.changed` to its watchers: one text per change. A watcher that's too
+    /// far behind to take it is marked stale, for a fresh answer later.
+    fn tell(&self, registry: &mut Registry, told: Vec<Told>) {
         let reserve = self.reserve();
         for Told { user, active, to } in told {
             let text = ephemeral(
@@ -589,8 +614,12 @@ impl Realtime {
                 OffsetDateTime::now_utc(),
             );
             for id in to {
-                if let Some(conn) = registry.conns.get(&id) {
-                    conn.offer(&text, reserve);
+                let queued = registry
+                    .conns
+                    .get(&id)
+                    .is_some_and(|conn| conn.offer(&text, reserve));
+                if !queued {
+                    registry.presence.mark_stale(id);
                 }
             }
         }
@@ -640,6 +669,18 @@ impl Realtime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// The `presence` message for `people` and whether each reads as active.
+fn presence_answer(people: Vec<(Uuid, bool)>) -> Utf8Bytes {
+    let people = people
+        .into_iter()
+        .map(|(user_id, active)| PersonPresence { user_id, active })
+        .collect();
+    ephemeral(
+        RealtimeEvent::Presence(PresenceData { people }),
+        OffsetDateTime::now_utc(),
+    )
 }
 
 /// A registered socket: its queue and close signal. Dropping it unregisters the socket.
@@ -947,6 +988,104 @@ mod tests {
         assert_eq!(*ada.close.borrow(), Some(Close::SessionEnded));
         assert_eq!(next_ephemeral(&mut bo).unwrap()["data"]["active"], false);
         assert_eq!(next_ephemeral(&mut cy).unwrap()["data"]["active"], false);
+    }
+
+    /// Takes everything waiting in `registration`'s queue.
+    fn drain(registration: &mut Registration) {
+        while registration.queue.try_recv().is_ok() {}
+    }
+
+    #[test]
+    fn a_dropped_presence_change_is_repaired_by_a_snapshot_once_there_is_room() {
+        let realtime = running(Limits {
+            queue: 4,
+            ..Limits::default()
+        });
+        let ada = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
+        let mut bo = realtime
+            .register(person(2), person(21), None, OrgRole::Member)
+            .unwrap();
+        realtime.watch(&bo.conn, &[person(1), person(3)]);
+        realtime.set_in_use(&ada.conn, true);
+        drain(&mut bo);
+        // Bo's socket is behind: half its queue is taken.
+        realtime.send_ephemeral(&[person(2)], typing(9, 4));
+        realtime.send_ephemeral(&[person(2)], typing(9, 5));
+
+        realtime.set_presence_shared(person(1), false);
+        drain(&mut bo);
+        // Nothing to repair yet while it's still behind.
+        realtime.send_ephemeral(&[person(2)], typing(9, 4));
+        realtime.send_ephemeral(&[person(2)], typing(9, 5));
+        realtime.sweep_presence();
+        drain(&mut bo);
+
+        realtime.sweep_presence();
+        let snapshot = next_ephemeral(&mut bo).unwrap();
+        assert_eq!(snapshot["type"], "presence");
+        assert_eq!(
+            snapshot["data"],
+            serde_json::json!({"people": [
+                {"userId": person(1), "active": false},
+                {"userId": person(3), "active": false},
+            ]})
+        );
+        // Repaired once: the next sweep sends nothing more.
+        realtime.sweep_presence();
+        assert_eq!(next_ephemeral(&mut bo), None);
+    }
+
+    #[test]
+    fn watch_answers_take_any_free_place_and_a_lost_one_is_sent_again() {
+        let realtime = running(Limits {
+            queue: 4,
+            ..Limits::default()
+        });
+        let ada = realtime
+            .register(person(1), person(11), None, OrgRole::Member)
+            .unwrap();
+        let mut bo = realtime
+            .register(person(2), person(21), None, OrgRole::Member)
+            .unwrap();
+        let everyone = || Audience::People(HashSet::from([person(2)]));
+        realtime.set_in_use(&ada.conn, true);
+
+        // Half the places taken: a broadcast is dropped, the answer isn't.
+        realtime.route(&[event(11, everyone())], 11);
+        realtime.send_ephemeral(&[person(2)], typing(9, 4));
+        realtime.send_ephemeral(&[person(2)], typing(9, 5));
+        realtime.watch(&bo.conn, &[person(1)]);
+        assert_eq!(next_event(&mut bo), Some(11));
+        assert_eq!(
+            next_ephemeral(&mut bo).unwrap()["data"]["userId"],
+            serde_json::json!(person(4))
+        );
+        assert_eq!(next_ephemeral(&mut bo).unwrap()["type"], "presence");
+        assert!(bo.queue.try_recv().is_err());
+        // A full queue: now the answer is lost, and sent on the next sweep with room.
+        realtime.route(
+            &[
+                event(12, everyone()),
+                event(13, everyone()),
+                event(14, everyone()),
+                event(15, everyone()),
+            ],
+            15,
+        );
+        realtime.watch(&bo.conn, &[person(1), person(3)]);
+        assert_eq!(*bo.close.borrow(), None);
+        drain(&mut bo);
+
+        realtime.sweep_presence();
+        assert_eq!(
+            next_ephemeral(&mut bo).unwrap()["data"],
+            serde_json::json!({"people": [
+                {"userId": person(1), "active": true},
+                {"userId": person(3), "active": false},
+            ]})
+        );
     }
 
     #[test]

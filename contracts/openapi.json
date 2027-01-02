@@ -17658,7 +17658,7 @@
       },
       "PresenceData": {
         "type": "object",
-        "description": "`presence`: each person watched, in the order asked (duplicates left out, at most 50).",
+        "description": "`presence`: each person watched, in the order asked (duplicates left out, at most 50). It\nreplaces what the socket showed for them.",
         "required": [
           "people"
         ],
@@ -18478,7 +18478,7 @@
           },
           {
             "type": "object",
-            "description": "The answer to `presence.watch`: whether each person watched is active now. Ephemeral.",
+            "description": "The answer to `presence.watch`: whether each person watched is active now. Also sent\nunasked to a socket that was too far behind to take a `presence.changed` or an answer: a\nfresh answer for everyone it watches, replacing what it shows. Ephemeral.",
             "required": [
               "data",
               "type"
@@ -18486,7 +18486,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/PresenceData",
-                "description": "The answer to `presence.watch`: whether each person watched is active now. Ephemeral."
+                "description": "The answer to `presence.watch`: whether each person watched is active now. Also sent\nunasked to a socket that was too far behind to take a `presence.changed` or an answer: a\nfresh answer for everyone it watches, replacing what it shows. Ephemeral."
               },
               "type": {
                 "type": "string",

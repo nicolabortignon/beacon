@@ -13,6 +13,10 @@
 //!   `presence.changed` as they change. What each watcher reads is decided by
 //!   [`policy::see_presence`]: people who don't share their presence ([`Presence::set_shared`])
 //!   read as inactive, and their watchers are told at once.
+//! - **Repair.** A socket that missed a `presence.changed` or a `presence` answer (its queue was
+//!   too full) is marked stale ([`Presence::mark_stale`]) and gets a fresh `presence` answer for
+//!   its whole watch set at the next check with room ([`Presence::snapshot`]), so nobody keeps
+//!   showing someone who has gone, hidden or been deactivated.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -52,6 +56,8 @@ struct Socket {
     /// Its person was deactivated: it's closing, and counts for nothing more.
     ended: bool,
     watching: Vec<Uuid>,
+    /// It missed a presence message, so what it shows may be wrong until a fresh answer.
+    stale: bool,
 }
 
 #[derive(Debug, Default)]
@@ -76,6 +82,7 @@ impl Presence {
                 in_use: false,
                 ended: false,
                 watching: Vec::new(),
+                stale: false,
             },
         );
         self.people.entry(user).or_default().sockets += 1;
@@ -156,6 +163,45 @@ impl Presence {
             .into_iter()
             .map(|user| (user, self.reads_active(viewer, user)))
             .collect()
+    }
+
+    /// Socket `id` missed a presence message: it needs a fresh answer.
+    pub(crate) fn mark_stale(&mut self, id: u64) {
+        if let Some(socket) = self.sockets.get_mut(&id) {
+            socket.stale = true;
+        }
+    }
+
+    /// Socket `id` has a fresh answer queued: it shows what's true again.
+    pub(crate) fn mark_fresh(&mut self, id: u64) {
+        if let Some(socket) = self.sockets.get_mut(&id) {
+            socket.stale = false;
+        }
+    }
+
+    /// The sockets that missed a presence message, in ID order.
+    pub(crate) fn stale(&self) -> Vec<u64> {
+        let mut stale: Vec<u64> = self
+            .sockets
+            .iter()
+            .filter(|(_, socket)| socket.stale)
+            .map(|(id, _)| *id)
+            .collect();
+        stale.sort_unstable();
+        stale
+    }
+
+    /// What socket `id` should show now: each person it watches and whether they read as active
+    /// to it, in the order it asked.
+    pub(crate) fn snapshot(&self, id: u64) -> Option<Vec<(Uuid, bool)>> {
+        let socket = self.sockets.get(&id)?;
+        Some(
+            socket
+                .watching
+                .iter()
+                .map(|user| (*user, self.reads_active(socket.viewer, *user)))
+                .collect(),
+        )
     }
 
     /// Whether `user` reads as active to a socket of someone with the role `viewer`.
@@ -463,6 +509,29 @@ mod tests {
         presence.remove(2, now);
         assert_eq!(presence.sweep(now + GRACE, GRACE), []);
         assert!(!presence.people.contains_key(&person(1)));
+    }
+
+    #[test]
+    fn a_stale_socket_gets_a_snapshot_of_its_watch_set_as_it_reads_now() {
+        let (mut presence, now) = watched_ada();
+        presence.watch(3, &[person(9), person(1)], 50);
+        presence.set_in_use(1, true, now);
+        assert_eq!(presence.stale(), Vec::<u64>::new());
+
+        presence.mark_stale(4);
+        presence.mark_stale(3);
+        presence.mark_stale(42);
+
+        assert_eq!(presence.stale(), [3, 4]);
+        assert_eq!(
+            presence.snapshot(3),
+            Some(vec![(person(9), false), (person(1), true)])
+        );
+        assert_eq!(presence.snapshot(42), None);
+        presence.mark_fresh(3);
+        assert_eq!(presence.stale(), [4]);
+        presence.remove(4, now);
+        assert_eq!(presence.stale(), Vec::<u64>::new());
     }
 
     #[test]

@@ -109,7 +109,9 @@ pub enum RealtimeEvent {
     /// They emptied the composer, sent, or closed the conversation. Ephemeral.
     #[serde(rename = "typing.stopped")]
     TypingStopped(TypingData),
-    /// The answer to `presence.watch`: whether each person watched is active now. Ephemeral.
+    /// The answer to `presence.watch`: whether each person watched is active now. Also sent
+    /// unasked to a socket that was too far behind to take a `presence.changed` or an answer: a
+    /// fresh answer for everyone it watches, replacing what it shows. Ephemeral.
     #[serde(rename = "presence")]
     Presence(PresenceData),
     /// A person this socket watches became active, or stopped being active (30 seconds after
@@ -336,7 +338,8 @@ pub struct TypingData {
     pub user_id: Uuid,
 }
 
-/// `presence`: each person watched, in the order asked (duplicates left out, at most 50).
+/// `presence`: each person watched, in the order asked (duplicates left out, at most 50). It
+/// replaces what the socket showed for them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PresenceData {

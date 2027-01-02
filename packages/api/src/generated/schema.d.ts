@@ -5132,7 +5132,10 @@ export interface components {
         PreferencesUpdate: {
             theme?: components["schemas"]["Theme"];
         };
-        /** @description `presence`: each person watched, in the order asked (duplicates left out, at most 50). */
+        /**
+         * @description `presence`: each person watched, in the order asked (duplicates left out, at most 50). It
+         *     replaces what the socket showed for them.
+         */
         PresenceData: {
             people: components["schemas"]["PersonPresence"][];
         };
@@ -5440,7 +5443,11 @@ export interface components {
             /** @enum {string} */
             type: "typing.stopped";
         } | {
-            /** @description The answer to `presence.watch`: whether each person watched is active now. Ephemeral. */
+            /**
+             * @description The answer to `presence.watch`: whether each person watched is active now. Also sent
+             *     unasked to a socket that was too far behind to take a `presence.changed` or an answer: a
+             *     fresh answer for everyone it watches, replacing what it shows. Ephemeral.
+             */
             data: components["schemas"]["PresenceData"];
             /** @enum {string} */
             type: "presence";
