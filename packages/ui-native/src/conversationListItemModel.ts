@@ -1,6 +1,7 @@
 // Pure ConversationListItem logic (no React Native runtime imports, so it can be unit-tested in Node).
 
 import { avatarRowWidth, type AvatarGroupSize } from './avatarGroupModel';
+import { presenceLabel } from './avatarModel';
 import { formatBadgeCount, unreadLabel } from './badgeModel';
 import { tombstoneText, type ChatMessageDeletion } from './chatThreadModel';
 
@@ -108,6 +109,8 @@ export interface ConversationLabelParts {
   readonly excerpt?: string | null;
   /** How the last message was deleted, when it was: the label says so in place of the excerpt. */
   readonly lastMessageDeletion?: ChatMessageDeletion;
+  /** A one-to-one's other person is active now (Betelgeuse): said after their name. Groups show no dot. */
+  readonly isActive?: boolean;
 }
 
 /**
@@ -115,11 +118,13 @@ export interface ConversationLabelParts {
  * at 3". A group's size, which its avatars' "+N" shows the eye; the count as the badge shows it
  * ("99+ unread" from 100), and none when nothing is unread; the last message, when there is one,
  * after a full stop: its excerpt, or what its tombstone says ("… 10 minutes ago. Removed by a
- * moderator").
+ * moderator"). A one-to-one whose other person is active says so after their name, as the dot
+ * on their avatar shows: "Ada Lovelace, active now, 2 unread, 5 minutes ago. see you at 3".
  */
-export function conversationLabel({ name, memberCount, unreadCount, time, excerpt, lastMessageDeletion }: ConversationLabelParts): string {
+export function conversationLabel({ name, memberCount, unreadCount, time, excerpt, lastMessageDeletion, isActive = false }: ConversationLabelParts): string {
   const people = memberCountLabel(memberCount);
-  const summary = [unreadLabel(people === '' ? name : `${name}, ${people}`, unreadCount), time].filter((part) => part !== '').join(', ');
+  const who = people === '' ? presenceLabel(name, isActive) : `${name}, ${people}`;
+  const summary = [unreadLabel(who, unreadCount), time].filter((part) => part !== '').join(', ');
   const preview = conversationPreview(excerpt, lastMessageDeletion);
   return preview !== null ? `${summary}. ${preview.text}` : summary;
 }

@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
 import { Text as NativeText, View, type StyleProp, type ViewStyle } from 'react-native';
-import { avatarPhoto, avatarPhotoStyle, type AvatarPhoto } from './avatarModel';
+import { avatarPhoto, avatarPhotoStyle, presenceDot, type AvatarBackground, type AvatarPhoto } from './avatarModel';
 import { avatarColors, avatarFontSize, avatarGlyphSize, avatarInitials } from './componentModel';
 import { Glyph } from './Glyph';
 import { useTheme } from './theme';
@@ -19,6 +19,14 @@ export interface AvatarProps {
   photo?: AvatarPhoto | null;
   /** Diameter in points. */
   size?: number;
+  /**
+   * They're active in Beacon right now (Betelgeuse): a small dot at the bottom right, in the positive
+   * colour. Decorative like the rest of the avatar: say it in words too, in the row's or header's label
+   * (`presenceLabel`: "Ada Lovelace, active now") or as visible text ("Active now").
+   */
+  isActive?: boolean;
+  /** What the avatar sits on, for the ring round the presence dot. The page's background by default. */
+  background?: AvatarBackground;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -38,8 +46,22 @@ export interface AvatarProps {
  *   404). Decorative: hidden from screen readers with everything in it, because the name is always
  *   shown next to it.
  * - Exit: a native S2 Avatar, if React Spectrum ever has one, with a fallback of its own.
+ *
+ * Presence (Betelgeuse), composed: with `isActive`, a dot at the bottom right.
+ * - S2 gap: S2 1.9.0 has no presence slot. Considered: `StatusLight` (needs a visible label beside
+ *   content, not on an avatar; used where the words fit, as "Active now" in a thread's header),
+ *   `Badge` (a text pill), `NotificationBadge` (numbers, or a dot for "something new", not a state),
+ *   and `Avatar`/`AvatarGroup` (no status slot).
+ * - What it composes: a View circle over the avatar.
+ * - Tokens: S2's positive visual colour (as a positive status light's dot), 8 to 14 points across
+ *   (S2's status dot sizes) with a `borderWidth[200]` ring in the background it sits on
+ *   (`presenceDot`).
+ * - Behaviour: hidden from screen readers with the rest, and never the only place the state is given:
+ *   callers say "active now" in the label of the row or header it's in (`presenceLabel`), or show
+ *   "Active now". It appears and goes without motion.
+ * - Exit: an S2 avatar with a status slot.
  */
-export function Avatar({ name, id, photo, size = 40, style }: AvatarProps) {
+export function Avatar({ name, id, photo, size = 40, isActive = false, background: surface = 'base', style }: AvatarProps) {
   const theme = useTheme();
   const letters = avatarInitials(name, size);
   const { background, content } = avatarColors(theme.colors, theme.colorScheme, letters === null ? undefined : id);
@@ -87,6 +109,7 @@ export function Avatar({ name, id, photo, size = 40, style }: AvatarProps) {
           style={avatarPhotoStyle(size)}
         />
       ) : null}
+      {isActive ? <View style={presenceDot(theme.colors, size, surface)} /> : null}
     </View>
   );
 }

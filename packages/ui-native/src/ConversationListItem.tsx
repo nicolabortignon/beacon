@@ -52,6 +52,11 @@ export interface ConversationListItemProps {
   lastActivityAt: string;
   /** While above zero, the name is bold and a badge shows the count ("99+" above 99). */
   unreadCount: number;
+  /**
+   * In a one-to-one, the other person is active now (Betelgeuse): a dot on their avatar, and
+   * "active now" after their name in the row's accessible name. Ignored for a group.
+   */
+  isActive?: boolean;
   onPress: (id: string) => void;
   /**
    * The time now, for "5 minutes ago". Pass a clock that ticks, such as the app's `useNow()`, so the
@@ -67,7 +72,8 @@ export interface ConversationListItemProps {
  * in every row; its name (bold while unread) over an excerpt of the last message (or, deleted, what
  * its tombstone says, in Geist Mono); and how long ago it was active over the unread badge. One
  * button for screen readers, "Design team, 20 people, 3 unread, 5 minutes ago. Ada: see you at 3"
- * (the avatars are hidden: the name and the size say who it's with), at least the platform's touch
+ * (the avatars are hidden: the name and the size say who it's with, and "active now" what a
+ * one-to-one's presence dot shows), at least the platform's touch
  * target tall; pressed rows turn grey, never the accent, and keyboard focus draws S2's ring just
  * inside.
  */
@@ -82,6 +88,7 @@ export function ConversationListItem({
   lastMessageDeletion,
   lastActivityAt,
   unreadCount,
+  isActive = false,
   onPress,
   now,
   style,
@@ -91,7 +98,8 @@ export function ConversationListItem({
   const { focusVisible, focusProps } = useFocusRing();
   const time = conversationTime(lastActivityAt, now ?? Date.now());
   const unread = hasUnread(unreadCount);
-  const label = conversationLabel({ name, memberCount, unreadCount, time, excerpt, lastMessageDeletion });
+  const directActive = isActive && memberCount === undefined;
+  const label = conversationLabel({ name, memberCount, unreadCount, time, excerpt, lastMessageDeletion, isActive: directActive });
   const preview = conversationPreview(excerpt, lastMessageDeletion);
 
   return (
@@ -117,7 +125,15 @@ export function ConversationListItem({
       {/* The same slot in every row, so names line up down the list. At least: "+N" in very large
           text may widen it rather than be cut short. */}
       <View style={{ minWidth: CONVERSATION_AVATAR_SLOT, minHeight: CONVERSATION_AVATAR_SIZE, alignItems: 'center', justifyContent: 'center' }}>
-        <ConversationAvatar name={name} avatarId={avatarId} avatarPhoto={avatarPhoto} members={members} memberCount={memberCount} size={CONVERSATION_AVATAR_SIZE} />
+        <ConversationAvatar
+          name={name}
+          avatarId={avatarId}
+          avatarPhoto={avatarPhoto}
+          members={members}
+          memberCount={memberCount}
+          size={CONVERSATION_AVATAR_SIZE}
+          isActive={directActive}
+        />
       </View>
       <View style={{ flex: 1, gap: spacing[50] }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing[200] }}>

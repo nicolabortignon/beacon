@@ -1,5 +1,6 @@
+import { colors } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
-import { avatarPhoto, avatarPhotoStyle, type AvatarPhoto } from './avatarModel';
+import { ACTIVE_NOW_TEXT, avatarPhoto, avatarPhotoStyle, presenceDot, presenceLabel, type AvatarPhoto } from './avatarModel';
 import avatarModelSource from './avatarModel.ts?raw';
 
 const PHOTO: AvatarPhoto = {
@@ -35,6 +36,43 @@ describe('avatarPhotoStyle', () => {
     expect(avatarPhotoStyle(44)).toEqual({ position: 'absolute', top: 0, left: 0, width: 44, height: 44, borderRadius: 22 });
     expect(avatarPhotoStyle(88)).toMatchObject({ width: 88, height: 88, borderRadius: 44 });
     expect(avatarPhotoStyle(20)).toMatchObject({ width: 20, height: 20, borderRadius: 10 });
+  });
+});
+
+describe('presenceDot', () => {
+  it('sits at the bottom right, in the positive colour, ringed in what the avatar sits on', () => {
+    for (const scheme of ['light', 'dark'] as const) {
+      const c = colors[scheme];
+      expect(presenceDot(c, 40)).toEqual({
+        position: 'absolute',
+        right: 0,
+        bottom: 0,
+        width: 14,
+        height: 14,
+        borderRadius: 7,
+        borderWidth: 2,
+        borderColor: c.backgroundBase,
+        backgroundColor: c.positiveVisual,
+      });
+      expect(presenceDot(c, 40, 'layer1').borderColor).toBe(c.backgroundLayer1);
+      expect(presenceDot(c, 40, 'elevated').borderColor).toBe(c.backgroundElevated);
+    }
+  });
+
+  it('grows with the avatar within S2’s status dots (8 to 14 inside the ring)', () => {
+    const c = colors.light;
+    expect(presenceDot(c, 20).width).toBe(12);
+    expect(presenceDot(c, 32).width).toBe(12);
+    expect(presenceDot(c, 44).width).toBe(15);
+    expect(presenceDot(c, 88).width).toBe(18);
+  });
+});
+
+describe('presenceLabel', () => {
+  it('says "active now" after the name of someone active, and only the name otherwise', () => {
+    expect(ACTIVE_NOW_TEXT).toBe('Active now');
+    expect(presenceLabel('Ada Lovelace', true)).toBe('Ada Lovelace, active now');
+    expect(presenceLabel('Ada Lovelace', false)).toBe('Ada Lovelace');
   });
 });
 

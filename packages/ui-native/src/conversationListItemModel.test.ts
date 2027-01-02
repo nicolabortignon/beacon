@@ -157,6 +157,14 @@ describe('conversationLabel', () => {
     expect(conversationLabel({ ...row, time: '' })).toBe('Design team, 3 unread. Ada: see you at 3');
   });
 
+  it('says a one-to-one’s other person is active now after their name, as the dot on their avatar shows', () => {
+    const direct = { name: 'Ada Lovelace', unreadCount: 2, time: '5 minutes ago', excerpt: 'see you at 3' };
+    expect(conversationLabel({ ...direct, isActive: true })).toBe('Ada Lovelace, active now, 2 unread, 5 minutes ago. see you at 3');
+    expect(conversationLabel({ ...direct, isActive: false })).toBe('Ada Lovelace, 2 unread, 5 minutes ago. see you at 3');
+    // A group shows no dot, so says nothing of it.
+    expect(conversationLabel({ ...row, memberCount: 20, isActive: true })).toBe('Design team, 20 people, 3 unread, 5 minutes ago. Ada: see you at 3');
+  });
+
   it('says a group’s size after its name, which its avatars’ "+N" shows the eye', () => {
     expect(conversationLabel({ ...row, memberCount: 20 })).toBe('Design team, 20 people, 3 unread, 5 minutes ago. Ada: see you at 3');
     expect(conversationLabel({ ...row, memberCount: 20, unreadCount: 0, excerpt: null })).toBe('Design team, 20 people, 5 minutes ago');
