@@ -300,6 +300,33 @@ describe('moderation case', () => {
     expect(within(main()).getByText('Removed by a moderator')).toBeDefined();
   });
 
+  it('starts every decision with an empty note, whatever was typed in one cancelled', async () => {
+    const {user, api} = renderCase(moderationCase(1));
+    const noteIn = (dialog: HTMLElement) =>
+      within(dialog).getByRole('textbox', {name: 'Note (optional)'}) as HTMLTextAreaElement;
+    const cancel = async (dialog: HTMLElement) => {
+      await user.click(within(dialog).getByRole('button', {name: 'Cancel'}));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    };
+
+    await user.click(await screen.findByRole('button', {name: 'Dismiss…'}));
+    const dismiss = await screen.findByRole('alertdialog', {name: 'Dismiss this report?'});
+    await user.type(noteIn(dismiss), 'Not spam: a launch note.');
+    await cancel(dismiss);
+
+    await user.click(screen.getByRole('button', {name: 'Remove…'}));
+    const remove = await screen.findByRole('alertdialog', {name: 'Remove this post?'});
+    expect(noteIn(remove).value).toBe('');
+    await user.type(noteIn(remove), 'Spam, twice over.');
+    await cancel(remove);
+
+    await user.click(screen.getByRole('button', {name: 'Dismiss…'}));
+    const again = await screen.findByRole('alertdialog', {name: 'Dismiss this report?'});
+    expect(noteIn(again).value).toBe('');
+    expect(api.calls(DISMISS)).toHaveLength(0);
+    expect(api.calls(REMOVE)).toHaveLength(0);
+  });
+
   it('refuses a note the server would refuse, saying why, until it is put right', async () => {
     const {user, api} = renderCase(moderationCase(1));
     await user.click(await screen.findByRole('button', {name: 'Remove…'}));

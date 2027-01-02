@@ -1,7 +1,7 @@
 import {checkReportNote, type ModerationCase, type ReportedContentKind} from '@beacon/core';
 import {AlertDialog, Button, DialogContainer, TextArea} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import {CONTENT_KIND_WORDS, type ResolveAction, useResolveCase} from '../lib/moderation';
 
 const actions = style({display: 'flex', flexWrap: 'wrap', gap: 8});
@@ -19,7 +19,14 @@ export const NOTE_DESCRIPTION = 'Moderators and admins can read this note, in th
  * a decision someone else made first) is `useResolveCase`'s.
  */
 export function CaseDecision({moderationCase}: {moderationCase: ModerationCase}) {
-  const [asking, setAsking] = useState<ResolveAction | null>(null);
+  // S2's DialogContainer keeps the last dialog it showed mounted after it closes, so each opening
+  // is a fresh dialog (its own key): a note typed for one decision never carries over to the next.
+  const [asking, setAsking] = useState<{action: ResolveAction; opening: number} | null>(null);
+  const openings = useRef(0);
+  const ask = (action: ResolveAction) => {
+    openings.current += 1;
+    setAsking({action, opening: openings.current});
+  };
   const dismiss = useResolveCase(moderationCase.id, 'dismiss');
   const remove = useResolveCase(moderationCase.id, 'remove');
   return (
@@ -28,22 +35,23 @@ export function CaseDecision({moderationCase}: {moderationCase: ModerationCase})
         variant="secondary"
         isPending={dismiss.isPending}
         isDisabled={remove.isPending}
-        onPress={() => setAsking('dismiss')}>
+        onPress={() => ask('dismiss')}>
         Dismiss…
       </Button>
       <Button
         variant="secondary"
         isPending={remove.isPending}
         isDisabled={dismiss.isPending}
-        onPress={() => setAsking('remove')}>
+        onPress={() => ask('remove')}>
         Remove…
       </Button>
       <DialogContainer onDismiss={() => setAsking(null)}>
         {asking && (
           <DecisionDialog
-            action={asking}
+            key={asking.opening}
+            action={asking.action}
             kind={moderationCase.contentKind}
-            onDecide={note => (asking === 'dismiss' ? dismiss : remove).mutate(note)}
+            onDecide={note => (asking.action === 'dismiss' ? dismiss : remove).mutate(note)}
           />
         )}
       </DialogContainer>
