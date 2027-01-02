@@ -13,6 +13,7 @@ import { commentTargetFrom } from '@/lib/engagement/commentTarget';
 import { appEvents, patchPost, postScreenActionFor } from '@/lib/events';
 import { isUnreadable } from '@/lib/feed';
 import { announce } from '@/lib/feedback';
+import { LOCKED_POST_COPY } from '@/lib/groups';
 import { getPost } from '@/lib/groupsApi';
 import { useLiveSignal } from '@/lib/live/context';
 import { postScreenLiveStep } from '@/lib/live/screens';
@@ -173,7 +174,7 @@ export default function PostScreen() {
         </View>
       ) : isProblem(state.error, 'forbidden') ? (
         <View style={{ minHeight: 320 }}>
-          <EmptyState icon="lock" title="Only members can read this post" description="It’s in a group whose posts are for members only." />
+          <EmptyState icon="lock" title={LOCKED_POST_COPY.title} description={LOCKED_POST_COPY.description} />
         </View>
       ) : (
         <ErrorNotice error={state.error} onRetry={refresh} />
