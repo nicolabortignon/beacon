@@ -278,6 +278,66 @@ async fn a_signed_out_browser_is_told_its_password_changed_and_its_cookie_cleare
     );
 }
 
+/// The `Set-Cookie` headers of a response.
+fn set_cookies(response: &axum::http::Response<axum::body::Body>) -> Vec<String> {
+    response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap().to_owned())
+        .collect()
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_request_sent_with_the_replaced_cookie_leaves_the_new_one_alone(db: PgPool) {
+    let app = TestApp::new(db);
+    ada(&app).await;
+    let laptop = app.sign_in_web("ada.lovelace@example.com").await;
+    let response = app
+        .send(
+            Call::post(CHANGE)
+                .cookie(&laptop)
+                .json(change(PASSWORD, NEW_PASSWORD)),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookie = session_cookie(&response).unwrap();
+
+    // A request the browser sent with the old cookie just before the new one arrived: refused,
+    // but its answer mustn't clear the cookie the browser now holds.
+    let in_flight = app
+        .send(Call::get("/api/v1/auth/session").cookie(&laptop))
+        .await;
+    assert_eq!(in_flight.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(set_cookies(&in_flight), Vec::<String>::new());
+    assert_eq!(common::body_json(in_flight).await["code"], "unauthorized");
+    assert_eq!(
+        app.send(Call::get("/api/v1/auth/session").cookie(&cookie))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+
+    // A minute on, the old cookie is simply stale, and cleared.
+    sqlx::query(
+        "update sessions set token_replaced_at = token_replaced_at - interval '61 seconds'",
+    )
+    .execute(&app.db)
+    .await
+    .unwrap();
+    let stale = app
+        .send(Call::get("/api/v1/auth/session").cookie(&laptop))
+        .await;
+    assert_eq!(stale.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        set_cookies(&stale)
+            .iter()
+            .any(|cookie| cookie.starts_with("beacon_session=;")),
+        "cleared"
+    );
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_phone_that_changes_its_password_gets_a_new_token(db: PgPool) {

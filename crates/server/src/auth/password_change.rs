@@ -167,8 +167,12 @@ pub(crate) async fn change(
     let token = Token::generate();
     // Signing out this one session doesn't lock the person: if it got here first, the change is
     // refused.
+    // The old token is kept a minute, so a request already on its way with it isn't answered
+    // with an order to clear the new cookie (see `session::replaced_token_grace`).
     let rotated: Option<Uuid> = sqlx::query_scalar(
-        "update sessions set token_hash = $2 where id = $1 and revoked_at is null returning id",
+        "update sessions set previous_token_hash = token_hash, token_replaced_at = now(), \
+                token_hash = $2 \
+         where id = $1 and revoked_at is null returning id",
     )
     .bind(auth.session.id)
     .bind(&token.hash()[..])

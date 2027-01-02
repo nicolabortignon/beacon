@@ -39,6 +39,9 @@ pub const MOBILE_LIFETIME: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 pub const WEB_MAX_AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 /// Mobile sessions end 180 days after they began, however much they're used.
 pub const MOBILE_MAX_AGE: Duration = Duration::from_secs(180 * 24 * 60 * 60);
+/// How long after a password change gives a session a new token a request with the old one is
+/// answered without clearing the cookie: it was on its way when the new cookie arrived.
+pub const REPLACED_TOKEN_GRACE: Duration = Duration::from_secs(60);
 /// `last_seen_at` (and with it the expiry) is refreshed at most this often.
 const REFRESH_EVERY: Duration = Duration::from_secs(60);
 /// How often ended sessions are pruned.
@@ -297,7 +300,7 @@ impl FromRequestParts<AppState> for AuthSession {
         .fetch_optional(&db)
         .await?;
         let Some(found) = found else {
-            return Err(ended_by_password(&db, &hash[..], rejected).await?);
+            return Err(why_rejected(&db, &hash[..], rejected).await?);
         };
         let client = ClientKind::try_from(found.session_client).map_err(anyhow::Error::msg)?;
         if client != credential.client() {
@@ -358,23 +361,28 @@ impl FromRequestParts<AppState> for AuthSession {
 
 /// The answer for a token that opens no live session: `password_changed` if a password change or
 /// reset ended its session (kept a week after it ended, as every ended session is), so the
-/// device can say why; otherwise `rejected`.
-async fn ended_by_password(
-    db: &PgPool,
-    hash: &[u8],
-    rejected: ApiError,
-) -> Result<ApiError, ApiError> {
-    let by_password: bool = sqlx::query_scalar(
+/// device can say why; a `401` that leaves the cookie alone if a password change replaced it
+/// within [`REPLACED_TOKEN_GRACE`] (the browser holds the new one now); otherwise `rejected`.
+async fn why_rejected(db: &PgPool, hash: &[u8], rejected: ApiError) -> Result<ApiError, ApiError> {
+    let (by_password, just_replaced): (bool, bool) = sqlx::query_as(concat!(
         "select exists (select 1 from sessions where token_hash = $1 \
-                        and revoked_reason in ('password_changed', 'password_reset'))",
-    )
+                        and revoked_reason in ('password_changed', 'password_reset')), \
+                exists (select 1 from sessions s where s.previous_token_hash = $1 \
+                        and s.token_replaced_at > now() - make_interval(secs => $2) and ",
+        sql_session_live!("s"),
+        ")"
+    ))
     .bind(hash)
+    .bind(REPLACED_TOKEN_GRACE.as_secs_f64())
     .fetch_one(db)
     .await?;
     Ok(match rejected {
         ApiError::Unauthorized { clear_cookie } if by_password => {
             ApiError::PasswordChanged { clear_cookie }
         }
+        ApiError::Unauthorized { .. } if just_replaced => ApiError::Unauthorized {
+            clear_cookie: false,
+        },
         other => other,
     })
 }

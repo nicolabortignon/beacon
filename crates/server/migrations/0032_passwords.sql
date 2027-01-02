@@ -3,7 +3,8 @@
 --
 -- Rolling back (by hand, before going back to a release without it):
 --   drop table password_resets;
---   alter table sessions drop column revoked_reason;
+--   alter table sessions drop column revoked_reason, drop column previous_token_hash,
+--       drop column token_replaced_at;
 --   put back 0003's revoke_access_of_deactivated_user() (sessions and invites only);
 --   delete from _sqlx_migrations where version = 32;
 -- Sessions capped below stay capped.
@@ -12,6 +13,15 @@
 -- again can be told "Your password was changed" rather than just "Sign in".
 alter table sessions add column revoked_reason text
     check (revoked_reason in ('password_changed', 'password_reset'));
+
+-- A password change gives the session making it a new token. A browser may have a request in
+-- flight with the old cookie when the new one arrives: answered within a minute of the change, it
+-- gets a plain 401 that leaves the (new) cookie alone, rather than one that clears it.
+alter table sessions add column previous_token_hash bytea
+    check (length(previous_token_hash) = 32);
+alter table sessions add column token_replaced_at timestamptz;
+create index sessions_previous_token_idx on sessions (previous_token_hash)
+    where previous_token_hash is not null;
 
 -- Reset links owners and admins create for someone who forgot their password, shared by hand
 -- until Beacon sends email. Only the SHA-256 of each token is stored. A link works once, for a
