@@ -43,9 +43,10 @@ export default function PostScreen() {
   const openMenu = usePostMenu();
   const [state, setState] = useState<PostState>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
-  const loaded = useRef(false);
+  // The post while it's shown, for the live routing.
+  const loaded = useRef<Post | undefined>(undefined);
   useEffect(() => {
-    loaded.current = state.status === 'loaded';
+    loaded.current = state.status === 'loaded' ? state.post : undefined;
   });
   // Live counts that arrive while the post is loading are set again on the answer, which may be older.
   const countsDuringLoad = useRef(new Set<LiveCounts[]>());
@@ -133,8 +134,9 @@ export default function PostScreen() {
     }
   });
 
-  // The routing fetches the post when someone edits it, while it's shown here.
-  useEffect(() => postHolders.hold((postId) => postId === id && loaded.current), [id]);
+  // The routing fetches the post when someone edits it (or, for its "Seen by" faces, someone sees
+  // it and the reader may see who), while it's shown here.
+  useEffect(() => postHolders.hold((postId) => (postId === id ? loaded.current : undefined)), [id]);
 
   const refresh = async () => {
     setRefreshing(true);

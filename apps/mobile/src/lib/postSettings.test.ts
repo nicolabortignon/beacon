@@ -38,7 +38,7 @@ const post = (id: string): Post => ({
   editedAt: null,
   pinned: false,
   ...postPlaceholders(),
-  reactions: noReactionsFixture(),
+  reactions: { ...noReactionsFixture(), recent: [] },
   viewer: postViewer({ saved: true }),
 });
 

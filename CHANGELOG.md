@@ -13,6 +13,15 @@ Directory filters on the server: the People directory can be filtered by departm
 - The People directory filters by one department and one location, alone or together and with a search, matching whatever their case; deactivated people are never listed. The API: `GET /api/v1/users?department=&location=` (with `q`, `cursor` and `limit` as before; a cursor works only with the filters it came from).
 - The choices for those filters: the departments of people in the location chosen and the locations of people in the department chosen, each with how many people it has, spellings that differ only in case counted as one, in name order (at most 500 each). The API: `GET /api/v1/users/facets?department=&location=`. Filtered lists and the choices count against the same limit as directory searches (300 a minute). Nothing in the web or mobile app uses them yet.
 
+## [0.0.60] - 2027-01-02
+
+Posts show the faces of the last people to react, and of the last people to see them for those who may see who (Canopus, part 5).
+
+### Added
+- A post's reactions show the faces of the last three people to react, between the emoji and the count, on the web and in the app. They update live as people react.
+- "Seen by" shows the faces of the last three people to see the post, for the readers who may open the list (the author, and the group's admins and moderators), and updates as more people see it.
+- The API: a post's `reactions` carry `recent`, its last three reactors, newest first, and a post carries `recentlySeenBy` (empty for readers who may not see who); `PUT` and `DELETE /api/v1/posts/{id}/reaction` answer with them, and `reactions.changed` carries `recent` for posts.
+
 ## [0.0.59] - 2027-01-02
 
 Owners and admins can see the current deployment: what's running, what the server uses and stores, and how that has changed over the last hour to the last 90 days (Nunki).

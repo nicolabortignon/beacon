@@ -7,6 +7,7 @@
  */
 
 import type { Page, UserSummary } from './accounts';
+import type { Post, PostViewer } from './groups';
 
 /** Beacon's reaction set. */
 export type ReactionType =
@@ -41,7 +42,56 @@ export interface ReactionSummary {
   viewerReaction: ReactionType | null;
 }
 
-/** `PUT /posts/{id}/reaction` and `PUT /comments/{id}/reaction` */
+/** The most people a post's faces list, in `reactions.recent` and `recentlySeenBy`. */
+export const RECENT_PEOPLE = 3;
+
+/**
+ * A post's reactions: the counts, and the last people to react. An intersection, as the contract
+ * spells it (`ReactionSummary` flattened, plus `recent`), so a `Post` holding one compares as the
+ * contract's.
+ */
+export type PostReactionSummary = ReactionSummary & {
+  /** At most 3, newest first, whatever their reaction, as "Who reacted" lists them. */
+  recent: UserSummary[];
+};
+
+/**
+ * What `postFaces` reads of a post. Structural, so a post kept from before faces, or sent by an
+ * older server, type-checks: its missing `reactions.recent` and `recentlySeenBy` read as none.
+ */
+export type PostFacesSource = Pick<Post, 'seenCount'> & {
+  reactions: Pick<ReactionSummary, 'total'> & { recent?: readonly UserSummary[] | null };
+  recentlySeenBy?: readonly UserSummary[] | null;
+  viewer: Pick<PostViewer, 'canSeeSeenBy'>;
+};
+
+/** The faces a post shows: beside its reactions, and beside "Seen by". */
+export interface PostFaces {
+  /** The last people to react, newest first, while it has reactions. */
+  reactors: UserSummary[];
+  /** The last people to see it, newest first: only for a reader who may see who, once seen. */
+  seenBy: UserSummary[];
+}
+
+/**
+ * A post's faces, as the web and the mobile app draw them (Canopus slice 5): `reactions.recent`
+ * while `reactions.total > 0`, and `recentlySeenBy` only with `viewer.canSeeSeenBy` and
+ * `seenCount > 0`; each at most `RECENT_PEOPLE`, in the server's order, and missing as `[]`.
+ */
+export function postFaces(post: PostFacesSource): PostFaces {
+  const reactors = post.reactions.total > 0 ? (post.reactions.recent ?? []) : [];
+  const seenBy =
+    post.viewer.canSeeSeenBy && post.seenCount > 0 ? (post.recentlySeenBy ?? []) : [];
+  return {
+    reactors: reactors.slice(0, RECENT_PEOPLE),
+    seenBy: seenBy.slice(0, RECENT_PEOPLE),
+  };
+}
+
+/**
+ * `PUT /posts/{id}/reaction` and `PUT /comments/{id}/reaction`. A post's answer is a
+ * `PostReactionSummary`, a comment's a `ReactionSummary`.
+ */
 export interface SetReactionRequest {
   type: ReactionType;
 }

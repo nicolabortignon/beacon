@@ -13,7 +13,7 @@ import { IDEMPOTENCY_KEY_HEADER, type Page } from '@beacon/core';
 import { parseUserSummary } from './accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from './api';
 import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
-import { noReactions, parsePoll, parseReactionSummary } from './engagementApi';
+import { noPostReactions, parseFaces, parsePoll, parsePostReactionSummary } from './engagementApi';
 import { parseAttachment, parseLinkPreview } from './mediaApi';
 import { nullableText, parseEvery, parseList } from './parsing';
 
@@ -414,7 +414,7 @@ export function parsePost(data: unknown): Schemas['Post'] | undefined {
   if (group === undefined || author === undefined || editedAt === undefined) return undefined;
   const attachments = data.attachments === undefined ? [] : parseEvery(data.attachments, parseAttachment);
   const poll = data.poll === undefined || data.poll === null ? null : parsePoll(data.poll);
-  const reactions = data.reactions === undefined ? noReactions() : parseReactionSummary(data.reactions);
+  const reactions = data.reactions === undefined ? noPostReactions() : parsePostReactionSummary(data.reactions);
   if (attachments === undefined || poll === undefined || reactions === undefined) return undefined;
   return {
     id: data.id,
@@ -431,6 +431,7 @@ export function parsePost(data: unknown): Schemas['Post'] | undefined {
     reactions,
     commentCount: count(data.commentCount),
     seenCount: count(data.seenCount),
+    recentlySeenBy: parseFaces(data.recentlySeenBy),
     viewer: parsePostViewer(data.viewer),
   };
 }

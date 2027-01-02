@@ -1,4 +1,10 @@
-import {REACTION_EMOJI, REACTION_TYPES, type ReactionSummary, type ReactionType} from '@beacon/core';
+import {
+  REACTION_EMOJI,
+  REACTION_TYPES,
+  type ReactionSummary,
+  type ReactionType,
+  type UserSummary
+} from '@beacon/core';
 import {
   Content,
   Dialog,
@@ -14,6 +20,7 @@ import {Button} from 'react-aria-components';
 import {engagementApi, type ReactionTarget} from '../../lib/engagementApi';
 import {hitArea} from '../../ui/hitArea' with {type: 'macro'};
 import {metaFont} from '../../ui/meta' with {type: 'macro'};
+import {PersonAvatarGroup} from '../../ui/PersonAvatarGroup';
 import {PeopleList} from './PeopleList';
 import {describeReactions, REACTION_LABELS, topReactions} from './reactions';
 import {emojiText, metadataText} from './styles';
@@ -30,10 +37,14 @@ const summaryButton = style({
   borderStyle: 'none',
   borderRadius: 'full',
   backgroundColor: {default: 'transparent', isHovered: 'gray-100'},
+  // The faces' rings are drawn in the colour of what they sit on (S2's `--s2-container-bg`): the
+  // card's, or this fill while hovered.
+  '--s2-container-bg': {type: 'backgroundColor', value: {isHovered: 'gray-100'}},
   cursor: 'default'
 });
 
-// The pill is 20px high, and what can be pressed is at least 24px square (ui/hitArea.ts). On touch
+// The pill is 20px high (24px with faces, its 2px padding round their 20px group: the summary
+// row's height, so nothing moves), and what can be pressed is at least 24px square (ui/hitArea.ts). On touch
 // screens it's 44px under a post, where nothing else to press is within 12px of the pill (Like is
 // 14px below). Under a comment (size S) the pill comes 4px after Reply or the reaction picker, so
 // there it's 40px: a pill is at least 33px wide, so the area stays clear of them.
@@ -55,13 +66,25 @@ export interface ReactionSummaryButtonProps {
   target: ReactionTarget;
   summary: ReactionSummary;
   size?: 'S' | 'M';
+  /**
+   * The last people to react, newest first (a post's `postFaces(post).reactors`), shown between
+   * the emoji and the count. Comments have none.
+   */
+  people?: readonly UserSummary[];
 }
 
 /**
- * The three most used reactions and how many there are in all, which opens "Who reacted".
- * Nothing until someone reacts.
+ * The three most used reactions, the faces of the last people to react (a post's), and how many
+ * reactions there are in all, which opens "Who reacted". Nothing until someone reacts. The faces
+ * are decorative and have no "+N": the count beside them says how many, and its name stays the
+ * counts' ("14 reactions: Like, Love and Celebrate"), as the list it opens names everyone.
  */
-export function ReactionSummaryButton({target, summary, size = 'M'}: ReactionSummaryButtonProps) {
+export function ReactionSummaryButton({
+  target,
+  summary,
+  size = 'M',
+  people = []
+}: ReactionSummaryButtonProps) {
   if (summary.total === 0) return null;
   return (
     <DialogTrigger>
@@ -71,6 +94,15 @@ export function ReactionSummaryButton({target, summary, size = 'M'}: ReactionSum
         <span aria-hidden="true" className={emojiText({size})}>
           {topReactions(summary).map(type => REACTION_EMOJI[type])}
         </span>
+        {people.length > 0 && (
+          <PersonAvatarGroup
+            people={people.map(person => ({
+              id: person.id,
+              name: person.displayName,
+              photo: person.photo
+            }))}
+          />
+        )}
         <span aria-hidden="true" className={count}>
           {summary.total.toLocaleString('en-GB')}
         </span>
