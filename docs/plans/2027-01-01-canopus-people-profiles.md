@@ -98,12 +98,21 @@ Pickers and trays are labelled ("Department", "Location"); the chosen value is r
 
 ### Storage (slice 3, migration `0016_profile_photos.sql`)
 
-`0014` is chat (Arcturus, released as 0.0.27), `0015` is taken by Alpheratz, in flight, and Bellatrix and Betelgeuse hold `0017` and `0018` provisionally, so photos take **0016**. Martin renumbers at merge if needed.
+`The number is **provisional** (Martin, 2027-01-02 00:42 UTC): develop has up to 0015, Enif takes 0016 and Eltanin part 1 0017 if they merge first, so photos take the next free number at merge, and Martin renumbers.
 
 ```sql
 alter table users add column photo_media_id uuid references media (id) on delete set null;
 create unique index users_photo_idx on users (photo_media_id) where photo_media_id is not null;
+-- For Dubhe (Entra sync), decided by the owner 2027-01-01: where the current photo came from,
+-- and whether an owner or admin removed the last one.
+alter table users add column photo_source text
+  check (photo_source in ('upload', 'entra'));
+alter table users add column photo_removed_by_admin_at timestamptz;
 ```
+
+No check ties `photo_source` to `photo_media_id`: `on delete set null` clears the photo when its media row goes, and such a check would then refuse the delete. `photo_source` means something only while `photo_media_id` is set, and readers treat it so.
+
+**Photo source (for Dubhe).** Canopus only ever writes `'upload'`: an upload sets `photo_source = 'upload'` and clears `photo_removed_by_admin_at`; the person removing their own photo clears both `photo_media_id` and `photo_source`; an owner or admin removing it clears them and sets `photo_removed_by_admin_at = now()`. None of it is in the API: `photo` stays as planned. The two columns cost nothing now and spare Dubhe a migration on `users`, the largest table every query reads.
 
 A photo is a `media` row (kind `image`, owned by the person, `attached_at` set) with two square variants, `large` and `thumb`, stored and served like attachments. `users.photo_media_id` points at the current one.
 
@@ -254,6 +263,6 @@ UI copy follows Spectrum's writing guidelines: sentence case, short, and errors 
 
 ## Questions
 - **Owner:** is admin removal of photos wanted now (this plan says yes, audited), or should it wait for the moderation queue (Eltanin)?
-- **Martin:** Dubhe (Entra sync) will bring photos from Graph. This plan stores no "source" for a photo; Dubhe can add one and decide whether a person's own upload wins.
+- **Dubhe (Entra photo sync), decided by the owner (2027-01-01, relayed by Martin):** (1) the person's own upload wins: Dubhe never replaces a photo whose `photo_source` is `'upload'`; (2) the photo's source is stored (`photo_source`, above), so Dubhe fills only empty photos and replaces only its own (`'entra'`); (3) an owner's or admin's removal (audited as `user.photo_removed`) blocks Entra's photo: while `photo_removed_by_admin_at` is set, Dubhe doesn't bring one back, until the person uploads their own (which clears it). Dubhe is after the MVP; Canopus only stores the two columns and keeps them right.
 - **Owner:** faces on "Seen by" and reactions (slice 5) need a small server change; build it after slice 4?
 - **Aston:** Atria's and Avior's chat blocks switch to the shared avatar in slice 4: web `ui/chat/ChatThread.tsx` and `ui/chat/ConversationList.tsx`; native `ChatThread.tsx`, `ConversationListItem.tsx` and `NotificationListItem.tsx` in `packages/ui-native`.

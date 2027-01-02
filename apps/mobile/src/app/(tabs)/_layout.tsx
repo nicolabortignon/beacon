@@ -1,5 +1,7 @@
-import { tabBarBadgeOptions, useTheme } from '@beacon/ui-native';
-import { Tabs } from 'expo-router';
+import { tabBarBadgeOptions, useTheme, useToastBottomInset } from '@beacon/ui-native';
+import { Tabs, useIsFocused } from 'expo-router';
+import { useBottomTabBarHeight } from 'expo-router/js-tabs';
+import type { ReactNode } from 'react';
 import { Platform } from 'react-native';
 import { Icon, type IconName } from '@/components/Icon';
 import { useChatSession } from '@/lib/chat/useConversations';
@@ -29,6 +31,7 @@ export default function TabsLayout() {
   const { fontFamily, fontWeight, fontSize } = theme.textStyle('metaStrong');
   return (
     <Tabs
+      screenLayout={({ children }) => <TabScreen>{children}</TabScreen>}
       screenOptions={{
         headerShown: false,
         // Selection is neutral (grey), never accent blue; the filled icon marks it too.
@@ -53,4 +56,13 @@ export default function TabsLayout() {
       ))}
     </Tabs>
   );
+}
+
+/** A tab's screen: while it's the one on show, toasts sit above the tab bar. */
+function TabScreen({ children }: { children: ReactNode }) {
+  const tabBarHeight = useBottomTabBarHeight();
+  // False under a screen pushed over the tabs, which has no tab bar.
+  const focused = useIsFocused();
+  useToastBottomInset(focused ? tabBarHeight : null);
+  return children;
 }
