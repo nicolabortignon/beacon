@@ -2,6 +2,7 @@ import {
   type Attachment,
   type AttachmentInput,
   type ConversationMessage,
+  type ConversationMessageQuote,
   IDEMPOTENCY_KEY_HEADER,
   type SendMessageRequest
 } from '@beacon/core';
@@ -29,6 +30,11 @@ export interface OutboxEntry {
    * descriptions given. Shown while it's on its way, and sent with it each time.
    */
   attachments: readonly Attachment[];
+  /**
+   * The message it answers, as the reader saw it when they replied: its ID goes with it each
+   * time, and its quote shows while it's on its way.
+   */
+  replyTo?: ConversationMessageQuote | null;
   /** When it was written, shown until the server's time replaces it. */
   createdAt: string;
   status: 'sending' | 'failed';

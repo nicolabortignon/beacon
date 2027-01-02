@@ -114,6 +114,53 @@ describe('chatApi', () => {
   });
 });
 
+describe('chatApi for a message’s actions', () => {
+  it('edits and deletes a message', async () => {
+    const requests = answerWith(() => json(messageFixture(1)));
+
+    await chatApi.edit('c1', 'm/5', 'Lunch at one?');
+    await chatApi.remove('c1', 'm5').catch(() => {});
+
+    const [edit, remove] = requests;
+    expect(edit?.method).toBe('PATCH');
+    expect(pathOf(edit)).toBe('/api/v1/conversations/c1/messages/m%2F5');
+    expect(await edit?.json()).toEqual({body: 'Lunch at one?'});
+    expect(remove?.method).toBe('DELETE');
+    expect(pathOf(remove)).toBe('/api/v1/conversations/c1/messages/m5');
+  });
+
+  it('sets and clears the reader’s reaction, and lists who reacted', async () => {
+    const requests = answerWith(() => json({items: [], nextCursor: null}));
+
+    await chatApi.setReaction('c1', 'm5', 'love');
+    await chatApi.clearReaction('c1', 'm5');
+    await chatApi.reactors('c1', 'm5', {type: 'like', cursor: 'r2'});
+    await chatApi.reactors('c1', 'm5', {type: null, cursor: null});
+
+    const [set, clear, liked, all] = requests;
+    expect([set?.method, pathOf(set)]).toEqual(['PUT', '/api/v1/conversations/c1/messages/m5/reaction']);
+    expect(await set?.json()).toEqual({type: 'love'});
+    expect([clear?.method, pathOf(clear)]).toEqual([
+      'DELETE',
+      '/api/v1/conversations/c1/messages/m5/reaction'
+    ]);
+    expect(pathOf(liked)).toBe('/api/v1/conversations/c1/messages/m5/reactions');
+    expect(queryOf(liked)).toEqual([
+      ['type', 'like'],
+      ['cursor', 'r2']
+    ]);
+    expect(queryOf(all)).toEqual([]);
+  });
+
+  it('sends a reply with the ID of the message it answers', async () => {
+    const requests = answerWith(() => json(messageFixture(2), {status: 201}));
+
+    await chatApi.send('c1', {body: 'Sure', replyToId: messageId(1)}, 'key-1');
+
+    expect(await requests[0]?.json()).toEqual({body: 'Sure', replyToId: messageId(1)});
+  });
+});
+
 describe('the chat queries', () => {
   it('keeps the outbox outside everything the server says about chat', () => {
     expect(chatKeys.messages('c1').slice(0, 1)).toEqual(chatKeys.all);

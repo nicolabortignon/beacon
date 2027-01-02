@@ -2,6 +2,8 @@ import {
   CHAT_LIMITS,
   type Conversation,
   type ConversationMessage,
+  type ConversationMessageQuote,
+  type ReactionSummary,
   type UnreadCounts
 } from '@beacon/core';
 import {notifyManager, type QueryClient} from '@tanstack/react-query';
@@ -99,30 +101,161 @@ export interface MessageRemoval {
   removedByModerator: boolean;
 }
 
-/** `message` deleted: a tombstone in its place, its author and time kept and its body gone. */
+/** A summary with no reactions, as a tombstone has. */
+const NO_REACTIONS: ReactionSummary = {
+  counts: {like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0},
+  total: 0,
+  viewerReaction: null
+};
+
+/**
+ * `message` deleted: a tombstone in its place, as the server has it: its author and time kept, and
+ * its body, attachments, quote and reactions gone.
+ */
 export function tombstoneOf(
   message: ConversationMessage,
   removal: MessageRemoval
 ): ConversationMessage {
-  return {...message, body: '', ...removal};
+  return {
+    ...message,
+    body: '',
+    attachments: [],
+    replyTo: null,
+    reactions: NO_REACTIONS,
+    ...removal
+  };
 }
 
 /**
- * The cached messages with `messageId` as a tombstone; the same data when it isn't there, or was
- * deleted already.
+ * The cached messages with each changed by `change`; the same data (and the same pages) where
+ * nothing changes. `change` returns the message itself to leave it.
+ */
+export function mapMessages(
+  data: MessagesData,
+  change: (message: ConversationMessage) => ConversationMessage
+): MessagesData {
+  let changed = false;
+  const pages = data.pages.map(page => {
+    let pageChanged = false;
+    const items = page.items.map(item => {
+      const next = change(item);
+      if (next !== item) pageChanged = true;
+      return next;
+    });
+    if (!pageChanged) return page;
+    changed = true;
+    return {...page, items};
+  });
+  return changed ? {...data, pages} : data;
+}
+
+/** A quote of a message that was deleted since: its ID and author, nothing of what it said. */
+function deletedQuote(quote: ConversationMessageQuote): ConversationMessageQuote {
+  return {...quote, state: 'deleted', excerpt: null, attachmentCount: 0};
+}
+
+/**
+ * The cached messages with `messageId` as a tombstone, and the quotes of it saying it was
+ * deleted; the same data when it isn't there, or was deleted already.
  */
 export function messagesWithRemoval(
   data: MessagesData,
   messageId: string,
   removal: MessageRemoval
 ): MessagesData {
-  const isLive = (item: ConversationMessage) => item.id === messageId && item.deletedAt === null;
-  const at = data.pages.findIndex(page => page.items.some(isLive));
-  const page = data.pages[at];
-  if (!page) return data;
-  const items = page.items.map(item => (isLive(item) ? tombstoneOf(item, removal) : item));
-  return {...data, pages: data.pages.with(at, {...page, items})};
+  return mapMessages(data, item => {
+    if (item.id === messageId) return item.deletedAt === null ? tombstoneOf(item, removal) : item;
+    const quote = item.replyTo;
+    return quote?.id === messageId && quote.state === 'visible'
+      ? {...item, replyTo: deletedQuote(quote)}
+      : item;
+  });
 }
+
+/** What an edit changes, as `message.updated` says. */
+export interface MessageEdit {
+  messageId: string;
+  body: string;
+  /** Its plain-text excerpt, for quotes and the list's preview. */
+  excerpt: string | null;
+  editedAt: string;
+}
+
+/**
+ * The cached messages with an edit: the message's body and when it was edited (unless it was
+ * deleted meanwhile), and the excerpt in the quotes of it that still show it.
+ */
+export function messagesWithEdit(data: MessagesData, edit: MessageEdit): MessagesData {
+  return mapMessages(data, item => {
+    if (item.id === edit.messageId) {
+      if (item.deletedAt !== null) return item;
+      if (item.body === edit.body && item.editedAt === edit.editedAt) return item;
+      return {...item, body: edit.body, editedAt: edit.editedAt};
+    }
+    const quote = item.replyTo;
+    return quote?.id === edit.messageId && quote.state === 'visible' && quote.excerpt !== edit.excerpt
+      ? {...item, replyTo: {...quote, excerpt: edit.excerpt}}
+      : item;
+  });
+}
+
+/** The conversation with its last message's excerpt from an edit, when the edit is to it. */
+function withEditedPreview(conversation: Conversation, edit: MessageEdit): Conversation {
+  const last = conversation.lastMessage;
+  if (last?.id !== edit.messageId || last.deletedAt !== null || last.excerpt === edit.excerpt) {
+    return conversation;
+  }
+  return {...conversation, lastMessage: {...last, excerpt: edit.excerpt}};
+}
+
+/**
+ * A message was edited (`message.updated`, or the reader's own edit): its body and "Edited" in
+ * the conversation's cached messages, the excerpt in quotes of it, and the preview where it's
+ * the conversation's last message. Nothing moves, and nothing becomes unread.
+ */
+export function applyEdit(queryClient: QueryClient, conversationId: string, edit: MessageEdit): void {
+  const key = chatKeys.messages(conversationId);
+  const data = queryClient.getQueryData<MessagesData>(key);
+  const edited = data && messagesWithEdit(data, edit);
+  const preview = (conversation: Conversation) => withEditedPreview(conversation, edit);
+  const listed = listedConversation(queryClient, conversationId);
+  const open = queryClient.getQueryData<Conversation>(chatKeys.conversation(conversationId));
+  notifyManager.batch(() => {
+    if (edited !== data) queryClient.setQueryData<MessagesData>(key, edited);
+    if (listed && preview(listed) !== listed) patchListed(queryClient, conversationId, preview);
+    if (open && preview(open) !== open) patchConversation(queryClient, conversationId, preview);
+  });
+}
+
+/** The cached message, if it's loaded. */
+export function cachedMessage(
+  queryClient: QueryClient,
+  conversationId: string,
+  messageId: string
+): ConversationMessage | undefined {
+  const data = queryClient.getQueryData<MessagesData>(chatKeys.messages(conversationId));
+  return messagesInOrder(data).find(message => message.id === messageId);
+}
+
+/** Changes the cached message, if it's loaded and `change` changes it. */
+export function patchMessage(
+  queryClient: QueryClient,
+  conversationId: string,
+  messageId: string,
+  change: (message: ConversationMessage) => ConversationMessage
+): void {
+  const key = chatKeys.messages(conversationId);
+  const data = queryClient.getQueryData<MessagesData>(key);
+  if (!data) return;
+  const next = mapMessages(data, item => (item.id === messageId ? change(item) : item));
+  if (next !== data) queryClient.setQueryData<MessagesData>(key, next);
+}
+
+/**
+ * The key of the reader's reaction to a message being changed from this tab (see
+ * posts/engagement/localChanges.ts): live counts wait for it to settle.
+ */
+export const messageReactionKey = (messageId: string) => `reaction:message:${messageId}`;
 
 /**
  * The conversation with its last message's preview removed when that's the deleted message, as

@@ -5,6 +5,7 @@ import {
   type ConversationMessagesPage,
   type ConversationsPage,
   IDEMPOTENCY_KEY_HEADER,
+  type ReactionType,
   type SendMessageRequest
 } from '@beacon/core';
 import {type InfiniteData, infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
@@ -65,6 +66,51 @@ export const chatApi = {
       api.POST('/api/v1/conversations/{id}/messages', {
         params: {path: {id}, header: {[IDEMPOTENCY_KEY_HEADER]: idempotencyKey}},
         body: request
+      })
+    ),
+  /** A new body for one of the caller's messages, within 24 hours of sending. */
+  edit: (id: string, messageId: string, body: string) =>
+    contractData(
+      api.PATCH('/api/v1/conversations/{id}/messages/{messageId}', {
+        params: {path: {id, messageId}},
+        body: {body}
+      })
+    ),
+  /** Deletes one of the caller's messages for everyone: it stays as a tombstone. */
+  remove: (id: string, messageId: string) =>
+    contractData(
+      api.DELETE('/api/v1/conversations/{id}/messages/{messageId}', {
+        params: {path: {id, messageId}}
+      })
+    ),
+  /** Sets the caller's reaction to a message, replacing any other. Answers the reactions now. */
+  setReaction: (id: string, messageId: string, type: ReactionType) =>
+    contractData(
+      api.PUT('/api/v1/conversations/{id}/messages/{messageId}/reaction', {
+        params: {path: {id, messageId}},
+        body: {type}
+      })
+    ),
+  clearReaction: (id: string, messageId: string) =>
+    contractData(
+      api.DELETE('/api/v1/conversations/{id}/messages/{messageId}/reaction', {
+        params: {path: {id, messageId}}
+      })
+    ),
+  /** Who reacted to a message, newest first; `type` keeps one reaction. */
+  reactors: (
+    id: string,
+    messageId: string,
+    {type, cursor}: {type?: ReactionType | null; cursor?: string | null},
+    signal?: AbortSignal
+  ) =>
+    contractData(
+      api.GET('/api/v1/conversations/{id}/messages/{messageId}/reactions', {
+        params: {
+          path: {id, messageId},
+          query: {type: type ?? undefined, cursor: cursor || undefined}
+        },
+        signal
       })
     ),
   /** Read up to and including `upTo` (the newest shown). Answers the caller's unread counts. */

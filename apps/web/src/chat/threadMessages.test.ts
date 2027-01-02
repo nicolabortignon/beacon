@@ -109,6 +109,65 @@ describe('chatMessageOf for a deleted message', () => {
   });
 });
 
+describe('chatMessageOf for reactions, replies and edits', () => {
+  const reactions = {
+    counts: {like: 2, love: 0, celebrate: 0, thanks: 1, insightful: 0, funny: 0, sad: 0},
+    total: 3,
+    viewerReaction: 'like' as const
+  };
+
+  it('carries when it was edited, its reactions, and the quote of what it answers', () => {
+    const reply = messageFixture(3, {
+      editedAt: messageTime(4),
+      reactions,
+      replyTo: {
+        state: 'visible',
+        id: messageId(1),
+        author: summaryOf(owner),
+        excerpt: 'Lunch <b>at</b> noon?',
+        attachmentCount: 2
+      }
+    });
+
+    expect(chatMessageOf(reply, owner.id)).toMatchObject({
+      editedAt: messageTime(4),
+      reactions,
+      // The reader's own message is "You"'s.
+      quote: {
+        state: 'visible',
+        targetId: messageId(1),
+        authorName: 'You',
+        text: 'Lunch <b>at</b> noon?',
+        attachmentSummary: '2 attachments'
+      }
+    });
+  });
+
+  it('quotes a deleted message by its author only, and an earlier one by nothing at all', () => {
+    const deletedQuote = messageFixture(3, {
+      replyTo: {state: 'deleted', id: messageId(1), author: messageFixture(1).author, excerpt: null, attachmentCount: 0}
+    });
+    const earlier = messageFixture(4, {
+      replyTo: {state: 'unavailable', id: null, author: null, excerpt: null, attachmentCount: 0}
+    });
+
+    expect(chatMessageOf(deletedQuote, owner.id).quote).toEqual({
+      state: 'deleted',
+      targetId: messageId(1),
+      authorName: 'Theo Mensah'
+    });
+    expect(chatMessageOf(earlier, owner.id).quote).toEqual({state: 'unavailable'});
+  });
+
+  it('leaves out what a plain message hasn’t: no edit, quote or reactions', () => {
+    const plain = chatMessageOf(messageFixture(1), owner.id);
+
+    expect(plain).not.toHaveProperty('editedAt');
+    expect(plain).not.toHaveProperty('quote');
+    expect(plain).not.toHaveProperty('reactions');
+  });
+});
+
 describe('threadContent', () => {
   it('shows older pages first, then the outbox in the order written', () => {
     const data: MessagesData = {
@@ -174,6 +233,30 @@ describe('threadContent', () => {
       undefined,
       'File'
     ]);
+  });
+
+  it('shows the quote a message on its way answers, and keeps each server message for its actions', () => {
+    const data: MessagesData = {pages: [messagesPageFixture([messageFixture(1)])], pageParams: [null]};
+    const reply = entry(1, {
+      replyTo: {
+        state: 'visible',
+        id: messageId(1),
+        author: messageFixture(1).author,
+        excerpt: 'Message number 1',
+        attachmentCount: 0
+      }
+    });
+
+    const content = threadContent(data, [reply], reader);
+
+    expect(content.messages[1]?.quote).toEqual({
+      state: 'visible',
+      targetId: messageId(1),
+      authorName: 'Theo Mensah',
+      text: 'Message number 1'
+    });
+    expect(content.sources.get(messageId(1))).toBe(data.pages[0]!.items[0]);
+    expect(content.sources.has(reply.id)).toBe(false);
   });
 
   it('is empty before anything has loaded', () => {
