@@ -82,9 +82,10 @@ export default function PeopleScreen() {
     if (announcement !== null) AccessibilityInfo.announceForAccessibilityWithOptions(announcement, { queue: true });
   }, [announcement]);
 
-  // The filters' choices load on their own: the list never waits for them.
+  // The filters' choices load on their own: the list never waits for them. Until those of the
+  // filters in use arrive, or if they can't be loaded, each picker offers "All" and the value chosen.
   const loadFacets = useCallback<DirectoryFacetsLoader>((chosen, signal) => getDirectoryFacets(api, chosen, signal), [api]);
-  const { facets, reload: reloadFacets } = useDirectoryFacets(loadFacets, filters);
+  const { facets, loading: facetsLoading, failure: facetsFailure, reload: reloadFacets } = useDirectoryFacets(loadFacets, filters);
   const filtered = hasDirectoryFilters(filters);
   const pickers = (['department', 'location'] as const).map((kind: DirectoryFilterKind) => ({
     kind,
@@ -185,6 +186,20 @@ export default function PeopleScreen() {
           />
         ))}
       </View>
+      {facetsFailure !== null ? (
+        <InlineAlert
+          variant="notice"
+          title="Filters couldn’t be loaded"
+          announceKey={facetsFailure.attempt}
+          action={
+            <Button variant="secondary" isPending={facetsLoading} onPress={reloadFacets}>
+              Try again
+            </Button>
+          }
+        >
+          {apiErrorMessage(facetsFailure.error).detail}
+        </InlineAlert>
+      ) : null}
       {filtered ? (
         <Button
           variant="secondary"

@@ -37,26 +37,33 @@ describe('useDirectoryFacets', () => {
     const { load, requests } = loader();
     const { result } = renderHook(() => useDirectoryFacets(load, {}));
     expect(result.current.facets).toBeNull();
+    expect(result.current.loading).toBe(true);
+    expect(result.current.failure).toBeNull();
     expect(requests.map((r) => r.filters)).toEqual([{}]);
     await requests[0]!.answer(facets('Engines', 'London'));
     expect(result.current.facets?.departments).toEqual([{ value: 'Engines', count: 2 }]);
   });
 
-  it('keeps the last choices while new filters load, and never shows an older answer', async () => {
+  it('drops the choices of other filters as soon as the filters change, and never shows an older answer', async () => {
     const { load, requests } = loader();
     const { result, rerender } = renderHook(({ filters }) => useDirectoryFacets(load, filters), {
       initialProps: { filters: {} as DirectoryFilters },
     });
     await requests[0]!.answer(facets('Engines', 'London'));
 
+    // Every location in the organisation isn't what Engines offers: until its own arrive, none.
     rerender({ filters: { department: 'Engines' } });
+    expect(result.current.facets).toBeNull();
+    expect(result.current.loading).toBe(true);
     rerender({ filters: { department: 'Research' } });
     expect(requests[1]!.signal.aborted).toBe(true);
-    expect(result.current.facets?.locations).toEqual([{ value: 'London', count: 3 }]);
+    expect(result.current.facets).toBeNull();
 
     await requests[1]!.answer(facets('Engines', 'Paris'));
+    expect(result.current.facets).toBeNull();
     await requests[2]!.answer(facets('Research', 'Lisbon'));
     expect(result.current.facets?.locations).toEqual([{ value: 'Lisbon', count: 3 }]);
+    expect(result.current.loading).toBe(false);
   });
 
   it('reuses the choices already loaded for filters chosen again', async () => {
@@ -73,7 +80,32 @@ describe('useDirectoryFacets', () => {
     expect(result.current.facets?.departments).toEqual([{ value: 'Engines', count: 2 }]);
   });
 
-  it('keeps the choices it has when loading fails, and asks again on reload', async () => {
+  it('says when the choices can’t be loaded, offering none, and asks again on reload', async () => {
+    const { load, requests } = loader();
+    const { result } = renderHook(() => useDirectoryFacets(load, { department: 'Engines' }));
+    await requests[0]!.answer({ ok: false, error: { kind: 'network' } });
+    expect(result.current.facets).toBeNull();
+    expect(result.current.loading).toBe(false);
+    expect(result.current.failure?.error).toEqual({ kind: 'network' });
+    const firstAttempt = result.current.failure?.attempt;
+
+    // Trying again keeps saying so until the answer comes, and a second failure is a new one.
+    act(() => result.current.reload());
+    expect(requests[1]!.filters).toEqual({ department: 'Engines' });
+    expect(result.current.loading).toBe(true);
+    expect(result.current.failure?.error).toEqual({ kind: 'network' });
+    await requests[1]!.answer({ ok: false, error: { kind: 'timeout' } });
+    expect(result.current.loading).toBe(false);
+    expect(result.current.failure?.error).toEqual({ kind: 'timeout' });
+    expect(result.current.failure?.attempt).not.toBe(firstAttempt);
+
+    act(() => result.current.reload());
+    await requests[2]!.answer(facets('Engines', 'Paris'));
+    expect(result.current.failure).toBeNull();
+    expect(result.current.facets?.locations).toEqual([{ value: 'Paris', count: 3 }]);
+  });
+
+  it('forgets a failure once the filters change', async () => {
     const { load, requests } = loader();
     const { result, rerender } = renderHook(({ filters }) => useDirectoryFacets(load, filters), {
       initialProps: { filters: {} as DirectoryFilters },
@@ -81,12 +113,17 @@ describe('useDirectoryFacets', () => {
     await requests[0]!.answer(facets('Engines', 'London'));
     rerender({ filters: { department: 'Engines' } });
     await requests[1]!.answer({ ok: false, error: { kind: 'network' } });
+    expect(result.current.failure).not.toBeNull();
+
+    rerender({ filters: {} });
+    expect(result.current.failure).toBeNull();
     expect(result.current.facets?.departments).toEqual([{ value: 'Engines', count: 2 }]);
 
-    act(() => result.current.reload());
-    expect(requests[2]!.filters).toEqual({ department: 'Engines' });
-    await requests[2]!.answer(facets('Engines', 'Paris'));
-    expect(result.current.facets?.locations).toEqual([{ value: 'Paris', count: 3 }]);
+    // Chosen again, they're asked for again, without the old failure.
+    rerender({ filters: { department: 'Engines' } });
+    expect(requests).toHaveLength(3);
+    expect(result.current.failure).toBeNull();
+    expect(result.current.loading).toBe(true);
   });
 
   it('forgets the choices loaded before a reload', async () => {
