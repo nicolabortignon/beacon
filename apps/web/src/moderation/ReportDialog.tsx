@@ -24,7 +24,7 @@ import {focusFirstInvalid} from '../app/focusFirstInvalid';
 import {errorMessage} from '../lib/errors';
 import {formatWait} from '../lib/format';
 import {problemOf} from '../lib/http';
-import {useReport} from '../lib/reports';
+import {useReport, useReportSending} from '../lib/reports';
 import {toast} from '../lib/toast';
 
 /** What the dialog calls the thing reported: "Report this post?". */
@@ -59,6 +59,8 @@ function refusal(error: unknown, contentLabel: ReportContentLabel): string {
  * Reporting a post or a comment to its moderators (Eltanin): why (one of the reasons, each with a
  * line saying what it covers) and, if the reader wants, some details. Sent, it closes with a
  * toast; refused, it stays open with the reason in an alert, so nothing chosen or typed is lost.
+ * A report the reader closed the dialog on is told in a toast, even if the dialog has been opened
+ * again meanwhile: that one shows the report as on its way until it's answered.
  */
 export function ReportDialog({target, contentLabel, onClose}: ReportDialogProps) {
   const [reason, setReason] = useState<ReportReason | null>(null);
@@ -66,14 +68,39 @@ export function ReportDialog({target, contentLabel, onClose}: ReportDialogProps)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<{id: number; message: string} | null>(null);
   const fields = useRef<HTMLDivElement>(null);
-  const report = useReport(target);
   // S2's DialogContainer keeps a closed dialog mounted, so whether it's still open comes from
   // its modal: a report the reader closed the dialog on (Escape while sending) is told in a toast.
+  // Once another dialog replaces this one, it stays closed.
   const modalIsOpen = useSlottedContext(ModalContext)?.isOpen ?? true;
   const isOpen = useRef(modalIsOpen);
   useEffect(() => {
     isOpen.current = modalIsOpen;
   }, [modalIsOpen]);
+  // The mutation's own callbacks, so what became of the report is told even after this dialog
+  // has been replaced by another for the same item.
+  const report = useReport(target, {
+    onSuccess: ({alreadyReported}) => {
+      if (alreadyReported) toast('neutral', 'You’ve already reported this');
+      else toast('positive', 'Report sent');
+      // The item is reported: whichever dialog about it is open has nothing left to do.
+      onClose();
+    },
+    onError: error => {
+      const problem = problemOf(error);
+      if (problem?.code === 'validation_failed' && isOpen.current) {
+        const errors = problem.fieldErrorsIn(['reason', 'note']);
+        if (Object.keys(errors).length > 0) {
+          setFieldErrors(errors);
+          return;
+        }
+      }
+      const message = refusal(error, contentLabel);
+      if (isOpen.current) setFailure(previous => ({id: (previous?.id ?? 0) + 1, message}));
+      else toast('negative', `The report wasn’t sent. ${message}`);
+    }
+  });
+  // One report at a time: this dialog's, or one about the same item from a dialog closed since.
+  const sending = useReportSending(target) || report.isPending;
   // Server errors on fields: focus the first one, so its message is read out.
   useEffect(() => {
     if (Object.keys(fieldErrors).length > 0) focusFirstInvalid(fields.current);
@@ -82,32 +109,10 @@ export function ReportDialog({target, contentLabel, onClose}: ReportDialogProps)
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const checked = checkReportNote(note);
-    // The fields' own checks ran before this; they refuse the same.
-    if (reason === null || !checked.ok) return;
+    // The fields' own checks ran before this; they refuse the same. One report at a time.
+    if (reason === null || !checked.ok || sending) return;
     setFailure(null);
-    report.mutate(
-      {reason, ...(checked.note !== null && {note: checked.note})},
-      {
-        onSuccess: ({alreadyReported}) => {
-          if (alreadyReported) toast('neutral', 'You’ve already reported this');
-          else toast('positive', 'Report sent');
-          onClose();
-        },
-        onError: error => {
-          const problem = problemOf(error);
-          if (problem?.code === 'validation_failed' && isOpen.current) {
-            const errors = problem.fieldErrorsIn(['reason', 'note']);
-            if (Object.keys(errors).length > 0) {
-              setFieldErrors(errors);
-              return;
-            }
-          }
-          const message = refusal(error, contentLabel);
-          if (isOpen.current) setFailure(previous => ({id: (previous?.id ?? 0) + 1, message}));
-          else toast('negative', `The report wasn’t sent. ${message}`);
-        }
-      }
-    );
+    report.mutate({reason, ...(checked.note !== null && {note: checked.note})});
   }
 
   return (
@@ -166,7 +171,7 @@ export function ReportDialog({target, contentLabel, onClose}: ReportDialogProps)
             checks first, and focuses the first one refused). */}
         <Button
           variant="accent"
-          isPending={report.isPending}
+          isPending={sending}
           onPress={() => fields.current?.querySelector('form')?.requestSubmit()}>
           Report
         </Button>
