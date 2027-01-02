@@ -1523,9 +1523,10 @@ async fn requiring_everyone_of_3000_people(db: PgPool) {
     assert_eq!(answer["added"], 2999);
     let events: i64 = sqlx::query_scalar(
         "select count(*) from realtime_outbox where kind = 'membership.changed' \
-         and data->>'groupId' = $1",
+         and data->>'groupId' = $1 and user_id <> $2",
     )
     .bind(id_of(&design).to_string())
+    .bind(mo.id)
     .fetch_one(&app.db)
     .await
     .unwrap();

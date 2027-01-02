@@ -7,6 +7,15 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Owners and admins make a group required, for everyone or for the people they choose, and the people it's required for stay in it (Gacrux).
+
+### Added
+- Admin › Groups: **Make required…** in a group's actions makes it required for everyone in the organisation, and everyone who joins later, or for up to 500 people chosen by name. The dialog says how many people that adds before anything changes. Everyone it's required for who isn't in the group is added as a member at once, in secret groups too (being added shows them the group). The company group and archived groups can't be required.
+- People a group is required for can't leave it, and its admins and moderators can't remove them, until an owner or admin stops requiring it. Their roles in the group can still change. On the group page, Leave says why it isn't available, and the group's admins and moderators see who is required in its member list, with Remove unavailable for them. A required group can't be archived until it's no longer required.
+- New people join the groups required of them when they accept their invite (people imported from a file too), and reactivated people rejoin theirs.
+- **Edit requirement…** and **Stop requiring…** never remove anyone: people taken off the list, or left when a group stops being required, stay in it and can leave if they want. The list gets a "Required" filter and badges ("Required", "Required for 12 people"); a secret group you're not in shows only that it's required.
+- The audit log records "Made a group required", "Changed who a group is required for" and "Stopped requiring a group", with how many people were added in one entry rather than one per person, and "Added to a required group" for each person added when they become active. Changes share the groups console's limit of 60 a minute. In the app, a refused leave or removal says the group is required. New API: `GET`, `PUT` and `DELETE /admin/groups/{id}/requirement` and `POST /admin/groups/{id}/requirement/preview`; `viewer.isRequired` on a group, `isRequired` on members, and the `required_group` error.
+
 ## [0.0.43] - 2027-01-02
 
 Chat messages a moderator removes show as removed on the web and in the app, the moment it happens (Eltanin, in chat).
