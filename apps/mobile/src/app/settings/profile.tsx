@@ -1,7 +1,7 @@
 import type { User } from '@beacon/core';
 import { Button, InlineAlert, ProgressCircle, Text, TextField, useShowToast, useTheme } from '@beacon/ui-native';
 import { usePreventRemove, useRouter } from 'expo-router';
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, StyleSheet, View, type Pressable, type ScrollView, type TextInput } from 'react-native';
 import { PersonAvatar } from '@/components/PersonAvatar';
 import { StackScroll } from '@/components/Screen';
@@ -9,7 +9,7 @@ import { removeMyPhoto, updateProfile } from '@/lib/accountsApi';
 import { nativePhotoDevice } from '@/lib/attachments/native';
 import { saveProfile } from '@/lib/forms';
 import type { ErrorMessage } from '@/lib/messages';
-import { changePhoto, photoDeps, photoProgressLabel, removePhoto, settlePhoto, type PhotoOutcome, type PhotoProgress } from '@/lib/profilePhoto';
+import { changePhoto, photoDeps, photoProgressLabel, photoTasks, removePhoto } from '@/lib/profilePhoto';
 import { useApi, useSession } from '@/lib/session';
 import { deviceTimeZone } from '@/lib/time';
 import {
@@ -208,41 +208,37 @@ function ProfilePhoto({ user }: { user: User }) {
   const { updateUser, refresh } = useSession();
   const { spacing } = useTheme();
   const showToast = useShowToast();
-  const [progress, setProgress] = useState<PhotoProgress | null>(null);
-  const [removing, setRemoving] = useState(false);
   const [alert, setAlert] = useState<ErrorMessage | null>(null);
-  // Set at once, so a second press before the picker opens doesn't open another.
-  const busy = useRef(false);
+  // The change under way lives outside the screen (lib/profilePhoto's photoTasks): leaving doesn't
+  // stop it, and coming back shows its progress and allows no second one until it ends.
+  const work = useSyncExternalStore(photoTasks.subscribe, photoTasks.getSnapshot);
+  const progress = work.kind === 'changing' ? work.progress : null;
   const uploading = progress !== null;
+  const removing = work.kind === 'removing';
   const chooseButton = useRef<ComponentRef<typeof Pressable>>(null);
 
-  const focusChoose = () =>
-    setTimeout(() => {
-      if (chooseButton.current !== null) AccessibilityInfo.sendAccessibilityEvent(chooseButton.current, 'focus');
-    }, FOCUS_AFTER_CHANGE_MS);
+  // While it's on show, this screen hears how a change went; once it's gone, a toast says it.
+  useEffect(
+    () =>
+      photoTasks.attach({
+        showAlert: setAlert,
+        focusChoose: () =>
+          setTimeout(() => {
+            if (chooseButton.current !== null) AccessibilityInfo.sendAccessibilityEvent(chooseButton.current, 'focus');
+          }, FOCUS_AFTER_CHANGE_MS),
+      }),
+    [],
+  );
 
-  // Leaving the screen doesn't stop it: the photo is still saved, and the Me tab shows it.
-  const finish = (outcome: PhotoOutcome) => settlePhoto(outcome, { updateUser, refresh, showToast, showAlert: setAlert, focusChoose });
-
-  const choose = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    setAlert(null);
-    const outcome = await changePhoto(photoDeps(api, nativePhotoDevice), { key: `photo-${Date.now().toString(36)}`, onProgress: setProgress });
-    busy.current = false;
-    setProgress(null);
-    finish(outcome);
+  // The session and the toasts outlive the screen, so the result is recorded and said after it's gone.
+  const app = { updateUser, refresh, showToast };
+  const choose = () => {
+    const key = `photo-${Date.now().toString(36)}`;
+    const started = photoTasks.change((onProgress) => changePhoto(photoDeps(api, nativePhotoDevice), { key, onProgress }), app);
+    if (started) setAlert(null);
   };
-
-  const remove = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    setRemoving(true);
-    setAlert(null);
-    const outcome = await removePhoto(() => removeMyPhoto(api));
-    busy.current = false;
-    setRemoving(false);
-    finish(outcome);
+  const remove = () => {
+    if (photoTasks.remove(() => removePhoto(() => removeMyPhoto(api)), app)) setAlert(null);
   };
 
   const confirmRemove = () =>
@@ -251,7 +247,7 @@ function ProfilePhoto({ user }: { user: User }) {
       'Your initials show instead.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Remove', style: 'destructive', onPress: () => void remove() },
+        { text: 'Remove', style: 'destructive', onPress: remove },
       ],
       // Back closes it on Android, as Cancel does.
       { cancelable: true },
@@ -284,7 +280,7 @@ function ProfilePhoto({ user }: { user: User }) {
           Choose photo
         </Button>
         {user.photo !== null ? (
-          <Button variant="secondary" fillStyle="outline" isPending={removing} disabled={uploading} onPress={confirmRemove}>
+          <Button variant="secondary" fillStyle="outline" isPending={removing} disabled={work.kind === 'changing'} onPress={confirmRemove}>
             Remove photo
           </Button>
         ) : null}

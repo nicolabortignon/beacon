@@ -172,48 +172,136 @@ export async function removePhoto(remove: () => Promise<ApiResult<User>>): Promi
   return { kind: 'failed', alert: { title: PHOTO_NOT_REMOVED, detail: sentence(result.error) } };
 }
 
-/** What the app does with a photo's outcome (the session, the kit's toasts, Edit profile's alert). */
-export interface PhotoEffects {
+/** The app's part of a photo's outcome, which outlives Edit profile: the session and the kit's toasts. */
+export interface PhotoApp {
   /** Records the person as the server has them now, wherever the session's person shows. */
   readonly updateUser: (user: User) => void;
   /** Asks the server for the person again (`GET /auth/session`). */
   readonly refresh: () => void;
   readonly showToast: (variant: 'positive' | 'negative', message: string) => void;
-  /** Shows a failure on Edit profile, under the photo's buttons. */
+}
+
+/** Edit profile's part, while it's on show. */
+export interface PhotoScreen {
+  /** Shows a failure under the photo's buttons. */
   readonly showAlert: (alert: ErrorMessage) => void;
   /** Moves the screen reader to Choose photo (Remove photo has gone with the photo). */
   readonly focusChoose: () => void;
 }
 
+/** A failure's alert on one line, for a toast (as lib/toast.ts's `failureText`, which needs the kit). */
+function alertText({ title, detail }: ErrorMessage): string {
+  const stop = /[.!?…]$/.test(title) ? '' : '.';
+  return `${title}${stop} ${detail}`;
+}
+
 /**
  * Tells the person how it went: a new photo or its removal is recorded and confirmed in a toast (and
- * after a removal, the screen reader moves to Choose photo), and a failure shows in Edit profile's alert. When it's unclear whether the new photo took, the person is
- * asked for again too, so every screen shows the photo they really have.
+ * after a removal, the screen reader moves to Choose photo), and a failure shows in Edit profile's
+ * alert, or in a toast once the person has left it (`screen` null). When it's unclear whether the new
+ * photo took, the person is asked for again too, so every screen shows the photo they really have.
  */
-export function settlePhoto(outcome: PhotoOutcome, effects: PhotoEffects): void {
+export function settlePhoto(outcome: PhotoOutcome, app: PhotoApp, screen: PhotoScreen | null): void {
   switch (outcome.kind) {
     case 'updated':
-      effects.updateUser(outcome.user);
-      effects.showToast('positive', 'Photo updated.');
+      app.updateUser(outcome.user);
+      app.showToast('positive', 'Photo updated.');
       return;
     case 'removed':
-      effects.updateUser(outcome.user);
-      effects.showToast('positive', 'Photo removed.');
+      app.updateUser(outcome.user);
+      app.showToast('positive', 'Photo removed.');
       // The button that had focus has gone: the way to add a photo again takes it, as on the web.
-      effects.focusChoose();
+      screen?.focusChoose();
       return;
     case 'unconfirmed':
-      effects.refresh();
-      effects.showAlert(outcome.alert);
-      return;
     case 'failed':
-      effects.showAlert(outcome.alert);
+      if (outcome.kind === 'unconfirmed') app.refresh();
+      if (screen !== null) screen.showAlert(outcome.alert);
+      else app.showToast('negative', alertText(outcome.alert));
       return;
     case 'cancelled':
     case 'signed-out':
       return;
   }
 }
+
+/** What's happening to the person's photo. */
+export type PhotoWork =
+  | { readonly kind: 'idle' }
+  /** A new photo: the picker is open (no progress yet), then it's prepared, uploaded and saved. */
+  | { readonly kind: 'changing'; readonly progress: PhotoProgress | null }
+  | { readonly kind: 'removing' };
+
+/**
+ * The photo's one change at a time, kept outside Edit profile so it outlives the screen: leaving it
+ * doesn't stop an upload, and coming back shows its progress and allows no second one until it ends.
+ * It tells the Edit profile on show how it went (`attach`), or the app in a toast once nobody is.
+ */
+export interface PhotoTasks {
+  readonly getSnapshot: () => PhotoWork;
+  /** Calls `listener` whenever the work changes; returns a function that stops. For useSyncExternalStore. */
+  readonly subscribe: (listener: () => void) => () => void;
+  /** Edit profile, on show: it hears failures and moves focus. Returns a function for when it goes. */
+  readonly attach: (screen: PhotoScreen) => () => void;
+  /** Picks and sets a new photo (`changePhoto`), unless a change is under way: then false, and nothing starts. */
+  readonly change: (run: (onProgress: (progress: PhotoProgress) => void) => Promise<PhotoOutcome>, app: PhotoApp) => boolean;
+  /** Removes the photo (`removePhoto`), unless a change is under way: then false. */
+  readonly remove: (run: () => Promise<PhotoOutcome>, app: PhotoApp) => boolean;
+}
+
+const IDLE: PhotoWork = { kind: 'idle' };
+const UNEXPECTED = 'Something went wrong. Try again.';
+
+export function createPhotoTasks(): PhotoTasks {
+  let work = IDLE;
+  let screen: PhotoScreen | null = null;
+  const listeners = new Set<() => void>();
+  const update = (next: PhotoWork) => {
+    work = next;
+    for (const listener of [...listeners]) listener();
+  };
+
+  const start = (first: PhotoWork, run: () => Promise<PhotoOutcome>, app: PhotoApp): boolean => {
+    if (work.kind !== 'idle') return false;
+    update(first);
+    const title = first.kind === 'removing' ? PHOTO_NOT_REMOVED : PHOTO_NOT_CHANGED;
+    // Never left running: a step that throws (none should) still ends the work, so the next can start.
+    void run()
+      .catch((): PhotoOutcome => ({ kind: 'failed', alert: { title, detail: UNEXPECTED } }))
+      .then((outcome) => {
+        update(IDLE);
+        settlePhoto(outcome, app, screen);
+      });
+    return true;
+  };
+
+  return {
+    getSnapshot: () => work,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    attach: (next) => {
+      screen = next;
+      return () => {
+        if (screen === next) screen = null;
+      };
+    },
+    change: (run, app) =>
+      start(
+        { kind: 'changing', progress: null },
+        () =>
+          run((progress) => {
+            if (work.kind === 'changing') update({ kind: 'changing', progress });
+          }),
+        app,
+      ),
+    remove: (run, app) => start({ kind: 'removing' }, run, app),
+  };
+}
+
+/** The app's photo work: one person is signed in at a time, and has one photo. */
+export const photoTasks = createPhotoTasks();
 
 /** The device's part: the picker, the copy and the upload's transport (attachments/native.ts in the app). */
 export interface PhotoDevice {
