@@ -69,8 +69,11 @@ export function ReportDialog({target, contentLabel, onClose}: ReportDialogProps)
   const report = useReport(target);
   // S2's DialogContainer keeps a closed dialog mounted, so whether it's still open comes from
   // its modal: a report the reader closed the dialog on (Escape while sending) is told in a toast.
-  const isOpen = useRef(true);
-  isOpen.current = useSlottedContext(ModalContext)?.isOpen ?? true;
+  const modalIsOpen = useSlottedContext(ModalContext)?.isOpen ?? true;
+  const isOpen = useRef(modalIsOpen);
+  useEffect(() => {
+    isOpen.current = modalIsOpen;
+  }, [modalIsOpen]);
   // Server errors on fields: focus the first one, so its message is read out.
   useEffect(() => {
     if (Object.keys(fieldErrors).length > 0) focusFirstInvalid(fields.current);
