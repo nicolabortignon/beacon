@@ -79,9 +79,13 @@ describe('useAddPeople', () => {
     expect(await done).toBe('Added 1 person to Design team.');
   });
 
-  it('asks once a chat that started empty has a message: the fresh copy says so', async () => {
-    const { hook, answer } = setup();
-    // The list's copy may still say it's empty; the screen asks the server.
+  it('asks once a chat that started empty has a message: the fresh copy says so, not the list’s', async () => {
+    const { hook, store, answer } = setup();
+    // The list's copy still says it's empty; the screen asks the server.
+    store.dispatch({ type: 'start', request: 'search', requestId: 1 });
+    store.dispatch({ type: 'page', requestId: 1, page: { items: [groupConversation({ viewer: admin })], nextCursor: null } });
+    expect(store.find('k-2')?.lastMessage).toBeNull();
+    expect(hook.result.current.canShare).toBe(false);
     await answer(withLastMessage(groupConversation({ viewer: admin }), message(3)));
     expect(hook.result.current.canShare).toBe(true);
   });
@@ -272,6 +276,14 @@ describe('useAddPeople', () => {
     await answer({ ...designTeam, memberCount: 4 }, [...people, member(cy, { history: 'since_joining', addedBy: ada })]);
     expect(hook.result.current.isInIt(cy.id)).toBe(true);
     expect(hook.result.current.room).toBe(CHAT_LIMITS.maxMembers - 4);
+  });
+
+  it('knows at once when the reader stops being one of its admins while it’s open', async () => {
+    const { hook, signals, answer } = setup();
+    await answer();
+    expect(hook.result.current.canAdd).toBe(true);
+    act(() => signals.emit({ type: 'conversation', conversation: { ...designTeam, viewer: { ...admin, canManageMembers: false } } }));
+    expect(hook.result.current.canAdd).toBe(false);
   });
 
   it('knows when the reader is no longer one of its admins', async () => {
