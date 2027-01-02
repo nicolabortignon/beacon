@@ -1529,6 +1529,53 @@ async fn removing_with_nothing_there_clears_a_failed_status(db: PgPool) {
     );
 }
 
+/// Deleting a row makes Postgres look, for every foreign key to its table, for rows still pointing
+/// at it: removing 3,000 sample people and some 8,000 of their comments looks that many times a
+/// key. Without an index that starts with the key's column (a partial one only if it keeps every
+/// row with a value), each look reads the whole table, dead rows included, since removal deletes
+/// sample posts and comments earlier in the same transaction. Only tables that stay small may go
+/// without one.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn deleting_people_finds_what_points_at_them_through_indexes(db: PgPool) {
+    let unindexed: Vec<String> = sqlx::query_scalar(
+        "select c.conrelid::regclass::text || '.' || a.attname from pg_constraint c \
+         join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1] \
+         where c.contype = 'f' and c.confrelid in ('users'::regclass, 'comments'::regclass) \
+           and not exists ( \
+               select 1 from pg_index i \
+               where i.indrelid = c.conrelid and i.indkey[0] = c.conkey[1] \
+                 and (i.indpred is null \
+                      or pg_get_expr(i.indpred, i.indrelid) \
+                         = '(' || quote_ident(a.attname) || ' IS NOT NULL)')) \
+         order by 1",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+
+    // A row per announcement, invite, group, join request, requirement, poll or edit; votes
+    // are found through `poll_votes_voter_idx` (post, person), which Postgres can skip through.
+    let small = [
+        "announcements.ended_by",
+        "announcements.unpublished_by",
+        "comment_revisions.edited_by",
+        "group_join_requests.decided_by",
+        "group_join_requests.user_id",
+        "group_requirements.set_by",
+        "groups.created_by",
+        "groups.deleted_by",
+        "invites.invited_by",
+        "poll_votes.user_id",
+        "polls.closed_by",
+        "post_revisions.edited_by",
+    ];
+    assert_eq!(
+        unindexed, small,
+        "keys to people and comments without an index"
+    );
+}
+
 /// Times adding and removing each size against the real database, for the report.
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[ignore = "slow: run with --ignored --nocapture to time each size"]
