@@ -13,7 +13,14 @@ import { useMediaCaches } from './media/useMediaCaches';
 import { secureStore } from './secureStore';
 import { actionForCheck, checkSession, isForegroundTransition } from './sessionCheck';
 import { signInToServer } from './signInFlow';
-import { initialSessionState, sessionReducer, type ServerConnection, type SessionCheck } from './sessionState';
+import {
+  initialSessionState,
+  sessionReducer,
+  signedOutReasonFor,
+  type ServerConnection,
+  type SessionCheck,
+  type SignedOutReason,
+} from './sessionState';
 import { SERVER_URL_KEY, clearSessionToken, createSerialQueue, loadStoredSession, saveSessionToken } from './storedSession';
 
 export type { ServerConnection } from './sessionState';
@@ -28,7 +35,7 @@ export interface SessionContextValue {
   /** Progress of confirming the session with the server; null when signed out. */
   readonly check: SessionCheck | null;
   /** Set when the server ended the session, for a notice on the sign-in screen. */
-  readonly signedOutReason: 'expired' | null;
+  readonly signedOutReason: SignedOutReason | null;
   /** Client for the connected server, authenticated while signed in. Null without a server. */
   readonly api: ApiClient | null;
   connect(server: ServerConnection): Promise<void>;
@@ -89,7 +96,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             baseUrl: serverUrl,
             token,
             userAgent: USER_AGENT,
-            onUnauthorized: (rejected) => dispatch({ type: 'unauthorized', token: rejected }),
+            onUnauthorized: (rejected, code) => dispatch({ type: 'unauthorized', token: rejected, reason: signedOutReasonFor(code) }),
           }),
     [serverUrl, token],
   );

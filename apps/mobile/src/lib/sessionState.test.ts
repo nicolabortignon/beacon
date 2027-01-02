@@ -5,6 +5,7 @@ import {
   initialSessionState,
   isSignedIn,
   sessionReducer,
+  signedOutReasonFor,
   type SessionAction,
   type SessionState,
 } from './sessionState';
@@ -121,14 +122,20 @@ describe('checking the session', () => {
   });
 
   it('signs out with an "expired" notice when the server rejects the token, keeping the server', () => {
-    const state = sessionReducer(launchedWithToken(), { type: 'unauthorized', token: 'tok' });
+    const state = sessionReducer(launchedWithToken(), { type: 'unauthorized', token: 'tok', reason: 'expired' });
     expect(state.auth).toEqual({ status: 'signed-out', reason: 'expired' });
     expect(state.server).toEqual({ url: A });
   });
 
+  it('signs out with a "password changed" notice when a password change or reset ended the session', () => {
+    const state = sessionReducer(signedIn(), { type: 'unauthorized', token: 'tok', reason: 'password_changed' });
+    expect(state.auth).toEqual({ status: 'signed-out', reason: 'password_changed' });
+  });
+
   it('ignores answers about an older token', () => {
     const newer = run([{ type: 'signed-out' }, { type: 'signed-in', server: A, token: 'new', user, at: 1 }], launchedWithToken());
-    expect(sessionReducer(newer, { type: 'unauthorized', token: 'tok' })).toBe(newer);
+    expect(sessionReducer(newer, { type: 'unauthorized', token: 'tok', reason: 'expired' })).toBe(newer);
+    expect(sessionReducer(newer, { type: 'unauthorized', token: 'tok', reason: 'password_changed' })).toBe(newer);
     expect(sessionReducer(newer, { type: 'check-unreachable', token: 'tok' })).toBe(newer);
   });
 
@@ -150,6 +157,51 @@ describe('checking the session', () => {
   it('retries on returning to the foreground after the server could not be reached', () => {
     const offline = run([{ type: 'check-started', token: 'tok', at: 0 }, { type: 'check-unreachable', token: 'tok' }], launchedWithToken());
     expect(sessionReducer(offline, { type: 'foregrounded', at: FOREGROUND_CHECK_INTERVAL_MS }).auth).toMatchObject({ check: 'due' });
+  });
+});
+
+describe('the reason a rejected token gives', () => {
+  it('is "password changed" only for that code; anything else reads as expired', () => {
+    expect(signedOutReasonFor('password_changed')).toBe('password_changed');
+    expect(signedOutReasonFor('unauthorized')).toBe('expired');
+    expect(signedOutReasonFor(null)).toBe('expired');
+  });
+});
+
+describe('replacing the token (a password change rotated it)', () => {
+  it('swaps the token, keeping the user, session and check', () => {
+    const confirmed = run(
+      [
+        { type: 'check-started', token: 'tok', at: 5000 },
+        { type: 'check-succeeded', token: 'tok', user, session },
+      ],
+      launchedWithToken(),
+    );
+    expect(sessionReducer(confirmed, { type: 'token-replaced', previous: 'tok', token: 'rotated' })).toEqual({
+      ...confirmed,
+      auth: { status: 'signed-in', token: 'rotated', user, session, check: 'confirmed', checkedAt: 5000 },
+    });
+  });
+
+  it('ignores a replacement when the session has moved on', () => {
+    const signedOut = sessionReducer(signedIn(), { type: 'signed-out' });
+    expect(sessionReducer(signedOut, { type: 'token-replaced', previous: 'tok', token: 'rotated' })).toBe(signedOut);
+    const newer = run([{ type: 'signed-out' }, { type: 'signed-in', server: A, token: 'new', user, at: 1 }], signedIn());
+    expect(sessionReducer(newer, { type: 'token-replaced', previous: 'tok', token: 'rotated' })).toBe(newer);
+  });
+
+  it('then ignores rejections of the old token, from requests that were already on their way', () => {
+    const replaced = sessionReducer(signedIn(), { type: 'token-replaced', previous: 'tok', token: 'rotated' });
+    expect(sessionReducer(replaced, { type: 'unauthorized', token: 'tok', reason: 'expired' })).toBe(replaced);
+    expect(isSignedIn(replaced)).toBe(true);
+  });
+
+  it('checks again with the new token when a check with the old one was running, as its answer is ignored', () => {
+    const running = sessionReducer(signedIn(), { type: 'check-requested' });
+    const checking = sessionReducer(running, { type: 'check-started', token: 'tok', at: 2000 });
+    const replaced = sessionReducer(checking, { type: 'token-replaced', previous: 'tok', token: 'rotated' });
+    expect(replaced.auth).toMatchObject({ token: 'rotated', check: 'due' });
+    expect(sessionReducer(replaced, { type: 'check-succeeded', token: 'tok', user, session })).toBe(replaced);
   });
 });
 

@@ -40,8 +40,13 @@ describe('checkSession', () => {
     expect(await checkSession(clientAnswering({ status: 200, body: { user, session } }))).toEqual({ kind: 'confirmed', user, session });
   });
 
-  it('reports a rejected token on 401', async () => {
-    expect(await checkSession(clientAnswering({ status: 401, body: { code: 'unauthorized' } }))).toEqual({ kind: 'rejected' });
+  it('reports a rejected token on 401, with why', async () => {
+    expect(await checkSession(clientAnswering({ status: 401, body: { code: 'unauthorized' } }))).toEqual({ kind: 'rejected', reason: 'expired' });
+    expect(await checkSession(clientAnswering({ status: 401 }))).toEqual({ kind: 'rejected', reason: 'expired' });
+    expect(await checkSession(clientAnswering({ status: 401, body: { code: 'password_changed' } }))).toEqual({
+      kind: 'rejected',
+      reason: 'password_changed',
+    });
   });
 
   it('keeps the session when nothing is known: offline, server errors, odd answers', async () => {
@@ -55,7 +60,12 @@ describe('actionForCheck', () => {
   it('turns each outcome into the state change for that token', () => {
     const confirmed = { kind: 'confirmed', user, session } as unknown as Parameters<typeof actionForCheck>[1];
     expect(actionForCheck('tok', confirmed)).toEqual({ type: 'check-succeeded', token: 'tok', user, session });
-    expect(actionForCheck('tok', { kind: 'rejected' })).toEqual({ type: 'unauthorized', token: 'tok' });
+    expect(actionForCheck('tok', { kind: 'rejected', reason: 'expired' })).toEqual({ type: 'unauthorized', token: 'tok', reason: 'expired' });
+    expect(actionForCheck('tok', { kind: 'rejected', reason: 'password_changed' })).toEqual({
+      type: 'unauthorized',
+      token: 'tok',
+      reason: 'password_changed',
+    });
     expect(actionForCheck('tok', { kind: 'unreachable' })).toEqual({ type: 'check-unreachable', token: 'tok' });
   });
 });

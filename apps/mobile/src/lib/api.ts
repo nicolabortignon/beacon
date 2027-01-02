@@ -101,10 +101,11 @@ export interface ApiClientOptions {
   /** Session token, sent as `Authorization: Bearer`. Omit it for public endpoints such as sign-in. */
   readonly token?: string | null;
   /**
-   * Called when the server rejects the token (401 `unauthorized`), with the token that was
-   * rejected, so a request that was sent before a new sign-in can't end the new session.
+   * Called when the server rejects the token (see `endsSession`), with the token that was
+   * rejected, so a request that was sent before a new sign-in can't end the new session, and the
+   * answer's code, which says why: `password_changed` when a password change or reset ended it.
    */
-  readonly onUnauthorized?: (rejectedToken: string) => void;
+  readonly onUnauthorized?: (rejectedToken: string, code: ApiErrorCode | null) => void;
   /** Describes this app and device; shown in the person's list of signed-in devices. */
   readonly userAgent?: string;
   readonly fetch?: ApiFetch;
@@ -177,13 +178,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return parsed === undefined ? failure({ kind: 'invalid-response', status }) : { ok: true, data: parsed };
     }
 
-    const error: ApiError = {
+    const error: Extract<ApiError, { kind: 'http' }> = {
       kind: 'http',
       status,
       ...parseProblem(parseJson(text)),
       retryAfterSeconds: parseRetryAfter(headers.get('Retry-After'), now()),
     };
-    if (token !== null && endsSession(error)) onUnauthorized?.(token);
+    if (token !== null && endsSession(error)) onUnauthorized?.(token, error.code);
     return failure(error);
   }
 

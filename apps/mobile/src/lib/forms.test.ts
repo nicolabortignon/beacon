@@ -1,7 +1,7 @@
 import type { ProfileUpdate, User } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiError, ApiResult } from './api';
-import { SESSION_ENDED, saveProfile, signInNotice, submitSignIn } from './forms';
+import { PASSWORD_CHANGED, SESSION_ENDED, saveProfile, signInNotice, submitSignIn } from './forms';
 import { profileDraft } from './validation';
 
 const user: User = {
@@ -148,5 +148,12 @@ describe('signInNotice', () => {
   it('does not bring the session-ended notice back after an attempt', () => {
     // An attempt that only had field errors leaves no alert.
     expect(signInNotice(null, 'expired', 1)).toBeNull();
+  });
+
+  it('says so when a password change ended the session, until the person tries to sign in', () => {
+    expect(PASSWORD_CHANGED).toEqual({ title: 'Your password was changed', detail: 'Sign in again.' });
+    expect(signInNotice(null, 'password_changed', 0)).toEqual({ message: PASSWORD_CHANGED, tone: 'notice' });
+    expect(signInNotice(null, 'password_changed', 1)).toBeNull();
+    expect(signInNotice(wrongDetails, 'password_changed', 1)).toEqual({ message: wrongDetails, tone: 'error' });
   });
 });
