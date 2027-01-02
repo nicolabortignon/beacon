@@ -289,6 +289,14 @@ pub fn change_privacy(
     has_posts: bool,
 ) -> Decision {
     edit_group(group, actor)?;
+    privacy_move(group, to, has_posts)
+}
+
+/// Whether a group may move from its privacy to `to`, whoever asks: more private always; less
+/// private only while it has no posts (`has_posts`), which were written for the smaller
+/// audience. The company group stays open. [`change_privacy`] and [`oversee_privacy`] both use
+/// it, so oversight moves privacy by exactly the group admins' rule.
+fn privacy_move(group: &GroupFacts, to: GroupPrivacy, has_posts: bool) -> Decision {
     if to == group.privacy {
         Ok(())
     } else if group.is_company {
@@ -298,6 +306,71 @@ pub fn change_privacy(
     } else {
         Ok(())
     }
+}
+
+// Groups oversight (Fomalhaut's admin console). Owners and admins list every group and act on it
+// within the group rules. A secret group they aren't in stays hidden, as everywhere: the console
+// shows that it exists, when it was created, whether it's archived, how many active admins it has
+// and whether anyone is left to appoint, never its name, content or member count. (The audit log
+// shows them its membership changes, but joining an open group and leaving aren't audited, so the
+// console's admin counts say a little more than the log.) The one thing they may do there is have
+// an admin appointed when it has none; the audit log then names the member Beacon picked, so it
+// reveals one member to owners and admins, on purpose: they must know who holds admin power.
+
+const OVERSEERS: &str = "Only the organisation's owners and admins can oversee groups.";
+
+/// Whether `actor` may use the admin console for groups: list every group (secret groups they
+/// aren't in without their name or anything written in them) and act on groups as the rules
+/// below allow.
+pub fn can_oversee_groups(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
+/// Appointing a member of `group` as its admin from the console: `named` when the actor names
+/// the member, otherwise Beacon picks the active member there longest; `has_active_admin` when
+/// the group has one. In a group they can see, they may name anyone (or, without an active
+/// admin, leave it to Beacon). In a secret group they aren't in they can't see who's there, so
+/// only Beacon picks, and only while nobody runs it. Never the company group, whose admins follow
+/// organisation roles.
+pub fn appoint_group_admin(
+    group: &GroupFacts,
+    actor: &Actor,
+    named: bool,
+    has_active_admin: bool,
+) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    if see_group(group, actor).is_err() {
+        allow_if(
+            !named,
+            "You can't see who's in this secret group. Leave the member out, and Beacon \
+             appoints the one who has been in it longest.",
+        )?;
+        allow_if(
+            !has_active_admin,
+            "This secret group has an admin, who runs it.",
+        )?;
+    }
+    if group.is_company {
+        Err(Denied::CompanyGroup(
+            "The company group's admins are the organisation's owners and admins.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Moving `group` from its privacy to `to` from the console: a group the actor can see (a secret
+/// group they aren't in is `NotFound`, as everywhere), by the group admins' own rule
+/// ([`privacy_move`]), so oversight is no way around it.
+pub fn oversee_privacy(
+    group: &GroupFacts,
+    actor: &Actor,
+    to: GroupPrivacy,
+    has_posts: bool,
+) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    see_group(group, actor)?;
+    privacy_move(group, to, has_posts)
 }
 
 const ARCHIVERS: &str = "Only the group's admins, and the organisation's owners and admins, can \
@@ -1873,6 +1946,187 @@ mod group_tests {
                 ],
             );
         }
+    }
+
+    // Groups oversight (Fomalhaut).
+
+    #[test]
+    fn owners_and_admins_oversee_groups() {
+        let allowed: Vec<OrgRole> = EVERYONE
+            .into_iter()
+            .filter(|role| can_oversee_groups(*role))
+            .collect();
+
+        assert_eq!(allowed, ORG_ADMINS);
+    }
+
+    #[test]
+    fn members_appoint_nobody_from_the_console() {
+        for named in [true, false] {
+            for has_active_admin in [true, false] {
+                check(
+                    |g, a| appoint_group_admin(g, a, named, has_active_admin),
+                    &ANY_POSTING,
+                    &[OrgRole::Member],
+                    [
+                        ("open", "F F F F"),
+                        ("open archived", "F F F F"),
+                        ("closed", "F F F F"),
+                        ("closed archived", "F F F F"),
+                        ("secret", "F F F F"),
+                        ("secret archived", "F F F F"),
+                        ("company", "F F F F"),
+                        ("company archived", "F F F F"),
+                    ],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn org_admins_name_a_new_admin_in_groups_they_can_see() {
+        // Named, whether or not the group has an admin already.
+        for has_active_admin in [true, false] {
+            check(
+                |g, a| appoint_group_admin(g, a, true, has_active_admin),
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y F"),
+                    ("secret archived", "Y Y Y F"),
+                    ("company", "C C C C"),
+                    ("company archived", "C C C C"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn beacon_picks_the_new_admin_of_secret_groups_only_when_nobody_runs_them() {
+        // Without naming anyone. Whether it's needed in a visible group (a group with an admin
+        // needs a name) is the request's question, not a permission.
+        check(
+            |g, a| appoint_group_admin(g, a, false, true),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y F"),
+                ("secret archived", "Y Y Y F"),
+                ("company", "C C C C"),
+                ("company archived", "C C C C"),
+            ],
+        );
+        check(
+            |g, a| appoint_group_admin(g, a, false, false),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "C C C C"),
+                ("company archived", "C C C C"),
+            ],
+        );
+    }
+
+    #[test]
+    fn org_admins_change_the_privacy_of_groups_they_can_see() {
+        for to in [
+            GroupPrivacy::Open,
+            GroupPrivacy::Closed,
+            GroupPrivacy::Secret,
+        ] {
+            check(
+                |g, a| match oversee_privacy(g, a, to, false) {
+                    // Only the permission matters here; the move is checked below.
+                    Err(Denied::CompanyGroup(_)) => Ok(()),
+                    decision => decision,
+                },
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y N"),
+                    ("secret archived", "Y Y Y N"),
+                    ("company", "Y Y Y Y"),
+                    ("company archived", "Y Y Y Y"),
+                ],
+            );
+            check(
+                |g, a| oversee_privacy(g, a, to, false),
+                &ANY_POSTING,
+                &[OrgRole::Member],
+                [
+                    ("open", "F F F F"),
+                    ("open archived", "F F F F"),
+                    ("closed", "F F F F"),
+                    ("closed archived", "F F F F"),
+                    ("secret", "F F F F"),
+                    ("secret archived", "F F F F"),
+                    ("company", "F F F F"),
+                    ("company archived", "F F F F"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn oversight_moves_privacy_by_the_group_admins_rule() {
+        // The same moves a group's own admin may make, no more: widening only without posts, and
+        // the company group stays open.
+        let group_admin = |org_role| Actor {
+            org_role,
+            group_role: Some(GroupRole::Admin),
+        };
+        let overseer = Actor {
+            org_role: OrgRole::Admin,
+            group_role: None,
+        };
+        for kind in ["open", "closed", "secret", "company"] {
+            let group = group(kind, GroupPosting::Members);
+            for to in [
+                GroupPrivacy::Open,
+                GroupPrivacy::Closed,
+                GroupPrivacy::Secret,
+            ] {
+                for has_posts in [false, true] {
+                    let theirs =
+                        change_privacy(&group, &group_admin(OrgRole::Member), to, has_posts);
+                    let as_member =
+                        oversee_privacy(&group, &group_admin(OrgRole::Admin), to, has_posts);
+                    assert_eq!(theirs, as_member, "{kind} to {to:?}, posts {has_posts}");
+                    if group.privacy != GroupPrivacy::Secret {
+                        let outside = oversee_privacy(&group, &overseer, to, has_posts);
+                        assert_eq!(theirs, outside, "{kind} to {to:?}, posts {has_posts}");
+                    }
+                }
+            }
+        }
+        let secret = group("secret", GroupPosting::Members);
+        assert_eq!(
+            letter(oversee_privacy(
+                &secret,
+                &overseer,
+                GroupPrivacy::Open,
+                false
+            )),
+            'N'
+        );
     }
 
     #[test]

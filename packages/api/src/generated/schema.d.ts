@@ -68,6 +68,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Groups
+         * @description Every group in the organisation, for owners and admins: by name, a page at a time, filtered
+         *     by privacy, state, whether it has an active admin and a search of names. Secret groups the
+         *     caller isn't in are listed without their name or last post, after the others, and never match
+         *     a search.
+         */
+        get: operations["listAdminGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/groups/{id}/admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Appoint a group admin
+         * @description Makes a member of a group its admin. In a group the caller can see, they name an active
+         *     member (`userId`); in a group without an active admin they may leave it out, and the member
+         *     there longest (a moderator first) is appointed. In a secret group the caller isn't in, only
+         *     the latter, and only while it has no active admin. Never the company group. Appointing
+         *     someone already an admin changes nothing.
+         */
+        post: operations["appointGroupAdmin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/groups/{id}/privacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a group's privacy
+         * @description Moves a group the caller can see to another privacy, by the group admins' own rule: it can
+         *     always become more private, and less private only while it has no posts
+         *     (`privacy_widening`). The company group stays open (`company_group`). Making it secret
+         *     cancels its pending requests to join; a caller who isn't a member then sees it as hidden.
+         *     Setting the privacy it has changes nothing.
+         */
+        put: operations["changeGroupPrivacy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/people": {
         parameters: {
             query?: never;
@@ -2125,6 +2196,71 @@ export interface components {
         AddSampleDataRequest: {
             people: components["schemas"]["SampleDataSize"];
         };
+        /** @description A group as the admin console lists it. */
+        AdminGroup: {
+            /**
+             * Format: int64
+             * @description Active admins (in a real group, sample people don't count). 0: nobody runs the group.
+             */
+            adminCount: number;
+            /** Format: date-time */
+            archivedAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            isCompany: boolean;
+            /**
+             * @description A secret group the caller isn't in: no name, member count or last post, and the only thing
+             *     to do is have an admin appointed while it has none.
+             */
+            isHidden: boolean;
+            /** @description Made-up groups from sample data. */
+            isSample: boolean;
+            /**
+             * Format: date-time
+             * @description When the latest post was written; `null` without posts, and for hidden groups.
+             */
+            lastPostAt: string | null;
+            /**
+             * Format: int64
+             * @description Active members; `null` for hidden groups (joining an open group and leaving aren't
+             *     audited, so the count would say more than the audit log does).
+             */
+            memberCount: number | null;
+            /**
+             * @description `null` for a secret group the caller isn't in: they see that it exists, not what it's
+             *     called.
+             * @example Design
+             */
+            name: string | null;
+            privacy: components["schemas"]["GroupPrivacy"];
+            viewer: components["schemas"]["AdminGroupViewer"];
+            viewerRole: components["schemas"]["GroupRole"] | null;
+        };
+        /**
+         * @description What the caller may do to a group from the console. The server decides; the console offers
+         *     only these, and the server still has the final say.
+         */
+        AdminGroupViewer: {
+            canAppointAdmin: boolean;
+            /** @description Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`). */
+            canArchive: boolean;
+            /** @description The privacies it may move to, most open first; empty when none. */
+            privacyOptions: components["schemas"]["GroupPrivacy"][];
+        };
+        /** @description A page of the admin console's groups. */
+        AdminGroupsPage: {
+            /** @description By name; secret groups the caller isn't in come last, by creation. */
+            items: components["schemas"]["AdminGroup"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+            /**
+             * Format: int64
+             * @description How many groups have no active admin, across the organisation, whatever the filters.
+             */
+            withoutAdmin: number;
+        };
         /** @description A page of the admin console's people. */
         AdminPeoplePage: {
             /**
@@ -2311,6 +2447,16 @@ export interface components {
              */
             type: string;
         };
+        /** @description Appoint a group admin. */
+        AppointGroupAdminRequest: {
+            /**
+             * Format: uuid
+             * @description An active member of the group. Leave it out, in a group without an active admin, to
+             *     appoint the member there longest (a moderator first); in a secret group you aren't in,
+             *     that's the only way.
+             */
+            userId?: string;
+        };
         /** @description A photo or file on a post, or an upload not attached yet. */
         Attachment: {
             /** @description The image's description; empty when there is none. Always empty for files. */
@@ -2357,7 +2503,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -2414,6 +2560,14 @@ export interface components {
         /** @description Change someone's role in a group conversation. */
         ChangeConversationRoleRequest: {
             role: components["schemas"]["ChatRole"];
+        };
+        /** @description A group's new privacy. */
+        ChangeGroupPrivacyRequest: {
+            /**
+             * @description A group can always become more private; it becomes less private only while it has no
+             *     posts.
+             */
+            privacy: components["schemas"]["GroupPrivacy"];
         };
         /** @description A new organisation role for someone. */
         ChangeOrgRoleRequest: {
@@ -2858,6 +3012,11 @@ export interface components {
          * @enum {string}
          */
         GroupRole: "admin" | "moderator" | "member";
+        /**
+         * @description Whether a group is archived, as a filter.
+         * @enum {string}
+         */
+        GroupState: "active" | "archived";
         /** @description A group as listed. */
         GroupSummary: {
             /** Format: date-time */
@@ -4276,6 +4435,232 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad filter, `limit` or `cursor`; every one is named. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listAdminGroups: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Matches group names anywhere, ignoring case. Secret groups the caller isn't in never
+                 *     match.
+                 * @example design
+                 */
+                q?: string;
+                /** @description Only groups with this privacy. */
+                privacy?: components["schemas"]["GroupPrivacy"];
+                /** @description Only active groups, or only archived ones. */
+                state?: components["schemas"]["GroupState"];
+                /** @description `true`: only groups without an active admin; `false`: only groups with one. */
+                needsAdmin?: boolean;
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of groups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGroupsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q`, `privacy`, `state`, `needsAdmin`, `cursor` or `limit`, each named. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    appointGroupAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppointGroupAdminRequest"];
+            };
+        };
+        responses: {
+            /** @description The group, with its new admin. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGroup"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin; in a secret group the caller isn't in, a member named, or an admin there already; or nobody left who could be appointed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `company_group`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `userId` isn't an active member, or is needed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    changeGroupPrivacy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeGroupPrivacyRequest"];
+            };
+        };
+        responses: {
+            /** @description The group, as the caller now sees it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGroup"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `privacy_widening` or `company_group`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
