@@ -1156,11 +1156,14 @@ pub fn see_message(history_from: i64, seq: i64) -> bool {
 /// `adder_history_from` (Bellatrix, "Sharing a group chat's history"). Sharing gives them the
 /// adder's own history, never more: nobody shares what they can't read themselves. Otherwise
 /// they read from now on, as before. Either way they join at `last_seq`, with everything up to it
-/// read. Adding people needs nothing more than [`manage_conversation_members`]: whoever may add
-/// someone chooses, and everyone in the conversation sees the choice.
+/// read. Sharing a history with nothing in it (an empty group, or an adder who joined with only
+/// new messages and has seen nothing since) shares nothing, and is recorded as only new messages,
+/// so People never says "Chat history shared" about no history. Adding people needs nothing more
+/// than [`manage_conversation_members`]: whoever may add someone chooses, and everyone in the
+/// conversation sees the choice.
 pub fn newcomer_history(share: bool, adder_history_from: i64, last_seq: i64) -> (i64, ChatHistory) {
-    if share {
-        (adder_history_from.min(last_seq), ChatHistory::Shared)
+    if share && adder_history_from < last_seq {
+        (adder_history_from, ChatHistory::Shared)
     } else {
         (last_seq, ChatHistory::SinceJoining)
     }
@@ -3843,9 +3846,15 @@ mod group_tests {
     fn sharing_gives_newcomers_the_adders_history_and_only_new_messages_is_from_now() {
         for last_seq in [0_i64, 1, 5, 9] {
             for adder_from in 0..=last_seq {
+                // Nothing to share (the adder reads nothing older than now): only new messages.
+                let expected = if adder_from < last_seq {
+                    (adder_from, ChatHistory::Shared)
+                } else {
+                    (last_seq, ChatHistory::SinceJoining)
+                };
                 assert_eq!(
                     newcomer_history(true, adder_from, last_seq),
-                    (adder_from, ChatHistory::Shared),
+                    expected,
                     "shared by someone reading from {adder_from}, at {last_seq}"
                 );
                 assert_eq!(
@@ -3860,7 +3869,8 @@ mod group_tests {
         }
         // An adder's history never starts after the last message, but sharing wouldn't reach
         // forward even if it did.
-        assert_eq!(newcomer_history(true, 7, 5), (5, ChatHistory::Shared));
+        assert_eq!(newcomer_history(true, 7, 5), (5, ChatHistory::SinceJoining));
+        assert_eq!(newcomer_history(true, 0, 0), (0, ChatHistory::SinceJoining));
     }
 
     #[test]
