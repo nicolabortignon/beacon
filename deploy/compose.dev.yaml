@@ -7,6 +7,18 @@
 #   BEACON_DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon cargo run -p beacon-server
 #
 # `down` keeps the data; `down -v` deletes it.
+#
+# Both services listen on this Mac only (127.0.0.1) unless BEACON_DEV_BIND says otherwise. An agent
+# whose sandbox can't reach this Mac's loopback (Aston's) reaches them on its local network address
+# instead, once they're started with:
+#
+#   BEACON_DEV_BIND=0.0.0.0 docker compose -f deploy/compose.dev.yaml up -d
+#
+# then postgres://beacon:beacon@<this Mac's LAN address>:5432/beacon and ws://<that address>:3300/.
+# That opens both to the whole local network: the database with its development password, and a
+# browser anyone there can drive, which reaches this Mac as host.docker.internal. Use it only on a
+# network you trust; run the plain command again to go back to this Mac only. The setting is kept
+# in the containers, so it survives restarts until they're recreated.
 name: beacon-dev
 
 services:
@@ -18,7 +30,7 @@ services:
       POSTGRES_PASSWORD: beacon
       POSTGRES_DB: beacon
     ports:
-      - "127.0.0.1:5432:5432" # this Mac only, not the local network
+      - "${BEACON_DEV_BIND:-127.0.0.1}:5432:5432" # this Mac only, unless BEACON_DEV_BIND (see above)
     volumes:
       # Since Postgres 18 the data lives in /var/lib/postgresql/<major>/docker, so the volume is
       # mounted on /var/lib/postgresql (not /var/lib/postgresql/data).
@@ -44,7 +56,7 @@ services:
     working_dir: /home/pwuser
     command: ["npx", "-y", "playwright@1.66.1", "run-server", "--port", "3300", "--host", "0.0.0.0"]
     ports:
-      - "127.0.0.1:3300:3300" # this Mac only, not the local network
+      - "${BEACON_DEV_BIND:-127.0.0.1}:3300:3300" # this Mac only, unless BEACON_DEV_BIND (see above)
     extra_hosts:
       - "host.docker.internal:host-gateway"
     shm_size: "1gb"

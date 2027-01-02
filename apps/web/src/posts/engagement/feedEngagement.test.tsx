@@ -5,6 +5,7 @@ import {
   pollFixture,
   pollOptionId,
   pollOptionsFixture,
+  postReactionsFixture,
   reactionsFixture
 } from '../../test/engagementFixtures';
 import {postFixture} from '../../test/fixtures';
@@ -52,7 +53,7 @@ describe('engagement in a feed', () => {
   it('keeps a reaction when a refresh of the feed that began before it lands', async () => {
     const post = postFixture(1, {
       viewer: {canComment: true, canReact: true},
-      reactions: reactionsFixture({love: 1})
+      reactions: postReactionsFixture({love: 1})
     });
     const {api, user, refreshSlowly, release} = renderFeed(post, {
       [REACT]: () => json(reactionsFixture({love: 1, like: 1}, 'like'))

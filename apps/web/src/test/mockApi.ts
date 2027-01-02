@@ -5,14 +5,27 @@ import {
   type CreateReportRequest,
   type OrgLogo,
   type PersonPhoto,
+  type Post,
   type PreferencesUpdate,
   type Report,
   type ReportedContentKind,
   type Theme,
-  type User
+  type User,
+  type UserSummary
 } from '@beacon/core';
 import {vi} from 'vitest';
-import {health, ORG_NAME, owner, sessionFor} from './fixtures';
+import {postReactionsFixture} from './engagementFixtures';
+import {
+  admin,
+  colleagues,
+  health,
+  member,
+  ORG_NAME,
+  owner,
+  postFixture,
+  sessionFor,
+  summaryOf
+} from './fixtures';
 import {reportFixture} from './reportFixtures';
 
 /** A request the app made, as seen by the mock server. */
@@ -155,6 +168,51 @@ function photoRoutes(state: MockState): MockRoutes {
     // After `me`, which this pattern matches too.
     'DELETE /api/v1/users/:id/photo': () => noContent()
   };
+}
+
+// Faces (Canopus part 5): posts carrying the last people to react and to see them. ------------
+
+/**
+ * The last people to react, newest first: Maya Lindqvist and Theo Mensah with photos 11 and 13,
+ * Priya Raman with her initials; all three with initials alone without `photos`.
+ */
+export function reactorFaces({photos = true}: {photos?: boolean} = {}): UserSummary[] {
+  return [owner, admin, member]
+    .map(summaryOf)
+    .map((person, index) => (photos && index !== 1 ? withPhoto(person, 11 + index) : person));
+}
+
+/**
+ * The last people to see a post, newest first: three colleagues, the first and last with photos
+ * 21 and 23; all three with initials alone without `photos`.
+ */
+export function viewerFaces({photos = true}: {photos?: boolean} = {}): UserSummary[] {
+  return colleagues(3, 300).map((person, index) =>
+    photos && index !== 1 ? withPhoto(person, 21 + index) : person
+  );
+}
+
+/**
+ * Post `n` with faces, as its author and the group's admins and moderators are answered it: 14
+ * reactions, the last by `reactorFaces()`, and seen by 57, last by `viewerFaces()`. With
+ * `viewer: {canSeeSeenBy: false}` it's as everyone else gets it, without `recentlySeenBy`.
+ */
+export function postWithFaces(
+  n: number,
+  {photos = true, ...fields}: Parameters<typeof postFixture>[1] & {photos?: boolean} = {}
+): Post {
+  const canSeeSeenBy = fields.viewer?.canSeeSeenBy ?? true;
+  return postFixture(n, {
+    reactions: postReactionsFixture(
+      {like: 8, celebrate: 3, love: 2, insightful: 1},
+      null,
+      reactorFaces({photos})
+    ),
+    seenCount: 57,
+    recentlySeenBy: canSeeSeenBy ? viewerFaces({photos}) : [],
+    ...fields,
+    viewer: {canSeeSeenBy, ...fields.viewer}
+  });
 }
 
 // ----------------------------------------------------------------------------------------------

@@ -8,8 +8,12 @@ import {PersonAvatar} from './PersonAvatar';
 /*
  * PersonAvatarGroup: a few people overlapping, with "+N" under them for the rest. A group chat
  * shows its first three members with it, in the conversation list and the thread's header
- * (`ConversationAvatar`; Hadar, photos from Canopus). It was InitialsGroup, drawn with initials
- * alone, until Beacon had photos.
+ * (`ConversationAvatar`; Hadar, photos from Canopus). Under a post (Canopus part 5) it shows the
+ * last three people to react, inside the reaction pill between the emoji and the count
+ * (`ReactionSummaryButton`), and, for those who may see who, the last three to see it, before
+ * "Seen by 57" (`SeenBy`). Those have no "+N" (no `total`): the count beside them already says how
+ * many, and the pill has no room under it. It was InitialsGroup, drawn with initials alone, until
+ * Beacon had photos.
  *
  * - The S2 gap: S2 1.9.0's `AvatarGroup` is the overlapping row, but its "+N" `label` goes only
  *   after the avatars, which would push a list row's name out of line with the others (the leading
@@ -21,9 +25,12 @@ import {PersonAvatar} from './PersonAvatar';
  * - Tokens: "+N" in Beacon's meta type (Geist Mono 12 on a 16px line, `metaFont()`) in `gray-700`,
  *   or `ButtonText` in forced colours.
  * - Behaviour: decorative. Hidden from screen readers as a whole: every use so far sits next to a
- *   name that says who the group is. The S2 group still gets a name ("Priya Raman, Theo Mensah and
- *   17 others", as §4.6 words a labelled group), for the day a use shows it. It has no focus or
- *   keyboard model of its own.
+ *   name that says who the group is, or inside a button whose name says what it opens ("14
+ *   reactions: Like, Celebrate and Love", "Seen by 57"), where the faces repeat the top of the list
+ *   it opens. The S2 group still gets a name ("Priya Raman, Theo Mensah and 17 others", as §4.6
+ *   words a labelled group), for the day a use shows it. It has no focus or keyboard model of its
+ *   own. Its rings are drawn in `--s2-container-bg`, so what it sits on sets that to its own colour
+ *   (the post card, and the reaction pill while hovered).
  * - Its exit: S2's `AvatarGroup` with its own `label`, if the label can go under the avatars or the
  *   slot can be wider.
  */
