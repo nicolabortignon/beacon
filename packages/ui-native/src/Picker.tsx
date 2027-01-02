@@ -13,10 +13,12 @@
 //   value in `ui` (Switzer 17), help text and option descriptions in `meta` (Geist Mono 12); the
 //   accent checkmark, as S2's menus draw it.
 // - Behaviour: the button is named by its label and value ("Department, Engineering") with the hint
-//   "Opens a list of options", and is at least a touch target tall, with S2's focus ring. The tray is
-//   titled with the label; each option is a radio button, selected or not. Choosing one closes the
-//   tray and reports it once the tray has gone; Cancel, the scrim, Back and the escape gesture close it
-//   without a change. Either way focus goes back to the button. A new error message is read out.
+//   "Opens a list of options", and is at least a touch target tall, with S2's focus ring. An option's
+//   `shortLabel` stands in for its label in the field ("All" for "All departments"; a Beacon addition,
+//   for two pickers side by side on a phone). The tray is titled with the label; each option is a
+//   radio button, selected or not. Choosing one closes the tray and reports it once the tray has gone;
+//   Cancel, the scrim, Back and the escape gesture close it without a change. Either way focus goes
+//   back to the button. A new error message is read out.
 // - Not yet: multiple selection, sections, the quiet style, sizes, a loading state and typeahead; the
 //   press-in scale (audit N16). The value wraps at large text sizes, where S2 truncates it (N50).
 // - Exit: a React Spectrum for native, or an S2 tray, would replace it.

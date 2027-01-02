@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { Pressable, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import { fieldBorderColor } from './fieldModel';
 import { focusRingStyle, useFocusRing } from './focusRing';
@@ -11,18 +11,28 @@ export interface SearchFieldProps extends Omit<TextInputProps, 'style' | 'value'
   value: string;
   onChangeText: (text: string) => void;
   style?: StyleProp<ViewStyle>;
+  /** The text input, for moving screen-reader focus back to it (React 19 passes `ref` as a prop). */
+  ref?: Ref<ComponentRef<typeof TextInput>>;
 }
 
 /**
  * Spectrum 2 style search field: a pill with a magnifier and, once there's text, a clear button. The
  * pill draws S2's focus ring when the field has keyboard focus.
  */
-export function SearchField({ label, value, onChangeText, onFocus, onBlur, onPressIn, onPressOut, onKeyDown, onKeyUp, style, ...props }: SearchFieldProps) {
+export function SearchField({ label, value, onChangeText, onFocus, onBlur, onPressIn, onPressOut, onKeyDown, onKeyUp, style, ref, ...props }: SearchFieldProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const [focused, setFocused] = useState(false);
   const [hovered, setHovered] = useState(false);
-  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const input = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const setInput = useCallback(
+    (node: ComponentRef<typeof TextInput> | null) => {
+      input.current = node;
+      if (typeof ref === 'function') ref(node);
+      else if (ref !== null && ref !== undefined) ref.current = node;
+    },
+    [ref],
+  );
   const { focusVisible, focusProps } = useFocusRing({
     textInput: true,
     onFocus: (event) => {
@@ -64,7 +74,7 @@ export function SearchField({ label, value, onChangeText, onFocus, onBlur, onPre
     >
       <Glyph name="search" color={colors.neutralSubduedContent} />
       <TextInput
-        ref={input}
+        ref={setInput}
         accessibilityRole="search"
         accessibilityLabel={label}
         placeholder={label}
