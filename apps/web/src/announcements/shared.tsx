@@ -1,15 +1,14 @@
 import type {Announcement} from '@beacon/core';
 import {StatusLight} from '@react-spectrum/s2';
 import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 // What the announcement pages (the report and the list in Admin) share. Metadata and times are
 // Geist Mono at a fixed 12px; everything people read or press as words is Switzer at 14px and up.
 
 /** Metadata text, breaking anywhere rather than widening the page. */
 export const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0,
   overflowWrap: 'anywhere'
@@ -20,9 +19,7 @@ export const metadataLine = style({
   display: 'flex',
   flexWrap: 'wrap',
   columnGap: 4,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0,
   overflowWrap: 'anywhere'
@@ -30,9 +27,7 @@ export const metadataLine = style({
 
 /** A time at the end of a row, kept on one line. */
 export const rowTime = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   flexShrink: 0,
   whiteSpace: 'nowrap'

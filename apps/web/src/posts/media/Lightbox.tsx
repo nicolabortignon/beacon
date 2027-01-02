@@ -10,6 +10,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type PointerEvent, useEffect, useId, useRef, useState} from 'react';
 import {Dialog, Modal, ModalOverlay, useLocale, VisuallyHidden} from 'react-aria-components';
 import {downloadHref} from '../../lib/mediaApi';
+import {metaFont} from '../../ui/meta' with {type: 'macro'};
 import {imageName} from './ImageGrid';
 import {imageSrc, variantHeight, variantWidth} from './media';
 import {MediaImage} from './MediaImage';
@@ -48,9 +49,7 @@ const topBar = style({
 });
 
 const counter = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'white'
 });
 

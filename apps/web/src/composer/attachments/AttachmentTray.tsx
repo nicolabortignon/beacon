@@ -18,6 +18,7 @@ import {type FormEvent, useEffect, useRef, useState} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {FileKindIcon} from '../../posts/media/FileList';
 import {formatFileSize, isLocalSource} from '../../posts/media/media';
+import {metaFont} from '../../ui/meta' with {type: 'macro'};
 import {cleanAltText, type DraftAttachment, type DraftAttachments} from './useDraftAttachments';
 
 const tray = style({
@@ -68,25 +69,19 @@ const scrim = style({
 const corner = style({position: 'absolute', top: 4, insetEnd: 4});
 
 const small = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0
 });
 
 const tileName = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-900',
   truncate: true
 });
 
 const failure = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'negative',
   margin: 0,
   overflowWrap: 'anywhere'
@@ -103,9 +98,7 @@ const textButton = style({
   borderStyle: 'none',
   borderRadius: 'sm',
   backgroundColor: 'transparent',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: {default: 'gray-800', isHovered: 'gray-900'},
   textDecoration: 'underline',
   cursor: 'default'

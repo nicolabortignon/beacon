@@ -7,6 +7,7 @@ import {
   type ListViewProps
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {metaFont} from '../meta' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
 import {Initials} from '../../app/Initials';
 import {formatRelativeTime} from '../../lib/format';
@@ -79,9 +80,7 @@ const trailing = style({
 
 // Metadata: Geist Mono at a fixed 12px.
 const time = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   whiteSpace: 'nowrap',
   color: {default: 'gray-700', forcedColors: 'ButtonText'}
 });

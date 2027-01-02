@@ -4,6 +4,7 @@ import {useEffect, useState} from 'react';
 import {Link} from 'react-aria-components';
 import {formatDateTime, formatRelativeTime} from '../lib/format';
 import type {PostHref} from '../lib/links';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** The current time, updated every minute, so relative times stay true while a page is open. */
 function useNow(intervalMs = 60_000): number {
@@ -17,9 +18,7 @@ function useNow(intervalMs = 60_000): number {
 
 // Metadata: Geist Mono at a fixed 12px.
 export const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 
@@ -27,9 +26,7 @@ export const metadata = style({
 const metadataLink = style({
   ...focusRing(),
   borderRadius: 'sm',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: {default: 'gray-700', isHovered: 'gray-900', forcedColors: 'LinkText'},
   textDecoration: {default: 'none', isHovered: 'underline', isFocusVisible: 'underline'}
 });
