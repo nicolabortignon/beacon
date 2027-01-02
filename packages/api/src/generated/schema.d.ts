@@ -161,6 +161,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/people/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import people
+         * @description Imports a CSV file of people, all of it or nothing: new people are invited (their links are
+         *     in `resultCsv`, and nowhere else), invited people are updated and get a new link when theirs
+         *     must change, and active people's job title, department, location and manager are updated.
+         *     Names of people who have joined, roles and status are never changed. Refuses a file with
+         *     any problem (preview it to see them). Importing the same file again changes nothing. For
+         *     owners and admins; only owners import admins.
+         */
+        post: operations["importPeople"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/people/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an import
+         * @description Reads a CSV file of people and says what importing it would do, row by row: who would be
+         *     invited, who updated and who left as they are, and any problems to fix first, with the
+         *     file's line numbers. Changes nothing. For owners and admins.
+         */
+        post: operations["previewPeopleImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/people/{id}/deactivate": {
         parameters: {
             query?: never;
@@ -2503,7 +2550,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "people.imported";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -3146,6 +3193,84 @@ export interface components {
             highlights: components["schemas"]["TextRange"][];
             /** @example Thanks for the launch plan, @Ada Lovelace! */
             text: string;
+        };
+        /**
+         * @description A column Beacon imports.
+         * @enum {string}
+         */
+        ImportColumn: "email" | "name" | "title" | "department" | "location" | "managerEmail" | "role";
+        /** @description How many rows have each outcome. */
+        ImportCounts: {
+            create: number;
+            problem: number;
+            unchanged: number;
+            update: number;
+        };
+        /**
+         * @description What would happen to a row.
+         * @enum {string}
+         */
+        ImportOutcome: "create" | "update" | "unchanged" | "problem";
+        /** @description A file to import. */
+        ImportPeopleRequest: {
+            /**
+             * @description The CSV file's text: UTF-8, at most 1 MiB, with a header row.
+             * @example email,name,title
+             *     ada@example.com,Ada Lovelace,Analyst
+             */
+            csv: string;
+        };
+        /** @description What importing a file would do: every row, in the file's order. */
+        ImportPreview: {
+            counts: components["schemas"]["ImportCounts"];
+            rows: components["schemas"]["ImportRow"][];
+        };
+        /** @description Something in a row that must be fixed. */
+        ImportProblem: {
+            column: components["schemas"]["ImportColumn"] | null;
+            message: string;
+        };
+        /** @description What an import did. */
+        ImportResult: {
+            counts: components["schemas"]["ImportCounts"];
+            /** @description Invite links sent: one per new person, and per invited person given a new link. */
+            invitesSent: number;
+            /**
+             * @description The result file, CSV: each row's email, name and result, and the new invite links with
+             *     when they expire. The links are nowhere else: Beacon keeps only their fingerprints.
+             */
+            resultCsv: string;
+            rows: components["schemas"]["ImportRow"][];
+        };
+        /** @description A row of the file, and what importing it would do. */
+        ImportRow: {
+            /** @description What it sets on someone new, or changes on someone already in Beacon. */
+            changes: components["schemas"]["ImportColumn"][];
+            /**
+             * @description As the file gives it.
+             * @example ada@example.com
+             */
+            email: string;
+            /**
+             * Format: int64
+             * @description The file's line where the row starts (the header is line 1).
+             * @example 2
+             */
+            line: number;
+            /**
+             * @description The name the row gives, or the person's own.
+             * @example Ada Lovelace
+             */
+            name: string | null;
+            /**
+             * @description Whether they get a new invite link: everyone new, and invited people whose role changes
+             *     or whose link no longer works.
+             */
+            newLink: boolean;
+            /** @description What the row says that's left as it is, and why. */
+            notes: string[];
+            outcome: components["schemas"]["ImportOutcome"];
+            problems: components["schemas"]["ImportProblem"][];
         };
         /** @description A pending invite. */
         Invite: {
@@ -4722,6 +4847,135 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad `q`, `status`, `role`, `cursor` or `limit`, each named. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    importPeople: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportPeopleRequest"];
+            };
+        };
+        responses: {
+            /** @description What the import did, and the result file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportResult"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `email_taken`: someone was added with one of the file's new addresses while it was importing. Nothing changed; preview it again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `csv`: the file can't be read, or rows have problems. Nothing changed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: 10 imports an hour. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    previewPeopleImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportPeopleRequest"];
+            };
+        };
+        responses: {
+            /** @description What importing the file would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPreview"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `csv`: the file can't be read as a whole (too large, empty, unknown or missing columns, too many rows). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: 30 previews a minute. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

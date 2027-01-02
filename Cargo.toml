@@ -5,7 +5,7 @@ exclude = ["vendor/image-webp"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.40"
+version = "0.0.41"
 edition = "2024"
 rust-version = "1.101"
 publish = false
@@ -25,6 +25,9 @@ cap = { version = "0.1.2", features = ["stats"] }
 clap = { version = "4.6.10", features = ["derive"] }
 # Tests: a thread's CPU time, to check that hostile responses cost the link previewer little.
 cpu-time = "1.0.0"
+# Admin › People's CSV import: reads the file (quotes, line breaks in cells) and writes the
+# result file.
+csv = "1.4.0"
 # Link previews: decodes pages in their declared charset, as the WHATWG Encoding Standard says.
 encoding_rs = "0.8.44"
 # Image resizing (Lanczos3), pure Rust with SIMD for x86 and Arm.

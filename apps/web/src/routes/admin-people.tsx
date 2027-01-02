@@ -100,7 +100,10 @@ export function AdminLayout() {
     );
   }
   const pages = ADMIN_PAGES.filter(page => user.orgRole === 'owner' || !page.isOwnerOnly);
-  const current = pages.find(page => pathname === page.href)?.href;
+  // A page's own sub-pages (People › Import people) keep its tab.
+  const current = pages.find(
+    page => pathname === page.href || pathname.startsWith(`${page.href}/`)
+  )?.href;
   // A page someone can't use says so itself, without tabs pretending it's one of theirs.
   if (!current) return <Outlet />;
   return (
@@ -152,6 +155,8 @@ const filterBar = style({
   gap: 16
 });
 
+const pageActions = style({display: 'flex', flexWrap: 'wrap', gap: 12});
+
 // The table scrolls sideways inside its own region on narrow screens, never the page.
 const tableRegion = style({minWidth: 0, width: 'full'});
 
@@ -202,7 +207,14 @@ export function AdminPeoplePage() {
     <PageLayout
       title="People"
       description="Everyone in your organisation: invite colleagues, change roles, and deactivate people who leave."
-      actions={<InviteButton canInviteAdmins={user.orgRole === 'owner'} />}>
+      actions={
+        <div className={pageActions}>
+          <LinkButton href="/admin/people/import" variant="secondary">
+            Import people
+          </LinkButton>
+          <InviteButton canInviteAdmins={user.orgRole === 'owner'} />
+        </div>
+      }>
       {isOnlyOwner && (
         <InlineAlert variant="informative">
           <Heading>You’re the only owner</Heading>

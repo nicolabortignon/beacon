@@ -40,7 +40,9 @@ export type AuditAction =
   | 'sample_data.removed'
   | 'announcement.published'
   | 'announcement.ended'
-  | 'announcement.unpublished';
+  | 'announcement.unpublished'
+  // Enif: importing people
+  | 'people.imported';
 
 /** Every action, in the server's order (auditLog.contract.ts checks none is missing). */
 export const AUDIT_ACTIONS = [
@@ -73,7 +75,8 @@ export const AUDIT_ACTIONS = [
   'sample_data.removed',
   'announcement.published',
   'announcement.ended',
-  'announcement.unpublished'
+  'announcement.unpublished',
+  'people.imported'
 ] as const satisfies readonly AuditAction[];
 
 /** The kind of thing an entry is about. `instance` is the organisation itself. */
