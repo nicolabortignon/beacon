@@ -277,6 +277,8 @@ pub struct SampleOrg {
     pub chats: Vec<Chat>,
     /// Every chat's messages, each chat's in order.
     pub chat_messages: Vec<ChatMessage>,
+    /// Reactions to chat messages (`target` is a message), by sample people in their chats.
+    pub chat_reactions: Vec<Reaction>,
 }
 
 impl SampleOrg {
@@ -326,8 +328,15 @@ pub struct ChatMessage {
     pub seq: i64,
     /// Never the owner: sample data doesn't put words in a real person's mouth.
     pub author: Talker,
+    /// Empty once it's deleted.
     pub body: String,
     pub created_at: OffsetDateTime,
+    /// The earlier message of its chat it quotes, by index.
+    pub reply_to: Option<usize>,
+    /// When its author edited it.
+    pub edited_at: Option<OffsetDateTime>,
+    /// When its author deleted it: a tombstone, with nothing else.
+    pub deleted_at: Option<OffsetDateTime>,
 }
 
 /// The reactions, with how often each is chosen.
@@ -370,6 +379,7 @@ pub fn generate(people: u32, seed: u64, now: OffsetDateTime) -> anyhow::Result<S
     build_posts(&mut d, &mut org, &structure, now)?;
     build_engagement(&mut d, &mut org, now)?;
     build_chats(&mut d, &mut org, &structure, now);
+    build_chat_extras(&mut d, &mut org, now);
     Ok(org)
 }
 
@@ -1081,6 +1091,9 @@ fn add_chat(
             author,
             body: text::chat_line(d),
             created_at: at,
+            reply_to: None,
+            edited_at: None,
+            deleted_at: None,
         });
     }
     let total = i64::from(count);
@@ -1103,6 +1116,71 @@ fn add_chat(
         read,
         created_at,
     });
+}
+
+/// What chats do besides talking (Bellatrix), so the apps have every state to show: in the
+/// owner's group, its first message edited, its second-to-last deleted (a tombstone) and its last
+/// a reply to the first; a reply in about one other chat in five; and reactions from the chat's
+/// other sample people on about one message in five. Nothing in the owner's name.
+fn build_chat_extras(d: &mut Dice, org: &mut SampleOrg, now: OffsetDateTime) {
+    let latest = now - Duration::seconds(30);
+    let mut by_chat: Vec<Vec<usize>> = vec![Vec::new(); org.chats.len()];
+    for (index, message) in org.chat_messages.iter().enumerate() {
+        by_chat[message.chat].push(index);
+    }
+    let owners_group = org
+        .chats
+        .iter()
+        .position(|chat| !chat.direct && chat.members.contains(&Talker::Owner));
+    for (chat, messages) in by_chat.iter().enumerate() {
+        if Some(chat) == owners_group && messages.len() >= 3 {
+            let (first, deleted, last) = (
+                messages[0],
+                messages[messages.len() - 2],
+                messages[messages.len() - 1],
+            );
+            let sent = org.chat_messages[first].created_at;
+            org.chat_messages[first].edited_at = Some(d.after(sent, Duration::minutes(5), latest));
+            let sent = org.chat_messages[deleted].created_at;
+            let message = &mut org.chat_messages[deleted];
+            message.deleted_at = Some(d.after(sent, Duration::minutes(10), latest));
+            message.body = String::new();
+            if last != deleted {
+                org.chat_messages[last].reply_to = Some(first);
+            }
+        } else if messages.len() >= 2 && d.chance(0.2) {
+            let at = 1 + d.below(messages.len() - 1);
+            let quoted = messages[d.below(at)];
+            org.chat_messages[messages[at]].reply_to = Some(quoted);
+        }
+    }
+    let weights: Vec<u32> = REACTIONS.iter().map(|(_, weight)| *weight).collect();
+    for (index, message) in org.chat_messages.iter().enumerate() {
+        if message.deleted_at.is_some() || !d.chance(0.2) {
+            continue;
+        }
+        let others: Vec<usize> = org.chats[message.chat]
+            .members
+            .iter()
+            .filter(|talker| **talker != message.author)
+            .filter_map(|talker| match talker {
+                Talker::Person(person) => Some(*person),
+                Talker::Owner => None,
+            })
+            .collect();
+        if others.is_empty() {
+            continue;
+        }
+        let count = 1 + d.below(others.len().min(3));
+        for chosen in d.sample(others.len(), count) {
+            org.chat_reactions.push(Reaction {
+                target: index,
+                person: others[chosen],
+                kind: REACTIONS[d.weighted(&weights)].0,
+                at: d.after(message.created_at, Duration::hours(1), latest),
+            });
+        }
+    }
 }
 
 fn build_engagement(d: &mut Dice, org: &mut SampleOrg, now: OffsetDateTime) -> anyhow::Result<()> {
@@ -1571,6 +1649,10 @@ mod tests {
                 assert_eq!(extracted.mentions, comment.mentions);
             }
             for message in &org.chat_messages {
+                if message.deleted_at.is_some() {
+                    assert_eq!(message.body, "", "a tombstone says nothing");
+                    continue;
+                }
                 let (body, _) =
                     posts::check_markdown(&message.body, chat::messages::MAX_BODY, "message")
                         .expect("a valid message body");
@@ -1834,6 +1916,57 @@ mod tests {
                         assert_eq!(*read, 0, "the owner has read none of it");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn chats_show_reactions_replies_edits_and_a_deletion() {
+        for size in [50, 300, 3000] {
+            let org = org(size);
+            let owners_group = org
+                .chats
+                .iter()
+                .position(|chat| !chat.direct && chat.members.contains(&Talker::Owner))
+                .expect("the owner's group");
+            let in_group = |test: &dyn Fn(&ChatMessage) -> bool| {
+                org.chat_messages
+                    .iter()
+                    .filter(|message| message.chat == owners_group && test(message))
+                    .count()
+            };
+            assert_eq!(in_group(&|m| m.edited_at.is_some()), 1, "one edited");
+            assert_eq!(in_group(&|m| m.deleted_at.is_some()), 1, "one deleted");
+            assert_eq!(in_group(&|m| m.reply_to.is_some()), 1, "one reply");
+            let replies = org
+                .chat_messages
+                .iter()
+                .filter(|m| m.reply_to.is_some())
+                .count();
+            assert!(replies > org.chats.len() / 10, "{replies} replies");
+            for message in &org.chat_messages {
+                if let Some(quoted) = message.reply_to {
+                    let quoted = &org.chat_messages[quoted];
+                    assert_eq!(quoted.chat, message.chat, "the same chat");
+                    assert!(quoted.seq < message.seq, "an earlier message");
+                    assert!(quoted.deleted_at.is_none() && message.deleted_at.is_none());
+                }
+                if let Some(at) = message.edited_at.or(message.deleted_at) {
+                    assert!(at >= message.created_at && at < NOW());
+                }
+                assert!(message.edited_at.is_none() || message.deleted_at.is_none());
+            }
+            assert!(org.chat_reactions.len() > org.chat_messages.len() / 10);
+            let mut once = HashSet::new();
+            for reaction in &org.chat_reactions {
+                let message = &org.chat_messages[reaction.target];
+                let chat = &org.chats[message.chat];
+                assert!(message.deleted_at.is_none(), "none on a tombstone");
+                assert!(chat.members.contains(&Talker::Person(reaction.person)));
+                assert_ne!(message.author, Talker::Person(reaction.person));
+                assert!(once.insert((reaction.target, reaction.person)), "one each");
+                assert!(REACTIONS.iter().any(|(kind, _)| *kind == reaction.kind));
+                assert!(reaction.at >= message.created_at && reaction.at < NOW());
             }
         }
     }
