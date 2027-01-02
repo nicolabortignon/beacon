@@ -378,35 +378,30 @@ async fn closing_the_last_socket_shows_inactive_after_the_grace_and_a_reload_doe
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn unknown_deactivated_sample_and_hidden_people_read_inactive(db: PgPool) {
-    let app = app_with(db, quick_presence());
+async fn unknown_and_hidden_people_read_inactive_and_deactivation_tells_watchers_at_once(
+    db: PgPool,
+) {
+    // The default 30-second grace: everything below happens well before it.
+    let app = app_with(db, test_limits());
     let owner = app.organisation().await;
     let ada = app.person("Ada Lovelace", "member").await;
     let bo = app.person("Bo Diddley", "member").await;
-    let gone = app.person("Gone Person", "member").await;
-    let sample = app.person("Sample Person", "member").await;
-    app.deactivate(&gone).await;
-    sqlx::query("update users set is_sample = true where id = $1")
-        .bind(sample.id)
-        .execute(&app.db)
-        .await
-        .unwrap();
+    let cy = app.person("Cy Twombly", "member").await;
     let server = TestServer::start(&app).await;
     let mut adas = server.ready(&ada).await;
     let mut bos = server.ready(&bo).await;
+    let mut cys = server.ready(&cy).await;
+    // Ada's socket and Bo's run separately: Cy sees Ada become active first.
+    watch(&mut cys, &[ada.id]).await;
     in_use(&mut adas, true).await;
+    assert_eq!(cys.event("presence.changed").await, presence(&ada, true));
     let nobody = Uuid::now_v7();
 
-    let people = watch(&mut bos, &[nobody, gone.id, sample.id, ada.id]).await;
+    let people = watch(&mut bos, &[nobody, ada.id]).await;
 
     assert_eq!(
         people,
-        json!([
-            {"userId": nobody, "active": false},
-            presence(&gone, false),
-            presence(&sample, false),
-            presence(&ada, true),
-        ])
+        json!([{"userId": nobody, "active": false}, presence(&ada, true)])
     );
     // Not sharing presence (part 1's switch calls this) reads as inactive at once.
     app.state.realtime().set_presence_shared(ada.id, false);
@@ -427,6 +422,53 @@ async fn unknown_deactivated_sample_and_hidden_people_read_inactive(db: PgPool) 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bos.event("presence.changed").await, presence(&ada, false));
     assert_eq!(adas.close_code().await, Some(4001));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn people_deactivated_or_made_sample_elsewhere_read_inactive_at_the_next_session_check(
+    db: PgPool,
+) {
+    // The default 30-second grace, and a session check every 100 ms: the check, not the grace,
+    // must hide them. (This is how a socket that registered just as its person was deactivated
+    // is caught.)
+    let app = app_with(
+        db,
+        Limits {
+            session_check: Duration::from_millis(100),
+            ..test_limits()
+        },
+    );
+    let _owner = app.organisation().await;
+    let gone = app.person("Gone Person", "member").await;
+    let sample = app.person("Sample Person", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let server = TestServer::start(&app).await;
+    let mut gones = server.ready(&gone).await;
+    let mut samples = server.ready(&sample).await;
+    let mut bos = server.ready(&bo).await;
+    watch(&mut bos, &[gone.id, sample.id]).await;
+    in_use(&mut gones, true).await;
+    assert_eq!(bos.event("presence.changed").await, presence(&gone, true));
+    in_use(&mut samples, true).await;
+    assert_eq!(bos.event("presence.changed").await, presence(&sample, true));
+
+    // Straight in the database: nothing tells the stream.
+    app.deactivate(&gone).await;
+    assert_eq!(bos.event("presence.changed").await, presence(&gone, false));
+    sqlx::query("update users set is_sample = true where id = $1")
+        .bind(sample.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        bos.event("presence.changed").await,
+        presence(&sample, false)
+    );
+    assert_eq!(
+        watch(&mut bos, &[gone.id, sample.id]).await,
+        json!([presence(&gone, false), presence(&sample, false)])
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

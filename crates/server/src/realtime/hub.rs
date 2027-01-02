@@ -359,6 +359,11 @@ impl Realtime {
         }
     }
 
+    /// The people with sockets open here.
+    pub(crate) fn people(&self) -> Vec<Uuid> {
+        self.registry().by_user.keys().copied().collect()
+    }
+
     /// Stops taking sockets, asks every open one to close with `1001`, and stops the dispatcher.
     pub fn shut_down(&self) {
         let mut registry = self.registry();
