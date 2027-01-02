@@ -15,11 +15,13 @@ import {
   messageLabel,
   messagesChange,
   openingScrollTop,
+  pastedFiles,
   receiptFor,
   scrollDecision,
   shortenForAnnouncement,
   shouldLoadOlder,
   shouldSignalTyping,
+  spokenContent,
   threadDays,
   tombstoneText,
   typingText
@@ -282,6 +284,16 @@ describe('messageLabel', () => {
       'You, 14:05: Yes, Not sent'
     );
   });
+
+  it('says what its attachments come to, after its text or instead of it', () => {
+    expect(messageLabel(ada(at(8, 14, 5), {text: '', attachmentSummary: '2 photos'}))).toBe(
+      'Ada Lovelace, 14:05: 2 photos'
+    );
+    const captioned = ada(at(8, 14, 5), {text: 'Sounds good', attachmentSummary: 'File'});
+    expect(messageLabel(captioned)).toBe('Ada Lovelace, 14:05: Sounds good. File');
+    const failed = mine(at(8, 14, 5), {text: '', attachmentSummary: 'File', status: 'failed'});
+    expect(messageLabel(failed)).toBe('You, 14:05: File, Not sent');
+  });
 });
 
 describe('tombstones', () => {
@@ -420,6 +432,12 @@ describe('announcementFor', () => {
     expect(announcementFor(messagesChange([a], [a, mine(at(8, 9, 2))]))).toBeNull();
     expect(announcementFor(messagesChange([b], [a, b]))).toBeNull();
     expect(announcementFor(messagesChange([a], [b]))).toBeNull();
+  });
+
+  it('says what the attachments of a message come to', () => {
+    const change = messagesChange([], [ada(at(8, 9, 0), {text: '', attachmentSummary: 'Photo'})]);
+
+    expect(announcementFor(change)).toBe('Ada Lovelace: Photo');
   });
 
   it('skips the reader’s own message to say the one from someone else before it', () => {
@@ -562,5 +580,36 @@ describe('composer', () => {
     expect(charactersLeftText(999, 1000)).toBe('1 character left');
     expect(charactersLeftText(1000, 1000)).toBe('0 characters left');
     expect(charactersLeftText(5000, undefined)).toBeNull();
+  });
+});
+
+describe('pastedFiles', () => {
+  const photo = new File(['png'], 'photo.png', {type: 'image/png'});
+  const data = (types: string[], text = '', files: File[] = [photo]) => ({
+    files,
+    types,
+    getData: (format: string) => (format === 'text/plain' ? text : '')
+  });
+
+  it('takes the files a paste carries', () => {
+    expect(pastedFiles(data(['Files']))).toEqual([photo]);
+    expect(pastedFiles(data(['Files', 'text/plain'], '  \n'))).toEqual([photo]);
+  });
+
+  it('takes none when the paste has text, or no files', () => {
+    expect(pastedFiles(data(['Files', 'text/plain'], 'Q3 numbers'))).toEqual([]);
+    expect(pastedFiles(data(['text/plain'], 'Hello', []))).toEqual([]);
+    expect(pastedFiles(null)).toEqual([]);
+  });
+});
+
+describe('spokenContent', () => {
+  it('says the text, then what the attachments come to, as the native thread does', () => {
+    expect(spokenContent({text: 'Sounds good', attachmentSummary: '2 photos'})).toBe(
+      'Sounds good. 2 photos'
+    );
+    expect(spokenContent({text: 'Look!', attachmentSummary: 'Photo'})).toBe('Look! Photo');
+    expect(spokenContent({text: ' ', attachmentSummary: '3 attachments'})).toBe('3 attachments');
+    expect(spokenContent({text: 'Lunch?'})).toBe('Lunch?');
   });
 });

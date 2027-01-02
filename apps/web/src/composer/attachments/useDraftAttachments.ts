@@ -72,6 +72,8 @@ export interface DraftAttachments {
   hasFailed: boolean;
   /** The list differs from the post's (when editing), or has anything (when writing). */
   isChanged: boolean;
+  /** The most files it takes. */
+  limit: number;
   /** What to send with the post, in order. */
   inputs: () => AttachmentInput[];
   /** The uploaded attachments with their descriptions, in order. */
@@ -160,17 +162,21 @@ function summaryOf(items: readonly DraftAttachment[]): string | null {
 }
 
 /**
- * The files being attached to a post, each uploaded as soon as it's added: progress, cancelling,
- * removing, trying again and descriptions. At most MEDIA_LIMITS.maxAttachments. `announce` tells
- * screen readers what's happening (see AttachmentTray's live region).
+ * The files being attached to a post (or a chat message), each uploaded as soon as it's added:
+ * progress, cancelling, removing, trying again and descriptions. At most `limit`, by default
+ * MEDIA_LIMITS.maxAttachments. `announce` tells screen readers what's happening (see
+ * AttachmentTray's live region).
  */
 export function useDraftAttachments({
   initial,
-  announce
+  announce,
+  limit = MEDIA_LIMITS.maxAttachments
 }: {
   /** The post's attachments, when editing it. */
   initial?: readonly Attachment[];
   announce: (message: string) => void;
+  /** The most files it takes: a post's unless given (a chat message's). */
+  limit?: number;
 }): DraftAttachments {
   const [items, setItems] = useState<DraftAttachment[]>(() => (initial ?? []).map(existingItem));
   const [notice, setNotice] = useState<string | null>(null);
@@ -291,13 +297,13 @@ export function useDraftAttachments({
   const add = useCallback(
     (added: readonly File[]) => {
       if (added.length === 0) return;
-      const room = Math.max(0, MEDIA_LIMITS.maxAttachments - current.current.length);
+      const room = Math.max(0, limit - current.current.length);
       const accepted = added.slice(0, room);
       const left = added.length - accepted.length;
       setNotice(
         left === 0
           ? null
-          : `You can attach up to ${MEDIA_LIMITS.maxAttachments} files. ` +
+          : `You can attach up to ${limit} files. ` +
               `${left === 1 ? '1 wasn’t' : `${left} weren’t`} added.`
       );
       if (accepted.length === 0) return;
@@ -332,7 +338,7 @@ export function useDraftAttachments({
         );
       }
     },
-    [commit, start]
+    [commit, start, limit]
   );
 
   // Cancelling (while uploading) and removing (after) both stop the upload if it's on its way,
@@ -442,6 +448,7 @@ export function useDraftAttachments({
     isUploading,
     hasFailed,
     isChanged,
+    limit,
     inputs,
     attachments
   };

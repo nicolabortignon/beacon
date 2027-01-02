@@ -58,6 +58,13 @@ export interface ChatThreadProps {
    */
   renderBody?: (message: ChatMessage) => ReactNode;
   /**
+   * A message's images and files (Atria gives posts' image grid, with its viewer, and file rows),
+   * shown in its bubble above its text, at most `CHAT_MEDIA_WIDTH` wide. Asked only for a message
+   * that has some (`attachmentSummary`) and isn't deleted; a message with no text shows them
+   * alone.
+   */
+  renderAttachments?: (message: ChatMessage) => ReactNode;
+  /**
    * The reader's last read message as it was when the conversation opened: an "Unread messages"
    * line goes before the first message from someone else after it, and the thread opens there.
    * Keep passing that same id while marking messages read, so the line stays put.
@@ -216,6 +223,18 @@ const bubble = style<{isOwn: boolean; isRemoved: boolean}>({
 
 const plainText = style({whiteSpace: 'pre-wrap'});
 
+/** The widest a message's images and files show, in pixels: a bubble's, well short of a post's. */
+export const CHAT_MEDIA_WIDTH = 320;
+
+// A message's images and files, above its text: as wide as CHAT_MEDIA_WIDTH where the bubble has
+// room (the bubble fits itself to them), narrower where it hasn't. (The macro takes the number
+// itself, not the constant.)
+const media = style<{isAboveText: boolean}>({
+  width: 320,
+  maxWidth: 'full',
+  marginBottom: {default: 0, isAboveText: 8}
+});
+
 // What a deleted message says in its place: metadata, so Geist Mono at a fixed 12px, upright, in
 // neutral-subdued.
 const tombstoneLine = style({
@@ -264,7 +283,8 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  * - Composes: S2 `Button` ("New messages"), `ActionButton` ("Try again"), `ProgressCircle` and
  *   `Text`; React Aria `Heading` (day separators and the unread line, so screen readers can jump
  *   to them) and `VisuallyHidden`; Beacon's `PersonAvatar` (photo or initials); an ordered list per
- *   day.
+ *   day; a message's images and files from `renderAttachments` (posts' image grid, viewer and
+ *   file rows, in Atria), up to 320px wide in the bubble, above its text.
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
  *   `lg` radius, a `ButtonBorder` outline in forced colours; a deleted message's bubble a dashed
  *   1px `gray-400` outline with no fill; names in `ui` bold; times, day separators, receipts, the
@@ -298,6 +318,7 @@ export function ChatThread({
   onLoadOlder,
   isLoadingOlder = false,
   renderBody,
+  renderAttachments,
   lastReadMessageId,
   headingLevel = 2,
   now
@@ -447,6 +468,7 @@ export function ChatThread({
                           receipt={receiptFor(message, lastOwnId)}
                           onRetry={onRetry}
                           renderBody={renderBody}
+                          renderAttachments={renderAttachments}
                         />
                       ))
                     )}
@@ -479,12 +501,14 @@ interface MessageItemProps {
   receipt: ChatReceipt | null;
   onRetry?: (messageId: string) => void;
   renderBody?: (message: ChatMessage) => ReactNode;
+  renderAttachments?: (message: ChatMessage) => ReactNode;
 }
 
 /**
  * One message, as a list item that reads "Ada Lovelace, 14:05: Lunch?" (or "You, …", with
  * ", Not sent" when it failed). The visible group header repeats that, so it's hidden from
- * screen readers. A deleted message shows what its tombstone says in place of its body.
+ * screen readers. Its images and files come first in the bubble, then its text, if it has any. A
+ * deleted message shows what its tombstone says in place of both.
  */
 function MessageItem({
   message,
@@ -492,12 +516,19 @@ function MessageItem({
   isFirstInDay,
   receipt,
   onRetry,
-  renderBody
+  renderBody,
+  renderAttachments
 }: MessageItemProps) {
   const bubbleId = useId();
   const {isOwn} = message;
   const time = formatMessageTime(message.sentAt);
   const tombstone = tombstoneText(message);
+  const showsMedia =
+    tombstone === null &&
+    (message.attachmentSummary ?? '') !== '' &&
+    renderAttachments !== undefined;
+  // A message of only images and files has no text to show: no empty line under them.
+  const showsText = message.text !== '' || !showsMedia;
 
   const visibleHeader = isGroupStart && (
     <div aria-hidden="true" className={header}>
@@ -517,10 +548,18 @@ function MessageItem({
       </VisuallyHidden>
       {tombstone !== null ? (
         <span className={tombstoneLine}>{tombstone}</span>
-      ) : renderBody ? (
-        renderBody(message)
       ) : (
-        <span className={plainText}>{message.text}</span>
+        <>
+          {showsMedia && (
+            <div className={media({isAboveText: showsText})}>{renderAttachments(message)}</div>
+          )}
+          {showsText &&
+            (renderBody ? (
+              renderBody(message)
+            ) : (
+              <span className={plainText}>{message.text}</span>
+            ))}
+        </>
       )}
     </div>
   );

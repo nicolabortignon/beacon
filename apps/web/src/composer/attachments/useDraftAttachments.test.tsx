@@ -285,6 +285,21 @@ describe('useDraftAttachments', () => {
     expect(current().notice).toBeNull();
   });
 
+  it('takes as many as it’s told, when a post’s limit isn’t the one', () => {
+    const xhr = mockXhr();
+    const hook = renderHook(() => useDraftAttachments({announce: vi.fn(), limit: 2}));
+    const files = ['a.jpg', 'b.jpg', 'c.jpg'].map(name => localFile(name, 'image/jpeg'));
+
+    act(() => hook.result.current.add(files));
+
+    expect(hook.result.current.limit).toBe(2);
+    expect(hook.result.current.items).toHaveLength(2);
+    expect(xhr.requests).toHaveLength(2);
+    expect(hook.result.current.notice).toBe('You can attach up to 2 files. 1 wasn’t added.');
+    // A post's, otherwise.
+    expect(setUp().current().limit).toBe(10);
+  });
+
   it('keeps a description for images only, on one line, and sends it trimmed', async () => {
     const {xhr, items, settle, current} = setUp();
     const photo = localFile('beach.jpg', 'image/jpeg');
