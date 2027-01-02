@@ -1,6 +1,6 @@
 # Gacrux: required groups
 
-> **For Claude:** one branch, `feature/gacrux-required-groups` (from `develop` at 0.0.41), built test-first (superpowers:test-driven-development): server and contract first, then core, web and mobile. The console is web-only; mobile only learns the new error and hides what the server says it can't do. It extends Fomalhaut's Admin › Groups (`docs/plans/2027-01-02-fomalhaut-admin-groups.md`) and hooks into Enif's account lifecycle (`docs/plans/2027-01-01-enif-admin-people.md`).
+> **For Claude:** one branch, `feature/gacrux-required-groups` (from `develop` at 0.0.41; develop merged in at 0.0.43 and 0.0.45, Fomalhaut part 2), built test-first (superpowers:test-driven-development): server and contract first, then core, web and mobile. The console is web-only; mobile only learns the new error and hides what the server says it can't do. It extends Fomalhaut's Admin › Groups (`docs/plans/2027-01-02-fomalhaut-admin-groups.md`) and hooks into Enif's account lifecycle (`docs/plans/2027-01-01-enif-admin-people.md`).
 
 **Goal:** owners and admins make a group **required**, for **everyone** in the organisation (now and whoever joins later) or for **chosen people**, so the people in it are members and stay members: "everyone reads Company news", "the design team is in Design". Feature F09 in `docs/research/workplace-features.md` ("Default/mandatory groups: all-company auto-join; admin-assigned required groups"); queue row 30 in the design doc, §10.
 
@@ -24,7 +24,7 @@ Made by the coordinator for Gacrux (2027-01-02), plus what building it needed. E
    - **An archived group:** `409 group_archived`. **Archiving a required group is refused** (`409 required_group`) until the requirement is cleared, rather than clearing it automatically: archiving is also the group's own admins' power, and it would let them undo, as a side effect, a decision that is the organisation's. The message says where to go ("Stop requiring it in Admin › Groups first."), and the console offers Archive only on groups that aren't required.
    - **A secret group the reader isn't in** (a hidden row): making it required or editing its requirement is `404` before waiting for the group's lock, as part 1 refuses hidden rows (their privacy and their members are the group's, and adding people would reveal it to them on an outsider's say-so).
    - **Stopping a requirement on a hidden row is allowed.** It reveals nothing (the row already says it's required, and nothing about whom), it only relaxes a rule, and it's the way out when no owner or admin is left in the group. It waits for the group's lock only when the row is required, which the caller already sees (as part 1's automatic appointment waits only when the row has no admin). Readers outside the group see its audit entries as for other hidden groups (decision 8).
-   - **A group deleted by Fomalhaut part 2** (not on `develop` yet) loses nothing: its requirement stays, hidden with the group, and people who become active meanwhile are still added (hidden too), so restoring it brings the group back whole, with everyone in scope in it. Console actions on a deleted group answer `404`, as part 2's do (on merge: the new rules join part 2's `unless_deleted` and its `every_group_rule_refuses_a_deleted_group` table).
+   - **A group deleted by Fomalhaut part 2** can't be made required, and its requirement can't be read, previewed or stopped: `404`, as every console action but Restore answers on a deleted group (`require_group` goes by `see_group`, which refuses deleted groups; `stop_requiring` by `unless_deleted`; both are in part 2's `every_group_rule_refuses_a_deleted_group` table). Deleting a required group is allowed, and **its requirement stays, inert**: nobody joins a deleted group (`join_required` and the insert for everyone skip deleted groups, with `sql_group_live!`), and leaving or removing there answers `404` anyway. Skipping them keeps activation away from groups that a later hard delete (retention, post-MVP) may be removing, as the sample line does for sample groups. The console lists the deleted row with its "Required" badge and offers only Restore. **Restoring it applies the requirement again**: whoever it covers who became active meanwhile is added, told and audited (`required_groups::restored`, called by part 2's restore under the group's lock, taking the required-groups lock exclusively, as setting does).
 
 4. **Membership.** Making a group required adds everyone in scope who isn't a member, **as a member**, in one transaction: one insert for all of them (3,000 at most, see Performance), their pending requests to join closed as approved, one `membership.changed` event each. People already in the group keep their roles. **Secret groups can be required**: being added reveals the group to the people added, which is the point. Deactivated people aren't added; invited people are added when they accept.
    - **People who become active later are added automatically**, in the transaction that makes them active (see "Every path that makes someone active"): accepting an invite (which is also how people imported from a CSV file join: an import creates *invited* people), and reactivation. They join every real group required for everyone and every real group whose list they're on (only real people become active this way: sample people can't be changed).
@@ -45,7 +45,7 @@ Made by the coordinator for Gacrux (2027-01-02), plus what building it needed. E
    - `Group.viewer.isRequired` on the group page: the caller is in scope. `viewer.canLeave` is then `false`, so clients hide Leave (the web shows it unavailable, with the reason).
    - `GroupMember.isRequired` in a group's member list: whether each member is in scope, for callers who may manage the group's members (its admins and moderators, who'd otherwise try to remove them); `null` for everyone else, who can't remove anyone, so the list doesn't tell members which colleagues the organisation obliged to be there.
    - Admin › Groups rows: `isRequired` (every row, hidden ones too: "whether it's required, and nothing about who") and `requirement` (`{scope, peopleCount}`; `null` when not required, and for hidden rows, whose count would be a lower bound of a member count part 1 keeps hidden).
-   - People added are **told** with a notification ("You've been added to Design, a required group"). It builds on Fomalhaut part 2's group notifications (`notifications.group_id`, a nullable `post_id`), which aren't on `develop` yet: it's the **last step** (Tasks, step 12), with its own small migration change once part 2 has landed. Until then the `membership.changed` event puts the group in their list.
+   - **People added are told**, with a notification about the group itself on Fomalhaut part 2's group notifications (`notifications.group_id`, a nullable `post_id`, as `group_admin_appointed`): kind `required_group_added`, "**Ana Lima** added you to the required group **Design**", which opens the group, on the web and in the mobile app (the wording is core's `NOTIFICATION_ACTIONS`, between the actor's name and the group's, as every kind). **Everyone added gets one**, whether by setting the requirement, by joining later (accepting their invite, being reactivated) or by a restore. The actor is **whoever last set the requirement** (`group_requirements.set_by`), so someone who joins later is told who required it, not that they added themselves. Not told: people who were members already (only rows the insert wrote), **sample people**, and whoever set it, about adding themselves. One `insert … select` over `unnest` for all of them, whatever their number (`notifications::required_group_added`), then one `notification.created` event each. Shown while they can see the group (`show_group_notification`): a secret group shows to them, being a member now; a deleted one doesn't.
 
 8. **Audit.**
    - `group.required_set`: a group became required. `{scope: "everyone", inScope, added}` or `{scope: "people", userIds, added}`: `inScope` how many people the requirement covered then, `userIds` the list, `added` how many memberships it added (one entry with a count, never one per person).
@@ -75,6 +75,7 @@ Made by the coordinator for Gacrux (2027-01-02), plus what building it needed. E
 | **First-run setup** (the first owner) | `setup::complete` → `create_local_user` | nothing: no requirement can exist before the first person (the only group then is the company group, which can't be required) | — (documented in `required_groups.rs`) |
 | **Sample data** (sample people are created active) | `sample_data::write` | nothing: real groups never gain sample members, and sample groups are created with the sample people (adding sample data while any exists is `409 sample_data_exists`), so no sample group can be required before its sample people exist | `sample_people_never_join_a_real_group_required_for_everyone` |
 | **Any of the above, for a sample group** | `required_for` | nothing: a sample group's requirement covers only sample people, and only real people become active after the sample data is written, so joining never touches a sample group (which removing sample data may be deleting) | `a_sample_group_is_required_only_of_sample_people` |
+| **Restoring a deleted group** (not an activation, but the one other way a requirement gains people: those who became active while it was deleted) | `groups_admin::restore` → `required_groups::restored` | adds whoever the requirement covers who isn't a member, tells and audits them | `a_deleted_group_cant_be_required_and_its_requirement_waits_for_a_restore` |
 | *Later:* Dubhe's directory sync (post-MVP) | — | must call `join_required` when it creates or reactivates people (Follow-ups) | — |
 
 ---
@@ -102,6 +103,7 @@ Made by the coordinator for Gacrux (2027-01-02), plus what building it needed. E
 create table group_requirements (
     group_id uuid primary key references groups (id) on delete cascade,
     scope text not null check (scope in ('everyone', 'people')),
+    set_by uuid references users (id) on delete set null, -- who last set or changed it
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );
@@ -112,12 +114,14 @@ create table group_required_people (
     primary key (group_id, user_id)
 );
 create index group_required_people_user_idx on group_required_people (user_id);
+-- The notification: notifications_kind_check and notifications_group_kind_check (0020) widened
+-- with 'required_group_added', a kind about the group itself.
 ```
 
 - A list's people are rows of `group_required_people`; a requirement for everyone has none (the code deletes them when the scope moves to everyone; a test checks).
 - Removing sample data deletes sample groups (their requirements follow) and sample people (their rows on sample groups' lists follow; real groups' lists never hold them). `tests/sample_data.rs`'s foreign-key list gains the three keys.
-- Who set it and when is in the audit log; the tables keep only what the rules need.
-- **Rolling back** (by hand, before going back to a release without it): `drop table group_required_people, group_requirements; delete from _sqlx_migrations where version = 21;`. Memberships stay.
+- The history is in the audit log; the tables keep only what the rules and the notifications need (`set_by`: whom the people added later are told required it; `on delete set null`, as only sample people are ever deleted, and they can't sign in to set one).
+- **Rolling back** (by hand, before going back to a release without it): `delete from notifications where kind = 'required_group_added';`, the two notification checks put back as 0020 wrote them, `drop table group_required_people, group_requirements; delete from _sqlx_migrations where version = 21;`. Memberships stay.
 
 ### API (`/api/v1`, JSON, camelCase)
 
@@ -137,7 +141,9 @@ create index group_required_people_user_idx on group_required_people (user_id);
 - `SetGroupRequirementRequest`: `scope` `"everyone"` (then `userIds` is left out: `422` if given) or `"people"` with `userIds`, 1 to 500 (repeats count once). Unknown fields are refused.
 - **Answers**, in order: `403 forbidden` (not an owner or admin, before anything about the group); `404 not_found` (no such group, not a UUID, a hidden row for set, edit, preview and reading the list); `403` (their role was lost while they waited); `409 company_group`, `409 group_archived`; `422 validation_failed` (`userIds` missing, given for everyone, empty, over 500 different people, or naming someone who isn't active and on the list, or someone across the sample line, a sample person in a real group or a real person in a sample group: each named `userIds[i]`); `429 rate_limited` (only when something changes).
 - **New error code:** `required_group` (409), in `ApiErrorCode` and mobile's `KNOWN_CODES`.
-- **Events:** `membership.changed` (as today) to each person added. No new event kind.
+- **Events:** `membership.changed` (as today) to each person added, and `notification.created` for their notification. No new event kind.
+- **Notifications** (`GET /me/notifications`, changed): a new kind, `required_group_added`, about the group itself (`postId`, `commentId` and `excerpt` `null`), its actor whoever last set the requirement.
+- **Deleted groups:** every requirement endpoint answers `404` on a deleted group; `POST /admin/groups/{id}/restore` (part 2) adds whoever a restored group's requirement covers who isn't a member.
 
 ### Types (`packages/core/src/groups.ts`, checked by `groups.contract.ts`)
 
@@ -221,10 +227,13 @@ export interface GroupRequirement {
 
 **Audit log** (`lib/auditLog.ts`): labels for the three actions and `via: "requirement"`.
 
+**Notifications:** `required_group_added` joins core's `NotificationKind`, `NOTIFICATION_KINDS` and `NOTIFICATION_ACTIONS` ("added you to the required group"), and the realtime package's kind; the web list renders it with the others (`notificationItem.ts`: it opens the group, as `group_admin_appointed` does).
+
 ### Mobile
 
 - `required_group` joins `KNOWN_CODES` (`apps/mobile/src/lib/api.ts`), so a refused leave or removal shows the server's message.
-- The group page's Leave already follows `viewer.canLeave`, which the server turns off. `canRemoveMember` (`apps/mobile/src/lib/groups.ts`) is `false` for members with `isRequired`. Nothing else.
+- The group page's Leave already follows `viewer.canLeave`, which the server turns off. `canRemoveMember` (`apps/mobile/src/lib/groups.ts`) is `false` for members with `isRequired`.
+- The `required_group_added` notification reads and opens as every group notification does (core's `NOTIFICATION_ACTIONS` and `notificationDestination`); `lib/notifications.test.ts` checks its row and route.
 
 ### Spectrum
 
@@ -242,7 +251,7 @@ export interface GroupRequirement {
 
 ### Performance
 
-Setting "everyone" is one `insert … select` over the active people (the `users` table, 3,000 rows), one `update` of their pending requests, one outbox insert of their events (`unnest`) and one audit entry: a few statements whatever the size. Measured by `requiring_everyone_of_3000_people` (ignored; `cargo test -p beacon-server --test required_groups -- --ignored --nocapture`), 3,000 active people, debug build on the Mac, three runs: the preview **19–22 ms** and requiring everyone (2,999 people added, 2,999 events, one audit entry) **75–86 ms**, end to end over HTTP. Leaving and the group page add two `exists` lookups on primary keys; the member list one per row, on `group_required_people`'s primary key; the console one grouped count per page (only for the lists of groups the caller can see).
+Setting "everyone" is one `insert … select` over the active people (the `users` table, 3,000 rows), one `update` of their pending requests, one outbox insert of their events (`unnest`), one `insert … select` of their notifications (`unnest`) with one outbox insert of those events, and one audit entry: a few statements whatever the size. Measured by `requiring_everyone_of_3000_people` (ignored; `cargo test -p beacon-server --test required_groups -- --ignored --nocapture`), 3,000 active people, on the Mac, end to end over HTTP: the preview **19–22 ms** (debug), **10–11 ms** (release); requiring everyone (2,999 people added, 2,999 `membership.changed` events, 2,998 notifications and their events, one audit entry) **138–152 ms** (debug, two runs; 75–86 ms before the notifications) and **111–114 ms** (release, three runs). Leaving and the group page add two `exists` lookups on primary keys; the member list one per row, on `group_required_people`'s primary key; the console one grouped count per page (only for the lists of groups the caller can see).
 
 ---
 
@@ -259,7 +268,9 @@ Setting "everyone" is one `insert … select` over the active people (the `users
 - **Races** (each queues requests behind a lock the test holds, then lets go): a requirement set while someone leaves (both orders: the leave first is undone, the leave second is `409`); set while someone is deactivated (both orders: added then deactivated, or not added); **an invite accepted while "everyone" is being set** (the test holds the required-groups lock and queues the setting and the acceptance behind it, in both orders, then lets go: the new person is a member either way); two admins setting different scopes at once (one wins, memberships from both stay, `required_set` then `required_changed`); the caller demoted while their setting or stopping waited (`403`, nothing changed). The acceptance race is tested through the lock itself: without it, nothing queues, and the one interleaving it prevents (each transaction reading before the other commits) can't be forced from outside, so the module's comment and decision 6 carry the argument.
 - **Audit log:** `Action::ALL`, the hidden-group allowlist for the new actions (counts dropped, who kept), filters know them.
 - **Contract:** OpenAPI drift; `packages/api`; `groups.contract.ts`; `ApiErrorCode`; `AUDIT_ACTIONS`.
-- **Performance:** `requiring_everyone_of_3000_people` (ignored): 3,000 active people, require everyone, time the request and check one audit entry and 3,000 events.
+- **Telling them:** everyone a requirement adds is told, naming whoever set it, and nobody else (not members already, not whoever set it, not sample people); the notification lists, counts as unread and sends `notification.created`; a change that adds nobody tells nobody; people who join later (invite, reactivation) are told who required it.
+- **Deleted groups:** setting, previewing, reading and stopping a deleted group's requirement, and leaving it, are `404`; its requirement stays, and its row says so with no actions but Restore; nobody joins it meanwhile; restoring it adds, tells and audits whoever became active meanwhile; restoring a group that isn't required adds nobody.
+- **Performance:** `requiring_everyone_of_3000_people` (ignored): 3,000 active people, require everyone, time the request and check one audit entry, 2,999 membership events and 2,998 notifications with their events.
 
 **TypeScript (Vitest):** `lib/groupsAdmin.ts` (the `required` filter in the address, menu actions from `viewer`, API calls, labels); the page (badge text, the filter, each menu item only as `viewer` allows); the requirement dialog (radios, the picker prefilled when editing, the preview text and its live region, the consequences copy, saving each scope, refusals in the alert); Stop requiring (both confirmations); `GroupHeader` (Leave unavailable with its help when required); `MembersPanel` (badge and unavailable Remove for managers, nothing for others); `lib/auditLog.ts` labels; mobile `canRemoveMember` and `KNOWN_CODES`.
 
@@ -277,8 +288,9 @@ Setting "everyone" is one `insert … select` over the active people (the `users
 8. Web: console (filter, badge, menu, dialogs), group page, members, audit labels.
 9. Mobile: `KNOWN_CODES`, `canRemoveMember`.
 10. Changelog; the full gate; the board ("Ready for review").
-11. When Fomalhaut part 2 is on `develop`: merge it; the new rules refuse deleted groups (`unless_deleted`, the table test); restore keeps the requirement. **Not yet** (2027-01-02: develop is at 0.0.43 with Eltanin merged in; part 2 is still in review).
-12. **Last, waiting for part 2:** the "You've been added to Design, a required group" notification, on part 2's group notifications: a new kind `group_required_added` (the kind check and `notifications_group_kind_check` widened in 0021, or the next free number if 0021 has shipped), written in one statement for everyone a requirement or an activation adds (`add_covered` and `join_required` have the IDs), shown while they can see the group (`show_group_notification`), rendered on web (`notificationItem.ts`) and mobile (`lib/notifications.ts`). Until then, the `membership.changed` event puts the group in the person's list, and the group page says it's required.
+11. Security review fixes: a requirement never crosses the sample line; the 500 cap counts different people. **Done.**
+12. Fomalhaut part 2 merged (0.0.45): the new rules refuse deleted groups (the table test), a deleted group's requirement stays inert, restoring catches up (`restored`). **Done.**
+13. The `required_group_added` notification: kind and constraints widened in 0021 (unreleased), `set_by`, one statement for everyone a requirement, an activation or a restore adds, rendered by core's wording on web and mobile. **Done.**
 
 ## Follow-ups
 
