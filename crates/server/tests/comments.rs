@@ -816,7 +816,7 @@ async fn listing_and_counting_comments_reads_only_the_posts_own(db: PgPool) {
     .await;
     assert!(list.contains("comments_listed_post_idx"), "{list}");
     assert!(list.contains("comments_listed_parent_idx"), "{list}");
-    let total = plan(&app, comments::TOTAL_SQL, &[post.clone()]).await;
+    let total = plan(&app, comments::TOTAL_SQL, std::slice::from_ref(&post)).await;
     assert!(total.contains("comments_listed_post_idx"), "{total}");
     let counts = plan(&app, comments::COUNTS_SQL, &[json!([post])]).await;
     assert!(counts.contains("comments_listed_post_idx"), "{counts}");
