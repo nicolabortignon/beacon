@@ -437,8 +437,8 @@ async fn admins_move_people_between_member_and_admin(db: PgPool) {
     assert_eq!(
         app.audited("user.role_changed", mo.id).await,
         [
-            json!({"from": "member", "to": "admin"}),
-            json!({"from": "admin", "to": "member"})
+            json!({"from": "member", "to": "admin", "invitesRevoked": 0}),
+            json!({"from": "admin", "to": "member", "invitesRevoked": 0})
         ]
     );
     let entries = app.audit("user.role_changed").await;
@@ -1201,6 +1201,325 @@ async fn changes_to_people_are_rate_limited(db: PgPool) {
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
 }
 
+// Changes decided by who the actor is once the console's lock is theirs, not as their session saw
+// them when the request arrived.
+
+/// Holds the console's lock in a transaction of the test's own, until it's rolled back.
+async fn hold_console_lock(app: &TestApp) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query("select pg_advisory_xact_lock(1346719568, 1)")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held
+}
+
+async fn set_role(app: &TestApp, id: Uuid, role: &str) {
+    sqlx::query("update users set org_role = $2 where id = $1")
+        .bind(id)
+        .bind(role)
+        .execute(&app.db)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_owner_demoted_while_waiting_cant_make_anyone_owner(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let otto = app.person("Otto Owner", "owner").await;
+    let mo = app.person("Mo Member", "member").await;
+    let held = hold_console_lock(&app).await;
+    let himself = send_in_background(&app, change_role(&otto, otto.id, "owner"));
+    let someone = send_in_background(&app, change_role(&otto, mo.id, "owner"));
+    until_waiting_for_locks(&app, 2).await;
+    set_role(&app, otto.id, "admin").await;
+    held.rollback().await.unwrap();
+
+    assert_eq!(himself.await.unwrap().0, StatusCode::FORBIDDEN);
+    assert_eq!(someone.await.unwrap().0, StatusCode::FORBIDDEN);
+    assert_eq!(status_of(&app, otto.id).await.1, "admin");
+    assert_eq!(status_of(&app, mo.id).await.1, "member");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_admin_demoted_while_waiting_changes_nobody(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let gone = app.person("Gil Gone", "member").await;
+    app.deactivate(&gone).await;
+    invite(&app, &owner, "ivy@example.com", json!({})).await;
+    let ivy = invited_id(&app, "ivy@example.com").await;
+    // Two at a time, as the test database's pool is small.
+    let rounds = vec![
+        vec![
+            ada.post(&person_uri(mo.id, "/deactivate")),
+            ada.post(&person_uri(gone.id, "/reactivate")),
+        ],
+        vec![
+            change_role(&ada, mo.id, "admin"),
+            ada.post(&person_uri(ivy, "/invite")),
+        ],
+        vec![ada.delete(&person_uri(ivy, "/invite"))],
+    ];
+    for calls in rounds {
+        set_role(&app, ada.id, "admin").await;
+        let held = hold_console_lock(&app).await;
+        let count = calls.len() as i64;
+        let waiting: Vec<_> = calls
+            .into_iter()
+            .map(|call| send_in_background(&app, call))
+            .collect();
+        until_waiting_for_locks(&app, count).await;
+        set_role(&app, ada.id, "member").await;
+        held.rollback().await.unwrap();
+        for request in waiting {
+            let (status, problem) = request.await.unwrap();
+            assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+        }
+    }
+    assert_eq!(
+        status_of(&app, mo.id).await,
+        ("active".into(), "member".into())
+    );
+    assert_eq!(status_of(&app, gone.id).await.0, "deactivated");
+    assert_eq!(status_of(&app, ivy).await.0, "invited");
+    assert_eq!(app.audit("invite.created").await.len(), 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn someone_deactivated_while_waiting_changes_nobody(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let held = hold_console_lock(&app).await;
+    let request = send_in_background(&app, ada.post(&person_uri(mo.id, "/deactivate")));
+    until_waiting_for_locks(&app, 1).await;
+    app.deactivate(&ada).await;
+    held.rollback().await.unwrap();
+
+    assert_eq!(request.await.unwrap().0, StatusCode::FORBIDDEN);
+    assert_eq!(status_of(&app, mo.id).await.0, "active");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn members_change_nobody(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let member = app.person("Max Member", "member").await;
+    let mo = app.person("Mo Member", "member").await;
+    let gone = app.person("Gil Gone", "member").await;
+    app.deactivate(&gone).await;
+    invite(&app, &owner, "ivy@example.com", json!({})).await;
+    let ivy = invited_id(&app, "ivy@example.com").await;
+
+    for call in [
+        member.post(&person_uri(mo.id, "/deactivate")),
+        member.post(&person_uri(gone.id, "/reactivate")),
+        change_role(&member, mo.id, "admin"),
+        member.post(&person_uri(ivy, "/invite")),
+        member.delete(&person_uri(ivy, "/invite")),
+    ] {
+        assert_eq!(
+            code(app.send(call).await).await,
+            (StatusCode::FORBIDDEN, json!("forbidden"))
+        );
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn inviting_and_revoking_ask_the_role_after_waiting(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let created = invite(&app, &owner, "ivy@example.com", json!({})).await;
+    let ivy = invited_id(&app, "ivy@example.com").await;
+    let invite_id: Uuid = created["invite"]["id"].as_str().unwrap().parse().unwrap();
+
+    // Inviting waits for the address; revoking waits for the invite.
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended(lower($1), 0))")
+        .bind("new@example.com")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    sqlx::query("select 1 from invites where id = $1 for update")
+        .bind(invite_id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let inviting = send_in_background(
+        &app,
+        ada.post("/api/v1/invites")
+            .json(json!({"email": "new@example.com"})),
+    );
+    let revoking = send_in_background(&app, ada.delete(&format!("/api/v1/invites/{invite_id}")));
+    until_waiting_for_locks(&app, 2).await;
+    set_role(&app, ada.id, "member").await;
+    held.rollback().await.unwrap();
+
+    for request in [inviting, revoking] {
+        let (status, problem) = request.await.unwrap();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+    }
+    assert_eq!(status_of(&app, ivy).await.0, "invited");
+    assert_eq!(app.audit("invite.created").await.len(), 1);
+    assert!(app.audit("invite.revoked").await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn inviting_someone_removed_meanwhile_invites_them_afresh(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let created = invite(&app, &owner, "ivy@example.com", json!({})).await;
+    let ivy = invited_id(&app, "ivy@example.com").await;
+    let invite_id: Uuid = created["invite"]["id"].as_str().unwrap().parse().unwrap();
+
+    // Inviting Ivy again waits for her invite while someone removes her.
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query("select 1 from invites where id = $1 for update")
+        .bind(invite_id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let inviting = send_in_background(
+        &app,
+        owner
+            .post("/api/v1/invites")
+            .json(json!({"email": "ivy@example.com", "displayName": "Ivy"})),
+    );
+    until_waiting_for_locks(&app, 1).await;
+    sqlx::query("update invites set revoked_at = now() where id = $1")
+        .bind(invite_id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    sqlx::query("delete from users where id = $1")
+        .bind(ivy)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held.commit().await.unwrap();
+
+    let (status, answer) = inviting.await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    let again = invited_id(&app, "ivy@example.com").await;
+    assert_ne!(again, ivy);
+    assert_eq!(entry(&app, &owner, again).await["displayName"], "Ivy");
+}
+
+// Invites carry their sender's authority.
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn demoting_someone_ends_the_invites_they_could_no_longer_send(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let otto = app.person("Otto Owner", "owner").await;
+    let for_admin = invite(&app, &otto, "ada@example.com", json!({"orgRole": "admin"})).await;
+    let for_member = invite(&app, &otto, "mo@example.com", json!({})).await;
+    let ada = invited_id(&app, "ada@example.com").await;
+
+    let (status, _) = answer(app.send(change_role(&owner, otto.id, "admin")).await).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let preview =
+        |created: &Value| Call::get(&format!("/api/v1/invites/{}/preview", token_of(created)));
+    assert_eq!(
+        code(app.send(preview(&for_admin)).await).await,
+        (StatusCode::NOT_FOUND, json!("invite_invalid"))
+    );
+    assert_eq!(
+        app.send(preview(&for_member)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(entry(&app, &owner, ada).await["invite"]["usable"], false);
+    assert_eq!(
+        app.audited("user.role_changed", otto.id).await,
+        [json!({"from": "owner", "to": "admin", "invitesRevoked": 1})]
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_admin_link_from_someone_no_longer_an_owner_makes_nobody_an_admin(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let otto = app.person("Otto Owner", "owner").await;
+    let created = invite(&app, &otto, "ada@example.com", json!({"orgRole": "admin"})).await;
+    let ada = invited_id(&app, "ada@example.com").await;
+    // Demoted some other way than the console, so the invite is still open.
+    set_role(&app, otto.id, "member").await;
+
+    let accept = app
+        .send(
+            Call::post(&format!("/api/v1/invites/{}/accept", token_of(&created))).json(json!({
+                "displayName": "Ada", "password": PASSWORD, "client": "mobile",
+            })),
+        )
+        .await;
+
+    assert_eq!(
+        code(accept).await,
+        (StatusCode::NOT_FOUND, json!("invite_invalid"))
+    );
+    assert_eq!(status_of(&app, ada).await.0, "invited");
+    assert_eq!(entry(&app, &owner, ada).await["invite"]["usable"], false);
+    // Inviting them again takes over from the link that no longer works.
+    let again = invite(&app, &owner, "ada@example.com", json!({"orgRole": "admin"})).await;
+    let old: Uuid = created["invite"]["id"].as_str().unwrap().parse().unwrap();
+    let new: Uuid = again["invite"]["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        app.audited("invite.created", new).await,
+        [json!({"email": "ada@example.com", "orgRole": "admin", "replaces": [old]})]
+    );
+    assert_eq!(
+        app.audited("invite.revoked", old).await[0]["via"],
+        "new_link"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn invited_people_who_were_mentioned_can_still_be_removed(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    invite(&app, &owner, "ivy@example.com", json!({})).await;
+    let ivy = invited_id(&app, "ivy@example.com").await;
+    let engines = app.group(&owner, "Engines", "open").await;
+    let mention = format!("Welcome @[Ivy](user:{ivy})");
+    let post = app.write(&owner, &engines, &mention).await;
+    let (status, _) = answer(
+        app.send(
+            owner
+                .post(&format!("/api/v1/posts/{}/comments", id_of(&post)))
+                .json(json!({"body": mention})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, problem) = answer(app.send(owner.delete(&person_uri(ivy, "/invite"))).await).await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT, "{problem}");
+    let left: i64 = sqlx::query_scalar("select count(*) from users where id = $1")
+        .bind(ivy)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
 // The migration.
 
 #[sqlx::test(migrations = false)]
@@ -1266,15 +1585,17 @@ async fn the_migration_gives_open_invites_their_invited_people(db: PgPool) {
     );
     let linked: Vec<(String, bool)> = sqlx::query_as(
         "select i.email::text, i.created_at > now() - interval '36 hours' from invites i \
-         join users u on u.id = i.user_id where u.status = 'invited' order by i.email",
+         join users u on u.id = i.user_id where u.status = 'invited' \
+         order by i.email, i.created_at",
     )
     .fetch_all(&db)
     .await
     .unwrap();
-    // One invite each: for the older address, its newest.
+    // Every open invite points at its person: both of the older address's.
     assert_eq!(
         linked,
         [
+            ("older@example.com".into(), false),
             ("older@example.com".into(), true),
             ("open@example.com".into(), true)
         ]

@@ -207,6 +207,23 @@ pub(crate) async fn add_local_sign_in(
     Ok(())
 }
 
+/// `user`'s organisation role as it is now, if they're active and real (not a sample person):
+/// for checks made inside a transaction, after the locks that order changes to people, rather
+/// than on the role the session was loaded with.
+pub(crate) async fn current_role(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<OrgRole>, ApiError> {
+    let role: Option<String> = sqlx::query_scalar(
+        "select org_role from users where id = $1 and status = 'active' and not is_sample",
+    )
+    .bind(user)
+    .fetch_optional(conn)
+    .await?;
+    role.map(|role| OrgRole::try_from(role).map_err(|error| anyhow::anyhow!(error).into()))
+        .transpose()
+}
+
 /// A person's profile: their account plus their reporting line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

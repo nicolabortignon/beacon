@@ -166,7 +166,10 @@ export interface PersonInvite {
   invitedBy: UserSummary;
   createdAt: string;
   expiresAt: string;
-  /** False once the link no longer works: expired, or its sender was deactivated. */
+  /**
+   * False once the link no longer works: expired, its sender was deactivated, or its sender no
+   * longer holds a role that may send it (an admin link from someone no longer an owner).
+   */
   usable: boolean;
 }
 

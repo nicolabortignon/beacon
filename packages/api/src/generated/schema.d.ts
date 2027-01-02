@@ -3153,7 +3153,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             invitedBy: components["schemas"]["UserSummary"];
-            /** @description Whether the link still works: false once it has expired or its sender was deactivated. */
+            /**
+             * @description Whether the link still works: false once it has expired, its sender was deactivated, or its
+             *     sender no longer holds a role that may send it (an admin link from someone no longer an
+             *     owner).
+             */
             usable: boolean;
         };
         /** @description A person search found. */

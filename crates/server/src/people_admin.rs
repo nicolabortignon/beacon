@@ -26,7 +26,7 @@ use crate::groups::{self, GroupRole};
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::invites::{self, CreateInviteResponse, InviteRole};
 use crate::page::{self, Cursor};
-use crate::users::{OrgRole, UserStatus, UserSummary};
+use crate::users::{self, OrgRole, UserStatus, UserSummary};
 use crate::{AppState, policy};
 
 /// The advisory lock every change to a person's role or status holds, as the two-key form
@@ -84,7 +84,9 @@ pub struct PersonInvite {
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
-    /// Whether the link still works: false once it has expired or its sender was deactivated.
+    /// Whether the link still works: false once it has expired, its sender was deactivated, or its
+    /// sender no longer holds a role that may send it (an admin link from someone no longer an
+    /// owner).
     pub usable: bool,
 }
 
@@ -161,7 +163,10 @@ struct PersonRow {
     invite_id: Option<Uuid>,
     invite_created_at: Option<OffsetDateTime>,
     invite_expires_at: Option<OffsetDateTime>,
-    invite_usable: Option<bool>,
+    /// Whether the invite is still open and its sender still active.
+    invite_open: Option<bool>,
+    invite_role: Option<String>,
+    inviter_role: Option<String>,
     inviter_id: Option<Uuid>,
     inviter_display_name: Option<String>,
     inviter_job_title: Option<String>,
@@ -177,6 +182,15 @@ impl From<PersonRow> for AdminPerson {
             row.inviter_id,
         ) {
             (Some(id), Some(created_at), Some(expires_at), Some(inviter)) => Some(PersonInvite {
+                // And its sender could still send it: demoting them ends the invites they could
+                // no longer send.
+                usable: row.invite_open.unwrap_or(false)
+                    && match (row.inviter_role.as_deref(), row.invite_role.as_deref()) {
+                        (Some(sender), Some(role)) => {
+                            invites::carries_authority(sender, role).unwrap_or(false)
+                        }
+                        _ => false,
+                    },
                 id,
                 invited_by: UserSummary {
                     id: inviter,
@@ -186,7 +200,6 @@ impl From<PersonRow> for AdminPerson {
                 },
                 created_at,
                 expires_at,
-                usable: row.invite_usable.unwrap_or(false),
             }),
             _ => None,
         };
@@ -231,12 +244,13 @@ macro_rules! select_people {
                     inv.id as invite_id, inv.created_at as invite_created_at, \
                     inv.expires_at as invite_expires_at, \
                     (inv.revoked_at is null and inv.expires_at > now() and b.status = 'active') \
-                        as invite_usable, \
+                        as invite_open, \
+                    inv.org_role as invite_role, b.org_role as inviter_role, \
                     b.id as inviter_id, b.display_name as inviter_display_name, \
                     b.job_title as inviter_job_title, b.department as inviter_department \
              from users u \
              left join lateral ( \
-                 select i.id, i.created_at, i.expires_at, i.revoked_at, i.invited_by \
+                 select i.id, i.created_at, i.expires_at, i.revoked_at, i.invited_by, i.org_role \
                  from invites i \
                  where i.user_id = u.id and u.status = 'invited' and i.accepted_at is null \
                  order by i.created_at desc, i.id desc limit 1 \
@@ -296,10 +310,12 @@ impl AdminPeopleQuery {
             })
         });
         // Control characters are spaces, as in search (a NUL can't even reach Postgres).
-        let q = crate::search::clean(self.q.as_deref()).to_lowercase();
+        let q = crate::search::clean(self.q.as_deref());
+        // Counted as given: lower-casing can change how many characters there are.
         if q.chars().count() > MAX_QUERY {
             errors.push(FieldError::new("q", "Use at most 100 characters."));
         }
+        let q = q.to_lowercase();
         let pattern = (!q.is_empty()).then(|| format!("%{}%", crate::users::like_escape(&q)));
         let limit = collect(
             &mut errors,
@@ -433,15 +449,28 @@ fn parse_id(id: &str) -> Result<Uuid, ApiError> {
     id.parse().map_err(|_| ApiError::NotFound)
 }
 
-/// Takes the console's lock, then locks the person `id` (`for no key update`, which leaves chat's
-/// `for key share` reads of people alone). `404` when there's nobody with that ID; `403` for
-/// sample people, who are removed with the sample data and never changed.
-async fn lock_target(conn: &mut PgConnection, id: Uuid) -> Result<Target, ApiError> {
+/// Takes the console's lock, then reads who the caller is now: their role as it is once every
+/// change ahead of theirs has committed, not as their session saw it when the request arrived
+/// (they may have been demoted or deactivated while it waited). `403` unless they may still
+/// manage people. Every rule is checked against the role this returns.
+async fn lock_console(conn: &mut PgConnection, auth: &AuthSession) -> Result<OrgRole, ApiError> {
     sqlx::query("select pg_advisory_xact_lock($1, $2)")
         .bind(LOCK_CLASS)
         .bind(LOCK_KEY)
         .execute(&mut *conn)
         .await?;
+    let role = users::current_role(conn, auth.user.id)
+        .await?
+        .filter(|role| policy::can_manage_people(*role));
+    role.ok_or(ApiError::Forbidden(
+        "Only owners and admins can manage people.",
+    ))
+}
+
+/// Locks the person `id` (`for no key update`, which leaves chat's `for key share` reads of
+/// people alone), after [`lock_console`]. `404` when there's nobody with that ID; `403` for
+/// sample people, who are removed with the sample data and never changed.
+async fn lock_target(conn: &mut PgConnection, id: Uuid) -> Result<Target, ApiError> {
     let row: Option<(String, String, bool)> = sqlx::query_as(
         "select org_role, status, is_sample from users where id = $1 for no key update",
     )
@@ -521,9 +550,10 @@ pub(crate) async fn change_role(
     let id = parse_id(&id)?;
     let to = request.org_role;
     let mut tx = auth.db.begin().await?;
+    let actor = lock_console(&mut tx, &auth).await?;
     let target = lock_target(&mut tx, id).await?;
     expect_status(&target, UserStatus::Active)?;
-    policy::change_org_role(auth.user.org_role, target.org_role, to)?;
+    policy::change_org_role(actor, target.org_role, to)?;
     if target.org_role != to {
         rate_limit(&state, &auth)?;
         let others = active_owners(&mut tx, Some(target.id)).await?;
@@ -534,13 +564,19 @@ pub(crate) async fn change_role(
             .execute(&mut *tx)
             .await?;
         follow_in_company_group(&mut tx, target.id, to).await?;
+        let invites_revoked =
+            revoke_invites_beyond(&mut tx, target.id, target.org_role, to).await?;
         audit::record(
             &mut tx,
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::UserRoleChanged,
                 target_id: Some(target.id),
-                details: json!({"from": target.org_role.as_str(), "to": to.as_str()}),
+                details: json!({
+                    "from": target.org_role.as_str(),
+                    "to": to.as_str(),
+                    "invitesRevoked": invites_revoked,
+                }),
                 ip: auth.meta.ip,
             },
         )
@@ -550,6 +586,36 @@ pub(crate) async fn change_role(
     tx.commit().await?;
     state.realtime().wake();
     Ok(Json(person))
+}
+
+/// Revokes the working invites `user` sent that someone with organisation role `to` couldn't
+/// send (an owner's admin links, when they stop being an owner): an invite carries its sender's
+/// authority. Accepting checks the sender's role too; this ends the links at once, and counts
+/// them for the audit entry.
+async fn revoke_invites_beyond(
+    conn: &mut PgConnection,
+    user: Uuid,
+    from: OrgRole,
+    to: OrgRole,
+) -> Result<u64, sqlx::Error> {
+    let lost: Vec<&str> = [InviteRole::Admin, InviteRole::Member]
+        .into_iter()
+        .filter(|role| policy::can_invite_as(from, *role) && !policy::can_invite_as(to, *role))
+        .map(InviteRole::as_str)
+        .collect();
+    if lost.is_empty() {
+        return Ok(0);
+    }
+    Ok(sqlx::query(
+        "update invites set revoked_at = now() \
+         where invited_by = $1 and org_role = any($2) \
+           and accepted_at is null and revoked_at is null and expires_at > now()",
+    )
+    .bind(user)
+    .bind(&lost)
+    .execute(conn)
+    .await?
+    .rows_affected())
 }
 
 /// Moves `user`'s role in the company group to the one that goes with organisation role `role`,
@@ -605,12 +671,9 @@ pub(crate) async fn deactivate(
     may_manage_people(&auth)?;
     let id = parse_id(&id)?;
     let mut tx = auth.db.begin().await?;
+    let actor = lock_console(&mut tx, &auth).await?;
     let target = lock_target(&mut tx, id).await?;
-    policy::deactivate_person(
-        auth.user.org_role,
-        target.org_role,
-        target.id == auth.user.id,
-    )?;
+    policy::deactivate_person(actor, target.org_role, target.id == auth.user.id)?;
     if target.status == UserStatus::Deactivated {
         let person = load(&mut tx, target.id).await?;
         return Ok(Json(person));
@@ -687,8 +750,9 @@ pub(crate) async fn reactivate(
     may_manage_people(&auth)?;
     let id = parse_id(&id)?;
     let mut tx = auth.db.begin().await?;
+    let actor = lock_console(&mut tx, &auth).await?;
     let target = lock_target(&mut tx, id).await?;
-    policy::reactivate_person(auth.user.org_role, target.org_role)?;
+    policy::reactivate_person(actor, target.org_role)?;
     if target.status == UserStatus::Active {
         let person = load(&mut tx, target.id).await?;
         return Ok(Json(person));
@@ -731,17 +795,13 @@ async fn lock_invited(
     auth: &AuthSession,
     id: Uuid,
 ) -> Result<InvitedTarget, ApiError> {
-    sqlx::query("select pg_advisory_xact_lock($1, $2)")
-        .bind(LOCK_CLASS)
-        .bind(LOCK_KEY)
-        .execute(&mut *conn)
-        .await?;
+    let actor = lock_console(conn, auth).await?;
     let open_invites = invites::lock_open_invites(conn, id).await?;
     let target = lock_target(conn, id).await?;
     expect_status(&target, UserStatus::Invited)?;
     let role = InviteRole::for_org_role(target.org_role)
         .ok_or_else(|| anyhow::anyhow!("an invited person is an owner"))?;
-    if !policy::can_invite_as(auth.user.org_role, role) {
+    if !policy::can_invite_as(actor, role) {
         return Err(ApiError::Forbidden(
             "Only owners can renew or revoke an admin's invite.",
         ));

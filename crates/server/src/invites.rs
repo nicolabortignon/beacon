@@ -254,12 +254,16 @@ pub(crate) async fn create(
         .bind(&email)
         .execute(&mut *tx)
         .await?;
+    let actor = current_role(&mut tx, &auth, "Only owners and admins can invite people.").await?;
+    if !policy::can_invite_as(actor, role) {
+        return Err(ApiError::Forbidden("Only owners can invite admins."));
+    }
     let account: Option<(Uuid, String)> =
         sqlx::query_as("select id, status from users where email = $1::citext")
             .bind(&email)
             .fetch_optional(&mut *tx)
             .await?;
-    let person = match account {
+    let (person, replaces) = match account {
         Some((_, status)) if status == "active" => {
             return Err(ApiError::EmailTaken(
                 "Someone already has an account with this email address.",
@@ -267,28 +271,47 @@ pub(crate) async fn create(
         }
         Some((id, status)) if status == "invited" => {
             // Their invites first, then their person: the order accepting locks them in.
-            lock_open_invites(&mut tx, id).await?;
-            sqlx::query("select 1 from users where id = $1 for no key update")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-            if has_usable_invite(&mut tx, id).await? {
-                return Err(ApiError::EmailTaken(
-                    "This email address already has a pending invite. Revoke it to send a new one.",
-                ));
+            let open = lock_open_invites(&mut tx, id).await?;
+            let now: Option<String> =
+                sqlx::query_scalar("select status from users where id = $1 for no key update")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            match now.as_deref() {
+                Some("invited") => {
+                    if has_usable_invite(&mut tx, id).await? {
+                        return Err(ApiError::EmailTaken(
+                            "This email address already has a pending invite. Revoke it to send \
+                             a new one.",
+                        ));
+                    }
+                    // Their link no longer works: this invite takes over, with what it says, and
+                    // the links that stopped working are revoked.
+                    sqlx::query(
+                        "update users set org_role = $2, \
+                             display_name = coalesce($3, display_name), updated_at = now() \
+                         where id = $1",
+                    )
+                    .bind(id)
+                    .bind(role.as_str())
+                    .bind(&display_name)
+                    .execute(&mut *tx)
+                    .await?;
+                    revoke_all(&mut tx, &auth, &open, json!({"via": "new_link"})).await?;
+                    (id, open)
+                }
+                // Removed from the console while this waited: the address is free again.
+                None => (
+                    create_invited_person(&mut tx, &email, display_name.as_deref(), role).await?,
+                    Vec::new(),
+                ),
+                // They accepted while this waited.
+                Some(_) => {
+                    return Err(ApiError::EmailTaken(
+                        "Someone already has an account with this email address.",
+                    ));
+                }
             }
-            // Their link no longer works: this invite takes over, with what it says.
-            sqlx::query(
-                "update users set org_role = $2, display_name = coalesce($3, display_name), \
-                     updated_at = now() \
-                 where id = $1",
-            )
-            .bind(id)
-            .bind(role.as_str())
-            .bind(&display_name)
-            .execute(&mut *tx)
-            .await?;
-            id
         }
         Some(_) => {
             return Err(ApiError::EmailTaken(
@@ -296,22 +319,12 @@ pub(crate) async fn create(
                  instead.",
             ));
         }
-        None => {
-            let id = Uuid::now_v7();
-            sqlx::query(
-                "insert into users (id, email, display_name, org_role, status) \
-                 values ($1, $2::citext, $3, $4, 'invited')",
-            )
-            .bind(id)
-            .bind(&email)
-            .bind(display_name.as_deref().unwrap_or_default())
-            .bind(role.as_str())
-            .execute(&mut *tx)
-            .await?;
-            id
-        }
+        None => (
+            create_invited_person(&mut tx, &email, display_name.as_deref(), role).await?,
+            Vec::new(),
+        ),
     };
-    let issued = issue(&mut tx, &auth, person, role, &[]).await?;
+    let issued = issue(&mut tx, &auth, person, role, &replaces).await?;
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
@@ -321,6 +334,41 @@ pub(crate) async fn create(
         }),
     )
         .into_response())
+}
+
+/// The caller's organisation role now, not as their session saw it when the request began: they
+/// may have been demoted or deactivated while it waited for a lock. `Forbidden(message)` if they
+/// can no longer manage invites.
+async fn current_role(
+    conn: &mut PgConnection,
+    auth: &AuthSession,
+    message: &'static str,
+) -> Result<OrgRole, ApiError> {
+    users::current_role(conn, auth.user.id)
+        .await?
+        .filter(|role| policy::can_manage_invites(*role))
+        .ok_or(ApiError::Forbidden(message))
+}
+
+/// Creates an invited person with `email`, the name to suggest, if any, and `role`.
+async fn create_invited_person(
+    conn: &mut PgConnection,
+    email: &str,
+    display_name: Option<&str>,
+    role: InviteRole,
+) -> Result<Uuid, sqlx::Error> {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "insert into users (id, email, display_name, org_role, status) \
+         values ($1, $2::citext, $3, $4, 'invited')",
+    )
+    .bind(id)
+    .bind(email)
+    .bind(display_name.unwrap_or_default())
+    .bind(role.as_str())
+    .execute(conn)
+    .await?;
+    Ok(id)
 }
 
 /// A new invite and its token, which is in no other place.
@@ -402,16 +450,32 @@ pub(crate) async fn lock_open_invites(
 }
 
 /// Whether `person` has an invite whose link still works: not used, revoked or expired, from
-/// someone still active.
-async fn has_usable_invite(conn: &mut PgConnection, person: Uuid) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "select exists (select 1 from invites i join users b on b.id = i.invited_by \
+/// someone still active who could still send it ([`carries_authority`]).
+async fn has_usable_invite(conn: &mut PgConnection, person: Uuid) -> Result<bool, ApiError> {
+    let open: Vec<(String, String)> = sqlx::query_as(
+        "select b.org_role, i.org_role from invites i join users b on b.id = i.invited_by \
          where i.user_id = $1 and i.accepted_at is null and i.revoked_at is null \
-           and i.expires_at > now() and b.status = 'active')",
+           and i.expires_at > now() and b.status = 'active'",
     )
     .bind(person)
-    .fetch_one(conn)
-    .await
+    .fetch_all(conn)
+    .await?;
+    for (sender, role) in open {
+        if carries_authority(&sender, &role)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether an invite for `role` (as stored) still carries its sender's authority: whether someone
+/// with the sender's current organisation role (as stored) may send it. An invite carries its
+/// sender's authority, so it stops working when they're demoted below it (and when they're
+/// deactivated, which callers check).
+pub(crate) fn carries_authority(sender: &str, role: &str) -> Result<bool, ApiError> {
+    let sender = OrgRole::try_from(sender.to_owned()).map_err(anyhow::Error::msg)?;
+    let role = InviteRole::try_from(role.to_owned()).map_err(anyhow::Error::msg)?;
+    Ok(policy::can_invite_as(sender, role))
 }
 
 /// Revokes `invites` (locked by [`lock_open_invites`]), auditing each with `details` added to its
@@ -539,7 +603,8 @@ pub(crate) async fn revoke(
         return Err(ApiError::NotFound);
     };
     let invite_role = InviteRole::try_from(role).map_err(anyhow::Error::msg)?;
-    if !policy::can_revoke_invite(auth.user.org_role, invite_role) {
+    let actor = current_role(&mut tx, &auth, "Only owners and admins can revoke invites.").await?;
+    if !policy::can_revoke_invite(actor, invite_role) {
         return Err(ApiError::Forbidden(
             "Only owners can revoke invites for admins.",
         ));
@@ -578,6 +643,7 @@ struct OpenInvite {
     revoked: bool,
     expired: bool,
     inviter_active: bool,
+    inviter_role: String,
 }
 
 /// The invite a link's token belongs to, if it can still be used. An invite carries its
@@ -591,7 +657,7 @@ async fn usable_invite(db: &PgPool, hash: Option<TokenHash>) -> Result<OpenInvit
                 nullif(p.display_name, '') as display_name, \
                 i.accepted_at is not null as accepted, \
                 i.revoked_at is not null as revoked, i.expires_at <= now() as expired, \
-                b.status = 'active' as inviter_active \
+                b.status = 'active' as inviter_active, b.org_role as inviter_role \
          from invites i join users b on b.id = i.invited_by \
          left join users p on p.id = i.user_id and p.status = 'invited' \
          where i.token_hash = $1",
@@ -601,7 +667,12 @@ async fn usable_invite(db: &PgPool, hash: Option<TokenHash>) -> Result<OpenInvit
     .await?;
     match invite {
         None => Err(ApiError::InviteInvalid),
-        Some(invite) if invite.accepted || invite.revoked || !invite.inviter_active => {
+        Some(invite)
+            if invite.accepted
+                || invite.revoked
+                || !invite.inviter_active
+                || !carries_authority(&invite.inviter_role, invite.org_role.as_str())? =>
+        {
             Err(ApiError::InviteInvalid)
         }
         Some(invite) if invite.expired => Err(ApiError::InviteExpired),
@@ -701,15 +772,15 @@ pub(crate) async fn accept(
         .await?;
 
     let mut tx = db.begin().await?;
-    let (still_open, person): (bool, Option<Uuid>) = sqlx::query_as(
+    let (open, sender, person): (bool, String, Option<Uuid>) = sqlx::query_as(
         "select i.accepted_at is null and i.revoked_at is null and i.expires_at > now() \
-                and b.status = 'active', i.user_id \
+                and b.status = 'active', b.org_role, i.user_id \
          from invites i join users b on b.id = i.invited_by where i.id = $1 for update of i",
     )
     .bind(invite.id)
     .fetch_one(&mut *tx)
     .await?;
-    if !still_open {
+    if !open || !carries_authority(&sender, invite.org_role.as_str())? {
         return Err(ApiError::InviteInvalid);
     }
     let new = NewLocalUser {

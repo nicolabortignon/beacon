@@ -17,8 +17,10 @@ alter table users add constraint users_invited_not_owner_check
 alter table invites add column user_id uuid references users (id) on delete set null;
 create index invites_user_idx on invites (user_id) where user_id is not null;
 
--- Each open invite (not accepted, revoked or expired), one per address, the newest, gets its
--- invited person. Their name is empty until they accept.
+-- Each address with an open invite (not accepted, revoked or expired) gets its invited person,
+-- with the newest invite's role, and every open invite for the address points at them, so each
+-- link still works and revoking any of them removes the person. Their name is empty until they
+-- accept.
 with pending as (
     select distinct on (lower(i.email::text)) i.id, i.email, i.org_role, i.created_at
     from invites i
@@ -33,8 +35,9 @@ invited as (
     returning id, email
 )
 update invites i set user_id = invited.id
-from pending join invited on invited.email = pending.email
-where i.id = pending.id;
+from invited
+where i.email = invited.email
+  and i.accepted_at is null and i.revoked_at is null and i.expires_at > now();
 
 -- The admin console's list: everyone, whatever their status, by name, and people without a name
 -- yet by their email address. (The directory's index holds active people only.)
