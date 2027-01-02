@@ -110,7 +110,7 @@ function cellName(image: Attachment, cell: GridCell, count: number): string {
 }
 
 export interface ImageGridProps {
-  images: Attachment[];
+  images: readonly Attachment[];
   /** Opens the image at `index` (in the lightbox). */
   onOpen: (index: number) => void;
   /** The pointer or focus has reached an image: a chance to get the lightbox ready. */
@@ -130,12 +130,6 @@ export function ImageGrid({images, onOpen, onReach}: ImageGridProps) {
 
   if (kind === 'single') {
     const image = images[0]!;
-    const width = image.width ?? 4;
-    const height = image.height ?? 3;
-    const frame: CSSProperties = {
-      aspectRatio: `${width} / ${height}`,
-      width: `min(100%, ${Math.round((SINGLE_MAX_HEIGHT * width) / height)}px)`
-    };
     return (
       <div
         role="group"
@@ -143,13 +137,7 @@ export function ImageGrid({images, onOpen, onReach}: ImageGridProps) {
         data-layout={kind}
         onPointerEnter={onReach}
         onFocus={onReach}>
-        <Button
-          aria-label={cellName(image, cells[0]!, 1)}
-          className={renderProps => singleButton(renderProps)}
-          style={frame}
-          onPress={() => onOpen(0)}>
-          <CellContent image={image} cell={cells[0]!} />
-        </Button>
+        <SingleImage image={image} name={cellName(image, cells[0]!, 1)} onOpen={() => onOpen(0)} />
       </div>
     );
   }
@@ -179,6 +167,40 @@ export function ImageGrid({images, onOpen, onReach}: ImageGridProps) {
     </div>
   );
 }
+
+/**
+ * One image at its own shape, as wide as the column allows and no taller than 480 pixels, at its
+ * `large` variant: a button named `name` that opens it (in the lightbox). A post's only grid image,
+ * and each image its body places (see PlacedImage).
+ */
+export function SingleImage({
+  image,
+  name,
+  onOpen
+}: {
+  image: Attachment;
+  name: string;
+  onOpen: () => void;
+}) {
+  const width = image.width ?? 4;
+  const height = image.height ?? 3;
+  const frame: CSSProperties = {
+    aspectRatio: `${width} / ${height}`,
+    width: `min(100%, ${Math.round((SINGLE_MAX_HEIGHT * width) / height)}px)`
+  };
+  return (
+    <Button
+      aria-label={name}
+      className={renderProps => singleButton(renderProps)}
+      style={frame}
+      onPress={onOpen}>
+      <CellContent image={image} cell={SINGLE_CELL} />
+    </Button>
+  );
+}
+
+/** The cell of an image on its own (see gridLayout). */
+const SINGLE_CELL: GridCell = {index: 0, variant: 'large', more: 0, box: null};
 
 /**
  * How wide `cell`'s image shows, for the browser to choose its variant: on its own, at its shape

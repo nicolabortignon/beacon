@@ -93,5 +93,20 @@
     "name": "a divider alone has no excerpt",
     "input": "---",
     "excerpt": null
+  },
+  {
+    "name": "an image block between paragraphs adds nothing",
+    "input": "Team offsite\n\n![The view](attachment:01940000-0000-7000-8000-00000000000a)\n\nSee you there",
+    "excerpt": "Team offsite · See you there"
+  },
+  {
+    "name": "a paragraph split by an image block",
+    "input": "Look:\n![The view](attachment:01940000-0000-7000-8000-00000000000a)\nMore to come",
+    "excerpt": "Look: More to come"
+  },
+  {
+    "name": "a body with only image blocks has no excerpt",
+    "input": "![The view](attachment:01940000-0000-7000-8000-00000000000a)\n\n![](attachment:01940000-0000-7000-8000-00000000000b)",
+    "excerpt": null
   }
 ]

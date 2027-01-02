@@ -607,4 +607,12 @@ describe('bodyProblem', () => {
     // Nesting too deep is reported first, as the server does.
     expect(bodyProblem(`${'> '.repeat(20)}deep\n\n>> Hello\n    - there`, none)).toBe(TOO_DEEP);
   });
+
+  it('refuses an image in the text described in more than 300 characters, as the server does', () => {
+    const image = (alt: string) => `Intro\n\n![${alt}](attachment:0190a5d4-0000-7000-d000-000000000001)`;
+    expect(bodyProblem(image('é'.repeat(300)), none)).toBeNull();
+    expect(bodyProblem(image('é'.repeat(301)), none)).toBe(
+      'Describe each image in the text in at most 300 characters.'
+    );
+  });
 });
