@@ -19,8 +19,9 @@
 //!   the owner adding sample data, before the run's transaction begins, and the transaction gives
 //!   each to its person and attaches it. A run that fails takes them back, rows then files; if the
 //!   server stops, the clean-up deletes them, files and all, as unattached uploads a day later.
-//! - **Removed** with the sample people (see `remove`): their rows in the removal's transaction,
-//!   their files once it has committed.
+//! - **Removed** with the sample people (see `remove`): let go of in the removal's transaction
+//!   (a change of no size, so it never holds `media_totals`), their rows and files deleted once it
+//!   has committed ([`purge`]), or by the hourly clean-up if that's cut off.
 //!
 //! [`MediaStore::copy`]: crate::media::store::MediaStore::copy
 
@@ -377,9 +378,37 @@ impl Stored {
     }
 }
 
+/// How many photos' rows [`purge`] deletes a statement. Each statement updates `media_totals`,
+/// whose one row every media row added or deleted on the instance waits for, so each stays short.
+const PURGE_BATCH: usize = 500;
+
+/// Deletes the rows of sample people's photos that a removal let go of, once it has committed,
+/// on `conn` (the run's), [`PURGE_BATCH`] a statement, then their files. If a statement fails, or
+/// the server stops first, the rows left are due for purging (`purge_at`), so the hourly clean-up
+/// deletes them, files and all; nothing serves them meanwhile, since they're detached.
+pub(super) async fn purge(conn: &mut PgConnection, media: &Media, ids: &[Uuid]) {
+    for batch in ids.chunks(PURGE_BATCH) {
+        let deleted: Result<Vec<String>, sqlx::Error> =
+            sqlx::query_scalar("delete from media where id = any($1) returning storage_key")
+                .bind(batch)
+                .fetch_all(&mut *conn)
+                .await;
+        match deleted {
+            Ok(keys) => delete_files(media, &keys).await,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "can't delete sample people's photos; the clean-up will, within the hour"
+                );
+                return;
+            }
+        }
+    }
+}
+
 /// Deletes the files of photos whose rows have gone. A file left behind by a failure is only
 /// wasted space, as in the clean-up.
-pub(super) async fn delete_files(media: &Media, keys: &[String]) {
+async fn delete_files(media: &Media, keys: &[String]) {
     for key in keys {
         if let Err(error) = media.store().delete_prefix(key).await {
             tracing::warn!(%error, key, "can't delete the files of a sample person's photo");

@@ -1906,6 +1906,187 @@ async fn real_peoples_photos_stay_when_sample_data_goes(db: PgPool) {
     assert_eq!(again["user"]["photo"], me["photo"]);
 }
 
+/// Waits until a connection is waiting for a lock on `table`.
+async fn until_waiting_on_table(db: &PgPool, table: &str) {
+    let started = Instant::now();
+    loop {
+        let waiting: bool = sqlx::query_scalar(
+            "select exists (select 1 from pg_locks \
+                            where relation = $1::regclass and not granted)",
+        )
+        .bind(table)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        if waiting {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "nothing waits for {table}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Whether `media_totals` says what the media table holds.
+async fn media_totals_agree(db: &PgPool) -> bool {
+    sqlx::query_scalar(
+        "select t.files = (select count(*) from media) \
+            and t.bytes = (select coalesce(sum(size), 0) from media) \
+         from media_totals t",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// Removal holds what it deletes until it commits, seconds at 3,000 people, but never
+/// `media_totals`' one row, which every media row added or deleted anywhere on the instance
+/// updates: sample people's photos are only let go of in its transaction (no longer theirs, and
+/// due for purging: a change of no size, which leaves the totals alone), and deleted after it.
+/// Here removal is held just before its commit, with everything deleted (its audit entry waits
+/// for the audit log, which the test locks), while a media row is added and deleted from another
+/// connection that gives up on any lock after a second, and a file is uploaded.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn uploads_dont_wait_for_a_removal_in_progress(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let member = app.person("Mo Member", "member").await;
+    add(&app, &owner, 50).await;
+    let photos = scalar(&app.db, "select count(*) from media").await;
+    assert!(photos > 0);
+    let options = app.db.connect_options();
+    let connect = || PgConnection::connect_with(&options);
+    let mut holder = connect().await.unwrap();
+    sqlx::raw_sql("begin; lock table audit_log in share mode")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+
+    let (status, body) = answer(app.send(owner.delete(URI)).await).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    until_waiting_on_table(&app.db, "audit_log").await;
+    assert_eq!(
+        scalar(&app.db, "select count(*) from users where is_sample").await,
+        50,
+        "the removal hasn't committed"
+    );
+
+    let mut uploader = connect().await.unwrap();
+    sqlx::query("set lock_timeout = '1s'")
+        .execute(&mut uploader)
+        .await
+        .unwrap();
+    let added: Result<Uuid, sqlx::Error> = sqlx::query_scalar(
+        "insert into media (owner_id, kind, name, content_type, size, storage_key) \
+         values ($1, 'file', 'notes.pdf', 'application/pdf', 1234, 'test/notes') returning id",
+    )
+    .bind(member.id)
+    .fetch_one(&mut uploader)
+    .await;
+    let added = added.expect("adding media doesn't wait for the removal");
+    sqlx::query("delete from media where id = $1")
+        .bind(added)
+        .execute(&mut uploader)
+        .await
+        .expect("nor does deleting it, as the clean-up does");
+    let upload = tokio::time::timeout(
+        Duration::from_secs(10),
+        app.upload(&member, "notes.pdf", PDF),
+    )
+    .await
+    .expect("an upload doesn't wait for the removal");
+
+    sqlx::query("rollback").execute(&mut holder).await.unwrap();
+    assert_eq!(settled(&app, &owner).await["state"], "none");
+    let left: Vec<Uuid> = ids(&app.db, "select id from media").await;
+    assert_eq!(
+        left,
+        [upload["id"].as_str().unwrap().parse::<Uuid>().unwrap()],
+        "the photos went after the commit"
+    );
+    assert!(media_totals_agree(&app.db).await);
+    assert_eq!(
+        app.audit("sample_data.removed").await[0].details["photos"],
+        photos
+    );
+}
+
+/// Removal deletes the photos' rows and files after it commits. If that fails, or the server
+/// stops first, the rows it let go of are due for purging, so the next hourly clean-up takes them,
+/// files and all, and nothing serves them meanwhile. Here every delete of a media row fails after
+/// the removal commits (it only updates media before).
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn photos_a_removal_couldnt_delete_after_its_commit_go_with_the_next_clean_up(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let member = app.person("Mo Member", "member").await;
+    add(&app, &owner, 50).await;
+    let photos = scalar(&app.db, "select count(*) from media").await;
+    assert_eq!(photos, 33);
+    let photo: Uuid = sqlx::query_scalar(
+        "select photo_media_id from users where photo_media_id is not null order by id limit 1",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let large = format!("/api/v1/media/{photo}/large");
+    assert_eq!(fetch(&app, &member, &large).await.0, StatusCode::OK);
+    sqlx::raw_sql(
+        "create function refuse_media_deletes() returns trigger language plpgsql as $$ \
+         begin raise exception 'media deletes are refused'; end $$; \
+         create trigger refuse_media_deletes before delete on media \
+         for each row execute function refuse_media_deletes()",
+    )
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    remove(&app, &owner).await;
+
+    assert_eq!(
+        scalar(&app.db, "select count(*) from users where is_sample").await,
+        0
+    );
+    assert_eq!(
+        scalar(
+            &app.db,
+            "select count(*) from media where owner_id is null and detached_at is not null \
+             and purge_at <= now()"
+        )
+        .await,
+        photos,
+        "let go of, and due for purging"
+    );
+    assert_eq!(
+        stored_files(&app).0,
+        66,
+        "their files (two each) are still there"
+    );
+    assert_eq!(
+        fetch(&app, &member, &large).await.0,
+        StatusCode::NOT_FOUND,
+        "and never served"
+    );
+    assert!(media_totals_agree(&app.db).await);
+
+    sqlx::raw_sql("drop trigger refuse_media_deletes on media")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let report = beacon_server::cleanup::run(&app.db, app.state.media().unwrap())
+        .await
+        .unwrap()
+        .expect("nobody else is cleaning up");
+    assert_eq!(report.purged_chat_attachments, 33, "{report:?}");
+    assert_eq!(scalar(&app.db, "select count(*) from media").await, 0);
+    assert_eq!(stored_files(&app), (0, 0), "no file is left behind");
+    assert!(media_totals_agree(&app.db).await);
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn removal_refuses_while_real_people_report_to_sample_people(db: PgPool) {

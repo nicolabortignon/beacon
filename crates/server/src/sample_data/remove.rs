@@ -6,10 +6,14 @@
 //! post, group or conversation either commits first, and its row is removed too, or waits and then
 //! finds it gone.
 //!
-//! Photos: sample people's photos (current, or removed by an admin) go with them, their rows in
-//! the transaction and their files once it has committed, as the clean-up deletes rows and then
-//! files, so no row ever points at deleted files. Each person's files are their own (links, in a
-//! local store), so deleting them leaves everyone else's photo whole.
+//! Photos: sample people's photos (current, or removed by an admin) go with them. The transaction
+//! only lets go of them (no longer theirs, detached so nothing serves them, and due for purging):
+//! a change of no size, so it never holds `media_totals`' one row, which every media row added or
+//! deleted on the instance updates, for the seconds until its commit. Their rows are deleted once
+//! it has committed, a few hundred a statement, then their files, as the clean-up deletes rows and
+//! then files, so no row ever points at deleted files; if that fails, or the server stops first,
+//! the hourly clean-up purges them. Each person's files are their own (links, in a local store),
+//! so deleting them leaves everyone else's photo whole.
 //!
 //! Chats: sample conversations go whole, and so do one-to-ones with a sample person (both
 //! people's messages); sample people's memberships and messages leave other group
@@ -53,12 +57,13 @@ struct Doomed {
 }
 
 /// What went: rows by sample people, and rows by real people (what they added to sample posts
-/// and inside sample groups), counted apart, and where sample people's photos were stored.
+/// and inside sample groups), counted apart, and sample people's photos, let go of for deleting
+/// after the commit.
 #[derive(Default)]
 struct Removed {
     sample: SampleDataCounts,
     real: SampleDataCounts,
-    photos: Vec<String>,
+    photos: Vec<Uuid>,
 }
 
 /// The real posts and comments the audit entry names, in ID order.
@@ -73,8 +78,8 @@ struct Authored {
 }
 
 /// Removes everything sample, audits it as `requester`'s, and clears the status, all in one
-/// transaction on `conn` (the run's connection), then deletes sample people's photo files from
-/// `media`.
+/// transaction on `conn` (the run's connection), then deletes sample people's photos, rows and
+/// files from `media`.
 pub(super) async fn remove(
     conn: &mut PgConnection,
     progress: &mut Progress,
@@ -118,9 +123,9 @@ pub(super) async fn remove(
         .await?;
     tx.commit().await.context("committing the removal")?;
     match media {
-        Some(media) => photos::delete_files(media, &removed.photos).await,
+        Some(media) => photos::purge(conn, media, &removed.photos).await,
         None if !removed.photos.is_empty() => {
-            tracing::warn!("no media store, so sample people's photo files are left behind");
+            tracing::warn!("no media store, so sample people's photos are left to the clean-up");
         }
         None => {}
     }
@@ -414,12 +419,18 @@ async fn delete_everything(
         .await?;
     sample.groups = i64::try_from(groups.rows_affected()).unwrap_or(i64::MAX);
     // Sample people's photos, current or removed by an admin: the only media they own, since
-    // they upload nothing. Deleting a photo's row clears its person's `photo_media_id`.
-    removed.photos =
-        sqlx::query_scalar("delete from media where owner_id = any($1) returning storage_key")
-            .bind(&doomed.people)
-            .fetch_all(&mut **tx)
-            .await?;
+    // they upload nothing. Only let go of here: no longer theirs, so the people can go; detached,
+    // so nothing serves them; and due for purging. No size changes, so `media_totals` isn't
+    // touched: deleting the rows here would hold its one row, and every upload on the instance,
+    // until the commit. The rows and files go after it (`photos::purge`).
+    removed.photos = sqlx::query_scalar(
+        "update media set owner_id = null, detached_at = coalesce(detached_at, now()), \
+                purge_at = now() \
+         where owner_id = any($1) returning id",
+    )
+    .bind(&doomed.people)
+    .fetch_all(&mut **tx)
+    .await?;
     sample.people = delete(tx, doomed, "delete from users where id = any($3)").await?;
     progress.set(None, 95).await;
     Ok(removed)
