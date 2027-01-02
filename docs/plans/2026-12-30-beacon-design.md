@@ -327,7 +327,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 24 | **Markab** | Org chart under People: people arranged by reporting line, from the top or from any person, expanding and collapsing, with keyboard and screen reader support | server, web, mobile | — | F38 | 0.0.17 |
 | 25 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | 0.0.18 |
 | 26 | **Elnath** | Audit log viewer | server, web | — | F30 | 0.0.21 |
-| 27 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | 0.0.42 (part 1 of 2: reports and the queue, server); 0.0.43 (removed chat messages on web and mobile) |
+| 27 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | 0.0.42 (part 1 of 2: reports and the queue, server); 0.0.43 (removed chat messages on web and mobile); 0.0.49 (part 2 of 3: report and moderate on web and mobile) |
 | 28 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | 0.0.38 (part 1 of 2: people, roles, deactivation, invites); 0.0.41 (part 2 of 2: CSV import) |
 | 29 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | 0.0.40 (part 1 of 3: groups oversight, privacy, appointing admins); 0.0.45 (part 2 of 3: deleting and restoring groups); 0.0.48 (part 3 of 3: the organisation's name and logo) |
 | 30 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | 0.0.47 |
