@@ -1,10 +1,11 @@
 import type { ConversationMember } from '@beacon/core';
-import { Avatar, ListGroup, ListItem, ProgressCircle, useTheme } from '@beacon/ui-native';
+import { ListGroup, ListItem, ProgressCircle, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { StackScroll } from '@/components/Screen';
 import { isProblem, type ApiError } from '@/lib/api';
 import { listConversationMembers } from '@/lib/chat/chatApi';
@@ -82,7 +83,7 @@ export default function ConversationPeopleScreen() {
             strong
             description={jobLine(member.user)}
             meta={[member.user.id === user?.id ? 'You' : null, member.role === 'admin' ? 'Admin' : null, member.active ? null : 'Deactivated']}
-            leading={<Avatar name={member.user.displayName} id={member.user.id} size={44} />}
+            leading={<PersonAvatar person={member.user} size={44} />}
             onPress={() => router.push({ pathname: '/people/[id]', params: { id: member.user.id } })}
             accessibilityHint="Opens their profile"
           />

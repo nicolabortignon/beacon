@@ -30,6 +30,7 @@ import {
   repliesQuery
 } from './commentsCache';
 import {NewComment} from './NewComment';
+import {RemovedComment} from './RemovedComment';
 
 const section = style({
   display: 'flex',
@@ -355,7 +356,7 @@ function CommentThread({
   const hasThread = comment.replyCount > 0 || replying !== null;
   return (
     <>
-      <CommentItem comment={comment} onReply={reply} now={now} />
+      <CommentOrTombstone comment={comment} onReply={reply} now={now} />
       {hasThread && (
         <div className={thread}>
           {comment.replyCount > 0 && (
@@ -391,6 +392,23 @@ function CommentThread({
       )}
     </>
   );
+}
+
+/**
+ * A comment or reply, or in its place the tombstone of one a moderator removed (Eltanin), which
+ * offers nothing to do; its replies stay under it.
+ */
+function CommentOrTombstone({
+  comment,
+  onReply,
+  now
+}: {
+  comment: Comment;
+  onReply: (comment: Comment) => void;
+  now: number;
+}) {
+  if (comment.removedByModerator) return <RemovedComment comment={comment} now={now} />;
+  return <CommentItem comment={comment} onReply={onReply} now={now} />;
 }
 
 function Replies({
@@ -451,7 +469,7 @@ function Replies({
                 tabIndex={isTarget ? -1 : undefined}
                 aria-labelledby={isTarget ? commentAuthorId(reply.id) : undefined}
                 className={isTarget ? anchored : undefined}>
-                <CommentItem comment={reply} onReply={onReply} now={now} />
+                <CommentOrTombstone comment={reply} onReply={onReply} now={now} />
               </li>
             );
           })}

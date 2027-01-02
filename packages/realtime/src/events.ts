@@ -39,13 +39,18 @@ export interface CommentChangedData {
   groupId: string;
 }
 
-/** `comment.deleted`; deleting a top-level comment hides its replies too. */
+/**
+ * `comment.deleted`; deleting a top-level comment hides its replies too. When a moderator removed it
+ * (`removedByModerator`), it stays in its place as a tombstone instead, its replies under it.
+ */
 export interface CommentDeletedData {
   commentId: string;
   postId: string;
   groupId: string;
   /** The post's `commentCount` now. */
   commentCount: number;
+  /** A moderator removed it: turn it into its tombstone in place and keep its replies. */
+  removedByModerator: boolean;
 }
 
 /** How many people reacted with each type: all seven, zeros included. */
@@ -136,7 +141,9 @@ export type NotificationKind =
   | 'poll_closed'
   | 'followed_post_comment'
   | 'group_admin_appointed'
-  | 'required_group_added';
+  | 'required_group_added'
+  | 'report_resolved'
+  | 'content_removed';
 
 /**
  * `notification.created`: you have a new notification. It carries nothing of its content:

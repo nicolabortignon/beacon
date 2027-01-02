@@ -7,10 +7,87 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Profile photos: add, change or remove yours from Edit profile on the web or in the mobile app, and it shows wherever your initials did; group chats show their members' faces (Canopus, part 4).
+
+### Added
+- Profile photos: add, change or remove yours from Edit profile on the web (upload or drop a JPEG, PNG, GIF or WebP, at least 128 pixels square, up to 20 MB; it's cropped to a square from the centre) or in the mobile app (choose one and crop it to a square), and it shows wherever your initials did: posts, comments, people lists, the directory and profiles, the org chart, notifications, chat and your account button. Until a photo has loaded, and if it can't be, your initials show as before. Owners and admins can remove someone's photo from their profile on the web; it's recorded in the audit log.
+- Group chats show up to three of their members' faces, overlapping, with "+N" for the rest, in the chat list and at the top of the conversation, on the web and in the app, instead of one circle with the group's initials. Conversations with one person show theirs, now at the top of the conversation in the app too.
+
+### Changed
+- Your profile's loading placeholder no longer keeps a place for Saved posts, which moved to the account menu.
+
+## [0.0.56] - 2027-01-02
+
 Profile photos on the server: people set, replace and remove their own photo, cleaned of metadata and cropped to a square, and owners and admins can remove one, which is recorded in the audit log. Nothing shows them yet (Canopus, slice 3).
 
 ### Added
-- Profile photos, server side. A person makes one of their uploads (JPEG, PNG, GIF or WebP, at least 128 pixels on each side) their photo; Beacon's sandboxed image worker remakes it as two square JPEGs cropped from the centre, 512 and 128 pixels (smaller images aren't scaled up), laid over white, with nothing kept of the file but its pixels and colour profile: no location, camera or dates. Every person in the API now carries `photo`, and a current photo is served to anyone signed in; a replaced or removed photo stops being served at once, and its files go 30 days later. At most 10 new photos an hour. New API: `PUT` and `DELETE /users/me/photo`, and `DELETE /users/{id}/photo` for owners and admins, recorded in the audit log ("Removed someone's photo").
+- Profile photos, server side. A person makes one of their uploads (JPEG, PNG, GIF or WebP, at least 128 pixels on each side, its long side at most 12 times its short side) their photo; Beacon's sandboxed image worker remakes it as two square JPEGs cropped from the centre, 512 and 128 pixels (smaller images aren't scaled up), laid over white, with nothing kept of the file but its pixels and colour profile: no location, camera or dates. Every person in the API now carries `photo`, and a current photo is served to anyone signed in; a replaced or removed photo stops being served at once, and its files go 30 days later, as do those of the upload it was made from. At most 10 new photos an hour. New API: `PUT` and `DELETE /users/me/photo`, and `DELETE /users/{id}/photo` for owners and admins, recorded in the audit log ("Removed someone's photo"); with your own ID, it removes your own photo, as `DELETE /users/me/photo` does.
+
+### Changed
+- The upload a new organisation logo is made from is no longer deleted straight away: it stops being served at once, and goes, files and all, with the clean-up 30 days later, so no file is left behind without its record.
+
+## [0.0.55] - 2027-01-02
+
+Reports sit under Admin for owners and admins (Eltanin).
+
+### Changed
+- Owners and admins find Reports under Admin only, with its count on Admin; group admins and moderators still have it in the navigation.
+
+## [0.0.54] - 2027-01-02
+
+Beacon's security baseline is checked and tightened: stricter browser headers, limits on every kind of change, harder-to-guess passwords and, over HTTPS, a session cookie no other page can touch (Hadar, security baseline).
+
+### Security
+- Every response now tells browsers to turn off features Beacon never uses (camera, microphone, location, payments and devices such as USB), not to let other sites' windows reach Beacon's or embed its responses. Over HTTPS (`BEACON_PUBLIC_URL` is https, or a trusted proxy says so) it can also tell browsers to use HTTPS only, for as many seconds as the new `BEACON_HSTS_MAX_AGE` says; that's off by default, because browsers then upgrade every port of the host name, so turn it on only when Beacon has a host name of its own, starting with 300. API responses get a content security policy of their own that lets them load and run nothing, should one ever be opened as a page.
+- Every kind of change now has a limit per person, far above what anyone does by hand, so nobody can flood a group, its admins or the audit log: editing, archiving and unarchiving groups, editing your comments and deleting your own comments and posts, pinning and unpinning, closing polls, ending and unpublishing announcements, and editing your profile and preferences share the limit posts and conversations already had (30 a minute); joining, leaving and asking to join groups, deciding requests and adding, removing and changing members have a new one (60 a minute); marking the feed seen shares marking notifications read (120 a minute); and searching the People directory shares typeahead's (300 a minute). Deleting someone else's post or comment counts as moderation, with deciding reports (60 a minute). Opening an invite link is limited to 30 a minute per address. A request that changes nothing doesn't count (saving the same profile or theme, marking a post seen that was seen already, ending an announcement that has ended, cancelling a request that isn't there), and a request that isn't allowed or has a mistake in it is answered as before, whatever the limit. Each of these endpoints now documents its `429 rate_limited` answer.
+- When Beacon is reached over HTTPS, the web session cookie is now `__Host-beacon_session`: browsers take a cookie with that name only from a secure page of Beacon's own host, so no other site of the organisation's domain, and no page sent over plain HTTP, can plant one that signs you in as someone else. Only that name counts over HTTPS, so people signed in on the web over HTTPS sign in once more after this update, and the old cookie is cleared the first time it's sent. Over plain HTTP (a server only reached on the office network) the cookie keeps its old name. Signing out clears both.
+- New passwords (at setup and when accepting an invite) must be harder to guess. Besides the common passwords and your email address refused already, Beacon now refuses a common word dressed up with digits, symbols or look-alike characters (`Password2027!`, `Welcome12345`, `P@ssw0rd!!!!`, `Summer2027!!`), your own name or your email address's name with digits around it, your organisation's name, keyboard walks (`qwertyuiopas`), runs (`abcdefghijkl`, `234567890123`) and short repeated blocks (`abcabcabcabc`). Longer phrases that merely contain such words are fine ("summer in the alps 2027"). Everything is checked on the server, with no outside service, and the setup and invite pages now say which rule a refused password broke ("Choose a password that isn't based on your name…") instead of a general hint; the hint under the field mentions names and the organisation too. Existing passwords keep working.
+- Before each release, `scripts/security/audit-deps.sh` checks every dependency against npm's and RustSec's lists of known vulnerabilities; the release notes in `scripts/release.sh` and the README say to run it first.
+
+## [0.0.53] - 2027-01-02
+
+Saved posts open from the account menu only, not from a button on your own profile.
+
+### Changed
+- Your own profile no longer has a Saved posts button beside Edit profile: Saved is in the account menu at the top right, as before, and on the Me page on narrow screens.
+
+## [0.0.52] - 2027-01-02
+
+The mobile app is built with patched versions of three libraries that had known flaws (Hadar, security baseline).
+
+### Security
+- The mobile app is built with patched versions of three libraries with known flaws, most of them ways to make a library slow down or run out of stack: two that react-native-svg relies on to read CSS, and the file pattern matcher Expo uses to fingerprint builds. None of them was ever in the app people install, so nothing people post could reach them: Beacon doesn't use react-native-svg's CSS support, and the matcher runs only while the app is built.
+
+## [0.0.51] - 2027-01-02
+
+The post editor makes headings from its toolbar, on the web and in the mobile app, and the app's editor makes numbered lists too (Miaplacidus).
+
+### Added
+- The post editor's toolbar has a Text style picker: Paragraph, Heading 1, Heading 2 or Heading 3, for the line the cursor is on or every line selected. It shows the style where the cursor is. Typing `# `, `## ` or `### ` at the start of a line still works.
+- The mobile app's post editor has the same Text style button, which opens a menu of the four styles with the current one ticked, and a Numbered list button beside Bulleted list. A numbered list carries on from a numbered line just above it. Choosing a list or a heading for a line that's already another kind of list item or heading switches it over, as on the web; pressing a list button again takes the list away.
+
+## [0.0.50] - 2027-01-02
+
+People who report something hear what came of it, authors hear when a moderator removes their post, comment or message, and a removed comment stays in its thread as "Removed by a moderator" with its replies (Eltanin, part 3 of 3).
+
+### Added
+- Everyone who reported something is told once it's been reviewed: "Your report was reviewed: the post was removed" (or the comment, or the message), "Your report was reviewed: the post is no longer there" when it had gone before the decision, or "Your report was reviewed: no action was needed". It never says who decided, who else reported it, or the moderator's note. When nothing was done and they can still see what they reported, it opens it; otherwise it opens nothing, and it shows no text from a group they've left.
+- Authors are told when a moderator removes something they wrote: "A moderator removed your post in Design" (or "your comment"; "your message in a chat"; "in a group" once they can't see the group). It doesn't say who reported it, who removed it, or why. Nobody is told about content they'd deleted already.
+- A comment a moderator removed stays in its place in the thread, saying "Removed by a moderator" with who wrote it and when, with nothing to react to or reply to. The replies under it stay, and can still be read, reacted to, edited and reported; its thread takes no new replies. It updates as it happens on the web and in the mobile app.
+- The API: notifications can name nobody (`actor` and `group` may be `null`) and gain `moderation` (what was reported, what was decided, and `contentGone`), with the kinds `report_resolved` and `content_removed`; comments gain `removedByModerator`, and `comment.deleted` says `removedByModerator` too. Older versions of the mobile app leave these two notifications out of their list until they're updated.
+
+### Changed
+- A moderator removing a comment no longer takes its replies away: they stay under its tombstone, and still count among the post's comments. A comment deleted by its author still goes with its replies, as before.
+- This applies to comments moderators removed before this version too (since 0.0.42): on upgrade, each becomes a tombstone, so its replies come back into the thread and the post's comment count, and unread notifications about those replies show again. Unread counts can go up once because of this.
+
+## [0.0.49] - 2027-01-02
+
+Anyone can report a post or a comment to the moderators, on the web and in the app, and the people who moderate review reports on the web under Reports (Eltanin, part 2 of 3).
+
+### Added
+- Report a post or a comment someone else wrote: "Report…" in its menu on the web, or "Report post" and "Report comment" in the app, asks why (spam, harassment or bullying, hate, violence or threats, misinformation, or something else) and for any details you want to add, up to 500 characters. The moderators see your report and who sent it; its author never learns it was you. Reporting the same thing again while your report is still open just says you've already reported it.
+- Reports, on the web, for the people who moderate: organisation owners and admins see every report, and a group's admins and moderators see the reports about its posts and comments. "Reports" in the navigation (from the Me page on phones, and as a tab in Admin) shows how many are open. It lists them oldest first, with what was reported, where, why and how many times, and keeps the ones already decided under Resolved. A report shows what was reported exactly as it was then (and earlier versions if it was edited after), who reported it and why, and what has become of it since. Moderators dismiss it, or remove the post, comment or message for everyone, with an optional note that moderators and admins can read, in the audit log too. A report about a chat message shows that one message and nothing else of the conversation.
+- A post a moderator removed says "Removed by a moderator" when you open it, on the web and in the app, instead of an error.
 
 ## [0.0.48] - 2027-01-02
 

@@ -1,18 +1,21 @@
 // The rows of a post's comments: a comment (or a reply, indented), a comment being sent or that
 // wasn't sent, a thread's "View N replies", and "View earlier comments". A long press on a comment
 // opens its actions; screen readers find them in the actions of the comment's first element, the
-// author's link, which also says who wrote it, whether it's a reply and to whom, and when.
+// author's link, which also says who wrote it, whether it's a reply and to whom, and when. A
+// comment a moderator removed shows its tombstone instead, with nothing to do (Eltanin).
 
 import { parseBeaconMarkdown, type Comment } from '@beacon/core';
-import { Avatar, Button, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
+import { Button, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, Linking, Pressable, Text as NativeText, View } from 'react-native';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
 import { ReactionSummaryButton } from '@/components/engagement/ReactionSummaryButton';
+import { PersonAvatar, type AvatarPerson } from '@/components/PersonAvatar';
 import { commentAuthorLabel, pendingActions, pendingSpokenState, pendingStatus } from '@/lib/engagement/commentActions';
 import { reactionButton, reactionCountsParam } from '@/lib/engagement/reactions';
+import { REMOVED_COMMENT_TEXT, removedCommentLabel } from '@/lib/engagement/removedComment';
 import type { PendingComment, RepliesControl } from '@/lib/engagement/thread';
 import { useReaction, type ReactionControls } from '@/lib/engagement/useReaction';
 import { hapticTap } from '@/lib/feedback';
@@ -32,17 +35,15 @@ function useIndent(reply: boolean): number {
 
 /** The author's avatar as a link to their profile, a touch target tall, carrying the comment's actions for screen readers. */
 function AuthorLink({
-  name,
-  id,
+  author,
   label,
   size,
   onPress,
   onActions,
   ref,
 }: {
-  name: string;
-  /** The author's account ID, for their avatar's colour; none while it's unknown. */
-  id: string | undefined;
+  /** The author: their photo or initials, coloured by their account ID (left out while it's unknown). */
+  author: AvatarPerson;
   label: string;
   size: number;
   onPress: () => void;
@@ -66,7 +67,7 @@ function AuthorLink({
       hitSlop={slop}
       style={{ borderRadius: size / 2 }}
     >
-      <Avatar name={name} id={id} size={size} />
+      <PersonAvatar person={author} size={size} />
     </Pressable>
   );
 }
@@ -180,7 +181,80 @@ export interface CommentRowProps {
 /** How long the list takes to scroll a comment into view before screen readers move to it. */
 const FOCUS_AFTER_SCROLL_MS = 500;
 
-export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onReply, onActions, onPickReaction, onChanged, takeFocus = false, onTookFocus }: CommentRowProps) {
+/** A comment or reply, or in its place the tombstone of one a moderator removed. */
+export const CommentRow = memo(function CommentRow(props: CommentRowProps) {
+  if (props.comment.removedByModerator) {
+    return <RemovedCommentRow comment={props.comment} replyTo={props.replyTo} now={props.now} takeFocus={props.takeFocus} onTookFocus={props.onTookFocus} />;
+  }
+  return <LiveCommentRow {...props} />;
+});
+
+/**
+ * A comment a moderator removed, in its place (Eltanin): the author's avatar and name, "Removed by
+ * a moderator" in a dashed outline with no fill (as chat's tombstones), and when it was written;
+ * no actions, reactions or Reply. One element for screen readers: "Ada Lovelace, 5 minutes ago:
+ * Removed by a moderator". Its replies stay under it, as rows of their own.
+ */
+const RemovedCommentRow = memo(function RemovedCommentRow({
+  comment,
+  replyTo,
+  now,
+  takeFocus = false,
+  onTookFocus,
+}: Pick<CommentRowProps, 'comment' | 'replyTo' | 'now' | 'takeFocus' | 'onTookFocus'>) {
+  const { colors, spacing, cornerRadius } = useTheme();
+  const reply = comment.parentId !== null;
+  const indent = useIndent(reply);
+  const created = parseTime(comment.createdAt);
+  const time = created === null ? '' : formatTimeAgo(created, now);
+  const label = removedCommentLabel({
+    author: comment.author.displayName,
+    replyTo,
+    when: created === null ? null : `${formatTimeAgo(created, now)}, ${formatDateTime(created)}`,
+  });
+  const row = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (!takeFocus) return;
+    const timer = setTimeout(() => {
+      if (row.current !== null) AccessibilityInfo.sendAccessibilityEvent(row.current, 'focus');
+      onTookFocus?.();
+    }, FOCUS_AFTER_SCROLL_MS);
+    return () => clearTimeout(timer);
+  }, [takeFocus, onTookFocus]);
+  return (
+    <View ref={row} accessible accessibilityLabel={label} style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
+      <PersonAvatar person={comment.author} size={reply ? REPLY_AVATAR : AVATAR} />
+      <View style={{ flex: 1 }}>
+        <View
+          style={{
+            alignSelf: 'flex-start',
+            maxWidth: '100%',
+            gap: spacing[50],
+            paddingHorizontal: spacing[300] - 1,
+            paddingVertical: spacing[200] - 1,
+            borderWidth: 1,
+            borderStyle: 'dashed',
+            borderColor: colors.gray[400],
+            borderRadius: cornerRadius.extraLarge,
+            borderCurve: 'continuous',
+          }}
+        >
+          <Text variant="titleSm">{comment.author.displayName}</Text>
+          <Text variant="meta" style={{ color: colors.neutralSubduedContent }}>
+            {REMOVED_COMMENT_TEXT}
+          </Text>
+        </View>
+        {time !== '' ? (
+          <Text variant="meta" style={{ paddingLeft: spacing[200], paddingTop: spacing[100] }}>
+            {time}
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+
+const LiveCommentRow = memo(function LiveCommentRow({ comment, replyTo, now, onReply, onActions, onPickReaction, onChanged, takeFocus = false, onTookFocus }: CommentRowProps) {
   const api = useApi();
   const router = useRouter();
   const { spacing } = useTheme();
@@ -230,8 +304,7 @@ export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onRe
     <View style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
       <AuthorLink
         ref={authorLink}
-        name={comment.author.displayName}
-        id={comment.author.id}
+        author={comment.author}
         label={spoken}
         size={reply ? REPLY_AVATAR : AVATAR}
         onPress={() => router.push({ pathname: '/people/[id]', params: { id: comment.author.id } })}
@@ -305,8 +378,7 @@ export const PendingCommentRow = memo(function PendingCommentRow({ pending, canC
   return (
     <View style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
       <AuthorLink
-        name={pending.author.displayName}
-        id={pending.author.id === '' ? undefined : pending.author.id}
+        author={pending.author.id === '' ? { ...pending.author, id: undefined } : pending.author}
         label={label}
         size={reply ? REPLY_AVATAR : AVATAR}
         onPress={() => {

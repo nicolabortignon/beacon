@@ -27,6 +27,7 @@ const comment = (n: number, overrides: Partial<Comment> = {}): Comment => ({
   editedAt: null,
   replyCount: 0,
   reactions: noReactionsFixture(),
+  removedByModerator: false,
   viewer: { canEdit: false, canDelete: false, canReply: true, canReact: true },
   ...overrides,
 });
@@ -188,6 +189,19 @@ describe('changes to comments', () => {
     const state = run(base(), { type: 'comment-removed', commentId: cid(2) });
     expect(shown(state)).toEqual(['1', '  3', '  replies:hide:Hide replies', '5']);
     expect(state.comments[0]!.replyCount).toBe(1);
+  });
+
+  it('turns a comment a moderator removed into its tombstone, keeping its replies and counts', () => {
+    const state = run(base(), { type: 'comment-tombstoned', commentId: cid(1) });
+    expect(shown(state)).toEqual(['1', '  2', '  3', '  replies:hide:Hide replies', '5']);
+    expect(state.comments[0]).toMatchObject({ body: '', removedByModerator: true, replyCount: 2 });
+    expect(state.total).toBe(2);
+  });
+
+  it('turns a reply a moderator removed into its tombstone in its thread', () => {
+    const state = run(base(), { type: 'comment-tombstoned', commentId: cid(2) });
+    expect(state.replies[cid(1)]!.items[0]).toMatchObject({ body: '', removedByModerator: true });
+    expect(state.comments[0]!.replyCount).toBe(2);
   });
 
   it('removes a deleted comment with its replies', () => {

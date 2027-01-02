@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { avatarGroupContents, avatarRowWidth, overflowLabel, overflowLabelFont } from './avatarGroupModel';
 import {
   CONVERSATION_AVATAR_SIZE,
+  CONVERSATION_AVATAR_SLOT,
   GROUP_AVATAR_MAX,
   GROUP_AVATAR_SIZE,
   conversationLabel,
@@ -71,18 +72,22 @@ describe('hasUnread', () => {
 describe('groupAvatar', () => {
   const members = ['Ada Lovelace', 'Ben Okafor', 'Cy Twombly', 'Dana Scully', 'Ed Norton'].map((name, index) => ({ id: `u${index}`, name }));
 
-  it('counts everyone but the reader, so a group of 20 shows 2 avatars and "+17"', () => {
+  it('counts everyone but the reader, so a group of 20 shows 3 avatars and "+16"', () => {
     const group = groupAvatar(members, 20);
     expect(group).toEqual({ people: members, total: 19 });
     const { visible, overflow } = avatarGroupContents(group!.people, GROUP_AVATAR_MAX, group!.total);
-    expect(visible.map((person) => person.name)).toEqual(['Ada Lovelace', 'Ben Okafor']);
-    expect(overflowLabel(overflow)).toBe('+17');
+    expect(visible.map((person) => person.name)).toEqual(['Ada Lovelace', 'Ben Okafor', 'Cy Twombly']);
+    expect(overflowLabel(overflow)).toBe('+16');
   });
 
-  it('shows no "+N" for a group of 3, whose 2 others both show', () => {
-    const group = groupAvatar(members.slice(0, 2), 3);
-    expect(group).toEqual({ people: members.slice(0, 2), total: 2 });
-    expect(overflowLabel(avatarGroupContents(group!.people, GROUP_AVATAR_MAX, group!.total).overflow)).toBeNull();
+  it('shows no "+N" for a group of 3 or 4, whose others all show', () => {
+    const three = groupAvatar(members.slice(0, 2), 3);
+    expect(three).toEqual({ people: members.slice(0, 2), total: 2 });
+    expect(overflowLabel(avatarGroupContents(three!.people, GROUP_AVATAR_MAX, three!.total).overflow)).toBeNull();
+    const four = groupAvatar(members.slice(0, 3), 4);
+    const { visible, overflow } = avatarGroupContents(four!.people, GROUP_AVATAR_MAX, four!.total);
+    expect(visible).toHaveLength(3);
+    expect(overflowLabel(overflow)).toBeNull();
   });
 
   it('is nothing for a one-to-one, or a group with no one else listed: the row shows one avatar', () => {
@@ -97,17 +102,21 @@ describe('groupAvatar', () => {
     expect(groupAvatar(members, Number.NaN)?.total).toBe(5);
   });
 
-  it('fits the one-to-one avatar’s square, so names line up, even for the largest group', () => {
+  it('gives every row a leading slot as wide as a group’s three avatars, so names line up', () => {
     const width = avatarRowWidth(GROUP_AVATAR_MAX, GROUP_AVATAR_SIZE);
-    expect(width).toBe(35);
-    expect(width).toBeLessThanOrEqual(CONVERSATION_AVATAR_SIZE);
-    // "+N" under the avatars is Geist Mono 12 on a 16pt line, each character 0.6 of the size wide.
+    expect(width).toBe(50);
+    expect(CONVERSATION_AVATAR_SLOT).toBe(width);
+    // A one-to-one's avatar fits it, centred, 5pt in from each edge.
+    expect(CONVERSATION_AVATAR_SLOT - CONVERSATION_AVATAR_SIZE).toBe(10);
+    // "+N" under the avatars is Geist Mono 12 on a 16pt line, each character 0.6 of the size wide:
+    // the group is no taller than a one-to-one's avatar.
     expect(overflowLabelFont(GROUP_AVATAR_SIZE)).toEqual({ variant: 'meta' });
     const meta = typeRamp.mobile.meta;
     expect(GROUP_AVATAR_SIZE + meta.lineHeight).toBeLessThanOrEqual(CONVERSATION_AVATAR_SIZE);
-    // A group of 250, the most there can be: the reader, 2 avatars and "+247".
+    // A group of 250, the most there can be: the reader, 3 avatars and "+246".
     const widest = overflowLabel(250 - 1 - GROUP_AVATAR_MAX)!;
-    expect(widest.length * meta.fontSize * 0.6).toBeLessThanOrEqual(CONVERSATION_AVATAR_SIZE);
+    expect(widest).toBe('+246');
+    expect(widest.length * meta.fontSize * 0.6).toBeLessThanOrEqual(CONVERSATION_AVATAR_SLOT);
   });
 });
 

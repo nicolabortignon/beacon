@@ -6,17 +6,21 @@
 import { beaconMarkdownPlainText, parseBeaconMarkdown, type Comment } from '@beacon/core';
 import type { PendingComment } from './thread';
 
-export type CommentAction = 'react' | 'reply' | 'copy' | 'edit' | 'delete';
+export type CommentAction = 'react' | 'reply' | 'copy' | 'edit' | 'report' | 'delete';
 export type PendingAction = 'retry' | 'edit' | 'copy' | 'discard';
 
-/** The sheet's actions, in order. Copying is always there; the rest follow the viewer flags. */
-export function commentActions(comment: Pick<Comment, 'viewer'>): CommentAction[] {
+/**
+ * The sheet's actions, in order. Copying is always there; the rest follow the viewer flags, with
+ * Report on others' comments (`mayReport`, in reports.ts) just before Delete, which stays last.
+ */
+export function commentActions(comment: Pick<Comment, 'viewer'>, { mayReport = false }: { readonly mayReport?: boolean } = {}): CommentAction[] {
   const { viewer } = comment;
   const actions: CommentAction[] = [];
   if (viewer.canReact) actions.push('react');
   if (viewer.canReply) actions.push('reply');
   actions.push('copy');
   if (viewer.canEdit) actions.push('edit');
+  if (mayReport) actions.push('report');
   if (viewer.canDelete) actions.push('delete');
   return actions;
 }
@@ -95,6 +99,7 @@ export const COMMENT_ACTION_LABELS: Readonly<Record<CommentAction, string>> = {
   reply: 'Reply',
   copy: 'Copy text',
   edit: 'Edit comment',
+  report: 'Report comment',
   delete: 'Delete comment',
 };
 
@@ -103,6 +108,7 @@ export const COMMENT_ACTION_HINTS: Readonly<Record<CommentAction, string>> = {
   reply: 'Replies in this comment’s thread',
   copy: 'Copies the comment’s text',
   edit: 'Opens the comment in the comment bar',
+  report: 'Asks why, then tells the moderators',
   delete: 'Asks you to confirm first',
 };
 

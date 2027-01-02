@@ -1,3 +1,4 @@
+import type {PersonPhoto} from '@beacon/core';
 import {
   Content,
   Heading,
@@ -9,9 +10,9 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../meta' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
-import {Initials} from '../../app/Initials';
 import {formatRelativeTime, plural} from '../../lib/format';
-import {InitialsGroup, type InitialsGroupPerson} from '../InitialsGroup';
+import {PersonAvatar} from '../PersonAvatar';
+import {PersonAvatarGroup, type PersonAvatarGroupPerson} from '../PersonAvatarGroup';
 import {UnreadBadge, unreadCount, unreadLabel} from '../unread';
 import {useNow} from '../useNow';
 import {type ChatMessageDeletion, tombstoneText} from './chatModel';
@@ -23,12 +24,14 @@ export interface ConversationItem {
   name: string;
   /** A one-to-one's other person, for the colour of their initials. Left out for groups. */
   avatarId?: string;
+  /** A one-to-one's other person's photo, shown over their initials. Left out for groups. */
+  avatarPhoto?: PersonPhoto | null;
   /**
    * A group's members besides the reader, as the server lists them (up to 5, those there longest
-   * first): the first two show as overlapping initials. Left out for a one-to-one; a group with no
-   * one listed shows its name's initials in grey.
+   * first): the first three show overlapping, as photos or initials. Left out for a one-to-one; a
+   * group with no one listed shows its name's initials in grey.
    */
-  members?: readonly InitialsGroupPerson[];
+  members?: readonly PersonAvatarGroupPerson[];
   /**
    * A group's number of people, the reader included, as the server counts them: the "+N" under the
    * initials counts the others from it. Left out for a one-to-one.
@@ -53,22 +56,54 @@ export interface ConversationItem {
 // "label", "description" and "trailing-icon". Rows opt out of forced colours (S2 paints their
 // states itself), so every colour here names its forced-colours value too.
 //
-// The leading cell is as wide as a one-to-one's 32px initials in every row, so names line up down
-// the list. A group's two 20px circles, overlapping by S2's quarter, are 35px wide and sit centred
-// on it, 1.5px past each edge (the name stays 10.5px away); "+N" goes under them, not after them
-// as in S2's AvatarGroup, which would push the group's name to the right.
+// The leading cell is as wide as a group's avatars in every row, so names line up down the list: a
+// group's three 20px circles, overlapping by S2's quarter, are 50px wide (20 + 15 + 15) and fill
+// it, with "+N" under them, not after them as in S2's AvatarGroup, which would push the group's
+// name to the right. A one-to-one's 32px avatar sits centred on it, 9px in from each edge. Both
+// scale with S2's touch scale (40 and 62.5 in a 62.5px cell). Decorative, so not a target.
 const avatarCell = style({
   gridArea: 'icon',
   gridRowEnd: 'span 2',
   alignSelf: 'center',
   display: 'flex',
   justifyContent: 'center',
-  width: 32,
+  width: 50,
   marginEnd: 12
 });
 
-/** A group shows its first two members, with "+N" for the rest. */
-const GROUP_AVATARS_SHOWN = 2;
+/** A group shows its first three members, with "+N" for the rest. */
+const GROUP_AVATARS_SHOWN = 3;
+
+export type ConversationAvatarProps = Pick<
+  ConversationItem,
+  'name' | 'avatarId' | 'avatarPhoto' | 'members' | 'memberCount'
+>;
+
+/**
+ * Who a conversation is with, as the list row and the thread's header show it: a one-to-one's
+ * other person (their photo or initials), or a group's first three members overlapping, as photos
+ * or initials, with "+N" under them for the others, counted from `memberCount`. A group with no
+ * one else listed shows its name's initials in grey. Decorative: the name next to it says who.
+ */
+export function ConversationAvatar({
+  name,
+  avatarId,
+  avatarPhoto,
+  members,
+  memberCount
+}: ConversationAvatarProps) {
+  if (members && members.length > 0) {
+    return (
+      <PersonAvatarGroup
+        people={members}
+        max={GROUP_AVATARS_SHOWN}
+        // memberCount includes the reader, who isn't among the members.
+        total={memberCount === undefined ? undefined : memberCount - 1}
+      />
+    );
+  }
+  return <PersonAvatar name={name} id={avatarId} photo={avatarPhoto ?? null} />;
+}
 
 const body = style({
   gridColumnStart: 'label',
@@ -136,7 +171,7 @@ function previewOf(conversation: ConversationItem): {text?: string; isTombstone:
  */
 function labelOf(conversation: ConversationItem, when: string): string {
   // A group's size follows its name ("All hands, 20 people, 2 unread"), as the app reads it: the
-  // overlapping initials that show it are hidden from screen readers.
+  // overlapping avatars that show it are hidden from screen readers.
   const name =
     conversation.memberCount === undefined
       ? conversation.name
@@ -152,10 +187,10 @@ export type ConversationListItemProps = ConversationItem & {
 };
 
 /**
- * One conversation: a person's initials in their colour, or a group's first two members' initials
- * overlapping with "+N" under them; the name (bold while unread), the last message on one line (or,
- * deleted, what its tombstone says, in Geist Mono), the time, and the unread count. The whole row
- * is a link, named by the conversation, so the initials are hidden from screen readers. It renders
+ * One conversation: a person's photo or initials, or a group's first three members' overlapping
+ * with "+N" under them; the name (bold while unread), the last message on one line (or, deleted,
+ * what its tombstone says, in Geist Mono), the time, and the unread count. The whole row is a
+ * link, named by the conversation, so the avatars are hidden from screen readers. It renders
  * a ListViewItem, so it goes inside a ConversationList (or another S2 ListView).
  */
 export function ConversationListItem(props: ConversationListItemProps) {
@@ -163,6 +198,7 @@ export function ConversationListItem(props: ConversationListItemProps) {
     id,
     name,
     avatarId,
+    avatarPhoto,
     members,
     memberCount,
     lastActivityAt,
@@ -175,16 +211,13 @@ export function ConversationListItem(props: ConversationListItemProps) {
   return (
     <ListViewItem id={id} href={href} textValue={labelOf(props, when)}>
       <span className={avatarCell}>
-        {members && members.length > 0 ? (
-          <InitialsGroup
-            people={members}
-            max={GROUP_AVATARS_SHOWN}
-            // memberCount includes the reader, who isn't among the members.
-            total={memberCount === undefined ? undefined : memberCount - 1}
-          />
-        ) : (
-          <Initials name={name} id={avatarId} />
-        )}
+        <ConversationAvatar
+          name={name}
+          avatarId={avatarId}
+          avatarPhoto={avatarPhoto}
+          members={members}
+          memberCount={memberCount}
+        />
       </span>
       <span className={body}>
         <span className={nameText}>

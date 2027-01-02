@@ -112,8 +112,8 @@ export function initialsOf(name: string): string | null {
 }
 
 /**
- * S (20px) is for groups of people overlapping in a small space (`ui/InitialsGroup`), M (32px) for
- * list rows and headers, L (80px) for a profile.
+ * S (20px) is for groups of people overlapping in a small space (`ui/PersonAvatarGroup`), M (32px)
+ * for list rows and headers, L (80px) for a profile.
  */
 export type InitialsSize = 'S' | 'M' | 'L';
 
@@ -129,9 +129,10 @@ interface InitialsProps {
 }
 
 /**
- * A person's initials in a coloured circle, standing in for a photo until Beacon has them. For a
- * name without Latin letters, a generic person (S2's `User` icon) on a neutral circle instead, as
- * Spectrum's avatar guidance asks. Purely decorative: the name is always shown next to it.
+ * A person's initials in a coloured circle, for someone without a photo: `ui/PersonAvatar`'s
+ * fallback, and only ever used through it. For a name without Latin letters, a generic person
+ * (S2's `User` icon) on a neutral circle instead, as Spectrum's avatar guidance asks. Purely
+ * decorative: the name is always shown next to it.
  */
 export function Initials({name, id, size = 'M'}: InitialsProps) {
   const initials = initialsOf(name);

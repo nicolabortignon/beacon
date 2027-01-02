@@ -39,11 +39,11 @@ const allHands: ConversationItem = {
   id: 'c4',
   name: 'All hands',
   members: [
-    {id: 'priya', name: 'Priya Raman'},
-    {id: 'theo', name: 'Theo Mensah'},
-    {id: 'ada', name: 'Ada Lovelace'},
-    {id: 'ben', name: 'Ben Okafor'},
-    {id: 'cy', name: 'Cy Twombly'}
+    {id: 'priya', name: 'Priya Raman', photo: null},
+    {id: 'theo', name: 'Theo Mensah', photo: null},
+    {id: 'ada', name: 'Ada Lovelace', photo: null},
+    {id: 'ben', name: 'Ben Okafor', photo: null},
+    {id: 'cy', name: 'Cy Twombly', photo: null}
   ],
   memberCount: 20,
   excerpt: 'Priya Raman: slides are up',
@@ -52,13 +52,28 @@ const allHands: ConversationItem = {
   href: personHref('c4')
 };
 
+// A group of 4: the reader and the three others, who all show.
+const quartet: ConversationItem = {
+  id: 'c7',
+  name: 'Priya Raman, Theo Mensah and Ada Lovelace',
+  members: [
+    {id: 'priya', name: 'Priya Raman', photo: null},
+    {id: 'theo', name: 'Theo Mensah', photo: null},
+    {id: 'ada', name: 'Ada Lovelace', photo: null}
+  ],
+  memberCount: 4,
+  lastActivityAt: minutesAgo(20),
+  unreadCount: 0,
+  href: personHref('c7')
+};
+
 // A group of 3: the reader and the two others, who both show.
 const trio: ConversationItem = {
   id: 'c5',
   name: 'Priya Raman and Theo Mensah',
   members: [
-    {id: 'priya', name: 'Priya Raman'},
-    {id: 'theo', name: 'Theo Mensah'}
+    {id: 'priya', name: 'Priya Raman', photo: null},
+    {id: 'theo', name: 'Theo Mensah', photo: null}
   ],
   memberCount: 3,
   lastActivityAt: minutesAgo(30),
@@ -148,7 +163,7 @@ describe('ConversationList', () => {
       'All hands, 20 people, 10 minutes ago. Removed by a moderator'
     );
     expect(within(row!).getByText('Removed by a moderator')).toBeDefined();
-    expect(within(row!).getByText('+17')).toBeDefined();
+    expect(within(row!).getByText('+16')).toBeDefined();
   });
 
   it('shows the excerpt when the last message isn’t deleted', () => {
@@ -167,15 +182,22 @@ describe('ConversationList', () => {
     expect(within(group!).getByText('DT').dataset.hue).toBeUndefined();
   });
 
-  it('shows a group’s first two members overlapping, with "+N" for the others from its count', () => {
-    renderList([allHands, trio]);
-    const [many, few] = rows();
+  it('shows a group’s first three members overlapping, with "+N" for the others from its count', () => {
+    renderList([allHands, quartet, trio]);
+    const [many, four, few] = rows();
 
     const initials = within(many!).getAllByText(/^[A-Z]$/);
-    expect(initials.map(circle => circle.textContent)).toEqual(['P', 'T']);
+    expect(initials.map(circle => circle.textContent)).toEqual(['P', 'T', 'A']);
     expect(initials.every(circle => circle.dataset.hue !== undefined)).toBe(true);
-    // 20 people: the reader, 2 shown, and 17 more, though only 5 are listed.
-    expect(within(many!).getByText('+17')).toBeDefined();
+    // 20 people: the reader, 3 shown, and 16 more, though only 5 are listed.
+    expect(within(many!).getByText('+16')).toBeDefined();
+    // 4 people: the reader and the three others, who all show.
+    expect(within(four!).getAllByText(/^[A-Z]$/).map(circle => circle.textContent)).toEqual([
+      'P',
+      'T',
+      'A'
+    ]);
+    expect(within(four!).queryByText(/^\+\d+$/)).toBeNull();
     expect(within(few!).getAllByText(/^[A-Z]$/).map(circle => circle.textContent)).toEqual([
       'P',
       'T'
@@ -187,7 +209,7 @@ describe('ConversationList', () => {
     renderList([allHands]);
     const [row] = rows();
 
-    const group = within(row!).getByText('+17').parentElement!;
+    const group = within(row!).getByText('+16').parentElement!;
     expect(group.getAttribute('aria-hidden')).toBe('true');
     expect(within(group).getByText('P')).toBeDefined();
     expect(row!.getAttribute('aria-label')).toBe(
@@ -203,6 +225,41 @@ describe('ConversationList', () => {
     expect(within(person!).getByText('AL').dataset.hue).toBeDefined();
     expect(within(person!).queryByText(/^\+\d+$/)).toBeNull();
     expect(within(group!).getByText('OT').dataset.hue).toBeUndefined();
+  });
+
+  it('shows a one-to-one’s photo and group members’ photos, with initials for those without', () => {
+    const photo = (id: string) => ({
+      thumb: `/api/v1/media/${id}/thumb`,
+      large: `/api/v1/media/${id}/large`
+    });
+    const withPhotos: ConversationItem[] = [
+      {...direct, avatarPhoto: photo('ada-photo')},
+      {
+        ...allHands,
+        members: [
+          {id: 'priya', name: 'Priya Raman', photo: photo('priya-photo')},
+          {id: 'theo', name: 'Theo Mensah', photo: null},
+          {id: 'ada', name: 'Ada Lovelace', photo: photo('ada-photo')},
+          {id: 'ben', name: 'Ben Okafor', photo: photo('ben-photo')}
+        ]
+      }
+    ];
+    renderList(withPhotos);
+    const [person, group] = rows();
+
+    expect(person!.querySelector('img')?.getAttribute('src')).toBe(photo('ada-photo').thumb);
+    const groupAvatars = within(group!).getByText('+16').parentElement!;
+    expect(groupAvatars.getAttribute('aria-hidden')).toBe('true');
+    expect(
+      Array.from(groupAvatars.querySelectorAll('img')).map(image => image.getAttribute('src'))
+    ).toEqual([photo('priya-photo').thumb, photo('ada-photo').thumb]);
+    // Theo has no photo: his one initial, in his colour, in the same row. Ben, fourth, doesn't show.
+    expect(within(groupAvatars).getAllByText(/^[A-Z]$/).map(circle => circle.textContent)).toEqual([
+      'P',
+      'T',
+      'A'
+    ]);
+    expect(within(groupAvatars).getByText('T').dataset.hue).toBeDefined();
   });
 
   it('opens a conversation by click or keyboard, and tells the page which', async () => {

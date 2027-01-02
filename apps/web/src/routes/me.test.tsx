@@ -3,6 +3,7 @@ import {screen, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {askBeforeSigningOut, type SignOutQuestion} from '../lib/beforeSignOut';
 import {member, owner} from '../test/fixtures';
+import {json} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 // On phones the Me tab holds what the side navigation and the account menu offer on wide screens,
@@ -40,6 +41,34 @@ describe('Me page', () => {
     expect(within(nav).getByRole('link', {name: 'Admin'}).getAttribute('href')).toBe(
       '/admin/people'
     );
+  });
+
+  it('adds Reports, with the open count, for group admins and moderators', async () => {
+    renderApp('/me', {
+      user: member,
+      routes: {'GET /api/v1/moderation/overview': () => json({scope: 'groups', openCases: 2})}
+    });
+
+    const nav = await screen.findByRole('navigation', {name: 'Your account'});
+    const reports = await within(nav).findByRole('link', {name: 'Reports, 2 open'});
+    expect(reports.getAttribute('href')).toBe('/moderation');
+    expect(within(reports).getByText('2').closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(within(nav).queryByRole('link', {name: /Admin/})).toBeNull();
+  });
+
+  it('leaves Reports to Admin for owners and admins, with the open count on Admin', async () => {
+    renderApp('/me', {
+      user: owner,
+      routes: {
+        'GET /api/v1/moderation/overview': () => json({scope: 'organisation', openCases: 2})
+      }
+    });
+
+    const nav = await screen.findByRole('navigation', {name: 'Your account'});
+    const adminLink = await within(nav).findByRole('link', {name: 'Admin, 2 open reports'});
+    expect(adminLink.getAttribute('href')).toBe('/admin/people');
+    expect(within(adminLink).getByText('2').closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(within(nav).queryByRole('link', {name: /Reports/})).toBeNull();
   });
 
   it('opens its links inside the app', async () => {

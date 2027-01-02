@@ -59,6 +59,7 @@ const comment = (id: string, overrides: Partial<Comment> = {}): Comment => ({
   replyCount: 0,
   reactions,
   viewer: { canEdit: true, canDelete: true, canReply: true, canReact: true },
+  removedByModerator: false,
   ...overrides,
 });
 
@@ -208,6 +209,13 @@ describe('comments', () => {
     const { reactions: _reactions, ...withoutReactions } = comment('c-1');
     expect(parseComment(withoutReactions)?.reactions).toEqual(noReactionsFixture());
     expect(parseComment({ ...comment('c-1'), reactions: { ...reactions, total: -1 } })).toBeUndefined();
+  });
+
+  it('reads a comment a moderator removed as its tombstone, and a missing flag as not removed', () => {
+    const tombstone = comment('c-1', { body: '', replyCount: 2, removedByModerator: true });
+    expect(parseComment(tombstone)).toEqual(tombstone);
+    const { removedByModerator: _removed, ...older } = comment('c-1');
+    expect(parseComment(older)?.removedByModerator).toBe(false);
   });
 
   it('counts no replies on a reply', () => {

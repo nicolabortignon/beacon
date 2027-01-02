@@ -7,12 +7,15 @@ import { Alert, KeyboardAvoidingView, Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { ChatBody } from '@/components/chat/ChatBody';
+import { ConversationTitle } from '@/components/chat/ConversationTitle';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Icon } from '@/components/Icon';
+import { usePhotoSource } from '@/components/PersonAvatar';
 import { endsSession, isProblem } from '@/lib/api';
 import { leaveConversation } from '@/lib/chat/chatApi';
 import { conversationsStore } from '@/lib/chat/conversations';
+import { conversationAvatar } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
 import { useConversation } from '@/lib/chat/useConversation';
 import { announce, showFailure } from '@/lib/feedback';
@@ -29,7 +32,8 @@ const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
  * A conversation: its messages, oldest at the top and the latest by the composer, opening at the
  * first unread one; new ones arrive live and older ones load as the reader scrolls up. Messages show
  * at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" and "Try again". The
- * header's menu has "View profile" in a one-to-one, and "People" and "Leave conversation…" in a group.
+ * header shows who it's with (the other person's avatar, or a group's first three members') and its
+ * name; its menu has "View profile" in a one-to-one, and "People" and "Leave conversation…" in a group.
  */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -46,7 +50,8 @@ export default function ConversationScreen() {
   const userId = user?.id;
   const userName = user?.displayName;
   const reader = useMemo(() => (userId === undefined || userName === undefined ? null : { id: userId, displayName: userName }), [userId, userName]);
-  const thread = useConversation(api, id, reader);
+  const photoSource = usePhotoSource();
+  const thread = useConversation(api, id, reader, { photoSource });
   const { conversation, removed } = thread;
   const title = conversation === null ? 'Chat' : conversationTitle(conversation);
 
@@ -143,11 +148,13 @@ export default function ConversationScreen() {
     });
   }, [conversation, removed, title, leave, router, showActionSheet]);
 
-  // Changed only with the title and the menu, not with every message.
+  // Changed only with the title, the avatars and the menu.
   const hasMenu = conversation !== null;
+  const avatar = useMemo(() => (conversation === null ? null : conversationAvatar(conversation, photoSource)), [conversation, photoSource]);
   const options = useMemo(
     () => ({
       title,
+      headerTitle: avatar !== null ? () => <ConversationTitle title={title} avatar={avatar} /> : undefined,
       headerRight: hasMenu
         ? () => (
             <ActionButton label="More actions" accessibilityHint="Opens a list of actions" onPress={openMenu}>
@@ -156,7 +163,7 @@ export default function ConversationScreen() {
           )
         : undefined,
     }),
-    [title, hasMenu, openMenu, colors.neutralContent],
+    [title, avatar, hasMenu, openMenu, colors.neutralContent],
   );
   const header = <Stack.Screen options={options} />;
 

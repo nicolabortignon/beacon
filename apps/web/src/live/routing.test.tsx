@@ -55,6 +55,7 @@ import {
   groupSummaryOf,
   leadership,
   member,
+  noReactionsFixture,
   owner,
   postFixture,
   postId,
@@ -615,7 +616,8 @@ describe('counts', () => {
         commentId: commentFixture(1).id,
         postId: post.id,
         groupId: design.id,
-        commentCount: 1
+        commentCount: 1,
+        removedByModerator: false
       });
       await settle();
 
@@ -647,7 +649,8 @@ describe('counts', () => {
         commentId: commentFixture(1).id,
         postId: post.id,
         groupId: design.id,
-        commentCount: 1
+        commentCount: 1,
+        removedByModerator: false
       });
       await settle();
       checking.resolve();
@@ -659,13 +662,73 @@ describe('counts', () => {
       expect(api.calls('GET /api/v1/posts/:id/comments')).toHaveLength(2);
     });
 
+    it('turns a comment a moderator removed into its tombstone, keeping its replies', async () => {
+      const removed = commentFixture(1, {replyCount: 2, reactions: reactionsFixture({like: 3})});
+      const {queryClient, socket} = withComments([removed, commentFixture(2)]);
+      const replies = {
+        pages: [commentsPageFixture([commentFixture(3, {parentId: removed.id})])],
+        pageParams: [null]
+      };
+      queryClient.setQueryData(commentKeys.replies(removed.id), replies);
+
+      socket.send('comment.deleted', {
+        commentId: removed.id,
+        postId: post.id,
+        groupId: design.id,
+        commentCount: 3,
+        removedByModerator: true
+      });
+      await settle();
+
+      const data = queryClient.getQueryData<CommentsData>(commentKeys.list(post.id))!;
+      expect(data.pages[0]?.items.map(comment => comment.id)).toEqual([
+        removed.id,
+        commentFixture(2).id
+      ]);
+      expect(data.pages[0]?.items[0]).toEqual({
+        ...removed,
+        body: '',
+        editedAt: null,
+        reactions: noReactionsFixture(),
+        viewer: {canEdit: false, canDelete: false, canReply: false, canReact: false},
+        removedByModerator: true
+      });
+      // The list still shows it, so its count doesn't move; the post's does, as the server says.
+      expect(data.pages[0]?.total).toBe(2);
+      expect(cached(queryClient).commentCount).toBe(3);
+      expect(queryClient.getQueryData(commentKeys.replies(removed.id))).toEqual(replies);
+    });
+
+    it('turns a removed comment into its tombstone once when the stream sends it twice', async () => {
+      const {queryClient, socket} = withComments([commentFixture(1), commentFixture(2)]);
+      const removal = {
+        commentId: commentFixture(1).id,
+        postId: post.id,
+        groupId: design.id,
+        commentCount: 1,
+        removedByModerator: true
+      };
+
+      socket.send('comment.deleted', removal);
+      socket.send('comment.deleted', removal);
+      await settle();
+
+      const data = queryClient.getQueryData<CommentsData>(commentKeys.list(post.id))!;
+      expect(data.pages[0]?.items.map(comment => comment.removedByModerator)).toEqual([
+        true,
+        false
+      ]);
+      expect(cached(queryClient).commentCount).toBe(1);
+    });
+
     it('counts a deletion once when the stream sends it twice', async () => {
       const {queryClient, socket} = withComments([commentFixture(1), commentFixture(2)]);
       const deleted = {
         commentId: commentFixture(1).id,
         postId: post.id,
         groupId: design.id,
-        commentCount: 1
+        commentCount: 1,
+        removedByModerator: false
       };
 
       socket.send('comment.deleted', deleted);
@@ -708,7 +771,8 @@ describe('counts', () => {
         commentId: reply.id,
         postId: post.id,
         groupId: design.id,
-        commentCount: 1
+        commentCount: 1,
+        removedByModerator: false
       });
       await settle();
 
@@ -733,7 +797,8 @@ describe('counts', () => {
         commentId: commentFixture(1).id,
         postId: post.id,
         groupId: design.id,
-        commentCount: 1
+        commentCount: 1,
+        removedByModerator: false
       });
       await settle();
 

@@ -7,6 +7,7 @@ import { useEffect, useMemo, type ReactElement, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheetHost } from '@/components/ActionSheetHost';
+import { ReportSheetHost } from '@/components/moderation/ReportSheet';
 import { usePushedScreenOptions } from '@/components/navigation';
 import { LiveUpdates } from '@/lib/live/LiveUpdates';
 import { SessionProvider, useSession } from '@/lib/session';
@@ -45,7 +46,9 @@ function ThemedRoot({ fonts, fontsSettled }: { fonts: FontFamilies; fontsSettled
     <ThemeProvider colorScheme={colorScheme} fonts={fonts}>
       <Toasts>
         <ActionSheetHost>
-          <RootNavigator fontsSettled={fontsSettled} />
+          <ReportSheetHost>
+            <RootNavigator fontsSettled={fontsSettled} />
+          </ReportSheetHost>
         </ActionSheetHost>
       </Toasts>
     </ThemeProvider>
