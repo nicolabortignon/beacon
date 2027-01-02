@@ -34,6 +34,10 @@ run_command() {
       case "$state" in "<missing>") ;; "<invalid>") echo f ;; *) echo t ;; esac
       ;;
     *pg_terminate_backend*) echo 0 ;;
+    "SELECT COALESCE(sum(pg_database_size(datname)), 0) FROM pg_database WHERE datname = '"*)
+      name="${c#*datname = \'}"; name="${name%%\'*}"
+      case "$(db_get "$name")" in "<missing>" | "<invalid>") echo 0 ;; *) cat "$F/dbsize" 2> /dev/null || echo 100000 ;; esac
+      ;;
     "SELECT datname FROM pg_database WHERE datname ~ '^beacon_("*)
       for f in "$F"/dbs/*; do
         [ -f "$f" ] || continue
@@ -114,6 +118,9 @@ while IFS= read -r line; do
       if [ "$n" = 0 ]; then printf '19.1\t\\N\n' >> "$out"; else printf '19.1\t%s\n' "$n" >> "$out"; fi
       ;;
     "COPY (SELECT n.nspname"*) tables_of "$(db_get "$dbname")" >> "$out" ;;
+    "COPY (SELECT pg_database_size(current_database())) TO STDOUT;")
+      cat "$F/dbsize" 2> /dev/null >> "$out" || echo 100000 >> "$out"
+      ;;
     "COPY (SELECT pg_export_snapshot()) TO STDOUT;")
       echo "00000003-0000001B-$$" > "$F/pin-snapshot"
       printf '00000003-0000001B-%s\n' $$ >> "$out"

@@ -16,6 +16,7 @@
 #   truncate-pgdump   the next pg_dump's file is cut short
 #   restore-loses-rows
 #                     pg_restore loads one row less than the dump has
+#   dbsize            what pg_database_size says, in bytes (100000 when it's missing)
 #
 # A database's tables follow from its content: _sqlx_migrations has one row per "+<rev>" in it
 # (each version that started added one), content as many as it has characters; empty content

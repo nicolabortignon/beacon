@@ -230,6 +230,8 @@ pin_start() {
     "$SCHEMA_SQL;" \
     "\\o '$WORK/tables'" \
     "$TABLES_SQL;" \
+    "\\o '$WORK/dbsize'" \
+    "COPY (SELECT pg_database_size(current_database())) TO STDOUT;" \
     "\\o '$WORK/snapshot'" \
     "COPY (SELECT pg_export_snapshot()) TO STDOUT;" \
     "\\o" >&7 2> /dev/null || true
@@ -293,17 +295,16 @@ valid_media_path() {
   case "$1" in "" | /* | */ | *//* | .* | */.* | *[!A-Za-z0-9._/-]*) return 1 ;; esac
 }
 
-# copy_media <into> <previous backup or "">: the media volume's objects/ into <into>/media/objects.
-# A file the previous backup has with the same size and time is hard-linked from it, with its
-# checksum; anything else is copied (into a new file: never written through a link) and its
-# checksum computed. Writes <into>/.media.sums and sets MEDIA_FILES, MEDIA_BYTES, LINKED, COPIED,
-# SKIPPED.
-copy_media() {
-  local into="$1" live="$MEDIA_DIR/objects" out="$1/media/objects" prev="" path size mtime
-  MEDIA_FILES=0 MEDIA_BYTES=0 LINKED=0 COPIED=0 SKIPPED=0
-  mkdir -p "$out"
-  : > "$into/.media.sums"
-  if [ -n "$2" ] && [ -d "$ROOT/$2/media/objects" ]; then prev="$ROOT/$2/media/objects"; fi
+# plan_media <previous backup or "">: list the media volume's objects/ (after the snapshot: see
+# the plan, decision 4) and split it into what the previous backup has unchanged (same path, size
+# and time: link.meta) and what must be copied (copy.meta), COPY_BYTES in all. copy_media does it.
+plan_media() {
+  local live="$MEDIA_DIR/objects" prev="" path
+  SKIPPED=0 COPY_BYTES=0
+  : > "$WORK/link.meta"
+  : > "$WORK/copy.meta"
+  : > "$WORK/live.meta"
+  if [ -n "$1" ] && [ -d "$ROOT/$1/media/objects" ]; then prev="$ROOT/$1/media/objects"; fi
   if [ ! -d "$live" ]; then
     log "The media volume has no objects/ yet: nothing to copy"
     return 0
@@ -328,6 +329,20 @@ copy_media() {
   fi
   comm -12 "$WORK/live.meta" "$WORK/prev.meta" > "$WORK/link.meta"
   comm -23 "$WORK/live.meta" "$WORK/prev.meta" > "$WORK/copy.meta"
+  COPY_BYTES="$(awk '{ n += $2 } END { printf "%d", n }' "$WORK/copy.meta")"
+}
+
+# copy_media <into> <previous backup or "">: what plan_media listed, into <into>/media/objects. A
+# file the previous backup has unchanged is hard-linked from it, with its checksum; anything else
+# is copied (into a new file: never written through a link) and its checksum computed. Writes
+# <into>/.media.sums and sets MEDIA_FILES, MEDIA_BYTES, LINKED, COPIED (and adds to SKIPPED).
+copy_media() {
+  local into="$1" live="$MEDIA_DIR/objects" out="$1/media/objects" prev="" path size mtime
+  MEDIA_FILES=0 MEDIA_BYTES=0 LINKED=0 COPIED=0
+  mkdir -p "$out"
+  : > "$into/.media.sums"
+  if [ -n "$2" ] && [ -d "$ROOT/$2/media/objects" ]; then prev="$ROOT/$2/media/objects"; fi
+  [ -s "$WORK/live.meta" ] || return 0
   # The folders the files are in (GNU xargs runs its command even with no input: hence -s).
   cut -d' ' -f1 "$WORK/live.meta" | awk -F/ 'NF > 1 { sub(/\/[^\/]*$/, ""); print }' | sort -u > "$WORK/dirs.list"
   if [ -s "$WORK/dirs.list" ]; then
@@ -372,16 +387,22 @@ copy_media() {
   if is_root; then find "$1/media" -type d -exec chown "$BACKUP_OWNER" {} +; fi
 }
 
-# need_space: refuse to start with less free than twice the last dump plus 1 GiB.
+# need_space <previous backup or "">: before writing anything, room for the media plan_media
+# would copy (what's linked takes no room), the dump (twice the last one, or the database's size
+# on disk when there's none to go by: a dump is smaller) and 1 GiB to spare. backups/ shares its
+# disk with PostgreSQL and the NAS's other apps: a backup mustn't fill it.
 need_space() {
-  local newest last_kb=0 free
-  newest="$(newest_good)"
-  if [ -n "$newest" ] && [ -f "$ROOT/$newest/database.pgdump" ]; then
-    last_kb=$(($(wc -c < "$ROOT/$newest/database.pgdump") / 1024))
+  local dump_kb media_kb need free
+  if [ -n "$1" ] && [ -f "$ROOT/$1/database.pgdump" ]; then
+    dump_kb=$(($(wc -c < "$ROOT/$1/database.pgdump") / 1024 * 2))
+  else
+    dump_kb=$(($(cat "$WORK/dbsize") / 1024))
   fi
+  media_kb=$((COPY_BYTES / 1024))
+  need=$((media_kb + dump_kb + 1048576))
   free="$(free_kb "$ROOT")"
-  [ -z "$free" ] || [ "$free" -ge $((last_kb * 2 + 1048576)) ] ||
-    fail "Only $((free / 1024)) MiB free for backups; a backup needs at least $(((last_kb * 2 + 1048576) / 1024)) MiB (twice the last dump plus 1 GiB)"
+  [ -z "$free" ] || [ "$free" -ge "$need" ] ||
+    fail "Only $((free / 1024)) MiB free for backups, and this one needs about $((need / 1024)) MiB: $((media_kb / 1024)) MiB of media to copy, $((dump_kb / 1024)) MiB of database dump, and 1 GiB to spare"
 }
 
 cmd_run() {
@@ -409,7 +430,6 @@ cmd_run() {
   fi
   # Holding the lock: whatever a killed run or prune left is no one's.
   rm -rf "$ROOT"/.partial-* "$ROOT"/.deleting-* 2> /dev/null || true
-  need_space
 
   NAME="$(date -u +%Y%m%dT%H%M%SZ)"
   while [ -e "$ROOT/$NAME" ]; do sleep 1; NAME="$(date -u +%Y%m%dT%H%M%SZ)"; done
@@ -421,6 +441,9 @@ cmd_run() {
   mkdir "$PARTIAL"
   log "Backup $NAME: pausing the clean-up and taking the database's snapshot"
   pin_start
+  [[ "$(cat "$WORK/dbsize")" =~ ^[0-9]+$ ]] || fail "The database didn't say its size"
+  plan_media "$prev"
+  need_space "$prev"
   log "Dumping the database (snapshot $SNAPSHOT)"
   pg_dump --format=custom --snapshot="$SNAPSHOT" --file="$PARTIAL/database.pgdump" --dbname="$DB" 2> "$WORK/dump.err" ||
     fail "pg_dump failed: $(tail -n 2 "$WORK/dump.err" | tr '\n' ' ')"
@@ -631,10 +654,23 @@ renames() {
 
 cmd_restore_prepare() {
   [ $# -eq 1 ] || usage_error "restore-prepare needs a backup's name"
-  local name="$1" dir="$ROOT/$1" need free files expected
+  local name="$1" dir="$ROOT/$1" need free files expected db_kb total
   verify_backup "$name"
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/beacon-restore.XXXXXX")"
   trap 'rm -rf "$WORK"' EXIT
+  # Room for a second copy of the database (the one in use stays until the swap, then is kept) and
+  # of the media, each with a tenth to spare, and 1 GiB. Both Docker volumes live in Docker's data
+  # root, on one file system, so the media volume's free space stands for both.
+  db_kb="$(pg_admin --command "SELECT COALESCE(sum(pg_database_size(datname)), 0) FROM pg_database WHERE datname = '$DB' AND datconnlimit <> -2")" ||
+    die "Couldn't ask PostgreSQL how big the database is"
+  db_kb=$((db_kb / 1024))
+  # With no database in use (after an interrupted restore of a dump), the dump stands in for it.
+  [ "$db_kb" -gt 0 ] || db_kb=$(($(wc -c < "$dir/database.pgdump") / 1024 * 3))
+  need="$(used_kb "$dir/media")"
+  total=$((db_kb + db_kb / 10 + need + need / 10 + 1048576))
+  free="$(free_kb "$MEDIA_DIR")"
+  [ -z "$free" ] || [ "$free" -ge "$total" ] ||
+    die "There's $((free / 1024)) MiB free, and the restore needs about $((total / 1024)) MiB: a copy of the database ($((db_kb / 1024)) MiB) and of the media ($((need / 1024)) MiB), each with a tenth to spare, and 1 GiB. The data from before the restore stays until you discard it, so the room is needed"
   log "Restoring backup $name's database into the database $STAGE_DB"
   pg_admin --command "DROP DATABASE IF EXISTS $STAGE_DB WITH (FORCE)" > /dev/null || die "Couldn't remove an earlier $STAGE_DB"
   pg_admin --command "CREATE DATABASE $STAGE_DB" > /dev/null || die "Couldn't create the database $STAGE_DB"
@@ -647,10 +683,6 @@ cmd_restore_prepare() {
   fi
   log "Database restored: every table's row count matches the backup's ($(wc -l < "$dir/tables" | tr -d ' ') tables)"
 
-  need="$(used_kb "$dir/media")"
-  free="$(free_kb "$MEDIA_DIR")"
-  [ -z "$free" ] || [ "$free" -ge $((need + need / 10 + 1048576)) ] ||
-    die "The media volume has $((free / 1024)) MiB free; restoring $((need / 1024)) MiB of media needs that plus a tenth and 1 GiB. The media from before the restore stays until you discard it, so the space is needed"
   log "Copying backup $name's media into objects.restoring ($((need / 1024)) MiB)"
   rm -rf "$MEDIA_DIR/objects.restoring"
   echo "$name" > "$MEDIA_DIR/.restoring-from"

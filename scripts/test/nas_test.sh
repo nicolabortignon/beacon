@@ -1339,8 +1339,10 @@ chmod 600 "$FAKE/media/objects/0a/item-4/full"
 media_file "0a/item-5/odd name" "?"
 failed_run "a media file the server can't have made" "can't have made"
 rm -rf "$FAKE/media/objects/0a/item-5"
+# A df that reports $FAKE/df-free-kb kilobytes free (10000 when that's missing).
 mkdir -p "$TMP/small-disk"
-printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "/dev/fake 2000000 1990000 10000 99%% /"\n' > "$TMP/small-disk/df"
+printf '%s\n' '#!/bin/sh' 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"' \
+  'echo "/dev/fake 9000000000 1 $(cat "$FAKE/df-free-kb" 2> /dev/null || echo 10000) 99% /"' > "$TMP/small-disk/df"
 chmod +x "$TMP/small-disk/df"
 PATH="$TMP/small-disk:$PATH" failed_run "too little free disk" "MiB free for backups"
 touch "$FAKE/lock-busy-9"
@@ -1371,6 +1373,27 @@ rm -f "$B/media/objects/0a/extra"
 if tool verify "$b"; then pass; else fail "put back, it passes"; show_output; fi
 assert_eq 1 "$(tool verify 20200101T000000Z; echo $?)" "checking a backup that isn't there fails"
 assert_eq 1 "$(tool verify ../../etc; echo $?)" "...and so does a name that isn't a backup's"
+
+section "full backups: the free space a run needs"
+new_stack
+echo "data+$R1" > "$FAKE/db"
+mkdir -p "$FAKE/media/objects/7c/item-big"
+dd if=/dev/zero of="$FAKE/media/objects/7c/item-big/full" bs=1024 count=3072 2> /dev/null
+echo $((1048576 + 1024)) > "$FAKE/df-free-kb"   # 1 GiB and 1 MiB
+PATH="$TMP/small-disk:$PATH" failed_run "the first run, with 3 MiB of media to copy and 1 GiB and 1 MiB free" "MiB free for backups"
+assert_ok "...counting the media it would copy" grep -q "3 MiB of media to copy" "$OUT"
+assert_ok "...before dumping or copying anything" no_step "pg_dump"
+echo $((1048576 + 4096)) > "$FAKE/df-free-kb"
+if PATH="$TMP/small-disk:$PATH" tool run; then pass; else fail "with 1 GiB and 4 MiB free, it goes ahead"; show_output; fi
+rename_full "$(newest_full)" 20270101T023000Z
+echo $((1048576 + 1024)) > "$FAKE/df-free-kb"
+if PATH="$TMP/small-disk:$PATH" tool run; then pass; else fail "the next run needs no room for media that's linked, not copied"; show_output; fi
+echo $((5 * 1048576 * 1024)) > "$FAKE/dbsize"   # a 5 GiB database, and no earlier dump to go by
+rm -rf "$STACK/backups/full/"2*
+echo $((2 * 1048576)) > "$FAKE/df-free-kb"
+PATH="$TMP/small-disk:$PATH" failed_run "a first run whose database (5 GiB) may not fit in 2 GiB" "MiB free for backups"
+assert_ok "...counting the database" grep -q "of database dump" "$OUT"
+rm -f "$FAKE/dbsize" "$FAKE/df-free-kb"
 
 section "full backups: retention"
 # fake_full <name>: a complete backup, as far as pruning looks.
@@ -1504,8 +1527,14 @@ assert_ok "...saying so" grep -q "row counts don't match" "$OUT"
 rm -f "$FAKE/restore-loses-rows"
 unchanged "row counts that differ"
 PATH="$TMP/small-disk:$PATH" ctl restore-backup "$b" --confirm "$b"
-assert_ok "too little room for the media" grep -q "media volume has .* MiB free" "$OUT"
+assert_ok "too little room for the media" grep -q "MiB free, and the restore needs" "$OUT"
 unchanged "too little room"
+echo $((5 * 1048576 * 1024)) > "$FAKE/dbsize"
+echo $((2 * 1048576)) > "$FAKE/df-free-kb"
+assert_eq 1 "$(PATH="$TMP/small-disk:$PATH" rc restore-backup "$b" --confirm "$b")" "too little room to restore a copy of the 5 GiB database"
+assert_ok "...saying so" grep -q "copy of the database" "$OUT"
+rm -f "$FAKE/dbsize" "$FAKE/df-free-kb"
+unchanged "too little room for the database"
 
 section "beaconctl restore-backup: the restore"
 echo "data+$R1+later" > "$FAKE/db"
