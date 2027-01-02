@@ -28,6 +28,7 @@ import {useMarkRead} from '../chat/useMarkRead';
 import {useMessageAttachments} from '../chat/useMessageAttachments';
 import {AttachButton} from '../composer/attachments/AttachButton';
 import {AttachmentTray} from '../composer/attachments/AttachmentTray';
+import {LeaveGuard} from '../composer/attachments/LeaveGuard';
 import {dropTarget} from '../composer/attachments/useFileDrop';
 import {
   CHAT_REFRESH_MS,
@@ -260,6 +261,15 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
           onPasteFiles={media.attachments.add}
         />
       </div>
+      {/* Files attached and not sent: another page, another conversation or signing out asks
+          first, and going deletes them. Staying keeps everything. */}
+      <LeaveGuard
+        what="message"
+        when={media.attachments.items.length > 0}
+        asksOn="path"
+        hasFailed={false}
+        onLeave={media.attachments.abandon}
+      />
     </div>
   );
 }

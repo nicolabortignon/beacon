@@ -170,13 +170,20 @@ function summaryOf(items: readonly DraftAttachment[]): string | null {
 export function useDraftAttachments({
   initial,
   announce,
-  limit = MEDIA_LIMITS.maxAttachments
+  limit = MEDIA_LIMITS.maxAttachments,
+  discardsWhenGone = false
 }: {
   /** The post's attachments, when editing it. */
   initial?: readonly Attachment[];
   announce: (message: string) => void;
   /** The most files it takes: a post's unless given (a chat message's). */
   limit?: number;
+  /**
+   * Going away (unmounted) also deletes its new uploads from the server, without waiting for the
+   * answers: for a draft nothing else keeps (a chat message's), so nothing waits a day for the
+   * server's clean-up. Otherwise they stay for what posts them.
+   */
+  discardsWhenGone?: boolean;
 }): DraftAttachments {
   const [items, setItems] = useState<DraftAttachment[]>(() => (initial ?? []).map(existingItem));
   const [notice, setNotice] = useState<string | null>(null);
@@ -186,8 +193,10 @@ export function useDraftAttachments({
   const files = useRef(new Map<string, File>());
   const batch = useRef<Batch | null>(null);
   const say = useRef(announce);
+  const discardsOnUnmount = useRef(discardsWhenGone);
   useEffect(() => {
     say.current = announce;
+    discardsOnUnmount.current = discardsWhenGone;
   });
   // The post's list as it was when editing began.
   const [initialInputs] = useState(() => JSON.stringify(uploadedOf(items).map(inputOf)));
@@ -401,12 +410,18 @@ export function useDraftAttachments({
     await Promise.allSettled(deletes);
   }, [reset]);
 
-  // When the composer goes: nothing more to upload, and the previews can go.
+  // When the composer goes: nothing more to upload, and the previews can go (and, if asked, the
+  // new uploads, as best it can).
   useEffect(
     () => () => {
       for (const handle of handles.current.values()) handle.abort();
       handles.current.clear();
-      for (const item of current.current) forgetPreview(item.previewUrl);
+      for (const item of current.current) {
+        forgetPreview(item.previewUrl);
+        if (discardsOnUnmount.current && item.attachment && !item.isExisting) {
+          void discard(item.attachment.id);
+        }
+      }
     },
     []
   );

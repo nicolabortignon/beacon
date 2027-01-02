@@ -16,6 +16,7 @@ import {
   messagesPageFixture,
   owner
 } from '../test/chatFixtures';
+import {sessionQueryKey} from '../lib/session';
 import {latestSocket} from '../test/fakeWebSocket';
 import {colleagues, summaryOf} from '../test/fixtures';
 import {lastAnnouncement} from '../test/announcements';
@@ -531,6 +532,97 @@ describe('attaching to a message', () => {
 
     expect(xhr.latest().file?.name).toBe('beach.jpg');
     expect(within(tray()).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  const DELETE_UPLOAD = 'DELETE /api/v1/uploads/:id';
+  const leaveQuestion = () =>
+    screen.queryByRole('alertdialog', {name: 'Leave without sending?'});
+
+  /** The breadcrumb back to the list (S2 draws the crumbs twice, once to measure them). */
+  async function goToList(user: ReturnType<typeof renderConversation>['user']) {
+    const breadcrumbs = await screen.findByRole('navigation', {name: 'Breadcrumbs'});
+    await user.click(within(breadcrumbs).getAllByRole('link', {name: 'Chat'})[0]!);
+  }
+
+  it('asks before leaving with files attached: staying keeps them, leaving deletes them', async () => {
+    const {user, api, router} = renderConversation(directFixture(), [messageFixture(1)], {
+      [CONVERSATION]: ({params}) =>
+        json(params.id === conversationId(2) ? groupChatFixture(2) : directFixture()),
+      [DELETE_UPLOAD]: () => noContent()
+    });
+    await screen.findByRole('textbox', {name: 'Message Theo Mensah'});
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    const film = localFile('film.mov', 'video/quicktime');
+    await user.upload(filePicker(), [photo, film]);
+    act(() => xhr.requests[0]!.respond(201, uploadOf(photo, 1)));
+    await screen.findByRole('button', {name: 'Add description to beach.jpg, 1 of 2'});
+
+    await goToList(user);
+    const question = await screen.findByRole('alertdialog', {name: 'Leave without sending?'});
+    expect(question.textContent).toContain(
+      'Your message and its files haven’t been sent. If you leave now, they’ll be discarded.'
+    );
+    await user.click(within(question).getByRole('button', {name: 'Stay'}));
+
+    await waitFor(() => expect(leaveQuestion()).toBeNull());
+    expect(router.state.location.pathname).toBe(`/chat/${conversationId(1)}`);
+    // Focus is back where the reader was.
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Chat'));
+    expect(within(tray()).getAllByRole('listitem')).toHaveLength(2);
+    expect(api.calls(DELETE_UPLOAD)).toEqual([]);
+    expect(xhr.requests[1]!.aborted).toBe(false);
+
+    // Another conversation is another page.
+    act(() => void router.navigate({to: '/chat/$id', params: {id: conversationId(2)}}));
+    await user.click(
+      within(await screen.findByRole('alertdialog', {name: 'Leave without sending?'})).getByRole(
+        'button',
+        {name: 'Leave'}
+      )
+    );
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Design team'})).toBeDefined();
+    await waitFor(() =>
+      expect(api.calls(DELETE_UPLOAD).map(call => call.params.id)).toEqual([mediaId(1)])
+    );
+    expect(xhr.requests[1]!.aborted).toBe(true);
+    expect(screen.queryByRole('list', {name: 'Attachments'})).toBeNull();
+  });
+
+  it('lets the reader go without asking when nothing is attached', async () => {
+    const {user, router} = renderConversation(directFixture(), [messageFixture(1)], {
+      'GET /api/v1/conversations': () => json(conversationsPageFixture([directFixture()]))
+    });
+    await user.type(await screen.findByRole('textbox', {name: 'Message Theo Mensah'}), 'Hello');
+
+    await goToList(user);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/chat'));
+    expect(leaveQuestion()).toBeNull();
+  });
+
+  it('still deletes its finished uploads when it goes without asking, as the session ends', async () => {
+    const {api, user, router, queryClient} = renderConversation(
+      directFixture(),
+      [messageFixture(1)],
+      {[DELETE_UPLOAD]: () => noContent()}
+    );
+    await screen.findByRole('textbox', {name: 'Message Theo Mensah'});
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    await user.upload(filePicker(), [photo]);
+    act(() => xhr.latest().respond(201, uploadOf(photo, 1)));
+    await screen.findByRole('button', {name: 'Add description to beach.jpg'});
+
+    // Revoked from another device: the next look at the session is refused.
+    api.setUser(null);
+    await act(() => queryClient.refetchQueries({queryKey: sessionQueryKey}));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(leaveQuestion()).toBeNull();
+    await waitFor(() =>
+      expect(api.calls(DELETE_UPLOAD).map(call => call.params.id)).toEqual([mediaId(1)])
+    );
   });
 
   it('offers nothing to attach where the reader can’t send', async () => {

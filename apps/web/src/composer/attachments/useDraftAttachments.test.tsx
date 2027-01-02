@@ -376,6 +376,32 @@ describe('useDraftAttachments', () => {
     expect(objectUrls.revoked).toContain(preview);
   });
 
+  it('leaves its finished uploads when it goes, unless told to delete them', async () => {
+    const {xhr, api, hook, settle, current} = setUp();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    act(() => current().add([photo]));
+    xhr.latest().respond(201, uploadOf(photo, 1));
+    await settle();
+
+    hook.unmount();
+    await settle();
+    expect(api.calls(DELETE)).toEqual([]);
+
+    const draft = renderHook(() => useDraftAttachments({announce: vi.fn(), discardsWhenGone: true}));
+    const notes = localFile('notes.pdf', 'application/pdf');
+    const film = localFile('film.mov', 'video/quicktime');
+    act(() => draft.result.current.add([notes, film]));
+    xhr.requests.at(-2)!.respond(201, uploadOf(notes, 2));
+    await settle();
+
+    draft.unmount();
+    await settle();
+
+    // The finished one is deleted; the one on its way is stopped.
+    expect(api.calls(DELETE).map(call => call.params.id)).toEqual([uploadOf(notes, 2).id]);
+    expect(xhr.latest().aborted).toBe(true);
+  });
+
   it('starts afresh after posting, leaving the uploads to the post', async () => {
     const {xhr, api, items, settle, current} = setUp();
     const photo = localFile('beach.jpg', 'image/jpeg');
