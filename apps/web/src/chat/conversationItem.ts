@@ -1,20 +1,35 @@
-import {type Conversation, conversationTitle} from '@beacon/core';
+import {type Conversation, type ConversationMessagePreview, conversationTitle} from '@beacon/core';
 import {chatHref} from '../lib/links';
 import {roleLine} from '../lib/people';
 import {plural} from '../lib/format';
-import type {ConversationItem} from '../ui/chat';
+import type {ChatMessageDeletion, ConversationItem} from '../ui/chat';
 
 /**
  * A conversation's last message as the list shows it: "You: …" for the reader's own, the author's
  * name first in a group ("Priya Raman: …"), the excerpt alone from the other person in a
- * one-to-one. Nothing when there's no message, or it has no text.
+ * one-to-one. Nothing when there's no message, it has no text, or it was deleted (the row says so:
+ * see `lastMessageDeletion`).
  */
 export function excerptLine(conversation: Conversation, readerId: string): string | undefined {
   const last = conversation.lastMessage;
-  if (!last?.excerpt) return undefined;
+  if (!last?.excerpt || isDeleted(last)) return undefined;
   if (last.author.id === readerId) return `You: ${last.excerpt}`;
   if (conversation.kind === 'group') return `${last.author.displayName}: ${last.excerpt}`;
   return last.excerpt;
+}
+
+function isDeleted(preview: ConversationMessagePreview): boolean {
+  return preview.deletedAt !== null || preview.removedByModerator;
+}
+
+/**
+ * How the last message was deleted, when it was, for the row to say so ("Removed by a moderator")
+ * in place of its excerpt. Without "You:" or the author's name: the words are Beacon's, not theirs.
+ */
+export function lastMessageDeletion(conversation: Conversation): ChatMessageDeletion | undefined {
+  const last = conversation.lastMessage;
+  if (!last || !isDeleted(last)) return undefined;
+  return {deletedAt: last.deletedAt, removedByModerator: last.removedByModerator};
 }
 
 /** A one-to-one's other person (the one member listed), or undefined for a group. */
@@ -28,6 +43,7 @@ export function otherPerson(conversation: Conversation) {
  * overlapping initials and their "+N".
  */
 export function conversationItem(conversation: Conversation, readerId: string): ConversationItem {
+  const deletion = lastMessageDeletion(conversation);
   return {
     id: conversation.id,
     name: conversationTitle(conversation),
@@ -37,6 +53,7 @@ export function conversationItem(conversation: Conversation, readerId: string): 
       memberCount: conversation.memberCount
     }),
     excerpt: excerptLine(conversation, readerId),
+    ...(deletion && {lastMessageDeletion: deletion}),
     lastActivityAt: conversation.lastActivityAt,
     unreadCount: conversation.unreadCount,
     href: chatHref(conversation.id)

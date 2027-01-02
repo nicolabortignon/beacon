@@ -22,6 +22,9 @@ import {
   showsNewMessages,
   threadColors,
   threadRows,
+  isTombstone,
+  tombstoneColors,
+  tombstoneText,
   typingText,
   unreadLineColors,
   unreadLineScrollOffset,
@@ -463,6 +466,79 @@ describe('unreadLineColors', () => {
       const { text, rule } = unreadLineColors(c);
       expect(contrast(text, background), scheme).toBeGreaterThan(contrast(meta, background));
       expect(contrast(rule, background), scheme).toBeGreaterThan(contrast(c.gray[300], background));
+    }
+  });
+});
+
+describe('tombstones', () => {
+  const now = new Date(2027, 0, 13, 15, 0);
+  const removed = { text: '', deletedAt: at(2027, 1, 13, 14, 0), removedByModerator: true };
+  const deleted = { text: '', deletedAt: at(2027, 1, 13, 14, 0), removedByModerator: false };
+
+  it('say "Removed by a moderator" for a moderator’s removal, and "This message was deleted" for the author’s own', () => {
+    expect(tombstoneText(removed)).toBe('Removed by a moderator');
+    expect(tombstoneText({ removedByModerator: true })).toBe('Removed by a moderator');
+    expect(tombstoneText(deleted)).toBe('This message was deleted');
+    expect(isTombstone(deleted)).toBe(true);
+  });
+
+  it('are nothing for a message that’s there', () => {
+    expect(tombstoneText({})).toBeNull();
+    expect(tombstoneText({ deletedAt: null, removedByModerator: false })).toBeNull();
+    expect(isTombstone(msg('1', at(2027, 1, 13, 9, 0)))).toBe(false);
+  });
+
+  it('read as the author, the time and what the tombstone says', () => {
+    expect(messageLabel(msg('1', at(2027, 1, 13, 9, 5), removed))).toBe('Ada Lovelace, 09:05: Removed by a moderator');
+    expect(messageLabel(msg('1', at(2027, 1, 13, 9, 5), { ...own, ...deleted, status: 'sent' }))).toBe('You, 09:05: This message was deleted');
+  });
+
+  it('keep their place, group and time in the thread, in place of the bubble and with no receipt', () => {
+    const rows = messageRows(
+      threadRows(
+        [msg('1', at(2027, 1, 13, 9, 0)), msg('2', at(2027, 1, 13, 9, 1), removed), msg('3', at(2027, 1, 13, 9, 2)), msg('4', at(2027, 1, 13, 9, 3), { ...own, ...removed, status: 'sent' })],
+        now,
+      ),
+    );
+    expect(rows.map((row) => [row.key, row.groupStart, row.groupEnd, row.tombstone])).toEqual([
+      ['1', true, false, null],
+      ['2', false, false, 'Removed by a moderator'],
+      ['3', false, true, null],
+      ['4', true, true, 'Removed by a moderator'],
+    ]);
+    expect(rows[1]).toMatchObject({ time: '09:01', label: 'Ada Lovelace, 09:01: Removed by a moderator', receipt: null });
+    // The reader's last message, but nothing to report on it.
+    expect(rows[3]?.receipt).toBeNull();
+  });
+
+  it('aren’t counted as unread: the line goes before the next message there is to read', () => {
+    const messages = [msg('1', at(2027, 1, 13, 9, 0), own), msg('2', at(2027, 1, 13, 9, 1), removed), msg('3', at(2027, 1, 13, 9, 2))];
+    expect(firstUnreadMessageId(messages, '1')).toBe('3');
+    expect(firstUnreadMessageId(messages.slice(0, 2), '1')).toBeUndefined();
+  });
+
+  it('aren’t announced', () => {
+    const base = [msg('1', at(2027, 1, 13, 9, 0))];
+    expect(newMessageAnnouncement(base, [...base, msg('2', at(2027, 1, 13, 9, 1), { ...ben, ...removed })])).toBeNull();
+    const next = [...base, msg('2', at(2027, 1, 13, 9, 1), { ...ben, text: 'Hi' }), msg('3', at(2027, 1, 13, 9, 2), removed)];
+    expect(newMessageAnnouncement(base, next)).toBe('Ben Carter: Hi');
+    // Nor is a message turning into one in its place.
+    expect(newMessageAnnouncement(base, [{ ...base[0]!, ...removed }])).toBeNull();
+  });
+});
+
+describe('tombstoneColors', () => {
+  it('has no fill of its own: a gray-400 outline, and the words in neutral-subdued', () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      expect(tombstoneColors(c)).toEqual({ border: c.gray[400], text: c.neutralSubduedContent });
+    }
+  });
+
+  it('keeps the words at least 4.5:1 against the thread in both schemes', () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      expect(contrast(tombstoneColors(c).text, threadColors(c).background), scheme).toBeGreaterThanOrEqual(4.5);
     }
   });
 });
