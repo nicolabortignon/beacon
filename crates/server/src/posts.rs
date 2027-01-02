@@ -239,6 +239,11 @@ impl PostRow {
         Ok(policy::read_posts(&self.facts(), &self.actor(viewer)?)?)
     }
 
+    /// The group it's in, with what the rules need to know about it and `viewer` in it.
+    pub(crate) fn group(&self, viewer: &User) -> Result<(Uuid, GroupFacts, Actor), ApiError> {
+        Ok((self.group_id, self.facts(), self.actor(viewer)?))
+    }
+
     /// What the rules about what's attached to the post need to know.
     fn target(&self, viewer: &User) -> Result<PostTarget, ApiError> {
         Ok(PostTarget {

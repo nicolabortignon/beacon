@@ -282,7 +282,9 @@ impl Cursor for MemberCursor {}
 ///
 /// Active members of a group the caller can see: admins, then moderators, then members, each
 /// by name. Paginated with `cursor` and `limit`. Whether each is required (`isRequired`) shows
-/// to those who may manage the group's members.
+/// to those who may manage the group's members. For the organisation's owners and admins, the
+/// members of a secret group they aren't in are audited as reading it (`group.read_as_org_admin`,
+/// at most once an hour per group).
 #[utoipa::path(
     get,
     path = "/v1/groups/{id}/members",
@@ -303,7 +305,8 @@ pub(crate) async fn list(
     ApiQuery(query): ApiQuery<MemberQuery>,
 ) -> Result<Json<GroupMemberPage>, ApiError> {
     let group = super::visible(&auth, &id).await?;
-    let manages = policy::manage_members(&group.facts(), &group.actor(auth.user.org_role)?).is_ok();
+    let (facts, actor) = (group.facts(), group.actor(auth.user.org_role)?);
+    let manages = policy::manage_members(&facts, &actor).is_ok();
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     // Control characters are spaces, as in search (a NUL can't even reach Postgres).
     let search = Some(crate::search::clean(query.q.as_deref()))
@@ -338,6 +341,8 @@ pub(crate) async fn list(
         name: last.sort_name.clone(),
         id: last.user.id,
     });
+    // Who's in a secret group is part of reading it.
+    super::audit_reading(&auth, group.id, &facts, &actor).await;
     Ok(Json(GroupMemberPage {
         items: rows.into_iter().map(|row| row.shown(manages)).collect(),
         next_cursor,

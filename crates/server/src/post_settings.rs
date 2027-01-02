@@ -23,6 +23,7 @@ use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::engagement;
+use crate::groups;
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::page::{self, Cursor};
 use crate::policy::{self, sql_can_read_posts};
@@ -485,7 +486,9 @@ pub(crate) async fn unmute_post(
 ///
 /// The caller's saved posts, most recently saved first, paginated with `cursor` and `limit`.
 /// Only those they can still read show: a post in a group they've left, or that became more
-/// private, is left out until they can read it again.
+/// private, is left out until they can read it again. For the organisation's owners and admins,
+/// a page with posts of a secret group they aren't in is audited as reading it
+/// (`group.read_as_org_admin`, at most once an hour per group).
 #[utoipa::path(
     get,
     path = "/v1/me/saved-posts",
@@ -537,9 +540,14 @@ pub(crate) async fn list_saved(
     .await?;
     // In the order they were saved, less any left out just now.
     rows.sort_by_key(|row| ids.iter().position(|id| *id == row.id()));
+    let read = rows
+        .iter()
+        .map(|row| row.group(&auth.user))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut conn = auth.db.acquire().await?;
-    Ok(Json(SavedPostsPage {
-        items: posts::into_posts(&mut conn, &state, rows, &auth.user).await?,
-        next_cursor,
-    }))
+    let items = posts::into_posts(&mut conn, &state, rows, &auth.user).await?;
+    drop(conn);
+    // Whole posts: reading a secret group the caller isn't in, as its feed is.
+    groups::audit_page_reading(&auth, &read).await;
+    Ok(Json(SavedPostsPage { items, next_cursor }))
 }

@@ -279,7 +279,9 @@ pub struct HashtagPostsPage {
 /// A hashtag's posts
 ///
 /// Posts with a hashtag that the caller may read, newest first. The tag is normalised, so
-/// `Launch` and `launch` are the same; a leading `#` is optional.
+/// `Launch` and `launch` are the same; a leading `#` is optional. For the organisation's owners
+/// and admins, a page with posts of a secret group they aren't in is audited as reading it
+/// (`group.read_as_org_admin`, at most once an hour per group).
 #[utoipa::path(
     get,
     path = "/v1/hashtags/{tag}/posts",
@@ -321,10 +323,18 @@ pub(crate) async fn hashtag(
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) = page::split(rows, limit, post_cursor);
+    let read = rows
+        .iter()
+        .map(|row| row.group(&auth.user))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut conn = auth.db.acquire().await?;
+    let items = posts::into_posts(&mut conn, &state, rows, &auth.user).await?;
+    drop(conn);
+    // Whole posts: reading a secret group the caller isn't in, as its feed is.
+    groups::audit_page_reading(&auth, &read).await;
     Ok(Json(HashtagPostsPage {
         tag,
-        items: posts::into_posts(&mut conn, &state, rows, &auth.user).await?,
+        items,
         next_cursor,
     }))
 }

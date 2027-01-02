@@ -1455,7 +1455,9 @@ export interface paths {
          * A group's members
          * @description Active members of a group the caller can see: admins, then moderators, then members, each
          *     by name. Paginated with `cursor` and `limit`. Whether each is required (`isRequired`) shows
-         *     to those who may manage the group's members.
+         *     to those who may manage the group's members. For the organisation's owners and admins, the
+         *     members of a secret group they aren't in are audited as reading it (`group.read_as_org_admin`,
+         *     at most once an hour per group).
          */
         get: operations["listGroupMembers"];
         put?: never;
@@ -1589,7 +1591,9 @@ export interface paths {
         /**
          * A hashtag's posts
          * @description Posts with a hashtag that the caller may read, newest first. The tag is normalised, so
-         *     `Launch` and `launch` are the same; a leading `#` is optional.
+         *     `Launch` and `launch` are the same; a leading `#` is optional. For the organisation's owners
+         *     and admins, a page with posts of a secret group they aren't in is audited as reading it
+         *     (`group.read_as_org_admin`, at most once an hour per group).
          */
         get: operations["listHashtagPosts"];
         put?: never;
@@ -1856,7 +1860,9 @@ export interface paths {
          * Saved posts
          * @description The caller's saved posts, most recently saved first, paginated with `cursor` and `limit`.
          *     Only those they can still read show: a post in a group they've left, or that became more
-         *     private, is left out until they can read it again.
+         *     private, is left out until they can read it again. For the organisation's owners and admins,
+         *     a page with posts of a secret group they aren't in is audited as reading it
+         *     (`group.read_as_org_admin`, at most once an hour per group).
          */
         get: operations["listSavedPosts"];
         put?: never;

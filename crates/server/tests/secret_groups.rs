@@ -411,6 +411,27 @@ async fn org_admins_outside_take_part_only_after_joining(db: PgPool) {
                     ),
                     "Only the group's admins can change roles.",
                 ),
+                (
+                    "remove a member",
+                    person.delete(&group_uri(&it.group, &format!("/members/{}", grace.id))),
+                    "Group admins can remove anyone; moderators can remove members only.",
+                ),
+                (
+                    "close the poll",
+                    person.post(&post_uri(&it.poll, "/poll/close")),
+                    "Only the post's author and the group's admins and moderators can close its \
+                     poll.",
+                ),
+                (
+                    "delete someone else's post",
+                    person.delete(&post_uri(&it.poll, "")),
+                    "Only its author and the group's admins and moderators can delete a post.",
+                ),
+                (
+                    "delete someone else's comment",
+                    person.delete(&comment_uri(&it.comment, "")),
+                    "Only its author and the group's admins and moderators can delete a comment.",
+                ),
             ];
             for (label, call, why) in refused {
                 let (status, problem) = answer(app.send(call).await).await;
@@ -872,6 +893,7 @@ async fn reading_a_secret_group_as_org_admin_is_audited_once_an_hour(db: PgPool)
         ("a post, by link", post_uri(&it.poll, "")),
         ("a post's comments", post_uri(&it.poll, "/comments")),
         ("a comment's thread", comment_uri(&it.comment, "/replies")),
+        ("its members", group_uri(&it.group, "/members")),
     ];
     let read = json!({"orgRole": "admin", "privacy": "secret"});
 
@@ -953,6 +975,7 @@ async fn members_and_closed_groups_reads_are_not_audited(db: PgPool) {
         for uri in [
             group_uri(&it.group, ""),
             group_uri(&it.group, "/posts"),
+            group_uri(&it.group, "/members"),
             post_uri(&it.poll, ""),
             post_uri(&it.poll, "/comments"),
         ] {
@@ -970,13 +993,18 @@ async fn members_and_closed_groups_reads_are_not_audited(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn search_results_and_lists_are_not_audited(db: PgPool) {
+async fn search_results_arent_audited_but_hashtag_feeds_saved_and_member_lists_are(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
     let asker = app.person("Asa", "member").await;
-    let (group, _post, _request) = secret_group(&app, &ada, &asker).await;
+    let (group, post, _request) = secret_group(&app, &ada, &asker).await;
+    let other = app.group(&ada, "Lighthouse", "secret").await;
+    app.write(&ada, &other, "More #skunkworks").await;
+    let closed = app.group(&ada, "Open books", "closed").await;
+    app.write(&ada, &closed, "Closed #skunkworks").await;
 
+    // Search shows snippets, not the posts: it isn't reading the group.
     let (status, found) = answer(app.send(owner.get("/api/v1/search?q=plans")).await).await;
     assert_eq!(status, StatusCode::OK, "{found}");
     assert!(
@@ -991,11 +1019,67 @@ async fn search_results_and_lists_are_not_audited(db: PgPool) {
         "/api/v1/search?q=skunkworks",
         "/api/v1/search/typeahead?q=skunk",
         "/api/v1/groups?scope=discover",
-        "/api/v1/hashtags/skunkworks/posts",
         "/api/v1/admin/groups",
     ] {
         let (status, _) = answer(app.send(owner.get(uri)).await).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
     }
     assert!(app.audit("group.read_as_org_admin").await.is_empty());
+
+    // A hashtag's feed shows whole posts: each secret group on the page is read, once, and the
+    // closed group isn't recorded.
+    let read = json!({"orgRole": "owner", "privacy": "secret"});
+    let (status, page) = answer(
+        app.send(owner.get("/api/v1/hashtags/skunkworks/posts"))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["items"].as_array().unwrap().len(), 3, "{page}");
+    assert_eq!(
+        reads_of(&app, &group).await,
+        [(Some(owner.id), read.clone())]
+    );
+    assert_eq!(
+        reads_of(&app, &other).await,
+        [(Some(owner.id), read.clone())]
+    );
+    assert_eq!(app.audit("group.read_as_org_admin").await.len(), 2);
+    // Every page counts, within the hour's one entry.
+    let (status, _) = answer(
+        app.send(owner.get("/api/v1/hashtags/skunkworks/posts?limit=1"))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(app.audit("group.read_as_org_admin").await.len(), 2);
+
+    // So does Saved, and the member list.
+    for (label, uri) in [
+        ("Saved", "/api/v1/me/saved-posts".to_owned()),
+        ("the members", group_uri(&group, "/members")),
+    ] {
+        an_hour_goes_by(&app).await;
+        sqlx::query("delete from audit_log where action = 'group.read_as_org_admin'")
+            .execute(&app.db)
+            .await
+            .unwrap();
+        if label == "Saved" {
+            let response = app
+                .send(owner.put(&post_uri(&post, "/save"), json!({})))
+                .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(
+                app.audit("group.read_as_org_admin").await.is_empty(),
+                "saving needs the post's ID from a read that was"
+            );
+        }
+        let (status, _) = answer(app.send(owner.get(&uri)).await).await;
+        assert_eq!(status, StatusCode::OK, "{label}");
+        assert_eq!(
+            reads_of(&app, &group).await,
+            [(Some(owner.id), read.clone())],
+            "{label}"
+        );
+    }
 }

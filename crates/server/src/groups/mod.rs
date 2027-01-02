@@ -9,7 +9,7 @@
 pub(crate) mod members;
 pub(crate) mod requests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
 use axum::Json;
@@ -498,6 +498,18 @@ pub(crate) async fn audit_reading(
         audit::record_unless_recent(&auth.db, entry, audit::READ_AUDIT_WINDOW_SECONDS).await
     {
         tracing::warn!(%error, %group, "couldn't audit an owner or admin reading a secret group");
+    }
+}
+
+/// [`audit_reading`] for each group of a page of posts `viewer` has just been answered (a
+/// hashtag's feed, Saved): each group once, whatever its posts on the page. Only the secret
+/// groups an owner or admin reads without being in them are recorded, at most once an hour each.
+pub(crate) async fn audit_page_reading(auth: &AuthSession, groups: &[(Uuid, GroupFacts, Actor)]) {
+    let mut seen = HashSet::new();
+    for (group, facts, actor) in groups {
+        if seen.insert(*group) {
+            audit_reading(auth, *group, facts, actor).await;
+        }
     }
 }
 
