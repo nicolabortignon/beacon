@@ -7,6 +7,28 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.53] - 2027-01-02
+
+Saved posts open from the account menu only, not from a button on your own profile.
+
+### Changed
+- Your own profile no longer has a Saved posts button beside Edit profile: Saved is in the account menu at the top right, as before, and on the Me page on narrow screens.
+
+## [0.0.52] - 2027-01-02
+
+The mobile app is built with patched versions of three libraries that had known flaws (Hadar, security baseline).
+
+### Security
+- The mobile app is built with patched versions of three libraries with known flaws, most of them ways to make a library slow down or run out of stack: two that react-native-svg relies on to read CSS, and the file pattern matcher Expo uses to fingerprint builds. None of them was ever in the app people install, so nothing people post could reach them: Beacon doesn't use react-native-svg's CSS support, and the matcher runs only while the app is built.
+
+## [0.0.51] - 2027-01-02
+
+The post editor makes headings from its toolbar, on the web and in the mobile app, and the app's editor makes numbered lists too (Miaplacidus).
+
+### Added
+- The post editor's toolbar has a Text style picker: Paragraph, Heading 1, Heading 2 or Heading 3, for the line the cursor is on or every line selected. It shows the style where the cursor is. Typing `# `, `## ` or `### ` at the start of a line still works.
+- The mobile app's post editor has the same Text style button, which opens a menu of the four styles with the current one ticked, and a Numbered list button beside Bulleted list. A numbered list carries on from a numbered line just above it. Choosing a list or a heading for a line that's already another kind of list item or heading switches it over, as on the web; pressing a list button again takes the list away.
+
 ## [0.0.50] - 2027-01-02
 
 People who report something hear what came of it, authors hear when a moderator removes their post, comment or message, and a removed comment stays in its thread as "Removed by a moderator" with its replies (Eltanin, part 3 of 3).
