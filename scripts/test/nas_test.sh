@@ -564,7 +564,7 @@ assert_ok "deploy/.env.example leaves the password empty, so Compose's guard sto
   grep -qx 'POSTGRES_PASSWORD=' "$ROOT/deploy/.env.example"
 for f in deploy/compose.yaml deploy/nas/compose.yaml; do
   for setting in BEACON_PUBLIC_URL BEACON_TRUSTED_PROXIES BEACON_UPLOAD_MAX_MB BEACON_LINK_PREVIEWS \
-    BEACON_LINK_PREVIEW_DENY; do
+    BEACON_LINK_PREVIEW_DENY BEACON_MEDIA_WORKER_MEMORY_MB; do
     assert_ok "$f passes $setting on, empty by default" grep -qF "$setting: \${$setting:-}" "$ROOT/$f"
   done
 done
@@ -611,7 +611,15 @@ for bin in $server_bins; do
     grep -qx "COPY --from=builder /out/$bin /app/$bin" <<< "$runtime_stage"
 done
 assert_fails "the image doesn't set BEACON_MEDIA_WORKER: the server finds the worker next to itself" \
-  grep -q 'BEACON_MEDIA_WORKER' "$ROOT/deploy/Dockerfile"
+  grep -Eq 'BEACON_MEDIA_WORKER[:=]' "$ROOT/deploy/Dockerfile"
+for f in deploy/compose.yaml deploy/nas/compose.yaml; do
+  beacon_service="$(sed -n '/^  beacon:/,/^  [a-z]/p' "$ROOT/$f")"
+  assert_fails "$f doesn't point BEACON_MEDIA_WORKER elsewhere either" grep -Eq 'BEACON_MEDIA_WORKER[:=]' <<< "$beacon_service"
+  # The server must be its container's PID 1: an init process in its place (docker-init) would
+  # hold the server's environment, database URL and all, where a media worker could read it, and
+  # the server refuses to start beside one.
+  assert_fails "$f runs beacon without an init process" grep -Eq '^ +init: *true' <<< "$beacon_service"
+done
 # Recovery hints start Beacon without its dependencies: `compose up -d beacon` also brings up
 # postgres, and Compose 2.32 and later would recreate it on the volume compose.yaml names, empty if
 # a switch is pending, where Beacon would then start afresh.
