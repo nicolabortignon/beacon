@@ -53,7 +53,8 @@
 ### Typing
 
 - **Clients send** `typing.start {conversationId}` at most every 3 seconds while the composer's text changes (the blocks' `TYPING_SIGNAL_MS`), and `typing.stop {conversationId}` when the composer is emptied, the message is sent, or the conversation is closed.
-- **The server checks each one** (`policy::send_typing`): the typist is a member who could send to the conversation (so not a one-to-one with someone deactivated), and **the conversation has at least one message**, since typing in an empty one-to-one would tell the other person it was opened (Arcturus's rule). It forwards at most one `typing.started` per typist per conversation every 2 seconds, and drops the rest.
+- **The server checks each one** (`policy::send_typing`): the typist is a member who could send to the conversation (so not a one-to-one with someone deactivated), and **the conversation has at least one message**, since typing in an empty one-to-one would tell the other person it was opened (Arcturus's rule). Groups follow the same rule, so it has one meaning (part 2, decided). It forwards at most one `typing.started` per typist per conversation every 2 seconds, and drops the rest.
+- **A `typing.stop` goes out only while the typist shows as typing** (a `typing.started` went out for them there within the last 6 seconds; part 2, decided): the apps send it when a conversation is closed, and closing one you never typed in must not tell the others you had it open. A `typing.stopped` that goes out lets the typist's next `typing.started` through at once.
 - **Who sees it:** the conversation's other members, active and connected, on all their sockets; never the typist's own devices. Membership is read afresh for every signal, so someone removed stops seeing (and sending) typing at once.
 - **Receivers** show someone as typing for 6 seconds after their last `typing.started`, until `typing.stopped`, or until a `message.created` from them, whichever comes first.
 - Typing is never stored, never replayed and never moves a cursor.
@@ -65,6 +66,8 @@
 - **Watching:** `presence.watch {userIds}` replaces the socket's set, up to 50 people: those on screen. The server answers `presence {people: [{userId, active}]}` with each one's state now, then sends `presence.changed {userId, active}` as they change. The apps send the set again after each reconnect (`@beacon/realtime` remembers it).
 - **Who sees whom:** anyone signed in may watch anyone, as the directory shows everyone (`policy::see_presence`; guests, when they come, can be narrowed there). Unknown IDs, deactivated people, sample people and people who don't share presence all read `active: false`, so presence never says whether an ID is a person.
 - **Turning it off** (`sharePresence: false`): they read as not active to everyone, and their watchers are told at once. Not reciprocal: they still see others (open question).
+  - **Who builds what** (part 2, decided): part 2 builds the effect in the hub, `Realtime::set_presence_shared(user, shares)`, with its tests (hidden people read as inactive, their watchers are told at once, turning it back on shows them again if active). Part 1, which owns `/me/preferences` and the migration, adds the column and the field, calls it once `PATCH /me/preferences` commits, and at start-up calls it with `false` for everyone who has it off (before sockets are taken; a change racing that read can only leave someone hidden, the safe way round). Until part 1 ships, everyone shares; part 2 is dark, so nobody shows as active anyway.
+- **Deactivating someone** reads them as inactive at once, without the grace (part 2, decided): the hub's `close_user` hides them as it closes their sockets.
 - **Kept in memory only,** on the server holding the sockets: never stored, logged or audited, and forgotten on restart.
 
 ### Settings (`/me/preferences`)
@@ -80,6 +83,9 @@ Aldebaran's socket ignored everything clients sent. Betelgeuse gives it four cli
 - **Their rate:** 60 a minute per socket, in bursts of up to 20; more are dropped. A socket sending more than 120 in a minute is closed with **`1008`** ("Too many messages."): a client bug, so it reconnects with backoff.
 - **The socket task never waits on the database:** it hands typing signals to the hub's ephemeral worker over a bounded channel (1,024 waiting; when full, signals are dropped), which checks membership in one query and fans out. Presence is handled in memory under the hub's lock.
 - **Ephemeral messages** (`typing.started`, `typing.stopped`, `presence`, `presence.changed`) use the usual envelope `{id, type, data, at}`; their `id` repeats the socket's current cursor, so it doesn't move and resuming from it works exactly as before (released clients, which remember every `id`, are unaffected). `at` is when it was sent. They go through each socket's queue but **never close a socket**: when the queue is full they're dropped.
+  - **As built** (part 2, decided): the hub renders `{type, data, at}` once per change and queues that one text for every socket that gets it; each socket puts its current cursor in front as it sends. The cursor is the socket's position sealed once per position: it opens to the same position as the last message's `id` (sealing uses a random nonce, so the characters differ), and resuming from either replays the same. Ephemeral messages take **at most half of a socket's queue** (dropped once half its places are taken), so they can never fill it and get the socket closed as too slow by the next stored event.
+  - **Rates as built:** a bucket of 20 that earns one message back every second; the flood count runs in 60-second windows, each opened by the first message after the last one ended, and counts dropped messages too. Text and binary frames count; pings and pongs don't. A watch list with anything that isn't a UUID is malformed (ignored whole); duplicates are left out before the cut to 50, and `presence` answers in the order asked.
+  - **Where it runs:** the ephemeral worker and the presence check (every 5 s) run beside the dispatcher in `realtime::run`, one each per server; the limits are in `realtime::Limits`, so tests shorten them.
 
 ### API (`/api/v1`)
 
@@ -286,10 +292,19 @@ Both extend `chat`; whichever ships second wires these:
 | **Betelgeuse, part 2 of 6: typing and presence (server)**, dark | `feature/betelgeuse-typing-presence-server` | The socket's client messages, the ephemeral worker, presence in the hub, `1008`, the 4 KiB limit, `@beacon/realtime`'s `send`, `setPresence`, `watchPresence` | Released apps send nothing, so nobody shows as active and nobody types. |
 | **Betelgeuse, part 3 of 6: unread in step, receipts and mentions (web)** | `feature/betelgeuse-receipts-web` | Atria and the web blocks' receipts, seen-by dialog, "@", the receipts switch | Needs part 1 and Atria. |
 | **Betelgeuse, part 4 of 6: unread in step, receipts and mentions (mobile)** | `feature/betelgeuse-receipts-mobile` | The same in Avior and the native blocks | Needs part 1 and Avior. |
-| **Betelgeuse, part 5 of 6: typing and presence (web)** | `feature/betelgeuse-typing-presence-web` | Typing signals and line, presence dots and watching, the presence switch | Needs part 2. |
-| **Betelgeuse, part 6 of 6: typing and presence (mobile)** | `feature/betelgeuse-typing-presence-mobile` | The same in Avior | Needs part 2. |
+| **Betelgeuse, part 5 of 6: typing and presence (web)** | `feature/betelgeuse-typing-presence-web` | Typing signals and line, presence dots and watching, the presence switch | Needs part 2, and part 1 for the switch (`sharePresence`): presence shouldn't show in an app before people can turn it off. |
+| **Betelgeuse, part 6 of 6: typing and presence (mobile)** | `feature/betelgeuse-typing-presence-mobile` | The same in Avior | Needs part 2, and part 1 for the switch. |
 
 If parts 1 and 2 are both out before the clients start, parts 3 and 5 (and 4 and 6) may ship as one release each. The parts are then renumbered out of 4, so the labels stay true.
+
+**Part 2 as built** (Martin's agent, 2027-01-02; no migration, no REST change). Decided where the plan was silent, each also written in its section above:
+- `sharePresence` stays in part 1 (this table's part 1 ships "the two preferences"); part 2 builds its effect behind `Realtime::set_presence_shared`, which part 1 calls. So parts 5 and 6 need part 1 for their switch (corrected above).
+- Typing needs a message in groups too, not just one-to-ones.
+- `typing.stop` goes out only while the typist shows as typing; one that goes out resets the 2-second throttle.
+- Deactivation hides someone at once.
+- Ephemeral messages are one text each, spliced behind each socket's cursor, and take at most half a queue.
+- The rates' exact shape (bucket, windows, what counts), malformed watch lists, and where the worker runs.
+- `@beacon/realtime`: `send` returns whether it was sent; `setPresence` and `watchPresence` send only changes, and after `ready` only what differs from a fresh socket (not in use, watching nobody), so `false` and `[]` aren't sent again. Mobile's fake socket records what the app sends (`clientMessages`); web's fake (`apps/web/src/test/fakeWebSocket.ts`) has no client `send` yet: part 5 adds one when it wires typing.
 
 ## Tests
 

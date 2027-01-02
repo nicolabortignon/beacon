@@ -7,6 +7,12 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Chat on the server can show who is typing and who is active right now (Betelgeuse, part 2 of 6: typing and presence (server)); nothing shows until the apps are updated.
+
+### Added
+- Typing and presence over the realtime stream (not yet in the apps): the apps can say when someone is typing in a conversation, seen only by its other members, and watch whether colleagues are active in Beacon right now. Neither is ever stored, and Beacon keeps no "last seen".
+- The API: the realtime stream takes four client messages, `typing.start`, `typing.stop`, `presence.set` and `presence.watch` (up to 50 people), and sends `typing.started`, `typing.stopped`, `presence` and `presence.changed`, which are never stored or replayed and don't move the cursor. Client messages may be up to 4 KiB (was 1 KiB), 60 a minute in bursts of 20; a socket sending more than 120 in a minute is closed with `1008`. `@beacon/realtime` gains `send`, `setPresence` and `watchPresence`, and `@beacon/core`'s `CHAT_LIMITS` the typing and presence timings.
+
 ## [0.0.69] - 2027-01-02
 
 A post's reaction count and faces always agree, and removing sample data is faster.
