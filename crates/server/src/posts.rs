@@ -416,6 +416,12 @@ pub struct CreatePostRequest {
     /// 50 people and using at most 30 hashtags. No control characters but tab and newline.
     /// Lists and quotes nest at most 19 levels deep, and no line may be indented so that the
     /// apps could show it as code where CommonMark continues a paragraph.
+    ///
+    /// An image attachment of the post can be placed in the text as a block on a line of its
+    /// own, `![alt text](attachment:<id>)`, its alt text at most 300 characters on one line,
+    /// without invisible formatting characters. Placing anything but the post's own images (one
+    /// of `attachments`), a file, or the same image twice is `validation_failed` on `body`.
+    /// Images not placed show below the text.
     #[schema(
         example = "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
     )]
@@ -441,7 +447,11 @@ pub struct CreatePostRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdatePostRequest {
-    /// The new body, with the same rules as a new post's. The earlier version is kept.
+    /// The new body, with the same rules as a new post's. The earlier version is kept. Images
+    /// it places (`![alt text](attachment:<id>)` on a line of its own) must be the post's own
+    /// images as the edit leaves them: of the new `attachments` when sent, else of its current
+    /// ones. Anything else, a file, or the same image twice is `validation_failed` on `body`.
+    /// Images not placed show below the text.
     #[serde(default, deserialize_with = "groups::not_null")]
     #[schema(
         nullable = false,
@@ -450,7 +460,8 @@ pub struct UpdatePostRequest {
     pub body: Option<String>,
     /// The whole new list, in display order: keep, reorder, add, remove or describe. Each is one
     /// of the post's attachments or an unattached upload of the author's; those left out are
-    /// detached. A post with a poll takes none.
+    /// detached. A post with a poll takes none. Without a new `body`, leaving out an image the
+    /// body places is `validation_failed` on `attachments`: take it out of the text too.
     #[serde(default, deserialize_with = "groups::not_null")]
     #[schema(nullable = false)]
     pub attachments: Option<Vec<AttachmentInput>>,

@@ -119,7 +119,8 @@ pub struct RepliesPage {
 pub struct CreateCommentRequest {
     /// Beacon Markdown: 1 to 8,000 characters after trimming, at least one of them visible,
     /// mentioning at most 50 people and using at most 30 hashtags, under the same rules as post
-    /// bodies.
+    /// bodies, except that only posts place images in their text: an image block
+    /// (`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.
     #[schema(example = "Thanks, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)!")]
     pub body: String,
     /// The comment this replies to, on the same post. Naming a reply adds to that reply's
