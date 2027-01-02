@@ -7,6 +7,8 @@ import {admin, member, owner, profileOf} from '../test/fixtures';
 import {json, type MockHandler, personPhoto, problem, withPhoto} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+import {hasStyle} from '../test/styles';
+import {breadcrumbsBox} from '../ui/breadcrumbs';
 
 const profiles = {
   [owner.id]: profileOf(owner, {reports: [admin, member]}),
@@ -449,6 +451,9 @@ describe('reporting line', () => {
     const top = within(line).getAllByRole('link', {name: 'Maya Lindqvist'})[0];
     expect(top?.getAttribute('href')).toBe(`/people/${owner.id}`);
     expect(within(line).queryAllByRole('link', {name: 'Theo Mensah'})).toEqual([]);
+    // In a box that keeps S2's hidden copy of the crumbs, as wide as all of them, from widening
+    // the page (WCAG 1.4.10).
+    expect(hasStyle(line.parentElement, breadcrumbsBox)).toBe(true);
   });
 
   it('shows the direct manager before the rest arrives', async () => {
