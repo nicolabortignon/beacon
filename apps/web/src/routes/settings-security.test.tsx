@@ -55,6 +55,16 @@ describe('security settings', () => {
     await waitFor(() => expect(document.title).toBe('Security · Beacon'));
   });
 
+  it('says that its own sign-out button is for this device', async () => {
+    // Just under "If you don't recognise one, sign it out", a bare "Sign out" read as signing out
+    // a device you don't recognise.
+    renderSecurity();
+    await deviceList();
+
+    expect(screen.getByRole('button', {name: 'Sign out of this device'})).toBeDefined();
+    expect(screen.queryByRole('button', {name: 'Sign out'})).toBeNull();
+  });
+
   it('signs out one other device', async () => {
     const {user, api} = renderSecurity();
     await deviceList();
@@ -109,7 +119,7 @@ describe('security settings', () => {
     const {user, router} = renderSecurity();
     await deviceList();
 
-    await user.click(screen.getByRole('button', {name: 'Sign out'}));
+    await user.click(screen.getByRole('button', {name: 'Sign out of this device'}));
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
     expect(router.state.location.pathname).toBe('/sign-in');
