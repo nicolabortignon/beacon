@@ -82,7 +82,10 @@ const metadata = style({
 
 const icon = iconStyle({size: 'L', color: 'neutral'});
 
-/** Where you're signed in, with ways to sign out of other devices or this one. */
+/**
+ * Your password (change it), and where you're signed in, with ways to sign out of other devices
+ * or this one.
+ */
 export function SecuritySettingsPage() {
   const signOut = useSignOut();
   const devicesHeading = useRef<HTMLHeadingElement>(null);
@@ -90,8 +93,8 @@ export function SecuritySettingsPage() {
     <PageLayout
       title="Security"
       description={
-        'These are the devices signed in to your account. If you don’t recognise one, sign it ' +
-        'out.'
+        'Your password, and the devices signed in to your account. If you don’t recognise a ' +
+        'device, sign it out.'
       }
       actions={
         <Button variant="secondary" onPress={() => signOut.mutate()} isPending={signOut.isPending}>

@@ -64,9 +64,21 @@ describe('security settings', () => {
     await waitFor(() => expect(document.title).toBe('Security · Northwind'));
   });
 
+  it('says the page is about your password and your devices', async () => {
+    renderSecurity();
+    await deviceList();
+
+    expect(
+      screen.getByText(
+        'Your password, and the devices signed in to your account. If you don’t recognise a ' +
+          'device, sign it out.'
+      )
+    ).toBeDefined();
+  });
+
   it('says that its own sign-out button is for this device', async () => {
-    // Just under "If you don't recognise one, sign it out", a bare "Sign out" read as signing out
-    // a device you don't recognise.
+    // Just under "If you don't recognise a device, sign it out", a bare "Sign out" read as signing
+    // out a device you don't recognise.
     renderSecurity();
     await deviceList();
 
