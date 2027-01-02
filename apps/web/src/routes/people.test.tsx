@@ -617,6 +617,74 @@ describe('directory filters', () => {
     });
   });
 
+  it('asks for the choices once per filter, not again as the search changes', async () => {
+    const {user, api} = renderFiltered('/people?department=Engines');
+    await screen.findByRole('grid', {name: 'People in Engines'});
+    await waitFor(() =>
+      expect(within(picker('Department')).queryByRole('progressbar')).toBeNull()
+    );
+    expect(api.calls('GET /api/v1/users/facets')).toHaveLength(1);
+
+    await user.type(searchField(), 'theo');
+
+    expect(
+      await screen.findByRole(
+        'grid',
+        {name: 'People in Engines, matching “theo”'},
+        {timeout: 2000}
+      )
+    ).toBeDefined();
+    await settle();
+    const facets = api.calls('GET /api/v1/users/facets');
+    expect(facets).toHaveLength(1);
+    expect(facets[0]?.url.searchParams.has('q')).toBe(false);
+  });
+
+  it('brings the filters and their list back with Back and Forward', async () => {
+    const {user, router} = renderFiltered('/people', {
+      'GET /api/v1/users/:id': () => json(profileOf(member, {manager: owner}))
+    });
+    await screen.findByRole('row', {name: /Maya Lindqvist/});
+
+    // A link to a filtered directory (a profile's department) adds to the history; choosing
+    // another filter replaces that entry; opening a person adds one.
+    await act(() => router.navigate({to: '/people', search: {department: 'Engines'}}));
+    await screen.findByRole('grid', {name: 'People in Engines'});
+    await choose(user, 'Location', 'London');
+    const both = await screen.findByRole('grid', {name: 'People in Engines, London'});
+    await user.click(await within(both).findByText('Theo Mensah'));
+    await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
+
+    act(() => router.history.back());
+
+    const restored = await screen.findByRole('grid', {name: 'People in Engines, London'});
+    await waitFor(() =>
+      expect(within(restored).getAllByRole('row').map(row => row.getAttribute('data-key'))).toEqual(
+        [member.id]
+      )
+    );
+    expect(tags()).toEqual(['Department: Engines', 'Location: London']);
+    expect(picker('Department').textContent).toContain('Engines');
+    expect(picker('Location').textContent).toContain('London');
+
+    act(() => router.history.back());
+
+    const everyone = await screen.findByRole('grid', {name: 'People'});
+    expect(await within(everyone).findByRole('row', {name: /Maya Lindqvist/})).toBeDefined();
+    expect(router.state.location.search).toEqual({});
+    expect(filtersInUse()).toBeNull();
+    expect(picker('Department').textContent).toContain('All departments');
+    expect(picker('Location').textContent).toContain('All locations');
+
+    act(() => router.history.forward());
+
+    const again = await screen.findByRole('grid', {name: 'People in Engines, London'});
+    expect(await within(again).findByRole('row', {name: /Theo Mensah/})).toBeDefined();
+    expect(within(again).queryByRole('row', {name: /Maya Lindqvist/})).toBeNull();
+    expect(router.state.location.search).toEqual({department: 'Engines', location: 'London'});
+    expect(tags()).toEqual(['Department: Engines', 'Location: London']);
+  });
+
   it('removes a filter from its tag, and moves focus to the search with the last', async () => {
     const {user, router} = renderFiltered('/people?department=Engines&location=London');
     await screen.findByRole('grid', {name: 'People in Engines, London'});
