@@ -1024,8 +1024,8 @@ export interface paths {
         /**
          * A conversation's messages
          * @description The messages of one of the caller's conversations that they can see (those sent since they
-         *     joined): the newest page first, oldest first within each page. `olderCursor` loads the page
-         *     before.
+         *     joined, or since where the history shared with them starts): the newest page first, oldest
+         *     first within each page. `olderCursor` loads the page before.
          */
         get: operations["listConversationMessages"];
         put?: never;
