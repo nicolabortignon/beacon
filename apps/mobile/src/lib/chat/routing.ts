@@ -165,6 +165,8 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
     }),
 
     client.on('conversation.updated', ({ conversationId }) => {
+      // A People screen open on it fetches its people again (only the few showing it do).
+      signals.emit({ type: 'updated', conversationId });
       // It reaches every member: their devices spread the fetch.
       if (store.find(conversationId) !== undefined || open.isOpen(conversationId)) refetch(conversationId, LIVE_REFETCH_SPREAD_MS.content);
     }),
