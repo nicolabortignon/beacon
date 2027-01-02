@@ -1,6 +1,6 @@
 # Fomalhaut: the admin console for groups and the organisation
 
-> **For Claude:** three parts, each its own branch and release, built test-first (superpowers:test-driven-development): server and contract first, then the web. The admin console is web-only. **Part 1 of 3** is `feature/fomalhaut-admin-groups` (from `develop` at 0.0.39); parts 2 and 3 start once part 1 is merged.
+> **For Claude:** three parts, each its own branch and release, built test-first (superpowers:test-driven-development): server and contract first, then the web. The admin console is web-only. **Part 1 of 3** is `feature/fomalhaut-admin-groups` (from `develop` at 0.0.39), released as 0.0.40. **Part 2 of 3** is `feature/fomalhaut-group-delete`: its own Decisions, Surfaces, Contracts and Tasks follow part 1's below.
 
 **Goal:** owners and admins oversee every group from Admin › Groups (F29 in `docs/research/workplace-features.md`): find any group, spot the ones nobody runs any more and give them an admin, archive groups that are done, and make a group more private; later, delete groups, and set the organisation's name and logo.
 
@@ -9,7 +9,7 @@
 | Part | Branch | What |
 |---|---|---|
 | **1 of 3** | `feature/fomalhaut-admin-groups` | Admin › Groups: every group, with search and privacy, state and no-admin filters; member, admin and last-post counts; groups without an active admin flagged; appoint an admin, archive and unarchive, change privacy. Server and web |
-| **2 of 3** | `feature/fomalhaut-delete-groups` | Deleting a group (soft, restorable for 30 days) and restoring it. Server and web |
+| **2 of 3** | `feature/fomalhaut-group-delete` | Deleting a group (soft, restorable for 30 days) and restoring it. Server and web |
 | **3 of 3** | `feature/fomalhaut-org-settings` | Admin › Organisation: the organisation's name and logo, with the web header showing them (a request to Aston). Server and web |
 
 **Not in scope** (any part): SMTP and Entra settings (see "Coming later"); default and required groups (Gacrux); bulk actions (see Follow-ups); reading secret groups' content (the governance rules keep admins out; a compliance flow is post-MVP); removing or demoting a group's admins from the console (their fellow admins can; see Follow-ups); mobile.
@@ -62,7 +62,7 @@ Made by the coordinator for Fomalhaut (2027-01-02), plus what building it needed
 **Part 2, deleting groups.** Governance safeguard 3 ("undo before delete") decides the shape: a **soft delete**, restorable from Admin › Groups (a "Deleted" state) for 30 days, after which a retention job removes it (the job comes with retention, post-MVP; until then deleted groups stay restorable).
 - **Confirmation by typing the group's name, whatever it holds**, checked by the server too (`confirmName`), rather than "only if empty": an empty group is usually the one nobody needs confirmed, and a group with posts is exactly the one that needs it. So the rule is one rule.
 - Secret groups the reader isn't in can't be deleted (they can't type a name they can't see).
-- A deleted group is hidden from everyone everywhere: the group page, feeds, search, hashtags, notifications, saved posts and realtime. Part 2's plan settles how one predicate guarantees that, with a test per surface, in the way secret groups are tested today.
+- A deleted group is hidden from everyone everywhere: the group page, feeds, search, hashtags, notifications, saved posts and realtime. Part 2's plan settles how one predicate guarantees that, with a test per surface, in the way secret groups are tested today (see "Part 2 of 3" below).
 
 **Part 3, the organisation's name and logo** (Admin › Organisation, owners and admins).
 - **Name:** `instance.name`, already public in `GET /setup` as `orgName` (the sign-in screens and the composer's "who can see this" line read it). Changing it is validated like setup's, and audited (`instance.updated`).
@@ -227,11 +227,264 @@ Requests took 16–38 ms end to end in the debug build (16 for a search matching
 8. **Web:** `lib/groupsAdmin.ts` (filters from the address, query keys, API calls, labels) and the page: the list, filters in the address, Show more, the no-admin alert and its button, empty states, hidden rows, each action appearing only as `viewer` allows, the appoint dialog (member search, nobody to appoint, the hidden confirmation), the privacy dialog (disabled options and why, the losing-sight notice), archive and unarchive, outcomes and failures, focus after a row goes.
 9. **Changelog**, the full gate, then the board.
 
+---
+
+# Part 2 of 3: deleting groups
+
+> **For Claude:** `feature/fomalhaut-group-delete`, from `develop` at 0.0.40. Migration **0020**. Built test-first, server and contract first, then the web. Eltanin (0017: moderators remove posts, `410` for removed posts, `message.deleted`) and Enif part 2 are in flight; merge `develop` when they land.
+
+**Goal:** owners and admins delete a group from Admin › Groups, after typing its name. Once it's deleted, nobody sees it anywhere in Beacon: its page, posts, comments, search results, hashtags, notifications, saved posts and events are gone for everyone. It can be restored from the same page, and comes back exactly as it was. Someone appointed as a group's admin from the console is now told ("Ana Lima made you an admin of Design"), which part 1 had to leave out.
+
+## Decisions (part 2)
+
+Made by the coordinator (2027-01-02), plus what building it needed.
+
+1. **Soft delete, restorable.** Deleting sets `groups.deleted_at` and `deleted_by` and removes nothing: memberships, roles, posts, comments, saves, follows, pins, pending requests to join, announcements and notifications all stay, hidden. Governance safeguard 3 ("undo before delete", `docs/research/workplace-features.md` §4) keeps a deleted group restorable for 30 days, after which a retention job removes it. **That job comes with retention (post-MVP); until then deleted groups stay restorable for as long as nobody restores them.** The delete dialog says "You can restore it from Admin › Groups." and doesn't promise a deadline the server doesn't keep yet.
+
+2. **Confirmation by typing the group's name, whatever the group holds,** in the dialog and on the server (`confirmName`). Matching is **trimmed, NFC and case-insensitive** (Unicode lower case on both sides): "design " confirms "Design". The point of typing is to make the reader look at which group they're deleting; case doesn't tell groups apart for a reader, and a name that only matches in the wrong case is still the right group. More than 200 characters never matches. The server checks the name **after** visibility and the company group (decision 3), so `confirmName` can never be used to guess a hidden group's name, and checks it again under the lock: a group renamed while the request waited answers `422`, since the reader confirmed a name it no longer has.
+
+3. **What can't be deleted.**
+   - A **hidden row** (a secret group the reader isn't in): `404`, as its page and the part 1 actions answer, and refused **before the lock** (part 1 decision 7). The reader couldn't type its name anyway.
+   - **The company group**, ever: `409 company_group` with its own reason ("The company group can't be deleted."). That code is already the company group's own (archiving it and changing its privacy answer it too) and every client already words it, so no new code is needed.
+
+4. **Who: organisation owners and admins, through the console,** like the other console powers (`policy::can_oversee_groups`). The research's roles (`workplace-features.md` §4) give group admins "settings, membership, roles, pin, archive", not delete, and put "archive/delete" under the admin panel's groups oversight. So group admins can't delete their own group. **A later option** (Follow-ups), not built now.
+
+5. **Hidden from everyone everywhere: one predicate.**
+   - **In Rust,** `GroupFacts` gains `deleted`, and `policy::see_group` answers `NotFound` for a deleted group, to everyone, before privacy is looked at. Every rule that takes a group calls `see_group` first, directly or through `read_posts` and `read_engagement`. That includes posting, joining, members, requests, comments, reactions, polls, views, saving, announcements, `notify`, `show_notification` and `receive_group_events`. So every single-item path answers `404`, and no rule can forget deletion. A unit test asks every rule that takes a group.
+   - **In SQL,** `sql_group_live!()` (`g.deleted_at is null`) is part of `sql_can_see_group!` and `sql_can_read_posts!`. Every list, count, search and feed already filters with those, so `sql_notify!` and `sql_notification_visible!` inherit it too. Four queries filtered on membership alone and now add `sql_group_live!`: the home feed, your groups, discover, and the console's no-admin count.
+   - **The two readers that see deleted groups,** on purpose, use `sql_privacy_shows_group!` (privacy alone): the console, which lists them under "Deleted", and the audit log, which keeps their entries (decision 10). In Rust, the console's rules use `policy::hidden_by_privacy`.
+   - **The group page answers `404`, not `410`.** (a) A deleted group answers as a group that doesn't exist (decision 8). (b) A `410` would tell anyone holding a secret group's ID that it existed. (c) `410` means gone for good, and a deleted group can come back. Eltanin's `410` fits removed posts: they're gone, and their readers saw them.
+   - Every surface, and its test, is listed under Surfaces below.
+
+6. **Realtime.** The dispatcher builds `GroupFacts` with `deleted`, so nobody receives a deleted group's events, and `notification.created` goes out only for notifications that show. **On delete, each member gets `membership.changed` with `role: null`; on restore, with their role again.** There is no new `group.deleted` event, because every client already handles `membership.changed`, including old phone builds that can't be made to update: the web drops the group's posts from the home feed and refetches groups and the home feed, and mobile reloads your groups. A new event would need every client taught to do the same. The event's description now says it also means deleted and restored. **Known limit:** for an open group, the web keeps posts already loaded in other lists (a hashtag, search, saved) until those lists refetch, as it does when someone leaves an open group. Opening one answers `404`.
+
+7. **Restore brings everything back as it was:** memberships, roles, posts, saves, follows, pins, requests to join, announcements (one that ended meanwhile stays ended) and notifications, which show again. An archived group comes back archived. Both directions are audited in the same transaction: `group.deleted` and `group.restored`, with `{name}` in the details. Readers outside a hidden group keep none of the details (the name is what they can't see). Deleting a deleted group, or restoring a live one, changes nothing, answers `200` and writes no entry, as archiving does.
+
+8. **Deleted groups and the other rules.**
+   - They **don't count** for the no-admin alert (`withoutAdmin`).
+   - Members **can't post, join, ask to join, be added** or change anything there: `404`, the same as a group that doesn't exist.
+   - **Archived groups can be deleted**, and restoring keeps them archived.
+   - **Announcements** in a deleted group don't count toward the three live at once (`live_count`), so a deleted group can't block publishing. Restoring may leave four live for a while; the limit only stops new ones.
+   - A poll there that closes by itself at its time **tells nobody**, because the notify rule refuses deleted groups.
+   - A post's **link-preview** job still fetches (nobody sees it, and a restored post shows its preview).
+   - Sample data's removal deletes sample groups outright, deleted or not, as before.
+
+9. **Lock discipline, as part 1.**
+   - Each change first reads the group without a lock (`peek`), ignoring deletion. Before waiting for anything it refuses: anyone who may not use the console (`403`); no such group, a non-UUID or a hidden row (`404`); the company group (`409`); a name that doesn't match (`422`).
+   - Then it takes the group's row lock, reads the caller's role again with `users::current_role_held` (their row held `for share`), reloads the group and checks everything again, the name included.
+   - Rate limited with part 1's `Limit::ManageGroups` (60 a minute, shared), checked only when something changes.
+
+10. **The audit log keeps deleted groups' entries and names.** Only owners and admins read the log. For a deleted group they could see by its privacy, it **keeps the name** as the label and says the group is deleted (`targetDeleted: true`). The web shows "Design (deleted group)" without a link, since its page is gone. A deleted secret group the reader isn't in stays unlabelled, as before ("A group").
+
+11. **Telling an appointed admin** (moved here from part 1).
+    - **Storage.** A new notification kind, `group_admin_appointed`. `notifications.post_id` becomes nullable and `group_id` is added. Two checks: exactly one of the two is set, and `group_id` is set exactly for the group kind.
+    - **Writing.** It's written in the appointment's transaction, unless the appointee appointed themselves. Its actor is the owner or admin who appointed: "**Ana Lima** made you an admin of **Design**", which opens the group.
+    - **Showing.** It shows while the recipient can see the group (`policy::show_group_notification`, `see_group`). The appointee is a member, so a secret group shows to them, and to nobody else. It disappears if they leave a secret group, and while the group is deleted.
+    - **Queries.** Every notification query now left-joins the post and finds the group through it or `group_id`, and the excerpt is `null` for the group kind.
+    - **Clients.** The web renders it. Mobile renders it too: the words come from `packages/core` (`NOTIFICATION_ACTIONS`), and the row opens the group's screen. Old phone builds drop notifications without a `postId`, so until they update, their badge can count one more than their list shows.
+    - **Not in scope:** being made admin by a fellow group admin (`PATCH /groups/{id}/members/{userId}`) doesn't notify yet (Follow-ups).
+
+12. **The console.**
+    - The `state` filter gains `deleted`. Leaving it out lists active and archived groups, never deleted ones; `deleted` lists only deleted ones (archived or not), in the same order as the rest (by name, hidden rows last).
+    - Each row gains `deletedAt` and `deletedBy`. `viewer` gains `canDelete` and `canRestore`.
+    - A deleted row offers only Restore. Appointing, privacy and archiving answer `404` there, as everywhere for a deleted group.
+
+## Surfaces
+
+Every read path that joins `groups`, `posts` or `group_members` was checked. I grepped every query in `crates/server/src` for `from groups`, `join groups`, `from posts`, `join posts` and `group_members`. Each is listed here with what hides a deleted group and the test that proves it. Tests are in `crates/server/tests/group_delete.rs` unless named otherwise.
+
+| Surface | Endpoint(s) | Hidden by | Test |
+|---|---|---|---|
+| The group, its settings, members, requests, join, leave, archive | `GET`/`PATCH /groups/{id}`, `/members…`, `/join-requests…`, `/join`, `/join-request`, `/archive`, `/unarchive` | `see_group` (`visible`, `lock_visible`) | `every_endpoint_answers_404_for_a_deleted_group` |
+| Its feed, and posting there (with an idempotency replay) | `GET`/`POST /groups/{id}/posts` | `see_group`, `readable_by` | same, and `a_post_replayed_after_deletion_is_not_found` |
+| A post, editing, deleting, pinning | `GET`/`PATCH`/`DELETE /posts/{id}`, `/pin` | `PostRow.facts()` | `every_endpoint_answers_404_for_a_deleted_group` |
+| Comments, replies, reactions, polls, views, seen-by | `/posts/{id}/comments`, `/comments/{id}…`, `/reactions`, `/poll…`, `/views`, `/seen-by` | `engagement` targets' facts | same |
+| Saving, following, muting a post; the feed's seen marker | `/posts/{id}/save`, `/follow`, `/mute`; `POST /feed/seen` | `track_post`, `readable_by` | same |
+| Attachments | `GET /media/{id}` | `posts::load` + `readable_by` | `a_deleted_groups_attachments_are_not_served` |
+| Announcements: one, acknowledging, the report, unpublishing, ending | `/announcements/{id}…` | `AnnouncementRow.facts()` | `every_endpoint_answers_404_for_a_deleted_group` |
+| Home feed | `GET /feed` | `sql_group_live!` | `lists_and_feeds_leave_a_deleted_group_out` |
+| Your groups, discover | `GET /groups?scope=mine`, `discover` | `sql_group_live!` | same |
+| Hashtag feed, hashtag counts | `GET /hashtags/{tag}/posts`, `GET /hashtags` | `sql_can_read_posts!` | same |
+| Saved posts | `GET /me/saved` | `sql_can_read_posts!` | same |
+| Announcements list and pending | `GET /announcements`, `/announcements/pending` | `sql_can_read_posts!` | same |
+| The live announcement limit | `POST /announcements` | `sql_group_live!` in `live_count` | `a_deleted_groups_announcement_doesnt_count_toward_the_limit` |
+| Search: posts, comments, hashtags, groups; typeahead | `GET /search`, `/search/typeahead` | `sql_can_read_posts!`, `sql_can_see_group!` | `search_never_finds_a_deleted_group` |
+| Notifications and unread counts (mentions included) | `GET /me/notifications`, `/me/unread-counts` | `sql_notification_visible!` | `notifications_about_a_deleted_group_stop_showing` |
+| Notifications written while deleted (a poll closing by itself) | the `poll.notify_closed` job | `sql_notify!` | `a_poll_closing_in_a_deleted_group_tells_nobody` |
+| Realtime: its events; `notification.created` | the socket | `receive_group_events`, `notifications::showing` | `realtime_events.rs::a_deleted_groups_events_reach_nobody` |
+| Realtime: members told of delete and restore | the socket | `membership.changed` | `realtime_events.rs::members_hear_a_group_deleted_and_restored` |
+| Restore brings it all back | every surface above | — | `restoring_brings_everything_back` |
+| The console: list, filters, no-admin count, actions on a deleted row | `/admin/groups…` | `sql_privacy_shows_group!`, `state` | `groups_admin.rs` (Tasks 3–5) |
+| The audit log's labels | `GET /admin/audit` | `sql_privacy_shows_group!` + `targetDeleted` | `audit_log.rs::a_deleted_groups_entries_keep_its_name` |
+| Link previews of its posts | shown only inside its posts | the post surfaces | (covered by the post tests) |
+| Mentions | shown only in its posts and in notifications | the post and notification surfaces | (covered) |
+
+**Nothing else reads groups or posts:** chat has no link to groups, people and the org chart don't list groups, and people admin only touches the company group's roles, which can't be deleted.
+
+---
+
+## Contracts (part 2)
+
+### Permissions (`policy.rs`)
+
+| Rule | Owner | Admin | Member |
+|---|---|---|---|
+| `see_group` (changed): a deleted group is `NotFound` to everyone, before privacy | | | |
+| `hidden_by_privacy(group, actor)` (new): a secret group they aren't in, deleted or not; the console's and the audit log's notion of hidden | | | |
+| `delete_group(group, actor)`: a group they can see (not hidden, not deleted) | ✓ | ✓ | `403` |
+| … a hidden row | `404` | `404` | |
+| … the company group | `409 company_group` | | |
+| `restore_group(group, actor)`: a deleted group they'd see by its privacy | ✓ | ✓ | `403` |
+| … a hidden row | `404` | `404` | |
+| `show_group_notification(group, recipient)` (new): `see_group` | | | |
+| `appoint_group_admin`, `oversee_privacy`, `archive`, `unarchive` on a deleted group | `404` | `404` | |
+
+### Data model (migration `0020_group_delete.sql`)
+
+```sql
+alter table groups
+    add column deleted_at timestamptz,
+    add column deleted_by uuid references users (id) on delete set null,
+    add constraint groups_deleted_by_check check (deleted_by is null or deleted_at is not null);
+
+alter table notifications alter column post_id drop not null;
+alter table notifications add column group_id uuid references groups (id) on delete cascade;
+alter table notifications drop constraint notifications_kind_check;
+alter table notifications add constraint notifications_kind_check check (kind in (
+    'post_mention', 'comment_mention', 'post_comment', 'comment_reply', 'poll_closed',
+    'followed_post_comment', 'group_admin_appointed'));
+alter table notifications add constraint notifications_subject_check
+    check ((post_id is null) <> (group_id is null));
+alter table notifications add constraint notifications_group_kind_check
+    check ((group_id is not null) = (kind = 'group_admin_appointed'));
+create index notifications_group_idx on notifications (group_id) where group_id is not null;
+```
+
+No index on `deleted_at`: there are thousands of groups, not millions, and every query that filters on it already reaches groups by primary key or reads them all (the console).
+
+### API (`/api/v1`, tag `admin` unless noted)
+
+| Method and path | Who | Request | Response |
+|---|---|---|---|
+| `POST /admin/groups/{id}/delete` | owners, admins | `DeleteGroupRequest {confirmName}` | `200 AdminGroup` (the row, now deleted) |
+| `POST /admin/groups/{id}/restore` | owners, admins | — | `200 AdminGroup` (the row, restored) |
+| `GET /admin/groups` (changed) | owners, admins | `state` also takes `deleted`; without it, deleted groups are left out | `200 AdminGroupsPage` |
+| `GET /admin/audit` (changed) | owners, admins | — | entries gain `targetDeleted` |
+| `GET /me/notifications` (changed, tag `notifications`) | everyone | — | `postId` may be `null`; kind `group_admin_appointed` |
+| `membership.changed` (realtime, changed) | members | — | also sent with `role: null` when the group is deleted, and with the role when it's restored |
+
+**Answers** for delete and restore: `403 forbidden` for anyone who isn't an owner or admin, first; `404 not_found` for no such group, an ID that isn't a UUID, or a hidden row; `409 company_group`; `422 validation_failed` on `confirmName` ("Type the group’s name exactly as it’s shown."); `429 rate_limited`. A `POST` to `/delete` with an unknown field, or without `confirmName`, is `422`.
+
+### Types (`packages/core`, checked by the contract tests)
+
+```ts
+// groups.ts
+export type GroupState = 'active' | 'archived' | 'deleted';
+export interface AdminGroup {
+  // … as part 1, plus:
+  /** When it was deleted; `null` unless it's deleted. */
+  deletedAt: string | null;
+  /** Who deleted it; `null` unless it's deleted (or their account is gone). */
+  deletedBy: UserSummary | null;
+}
+export interface AdminGroupViewer {
+  // … as part 1, plus:
+  canDelete: boolean;
+  canRestore: boolean;
+}
+export interface DeleteGroupRequest {
+  /** The group's name: compared trimmed, in NFC, ignoring case. */
+  confirmName: string;
+}
+
+// notifications.ts
+export type NotificationKind = /* … */ | 'group_admin_appointed';
+export interface Notification { /* … */ postId: string | null }
+export type NotificationDestination =
+  | {kind: 'post'; postId: string; commentId: string | null; replyId: string | null}
+  | {kind: 'group'; groupId: string};
+
+// auditLog.ts
+AUDIT_ACTIONS gains 'group.deleted', 'group.restored'; AuditEntry gains targetDeleted: boolean.
+```
+
+### Audit
+
+| Action | Target | Details | Kept for readers outside a hidden group |
+|---|---|---|---|
+| `group.deleted` (new) | the group | `{name}` | nothing |
+| `group.restored` (new) | the group | `{name}` | nothing |
+
+The web labels them "Deleted a group" and "Restored a group".
+
+### Web
+
+- **Admin › Groups** (`routes/admin-groups.tsx`, `groups-admin/GroupActions.tsx`, `lib/groupsAdmin.ts`):
+  - **State filter:** the `Picker` "State" gains **Deleted** (Any state, Active, Archived, Deleted). "Any state" keeps meaning active and archived; its description doesn't change.
+  - **A deleted row:**
+    - its name isn't a link (its page is gone);
+    - the State cell is a negative `StatusLight` "Deleted", with when and by whom under it in Geist Mono 12px ("3 Jan 2027, 09:00 · Ana Lima");
+    - its only action is **Restore…**.
+  - **Delete…**, last in a live row's menu when `viewer.canDelete` (never on hidden rows or the company group), opens an `AlertDialog variant="destructive"`:
+    - **Title and body:** "Delete Design?" / "Nobody will see it, its posts or its members any more, anywhere in Beacon. You can restore it from Admin › Groups."
+    - **Confirmation:** a `TextField` "Type the group’s name to confirm" with the name in its description. The primary action "Delete" stays disabled (`isPrimaryActionDisabled`) until the typed name matches the way the server compares it (trimmed, NFC, ignoring case).
+    - **Outcome:** a toast, "Design deleted". A failure toasts the reason, with "Try again" only when Beacon couldn't be reached (`tryAgain`).
+  - **Restore…** opens an `AlertDialog variant="confirmation"`, "Restore Design?" / "Its members, posts and settings come back as they were." (plus "It stays archived." for an archived group), then "Restore". The outcome toast is "Design restored".
+  - **After either:** the list and the group pages refresh, and focus moves to the table when the row leaves the view.
+- **Audit log** (`routes/admin-audit.tsx`, `lib/auditLog.ts`): labels for the two actions. A deleted group's target reads "Design (deleted group)", without a link.
+- **Notifications** (`notifications/notificationItem.ts`): the new kind reads "**Ana Lima** made you an admin of **Design**" and links to the group. No change to Aston's `NotificationList`.
+- **Mobile** (`apps/mobile/src/lib/notifications*.ts`): a notification with `postId: null` is parsed, worded from core, hinted "Opens the group", and routes to `/groups/[id]`. No change to `packages/ui-native`.
+
+### Spectrum
+
+- **S2 components used:** `AlertDialog` (`destructive`, `confirmation`), `TextField`, `StatusLight` (`negative` for Deleted), `Picker`/`PickerItem`, `ActionMenu`/`MenuItem`, `Text`, toasts through `lib/toast`; everything else as part 1.
+- **Considered, not used:**
+  - A `Dialog` with a `Form` for the delete confirmation: the playbook (§ Dialogs) puts destructive confirmations in `AlertDialog`, which has `isPrimaryActionDisabled` for exactly this.
+  - An undo toast instead of the restore dialog: restoring shows a whole group again to its members, and the playbook confirms hard-to-undo actions. Undoing a restore means deleting again, with the name typed.
+  - A "Deleted" `Badge` in the Name cell: the State column already says it, as it says Archived.
+- **Custom pieces:** none.
+- **Copy:** sentence case; the titles are questions naming the group; the buttons repeat the verb.
+
+### Accessibility
+
+- The name field is labelled, and its description names the group to type. The disabled Delete button is announced as unavailable until the name matches.
+- `AlertDialog` moves focus into the dialog and returns it afterwards. Toasts announce outcomes.
+- The Deleted state is text, not only colour; when and by whom is text in the cell.
+
+---
+
+## Tasks (part 2, TDD)
+
+1. **Plan** (this section), committed first.
+2. **Policy** (unit tests first): `GroupFacts.deleted`; `see_group` refuses deleted groups; a test asks every rule that takes a group and expects `NotFound` or `false`; `hidden_by_privacy`, `delete_group`, `restore_group`, `show_group_notification`; the console's rules on deleted groups.
+3. **Migration 0020** and the SQL predicates (`sql_group_live!`, `sql_privacy_shows_group!`, the changed `sql_can_see_group!` and `sql_can_read_posts!`), with `GroupRow`, `PostRow`, `AnnouncementRow`, `engagement`'s targets and realtime's facts reading `deleted_at`.
+4. **Delete and restore** (`tests/groups_admin.rs`):
+   - `confirmName`: exact, spaces, case, NFC, a wrong name, too long, missing, unknown fields.
+   - Refusals: hidden `404` before the lock, company `409`, members `403`.
+   - The result: archived kept; repeating writes nothing; both audited with `{name}`; rate limited.
+   - The caller's role under the lock, and a rename while waiting.
+   - The console: the `state=deleted` filter, the default leaving deleted groups out, `withoutAdmin` ignoring them, `viewer`, and actions on a deleted row `404`.
+5. **Every surface** (`tests/group_delete.rs`, `realtime_events.rs`, `audit_log.rs`), as the Surfaces table lists, then `restoring_brings_everything_back`.
+6. **The appointee's notification** (`tests/notifications.rs`, `groups_admin.rs`):
+   - when it's written: on appointment, not for a self-appointment;
+   - what it shows: the kind, group and actor, `postId` and excerpt `null`;
+   - when it shows: counted as unread, hidden while the group is deleted or once the recipient can't see it, `notification.created` sent;
+   - the existing kinds unchanged.
+7. **Contract:** OpenAPI drift, `packages/api`, core types and contract checks, `AUDIT_ACTIONS`, `NOTIFICATION_KINDS` and `NOTIFICATION_ACTIONS`, `notificationDestination`.
+8. **Web:** `lib/groupsAdmin.ts` (the state, `groupActions`, the name match); the page (the Deleted filter, deleted rows, the delete dialog with the typed name, restore, toasts, focus); audit labels and deleted targets; the notification's words and link.
+9. **Mobile:** parsing, words, hint and route for a group notification.
+10. **Changelog**, merge `develop`, the full gate, then the board.
+
+---
+
 ## Follow-ups
 
 - **Bulk actions** (archive or appoint for several groups): as Enif, S2 `ActionBar` needs a table with a height.
 - **Removing or demoting a group's admins** from the console: their fellow admins can today; oversight may need it for a group run badly (with a notification to them).
-- **Telling the new admin** they've been appointed ("You're now an admin of Design"), with part 2. Not in part 1: every notification today is about a post (`notifications.post_id` is required), so a group notification needs a migration (a nullable post, a group), a new kind in the API, and rendering on web and mobile.
+- ~~Telling the new admin~~: done in part 2 (decision 11).
+- **Telling someone made admin by a fellow group admin** (`PATCH /groups/{id}/members/{userId}`), with part 2's `group_admin_appointed` kind.
+- **Group admins deleting their own group**: the research's roles don't give them delete (part 2, decision 4); a later option, through the same rule and confirmation.
+- **The retention job** that removes groups deleted more than 30 days ago, with retention (post-MVP). Until then deleted groups stay restorable.
 - **Telling a group's admins** when someone outside it changes its privacy (optional, the security review), with the same notification work.
 - **Deactivating someone who is a group's last admin** could warn in Admin › People ("Design will have no admin") and link here. **It must leave out hidden groups** (secret groups the reader isn't in): naming them would reveal them, and counting them per person would say who's in them.
 - **The member picker** asks for 50 members and leaves out admins in the browser; a `role` filter on `GET /groups/{id}/members` would let the server leave them out.
