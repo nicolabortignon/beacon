@@ -5,6 +5,7 @@ import {describe, expect, it} from 'vitest';
 import {sessionQueryKey} from '../lib/session';
 import {member, owner} from '../test/fixtures';
 import {renderComponent} from '../test/renderComponent';
+import {setScreenWidth} from '../test/screenWidth';
 import {
   GroupPageSkeleton,
   PostPageSkeleton,
@@ -38,6 +39,35 @@ function expectNothingToPress() {
   expect(screen.queryAllByRole('link')).toHaveLength(0);
 }
 
+/** What the skeleton's page reports in `data-page-width`, as its real page will. */
+function pageWidth(container: HTMLElement): string | undefined {
+  return container.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+}
+
+/**
+ * The skeleton's side column: there, hidden from screen readers and no landmark (its panels are
+ * placeholders), or null when it isn't rendered.
+ */
+function sideColumn(): HTMLElement | null {
+  const column = document.querySelector<HTMLElement>('section');
+  if (column) {
+    expect(column.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.queryByRole('region')).toBeNull();
+  }
+  return column;
+}
+
+/** Whether `text` sits in the reading column: a column of at most 640px. */
+function inReadingColumn(text: string): boolean {
+  const reading = new Set(classesOf(style({maxWidth: 640})));
+  let element: HTMLElement | null = screen.getAllByText(text)[0] ?? null;
+  while (element && !element.dataset.pageWidth) {
+    if ([...reading].every(name => element!.classList.contains(name))) return true;
+    element = element.parentElement;
+  }
+  return false;
+}
+
 describe('PostPlaceholders', () => {
   it('keeps places for the post’s menu, Like, the reaction picker and Comment', () => {
     const {container} = renderComponent(<PostPlaceholders />);
@@ -58,6 +88,19 @@ describe('PostPlaceholders', () => {
 });
 
 describe('PostPageSkeleton', () => {
+  it('has the post page’s columns: the post alone at 1024px, a panel beside it at 1280px', () => {
+    const display = setScreenWidth(1024);
+    const {container} = renderComponent(<PostPageSkeleton />);
+
+    expect(pageWidth(container)).toBe('columns');
+    expect(inReadingColumn('Like')).toBe(true);
+    expect(sideColumn()).toBeNull();
+
+    display.resize(1280);
+    expect(sideColumn()?.children).toHaveLength(1);
+    expectNothingToPress();
+  });
+
   it('keeps a place for “More from” the post’s group, a button under the post', () => {
     const {container} = renderComponent(<PostPageSkeleton />);
 
@@ -84,17 +127,33 @@ describe('ProfilePageSkeleton', () => {
     expectNothingToPress();
   });
 
-  it('keeps places for Edit profile and Saved posts on the reader’s own', async () => {
+  it('keeps a place for Edit profile on the reader’s own, not for Saved posts', async () => {
     const {container} = renderComponent(<ProfilePageSkeleton personId={owner.id} />, {
       user: owner
     });
 
     await screen.findByText('Edit profile');
-    expect(buttonPlaces(container)).toEqual(['button', 'button']);
+    expect(buttonPlaces(container)).toEqual(['button']);
     expect(buttonPlace('Edit profile')).not.toBeNull();
-    expect(buttonPlace('Saved posts')).not.toBeNull();
+    expect(screen.queryByText('Saved posts')).toBeNull();
     expect(screen.queryByText('Message')).toBeNull();
     expectNothingToPress();
+  });
+
+  it('stacks the reporting line after the details at 1024px, and beside them at 1280px', () => {
+    const display = setScreenWidth(1024);
+    const {container} = renderComponent(<ProfilePageSkeleton personId={member.id} />);
+
+    expect(pageWidth(container)).toBe('columns');
+    expect(inReadingColumn('Contact and details')).toBe(true);
+    const stacked = sideColumn();
+    expect(stacked?.textContent).toContain('Reporting line');
+    const details = screen.getByText('Contact and details');
+    const order = details.compareDocumentPosition(stacked!);
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    display.resize(1280);
+    expect(sideColumn()).toBe(stacked);
   });
 });
 
@@ -108,6 +167,20 @@ describe('GroupPageSkeleton', () => {
       ...['icon', 'action', 'icon', 'action']
     ]);
     expect(screen.getAllByText('Like')).toHaveLength(2);
+    expectNothingToPress();
+  });
+
+  it('spans the page, with the posts alone at 1024px and two panels beside them at 1280px', () => {
+    const display = setScreenWidth(1024);
+    const {container} = renderComponent(<GroupPageSkeleton />);
+
+    expect(pageWidth(container)).toBe('full');
+    expect(inReadingColumn('Like')).toBe(true);
+    expect(inReadingColumn('Posts')).toBe(false);
+    expect(sideColumn()).toBeNull();
+
+    display.resize(1280);
+    expect(sideColumn()?.children).toHaveLength(2);
     expectNothingToPress();
   });
 });
