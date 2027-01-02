@@ -137,9 +137,12 @@ describe('parsedBody', () => {
 });
 
 describe('excerptOf', () => {
-  it('is the plain text on one line, as the server makes it', () => {
+  it('keeps lines apart, as the server does', () => {
     expect(excerptOf({body: '# Plan\n\nThanks for **this**\n\n- one\n- two <i>raw</i>'})).toBe(
-      'Plan Thanks for this one two <i>raw</i>'
+      'Plan · Thanks for this · one · two <i>raw</i>'
+    );
+    expect(excerptOf({body: 'Hi team\nThe build is green\n\nThanks!'})).toBe(
+      'Hi team · The build is green · Thanks!'
     );
   });
 
