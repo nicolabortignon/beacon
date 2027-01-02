@@ -1,6 +1,6 @@
 import {screen} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
-import {problem} from './test/mockApi';
+import {json, problem} from './test/mockApi';
 import {renderApp} from './test/renderApp';
 
 describe('route guards', () => {
@@ -43,6 +43,19 @@ describe('route guards', () => {
       await screen.findByRole('heading', {name: 'This invite link doesn’t work'})
     ).toBeDefined();
     expect(router.state.location.pathname).toBe('/invite/abc');
+  });
+
+  it('leave password reset links open to visitors', async () => {
+    const {router} = renderApp('/reset/abc', {
+      user: null,
+      routes: {
+        'GET /api/v1/password-resets/:token/preview': () =>
+          json({orgName: 'Northwind', email: 'theo@northwind.example', displayName: 'Theo'})
+      }
+    });
+
+    expect(await screen.findByLabelText('New password')).toBeDefined();
+    expect(router.state.location.pathname).toBe('/reset/abc');
   });
 
   it('open Settings and Admin at their first page', async () => {

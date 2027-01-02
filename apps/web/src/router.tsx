@@ -90,7 +90,8 @@ const pages = {
   changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
-  invite: lazyRouteComponent(() => import('./routes/invite'), 'InvitePage')
+  invite: lazyRouteComponent(() => import('./routes/invite'), 'InvitePage'),
+  reset: lazyRouteComponent(() => import('./routes/reset'), 'ResetPasswordPage')
 };
 
 /** Loads every page's chunk now, e.g. so tests don't wait for them. */
@@ -506,6 +507,17 @@ const inviteRoute = createRoute({
   component: pages.invite
 });
 
+/**
+ * Password reset links (Hadar) are public, like invites; someone already signed in is asked to
+ * sign out first.
+ */
+const resetRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'reset/$token',
+  loader: ({context: {queryClient}}) => loadSession(queryClient).catch(() => null),
+  component: pages.reset
+});
+
 const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     homeRoute,
@@ -546,7 +558,8 @@ const routeTree = rootRoute.addChildren([
   ]),
   signInRoute,
   setupRoute,
-  inviteRoute
+  inviteRoute,
+  resetRoute
 ]);
 
 export function createAppRouter({
@@ -567,8 +580,8 @@ export function createAppRouter({
     Wrap: ({children}) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   });
   // A session that expires or is revoked while the app is open: back to sign-in, then back here,
-  // with any posts that weren't published. Pages outside the app frame (sign-in, setup, invites)
-  // handle their own 401s.
+  // with any posts that weren't published. Pages outside the app frame (sign-in, setup, invites,
+  // reset links) handle their own 401s.
   watchForSignIn(queryClient);
   watchForSignOut(queryClient, () => {
     if (!router.state.matches.some(match => match.routeId === shellRoute.id)) return;
