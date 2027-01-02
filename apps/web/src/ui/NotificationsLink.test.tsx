@@ -1,7 +1,10 @@
+// The style macro's `css()`, called as a plain function, names the class a macro call would make.
+import {css} from '@react-spectrum/s2/style';
 import {screen, within} from '@testing-library/react';
 import {RouterProvider} from 'react-aria-components';
 import {describe, expect, it, vi} from 'vitest';
 import {renderComponent} from '../test/renderComponent';
+import {hitArea} from './hitArea';
 import {NotificationsLink} from './NotificationsLink';
 
 function renderLink(count: number, isCurrent = false) {
@@ -28,6 +31,13 @@ describe('NotificationsLink', () => {
 
     const link = screen.getByRole('link', {name: 'Notifications, 5 unread'});
     expect(within(link).getByText('5').closest('[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it('can be pressed over 44px square on touch screens, past its 32px (40px) bell', () => {
+    renderLink(0);
+
+    // ui/hitArea.test.ts
+    expect(screen.getByRole('link').className.split(' ')).toContain(css(hitArea(24, 44)));
   });
 
   it('is marked as the current page on the notifications page only', () => {

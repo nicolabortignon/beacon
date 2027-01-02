@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Small things you press are easier to hit, group, post and profile pages jump less as they load, and the mobile app's short messages stay in sight above the chat box and over the new post screen (Hadar, polish).
+
+### Fixed
+- In the mobile app, the short messages at the bottom of the screen, such as "Post deleted." or a failure with "Try again", no longer cover the box where you write in a conversation: they sit above it, and above the keyboard while you type, as they already did above a post's comment bar. On iPhone and iPad they now show over the new post screen too, which used to hide them until you left it: a failure that was still showing when you opened it, for example, stays in sight until you close it. Screen readers still hear each message once, and its button can still be reached at the end of the screen.
+- Small things you press are easier to hit, with nothing moving on screen: the reactions under a post or a comment, a post's time, an announcement's title, and the notifications bell and your account button in the header. Each can now be pressed anywhere in an area at least 24 pixels square, and on touch screens the reactions under a post, the title, the bell and the account button take a fingertip-sized 44 pixels. A post's time stays at 24 pixels, as a larger area would catch taps meant for the author's name just above it, and the reactions under a comment at 40, so they don't reach the Reply button beside them.
+- Group, post and profile pages keep room for their buttons while they load, so they jump less when they arrive: each post's menu, Like and Comment, the post page's "More from" button, and Message on someone's profile, or Edit profile and Saved posts on your own. A group's Join or Ask to join button isn't drawn ahead, as which one you get depends on whether you're in the group.
+
 ## [0.0.45] - 2027-01-02
 
 Admin › Groups: owners and admins delete groups nobody needs, after typing the group's name, and restore them if they change their mind; and someone made a group's admin is now told (Fomalhaut, part 2 of 3).

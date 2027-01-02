@@ -1,10 +1,11 @@
 import {Badge, Button} from '@react-spectrum/s2';
-import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {css, focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useId, useLayoutEffect, useRef} from 'react';
 import {Link, type LinkProps} from 'react-aria-components';
 import {PAGE_HEADING_ID} from '../app/PageHeading';
 import {formatRelativeTime} from '../lib/format';
 import {announce} from './announce';
+import {hitArea} from './hitArea' with {type: 'macro'};
 import {metaFont} from './meta' with {type: 'macro'};
 import {useNow} from './useNow';
 
@@ -68,10 +69,17 @@ const title = style({font: 'title-lg', color: 'heading', margin: 0, overflowWrap
 // S2's Link sets its own font when standalone, so the title is a React Aria link styled here.
 const titleLink = style({
   ...focusRing(),
+  // The box the hit area is centred on.
+  position: 'relative',
   borderRadius: 'sm',
   color: {default: 'heading', forcedColors: 'LinkText'},
   textDecoration: {default: 'none', isHovered: 'underline', isFocusVisible: 'underline'}
 });
+
+// A title-lg line is 23.4px, so what can be pressed is made at least 24px square, and 44px on touch
+// screens (ui/hitArea.ts). The badge above and the metadata below are 4px away, and neither can be
+// pressed; a title that wraps is tall enough already.
+const titleTarget = css(hitArea(24, 44));
 
 const excerptText = style({font: 'body', margin: 0, lineClamp: 3, overflowWrap: 'anywhere'});
 
@@ -132,7 +140,7 @@ export function AnnouncementBanner({
           Announcement
         </Badge>
         <h2 id={titleId} className={title}>
-          <Link href={href} className={renderProps => titleLink(renderProps)}>
+          <Link href={href} className={renderProps => `${titleLink(renderProps)} ${titleTarget}`}>
             {titleText}
           </Link>
         </h2>
