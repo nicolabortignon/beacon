@@ -1192,7 +1192,8 @@ cmd_restore() {
   log "Stopping Beacon"
   # Removed, not just stopped: if the restore fails, a reboot mustn't bring it back (restart:
   # always) on a half-empty database.
-  compose rm --stop --force beacon > /dev/null
+  compose rm --stop --force beacon > /dev/null ||
+    die "Beacon couldn't be stopped, so nothing was restored (the safety dump stays in backups/). See: beaconctl status"
   log "Restoring $(basename "$file")"
   restore_db "$file" || rrc=$?
   if [ "$rrc" != 0 ]; then
@@ -1309,10 +1310,16 @@ cmd_verify_backup() {
 # refuse_unfinished_restore: a restore-backup or undo-restore that didn't finish left RESTORING,
 # naming its stamp. Another restore on top would rename the half-restored data as "the data from
 # before", hiding the real one: it must be undone (or finished, for an undo) first.
+# restoring_stamp: the stamp of the full-backup restore (or undo) RESTORING is about, if it's one.
+restoring_stamp() {
+  [ -e "$RESTORING_FILE" ] || return 0
+  grep -o 'undo-restore [0-9]\{14\}' "$RESTORING_FILE" 2> /dev/null | head -n 1 | cut -d' ' -f2 || true
+}
+
 refuse_unfinished_restore() {
   local stamp
   [ -e "$RESTORING_FILE" ] || return 0
-  stamp="$(grep -o 'undo-restore [0-9]\{14\}' "$RESTORING_FILE" | head -n 1 | cut -d' ' -f2)" || true
+  stamp="$(restoring_stamp)"
   [ -n "$stamp" ] || return 0
   err "Not restoring: an earlier restore didn't finish (RESTORING). It says:"
   sed 's/^/  /' "$RESTORING_FILE" >&2
@@ -1395,7 +1402,17 @@ cmd_restore_backup() {
   fi
   log "Stopping Beacon"
   # Removed, not just stopped: with restart: always, a reboot mustn't start it halfway.
-  compose rm --stop --force beacon > /dev/null
+  if ! compose rm --stop --force beacon > /dev/null; then
+    clear_restoring
+    backup_tool restore restore-abort > /dev/null 2>&1 ||
+      log "Warning: couldn't remove what was staged; beaconctl discard-restore-leftovers --yes does"
+    record restore-backup "$tag" "$name" "failed (Beacon couldn't be stopped; nothing changed)"
+    err "Beacon couldn't be stopped, so nothing was switched"
+    needs_attention "Restoring backup $name failed: Beacon couldn't be stopped (see the log above), so nothing was switched and the data is as it was." \
+      "Check Docker and that Beacon runs (beaconctl status; if it doesn't: beaconctl start)." \
+      "Then: beaconctl resolve, and restore again if you like"
+    return 2
+  fi
   log "Switching to the restored database and media"
   backup_tool restore restore-switch "$stamp" || rc=$?
   if [ "$rc" = 3 ]; then
@@ -1450,6 +1467,19 @@ cmd_restore_backup() {
   return 2
 }
 
+# undo_matches_restoring <stamp>: while RESTORING is there, the only undo that may run is the one
+# for the restore it names (anything else could start Beacon on half-switched data).
+undo_matches_restoring() {
+  local s
+  [ -e "$RESTORING_FILE" ] || return 0
+  s="$(restoring_stamp)"
+  [ "$s" != "$1" ] || return 0
+  err "Not undoing restore $1: something else didn't finish (RESTORING). It says:"
+  sed 's/^/  /' "$RESTORING_FILE" >&2
+  if [ -n "$s" ]; then err "Finish that first: beaconctl undo-restore $s --yes"; fi
+  exit 3
+}
+
 # undo-restore <stamp>: the reverse of a restore's switch, with the same checks.
 cmd_undo_restore() {
   local stamp="" yes=0
@@ -1465,27 +1495,60 @@ cmd_undo_restore() {
   [[ "$stamp" =~ ^[0-9]{14}$ ]] || usage_error "'$stamp' isn't a restore's stamp: 14 digits, as in beacon_before_restore_20270102101500"
   [ "$yes" = 1 ] || die "This puts back the database and media from before restore $stamp (the restored ones are kept). Run it again with --yes to confirm."
   require_stack
+  undo_matches_restoring "$stamp"
   run_detached undo-restore "$stamp" --yes
   acquire_lock
   ensure_dirs
   acquire_backup_lock
+  undo_matches_restoring "$stamp"
   trap '' HUP INT TERM PIPE
   start_postgres --no-recreate || die "PostgreSQL isn't running and healthy, so nothing was changed. See: beaconctl logs postgres"
-  local tag rc=0
+  local tag rc=0 prior kept
   tag="$(env_get BEACON_IMAGE_TAG)"
+  # Set when this undo carries on from a restore (or an undo) of this stamp that didn't finish:
+  # the data may be half-way, so Beacon doesn't start on it unless the undo goes through.
+  prior="$(restoring_stamp)"
+  if [ -z "$prior" ]; then
+    kept="$(backup_tool restore restore-kept)" || die "Couldn't find out what restores kept, so nothing was changed"
+    printf '%s\n' "$kept" | grep -qx "$stamp" ||
+      die "Nothing from before restore $stamp is kept, so there's nothing to undo (beaconctl discard-restore-leftovers lists what restores kept). Nothing was changed."
+  fi
   mark_restoring "Undoing restore $stamp started and hasn't finished; Beacon is stopped for it." \
     "If beaconctl isn't running any more, it was interrupted. Run it again: beaconctl undo-restore $stamp --yes" ||
     die "Couldn't write $RESTORING_FILE (is the disk full?): nothing was changed"
   log "Stopping Beacon"
-  compose rm --stop --force beacon > /dev/null
+  if ! compose rm --stop --force beacon > /dev/null; then
+    [ -n "$prior" ] || clear_restoring
+    record undo-restore "$tag" "$stamp" "failed (Beacon couldn't be stopped; nothing changed)"
+    err "Beacon couldn't be stopped, so nothing was changed"
+    needs_attention "Undoing restore $stamp failed: Beacon couldn't be stopped (see the log above), so nothing was changed." \
+      "Check Docker and whether Beacon runs (beaconctl status), then run it again: beaconctl undo-restore $stamp --yes" \
+      "Then: beaconctl resolve"
+    return 2
+  fi
   log "Putting back the database and media from before restore $stamp"
   backup_tool restore restore-unswitch "$stamp" || rc=$?
-  if [ "$rc" = 0 ] || [ "$rc" = 3 ]; then
+  if [ "$rc" = 0 ] || [ "$rc" = 4 ] || { [ "$rc" = 3 ] && [ -z "$prior" ]; }; then
     # What the undone (or interrupted) restore staged is no use any more.
     backup_tool restore restore-abort > /dev/null 2>&1 ||
       log "Warning: couldn't remove what that restore staged; beaconctl discard-restore-leftovers --yes does"
   fi
-  if [ "$rc" = 3 ]; then
+  if [ "$rc" = 4 ]; then
+    # Only reached from a restore that didn't finish (otherwise the check above refused): it
+    # stopped before switching anything, so the data in use is the data from before it.
+    clear_restoring
+    record undo-restore "$tag" "$stamp" "nothing to undo (it never switched)"
+    log "Restore $stamp never switched: the data in use is the data from before it"
+    if [ -z "$tag" ]; then return 0; fi
+    log "Starting $IMAGE_REPO:$tag"
+    if start_tag "$tag"; then
+      ensure_backup_service
+      return 0
+    fi
+    needs_attention "Restore $stamp never switched, so its undo had nothing to do, but $IMAGE_REPO:$tag didn't start (see beaconctl logs beacon)." \
+      "Once Beacon is healthy again: beaconctl resolve"
+    return 2
+  elif [ "$rc" = 3 ] && [ -z "$prior" ]; then
     clear_restoring
     record undo-restore "$tag" "$stamp" "failed (nothing changed)"
     err "Undoing restore $stamp failed, and nothing was changed"
@@ -1496,7 +1559,10 @@ cmd_undo_restore() {
     return 2
   elif [ "$rc" != 0 ]; then
     record undo-restore "$tag" "$stamp" "failed partway"
-    needs_attention "Undoing restore $stamp failed partway (the log above says where), and Beacon is stopped. Nothing was deleted." \
+    if [ "$rc" = 3 ]; then
+      err "Undoing restore $stamp failed; it changed nothing, but the restore (or undo) it carries on from was half-way, so Beacon stays stopped"
+    fi
+    needs_attention "Undoing restore $stamp failed (the log above says where), and Beacon is stopped: the data may be half-way between before and after the restore. Nothing was deleted." \
       "Fix the cause (see beaconctl logs postgres), then run it again: beaconctl undo-restore $stamp --yes" \
       "Then: beaconctl resolve"
     return 2

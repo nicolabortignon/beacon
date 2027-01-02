@@ -169,6 +169,15 @@ assert_eq "" "$(cat "$FAKE/events")" "nothing was dropped or loaded"
 assert_eq "sha256:$R1" "$(running)" "Beacon keeps running"
 assert_eq $((before + 2)) "$(dumps)" "no safety dump was needed (only the two test files are new)"
 rm -f "$STACK/backups/beacon-20261231T00000"*
+dump="$(ls -1 "$STACK/backups" | grep -v pre-restore | grep '\.sql\.gz$' | tail -n 1)"
+: > "$FAKE/events"
+touch "$FAKE/fail-rm-beacon"
+assert_eq 1 "$(rc restore "backups/$dump" --yes)" "when Beacon can't be stopped, the restore fails"
+rm -f "$FAKE/fail-rm-beacon"
+assert_ok "...saying so" grep -q "Beacon couldn't be stopped, so nothing was restored" "$OUT"
+assert_eq "data+current" "$(db)" "...with the database untouched"
+assert_eq "" "$(cat "$FAKE/events")" "...nothing dropped or loaded"
+assert_ok "...and no RESTORING left" test ! -e "$STACK/RESTORING"
 
 section "beaconctl restore: a stream cut short"
 echo "data+current" > "$FAKE/db"
@@ -1819,6 +1828,77 @@ rm -rf "$FAKE/media/objects.restored-$stamp"
 if ctl undo-restore "$stamp" --yes; then pass; else fail "...once it's gone, the undo goes through"; show_output; fi
 assert_eq "data+$R1+later" "$(db)" "...bringing back the data from before"
 ctl discard-restore-leftovers --yes > /dev/null 2>&1
+
+section "beaconctl restore-backup and undo-restore: when Beacon won't stop"
+echo "data+$R1+later" > "$FAKE/db"
+touch "$FAKE/fail-rm-beacon"
+assert_eq 2 "$(rc restore-backup "$b" --confirm "$b")" "Beacon won't stop for a restore: a person is needed (2)"
+rm -f "$FAKE/fail-rm-beacon"
+assert_eq "data+$R1+later" "$(db)" "...nothing is switched"
+assert_ok "...RESTORING is gone, as nothing was switched" test ! -e "$STACK/RESTORING"
+assert_ok "...NEEDS_ATTENTION says Beacon couldn't be stopped" grep -q "couldn't be stopped" "$STACK/NEEDS_ATTENTION"
+assert_eq "" "$(dbs)" "...what was staged is removed"
+assert_ok "...its media too" test ! -e "$FAKE/media/objects.restoring"
+ctl resolve > /dev/null 2>&1
+if ctl restore-backup "$b" --confirm "$b"; then pass; else fail "a restore succeeds"; show_output; fi
+stamp="$(sed -n 's/.*undo-restore \([0-9]\{14\}\) --yes.*/\1/p' "$OUT" | head -n 1)"
+touch "$FAKE/fail-rm-beacon"
+assert_eq 2 "$(rc undo-restore "$stamp" --yes)" "Beacon won't stop for an undo: a person is needed (2)"
+rm -f "$FAKE/fail-rm-beacon"
+assert_eq "data+$R1" "$(db)" "...nothing is switched back"
+assert_ok "...RESTORING is gone" test ! -e "$STACK/RESTORING"
+assert_ok "...NEEDS_ATTENTION says Beacon couldn't be stopped" grep -q "couldn't be stopped" "$STACK/NEEDS_ATTENTION"
+assert_eq "data+$R1+later" "$(cat "$FAKE/dbs/beacon_before_restore_$stamp" 2> /dev/null)" "...and the data from before is still kept"
+ctl resolve > /dev/null 2>&1
+if ctl undo-restore "$stamp" --yes; then pass; else fail "...once Beacon stops, the undo goes through"; show_output; fi
+assert_eq "data+$R1+later" "$(db)" "...bringing back the data from before"
+ctl discard-restore-leftovers --yes > /dev/null 2>&1
+: > "$FAKE/steps"
+assert_eq 1 "$(rc undo-restore 20270101000000 --yes)" "undoing a restore that kept nothing fails"
+assert_ok "...saying there's nothing to undo" grep -q "nothing to undo" "$OUT"
+assert_ok "...without stopping Beacon" no_step "stop beacon"
+
+section "beaconctl undo-restore: after a restore that didn't finish"
+# The NAS died between the restore's database swap and its media swap (as above).
+S=20270102160000
+cp -p "$FAKE/db" "$FAKE/dbs/beacon_before_restore_$S"
+echo "data+$R1" > "$FAKE/db"
+mv "$FAKE/media/objects" "$FAKE/media/objects.before-restore-$S"
+cp -pR "$STACK/backups/full/$b/media/objects" "$FAKE/media/objects.restoring"
+printf '%s\n' "2027-01-02T16:00:00Z A restore of the full backup $b started and hasn't finished (stamp $S); Beacon is stopped for it." \
+  "  If beaconctl isn't running any more, it was interrupted. Put back the data from before it: beaconctl undo-restore $S --yes" > "$STACK/RESTORING"
+ctl compose stop beacon
+: > "$FAKE/steps"
+assert_eq 3 "$(rc undo-restore 20270102150000 --yes)" "undo-restore with another stamp than the one RESTORING names is refused"
+assert_ok "...naming the right one" grep -q "undo-restore $S --yes" "$OUT"
+assert_ok "...changing nothing" no_step "run restore restore-unswitch"
+touch "$FAKE/fail-rename"
+assert_eq 2 "$(rc undo-restore "$S" --yes)" "an undo that fails before changing anything, from half-way: a person is needed (2)"
+rm -f "$FAKE/fail-rename"
+assert_eq "" "$(running)" "...Beacon stays stopped, as the data is still half-way"
+assert_ok "...RESTORING stays" test -e "$STACK/RESTORING"
+assert_ok "...NEEDS_ATTENTION says to run it again" grep -q "undo-restore $S --yes" "$STACK/NEEDS_ATTENTION"
+assert_ok "...and the restored media is kept" test -d "$FAKE/media/objects.restoring"
+ctl resolve > /dev/null 2>&1
+if ctl undo-restore "$S" --yes; then pass; else fail "...run again, the undo goes through"; show_output; fi
+assert_eq "data+$R1+later" "$(db)" "...bringing back the database from before"
+assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects/0a/item-9/full" 2> /dev/null)" "...and its media"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon runs"
+ctl discard-restore-leftovers --yes > /dev/null 2>&1
+# Interrupted after RESTORING was written, before anything was switched: there's nothing to undo,
+# and the data in use is the data from before.
+S=20270102170000
+echo "data+$R1" > "$FAKE/dbs/beacon_restore"
+cp -pR "$STACK/backups/full/$b/media/objects" "$FAKE/media/objects.restoring"
+printf '%s\n' "2027-01-02T17:00:00Z A restore of the full backup $b started and hasn't finished (stamp $S); Beacon is stopped for it." \
+  "  If beaconctl isn't running any more, it was interrupted. Put back the data from before it: beaconctl undo-restore $S --yes" > "$STACK/RESTORING"
+ctl compose stop beacon
+if ctl undo-restore "$S" --yes; then pass; else fail "undoing a restore interrupted before it switched succeeds"; show_output; fi
+assert_ok "...saying it never switched" grep -q "never switched" "$OUT"
+assert_eq "data+$R1+later" "$(db)" "...the data in use stays"
+assert_ok "...RESTORING is gone" test ! -e "$STACK/RESTORING"
+assert_eq "" "$(dbs)" "...and so is what it staged"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon runs"
 
 section "beaconctl restore-backup: restored, but not healthy"
 echo never-ready > "$FAKE/behaviour-$R1"

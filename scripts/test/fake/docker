@@ -296,6 +296,7 @@ compose_rm() {
     shift
   done
   [ "$service" = beacon ] || unsupported "compose rm $service"
+  fail_if rm-beacon
   if [ "$(beacon_state)" = running ] && [ "$stop" = 0 ]; then
     echo "fake docker: can't remove a running container without --stop" >&2
     exit 1

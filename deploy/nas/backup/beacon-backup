@@ -50,7 +50,8 @@
 # BEACON_BACKUP_LOCK_WAIT (3600: seconds a run waits while a deploy or restore holds the lock).
 #
 # Exit codes: 0 done, 1 failed, 64 usage error. restore-switch and restore-unswitch: 3 when they
-# failed and changed nothing, 2 when they failed partway and a person is needed.
+# failed and changed nothing, 2 when they failed partway and a person is needed; restore-unswitch
+# 4 when nothing from before that restore is kept (it never switched, or that was discarded).
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -806,7 +807,7 @@ cmd_restore_switch() {
 # restore-unswitch <stamp>: the reverse of restore-switch. It carries on where an earlier run of
 # it, or a restore-switch, was cut short: each half (the databases, the media) is done only if it
 # isn't already. If it changes something and then fails, it puts that back (exit 3); if it can't, or
-# the state was already half-way, exit 2.
+# the state was already half-way, exit 2. Exit 4: there's nothing to put back.
 cmd_restore_unswitch() {
   [ $# -eq 1 ] && [[ "$1" =~ $STAMP_RE ]] || usage_error "restore-unswitch needs a stamp (14 digits)"
   local stamp="$1" before="${DB}_before_restore_$1" restored="${DB}_restored_$1" swapped=0 bstate rstate rc=0
@@ -828,8 +829,8 @@ cmd_restore_unswitch() {
   elif [ -n "$rstate" ]; then
     log "The database from before restore $stamp is already back (an earlier undo got this far)"
   elif [ ! -e "$media_before" ]; then
-    log "ERROR: nothing from before restore $stamp is kept (no $before, no objects.before-restore-$stamp)"
-    exit 3
+    log "Nothing from before restore $stamp is kept (no $before, no objects.before-restore-$stamp)"
+    exit 4
   fi
   if [ ! -e "$media_before" ]; then
     log "There's no media from before restore $stamp aside: the media stays as it is"
