@@ -19,6 +19,7 @@ Reporting and moderation arrive on the server (Eltanin, part 1 of 2): people can
 - Moderators can dismiss a case (no action) or remove the content for everyone, with an optional note, at most 60 decisions a minute. Removing works like deleting: a post or comment disappears from every feed, list and search, a removed post's address says "A moderator removed this post", and a removed chat message stays in its place as a tombstone. Each decision is recorded in the audit log under "Moderation", and a case can't be decided twice.
 - A new realtime event, `message.updated`, sends a chat message to the people in its conversation when it changes: for now, when a moderator removes it. Removed posts and comments send `post.deleted` and `comment.deleted`, as deletions do.
 - `@beacon/core` has the reporting and moderation types, the reasons in words (with a line under each, ready for a radio group), where to send a report, whether to offer reporting, and the note rules.
+- A chat message removed by a moderator now shows "Removed by a moderator" in its place, on the web and in the app, the moment it's removed: with its author and time, in a dashed outline instead of a bubble, and read out that way by screen readers. The conversation list no longer shows its text as the last message.
 
 ## [0.0.32] - 2027-01-02
 
