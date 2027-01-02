@@ -179,7 +179,7 @@ function Tile({ item, name, disabled, onRemove, onRetry, onDescribe }: TileProps
                 Waiting
               </Text>
             ) : (
-              <ProgressCircle label="Getting ready" />
+              <ProgressCircle label="Getting ready" size="S" staticColor="white" />
             )}
           </View>
         ) : null}

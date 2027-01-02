@@ -372,7 +372,7 @@ export function RepliesControlRow({ control, onShow, onMore, onHide }: { control
       {control.kind === 'hide' ? link(control.label, onHide) : null}
       {control.kind === 'loading' ? (
         <View style={{ minHeight: theme.minTouchTarget, justifyContent: 'center', paddingHorizontal: spacing[100] }}>
-          <ProgressCircle label="Loading replies" />
+          <ProgressCircle label="Loading replies" size="S" />
         </View>
       ) : null}
       {control.kind === 'error' ? (
@@ -394,7 +394,7 @@ export function EarlierCommentsRow({ status, onPress }: { status: 'idle' | 'load
   if (status === 'loading') {
     return (
       <View style={{ minHeight: theme.minTouchTarget, justifyContent: 'center', alignItems: 'flex-start', paddingHorizontal: spacing[100] }}>
-        <ProgressCircle label="Loading earlier comments" />
+        <ProgressCircle label="Loading earlier comments" size="S" />
       </View>
     );
   }

@@ -62,6 +62,15 @@ export interface ColorPalette {
   readonly focusIndicator: string;
   readonly staticWhite: string;
   readonly staticBlack: string;
+  readonly progressCircleFill: string;
+  readonly transparentWhite100: string;
+  readonly transparentWhite300: string;
+  readonly transparentWhite400: string;
+  readonly transparentWhite900: string;
+  readonly transparentBlack100: string;
+  readonly transparentBlack300: string;
+  readonly transparentBlack400: string;
+  readonly transparentBlack900: string;
   readonly gray: Readonly<Record<GrayStep, string>>;
 }
 
@@ -132,6 +141,15 @@ export const colors: Readonly<Record<'light' | 'dark', ColorPalette>> = {
     focusIndicator: 'rgb(75, 117, 255)',
     staticWhite: 'rgb(255, 255, 255)',
     staticBlack: 'rgb(0, 0, 0)',
+    progressCircleFill: 'rgb(59, 99, 251)',
+    transparentWhite100: 'rgba(255, 255, 255, 0.04)',
+    transparentWhite300: 'rgba(255, 255, 255, 0.16)',
+    transparentWhite400: 'rgba(255, 255, 255, 0.24)',
+    transparentWhite900: 'rgba(255, 255, 255, 0.8)',
+    transparentBlack100: 'rgba(0, 0, 0, 0.04)',
+    transparentBlack300: 'rgba(0, 0, 0, 0.16)',
+    transparentBlack400: 'rgba(0, 0, 0, 0.24)',
+    transparentBlack900: 'rgba(0, 0, 0, 0.8)',
     gray: {
       25: 'rgb(255, 255, 255)',
       50: 'rgb(248, 248, 248)',
@@ -203,6 +221,15 @@ export const colors: Readonly<Record<'light' | 'dark', ColorPalette>> = {
     focusIndicator: 'rgb(64, 105, 253)',
     staticWhite: 'rgb(255, 255, 255)',
     staticBlack: 'rgb(0, 0, 0)',
+    progressCircleFill: 'rgb(86, 129, 255)',
+    transparentWhite100: 'rgba(255, 255, 255, 0.04)',
+    transparentWhite300: 'rgba(255, 255, 255, 0.16)',
+    transparentWhite400: 'rgba(255, 255, 255, 0.24)',
+    transparentWhite900: 'rgba(255, 255, 255, 0.8)',
+    transparentBlack100: 'rgba(0, 0, 0, 0.04)',
+    transparentBlack300: 'rgba(0, 0, 0, 0.16)',
+    transparentBlack400: 'rgba(0, 0, 0, 0.24)',
+    transparentBlack900: 'rgba(0, 0, 0, 0.8)',
     gray: {
       25: 'rgb(17, 17, 17)',
       50: 'rgb(27, 27, 27)',
@@ -364,6 +391,21 @@ export const controlSize = {
     medium: 20,
     large: 23,
     extraLarge: 25,
+  },
+} as const;
+
+export const switchControlWidth = {
+  desktop: {
+    small: 22,
+    medium: 26,
+    large: 30,
+    extraLarge: 34,
+  },
+  mobile: {
+    small: 30,
+    medium: 34,
+    large: 38,
+    extraLarge: 46,
   },
 } as const;
 

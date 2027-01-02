@@ -369,7 +369,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
         </Text>
         {!state.loaded && state.status === 'loading' ? (
           <View style={{ paddingVertical: spacing[300], alignItems: 'center' }}>
-            <ProgressCircle label="Loading comments" />
+            <ProgressCircle label="Loading comments" size="S" />
           </View>
         ) : !state.loaded && state.status === 'error' && state.error !== null ? (
           <ErrorNotice error={state.error} onRetry={retry} />

@@ -7,6 +7,24 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+The mobile app's building blocks take more after Spectrum 2: a blue progress circle and bar, toasts that confirm or offer Try again, a picker for choosing from a list, switches you can turn on from anywhere on their row, and overlapping avatars.
+
+### Added
+- A picker among the mobile app's building blocks, as in Spectrum 2: a field showing its label, the chosen option (or a placeholder) and a chevron, with help or an error message underneath, and an asterisk when it's required. Tapping it opens a tray listing the options, each with an optional icon and a line of explanation, and a checkmark on the chosen one. Screen readers hear the field's name and value together, then "Opens a list of options"; in the tray, each option is a radio button, selected or not; and focus goes back to the field when the tray closes. The directory's department and location filters in the mobile app will use it.
+- Action sheets in the mobile app can show an icon and a line of explanation on each row, and, when they offer a choice, a checkmark on the chosen option.
+- An avatar group among the mobile app's building blocks, as in Spectrum 2: a few people's avatars in an overlapping row, each outlined in the colour behind it, with "+3" after them when there are more people than avatars shown. Screen readers hear the group once, as "Ada, Ben and 3 others", rather than each avatar. It flips for right-to-left languages. Group conversations, and later who has seen a message, will use it. Avatars smaller than 28 points, as in the smallest groups, show one initial so it fits.
+- A progress bar among the mobile app's building blocks, as in Spectrum 2, for the photo and attachment uploads to come: a label and the value ("Uploading photo", "40%") above a rounded bar like the acknowledgement meter's, filled in blue. While progress isn't known yet, a segment slides along it. Screen readers hear its name and how far along it is.
+- The mobile progress circle can show how far along something is, not only that it's busy, and comes in Spectrum 2's three sizes, with a white or black version for use over photos.
+- A toast among the mobile app's building blocks, as in Spectrum 2, ready for screens to use in place of alerts: a short message at the bottom of the screen, above the tab bar and the keyboard, in grey, blue, green or red with an icon, a Dismiss button and at most one action such as "Undo" or "Try again". Confirmations close themselves after 5 seconds, or longer if Android's "Time to take action" setting asks for it; errors and toasts with an action stay until dismissed, as on the web. One shows at a time, the newest first, and a toast that's touched or left behind when the app goes to the background waits. Screen readers hear each toast as it appears, with where to find its action ("Post deleted. Undo at the bottom of the screen."). With Reduce Motion toasts fade in and out instead of rising.
+
+### Changed
+- Privacy and "Who can post" on the mobile app's group form use Spectrum 2's radio group: the same options and explanations, now as plain rows rather than on a card. An option that can't be chosen, such as Closed or Secret for the company-wide group, still says why.
+- Every loading spinner in the mobile app is now Spectrum 2's progress circle: a blue arc on a grey track that turns and grows, where it was the platform's grey spinner. Loaders in a page are a little larger and those inside a row or a button stay small. With Reduce Motion (Remove animations on Android) the arc stays still and fades gently in and out instead of turning.
+- A mobile button that's been busy for more than a second now greys out under its progress circle, as in Spectrum 2, instead of keeping its colour.
+
+### Fixed
+- Switches in the mobile app, "Ask everyone to acknowledge" on a new announcement and "Allow multiple answers" on a poll, now turn on and off when you tap anywhere on their row, label included, not just the small switch. They look like Spectrum 2's switch, with an outlined track when off that's easy to see in light and dark. Screen readers hear each as one switch, with its label, its explanation and whether it's on, and keyboard users reach it in one step and see the focus ring around it.
+
 ## [0.0.35] - 2027-01-02
 
 Closer to Spectrum 2 on the web: failed actions can be tried again from their message, pages show their shape while they load, names not in Latin script get a generic avatar, and announcements carry a badge.
