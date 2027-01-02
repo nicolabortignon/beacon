@@ -19,7 +19,7 @@ import {errorMessage} from '../../../lib/errors';
 import {formatDateTime, formatRelativeTime, formatWait} from '../../../lib/format';
 import {problemOf} from '../../../lib/http';
 import {personHref} from '../../../lib/links';
-import {toast} from '../../../lib/toast';
+import {toast, tryAgain} from '../../../lib/toast';
 import {BeaconMarkdown} from '../../BeaconMarkdown';
 import {ReactionControls} from '../ReactionControls';
 import {ReactionSummaryButton} from '../ReactionSummary';
@@ -146,7 +146,11 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
       if (problemOf(error)?.code === 'not_found') {
         return takeAway('info', `The ${noun} had been deleted already.`);
       }
-      toast('negative', `The ${noun} wasn’t deleted. ${errorMessage(error)}`);
+      toast(
+        'negative',
+        `The ${noun} wasn’t deleted. ${errorMessage(error)}`,
+        tryAgain(error, () => remove.mutate())
+      );
     }
   });
 

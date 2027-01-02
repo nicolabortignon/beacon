@@ -29,6 +29,7 @@ import {LiveUpdates} from './live';
 import {LiveUnreadCounts} from './notifications/LiveUnreadCounts';
 import {RouteError} from './routes/error';
 import {NotFoundPage} from './routes/not-found';
+import {GroupPageSkeleton, PostPageSkeleton, ProfilePageSkeleton} from './ui/PageSkeletons';
 
 /**
  * Each page is its own chunk, loaded when it's first visited, so the first load carries only the
@@ -81,7 +82,11 @@ export async function preloadPages(): Promise<void> {
   await Promise.all(Object.values(pages).map(page => page.preload?.()));
 }
 
-/** Shown in place of a page whose chunk (or data) takes more than a second to arrive. */
+/**
+ * Shown in place of a page whose chunk (or data) takes more than a second to arrive, when its
+ * layout isn't known here (playbook §4.2: a spinner for an unknown wait). Pages whose layout is
+ * known show their own skeleton instead (`pendingComponent`).
+ */
 function PagePending() {
   return (
     <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
@@ -150,7 +155,8 @@ const postRoute = createRoute({
     const comment = idParam(search.comment);
     return {comment, reply: comment ? idParam(search.reply) : undefined};
   },
-  component: pages.post
+  component: pages.post,
+  pendingComponent: PostPageSkeleton
 });
 
 const hashtagRoute = createRoute({
@@ -213,7 +219,8 @@ const groupRoute = createRoute({
   // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
   // are left to the page, which explains them.
   loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(groupQuery(id)),
-  component: pages.group
+  component: pages.group,
+  pendingComponent: GroupPageSkeleton
 });
 
 /** The reader's conversations (Atria). */
@@ -295,7 +302,8 @@ const personRoute = createRoute({
   // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
   // are left to the page, which explains them.
   loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(profileQuery(id)),
-  component: pages.person
+  component: pages.person,
+  pendingComponent: ProfilePageSkeleton
 });
 
 const settingsRoute = createRoute({

@@ -165,6 +165,37 @@ describe('PostCard', () => {
         'The post wasn’t pinned. A group can have 3 pinned posts at most. Unpin one first.'
       )
     ).toBeDefined();
+    // Asking again would get the same answer.
+    expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
+  });
+
+  it('offers to pin again from the toast when Beacon couldn’t be reached', async () => {
+    const post = postFixture(1, {viewer: {canPin: true}});
+    let reachable = false;
+    const {user, api} = renderComponent(<PostCard post={post} />, {
+      routes: {
+        'POST /api/v1/posts/:id/pin': () => {
+          if (!reachable) throw new TypeError('Failed to fetch');
+          return json({...post, pinned: true});
+        }
+      }
+    });
+
+    await user.click(screen.getByRole('button', {name: /Actions/}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Pin'}));
+    expect(
+      await screen.findByText(
+        'The post wasn’t pinned. Beacon couldn’t be reached. Check your connection and try again.'
+      )
+    ).toBeDefined();
+    reachable = true;
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    expect(await screen.findByText('Post pinned.')).toBeDefined();
+    expect(api.calls('POST /api/v1/posts/:id/pin').map(call => call.params.id)).toEqual([
+      post.id,
+      post.id
+    ]);
   });
 
   it('unpins a pinned post', async () => {

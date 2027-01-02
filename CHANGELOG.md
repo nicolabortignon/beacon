@@ -20,6 +20,19 @@ Admin › People: owners and admins see everyone, invite colleagues, change role
 - The Admin pages' navigation no longer widens the page on narrow screens: it's now Spectrum 2 tabs, which fold into a menu when they don't fit, instead of links that ran off the edge below about 400px. It no longer shifts as the current page's name turns bold.
 - Admin › People no longer shows invites in a table of fixed height that scrolled inside the page, with email addresses cut short beside an empty Actions column: the new list grows with the page, and its actions sit in a narrow column aligned with their header.
 
+## [0.0.35] - 2027-01-02
+
+Closer to Spectrum 2 on the web: failed actions can be tried again from their message, pages show their shape while they load, names not in Latin script get a generic avatar, and announcements carry a badge.
+
+### Added
+- "Try again" in the web app's messages about actions that failed because Beacon couldn't be reached or ran into a problem: pinning and unpinning posts, deleting posts, comments and replies, closing polls, joining a group or asking to, cancelling a request, leaving, archiving and unarchiving a group, approving and declining requests to join, changing members' roles and removing members, ending and unpublishing announcements, revoking invites, signing other devices out, leaving a group chat, and starting a chat from someone's profile. It does the same thing again. A message with a button stays until you close it, so there's time to reach it. When Beacon refused the action instead (a group already has 3 pinned posts, say), the message says why and offers no button, since trying again wouldn't change the answer.
+
+### Changed
+- While a group, a post or a profile loads in the web app, the page shows grey placeholders where its heading, details, tabs and posts will be, in place of a spinner in the middle of the page, so the content arrives where you're already looking. Screen readers hear "Loading group…" (or "Loading post…", "Loading profile…") once, as the page's heading, and on a post's page the heading keeps focus when the post arrives. Other pages keep the spinner while they load.
+- Avatars without a photo show initials only for names in Latin script, accented letters included ("Élodie Durand" is "ÉD"). A name with no Latin letters, such as one in Chinese, Greek or Cyrillic, or only emoji, gets a generic person on a grey circle instead of its first character, on the web and in the mobile app. In a name that mixes them, words that start with another script or with an emoji are skipped. Group tiles in the mobile app are unchanged.
+- A pinned announcement's "Announcement" label is now a neutral grey badge instead of plain grey text, on the web and in the mobile app. Screen readers still hear it first, before the title.
+- Adding people to a group now works like starting a chat: the same list of matches, with each person's job title and department, and choosing someone clears the search, ready for the next person. In both, a spinner shows while Beacon searches, a search that fails says so instead of finding no one, and screen readers hear how many people were found and who was added or removed.
+
 ## [0.0.34] - 2027-01-02
 
 Times, counts and other small print on the web now share one style, and the counts and times you can press are easier to hit.

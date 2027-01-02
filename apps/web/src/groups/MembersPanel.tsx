@@ -34,7 +34,7 @@ import {
 import {personHref} from '../lib/links';
 import {roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {metadata} from '../posts/RelativeTime';
 import {AddMembersButton} from './AddMembersDialog';
 
@@ -147,12 +147,13 @@ function RequestRow({
         void queryClient.invalidateQueries({queryKey: groupKeys.detail(group.id)});
       }
     },
-    onError: error =>
+    onError: (error, approve) =>
       toast(
         'negative',
         `The request wasn’t handled. ${errorMessage(error, {
           not_found: 'It may have been cancelled, or handled by someone else.'
-        })}`
+        })}`,
+        tryAgain(error, () => decide.mutate(approve))
       ),
     onSettled: () => queryClient.invalidateQueries({queryKey: groupKeys.requests(group.id)})
   });
@@ -298,13 +299,14 @@ function MemberRow({
       // Changing your own role changes what you can do here.
       if (isMe) void queryClient.invalidateQueries({queryKey: groupKeys.detail(group.id)});
     },
-    onError: error =>
+    onError: (error, role) =>
       toast(
         'negative',
         `The role wasn’t changed. ${errorMessage(error, {
           last_admin: 'A group needs at least one admin. Make someone else an admin first.',
           company_group: 'Roles in the company group follow organisation roles.'
-        })}`
+        })}`,
+        tryAgain(error, () => changeRole.mutate(role))
       ),
     onSettled: refresh
   });
@@ -321,7 +323,8 @@ function MemberRow({
         `${name} wasn’t removed. ${errorMessage(error, {
           last_admin: 'A group needs at least one admin. Make someone else an admin first.',
           company_group: 'Everyone stays in the company group.'
-        })}`
+        })}`,
+        tryAgain(error, () => remove.mutate())
       ),
     onSettled: refresh
   });
