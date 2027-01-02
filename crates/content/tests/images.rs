@@ -90,3 +90,56 @@ fn many_image_blocks_never_panic_and_are_all_found() {
     assert_eq!(extracted.images.len(), 2_000);
     assert_eq!(extracted.blocks.len(), 2_000);
 }
+
+#[test]
+fn a_link_image_or_mention_that_shows_nothing_but_whitespace_still_shares_the_line() {
+    // markdown-it reads each as tokens of their own, so the attachment image isn't alone on its
+    // line: it's alt text. So is one on a line that starts inside a link or ends inside one.
+    let mention = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+    for (source, plain_text) in [
+        (format!("![a](attachment:{A})[](/rel)"), "a"),
+        (format!("![a](attachment:{A})![](/rel)"), "a"),
+        (format!("![a](attachment:{A})![ ](/rel)"), "a"),
+        (format!("[](user:{mention})![a](attachment:{A})"), "a"),
+        (format!("[ ](user:{mention}) ![a](attachment:{A})"), "a"),
+        (format!("![a](attachment:{A}) [ ](/rel)"), "a"),
+        (format!("[](attachment:{B})![a](attachment:{A})"), "a"),
+        (format!("![a](attachment:{A})[\nx](/rel)"), "a\nx"),
+        (format!("[x\n](/rel)![a](attachment:{A})"), "x\na"),
+        (format!("[x\n](/rel) ![a](attachment:{A})[](/rel)"), "x\n a"),
+        (
+            format!("![a](attachment:{A})![b](attachment:{B})[](/rel)"),
+            "ab",
+        ),
+        (
+            format!("![a](attachment:{A})![](attachment:{B})[](/rel)"),
+            "a",
+        ),
+    ] {
+        let extracted = extract(&source);
+
+        assert!(extracted.images.is_empty(), "{source:?}");
+        assert_eq!(extracted.plain_text, plain_text, "{source:?}");
+    }
+}
+
+#[test]
+fn an_attachment_image_after_an_invisible_link_on_an_earlier_line_is_an_image_block() {
+    let extracted = extract(&format!("[x\n](/rel)\n![a](attachment:{A})\n[](/rel)b"));
+
+    assert_eq!(extracted.images, [placed(A, "a")]);
+    assert_eq!(extracted.plain_text, "x\n\nb");
+}
+
+#[test]
+fn alt_text_that_an_invisible_link_reveals_keeps_its_hashtags_and_the_mentions_at_sign() {
+    let mention = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+    let extracted = extract(&format!(
+        "x #a![bc](attachment:{A})d[](/rel)[ ](/rel)\n![f@](attachment:{A})[](/rel)[Vera](user:{mention})"
+    ));
+
+    assert!(extracted.images.is_empty());
+    assert_eq!(extracted.plain_text, "x #abcd \nf@Vera");
+    assert_eq!(extracted.hashtags, ["abcd"]);
+    assert_eq!(extracted.mentions.len(), 1);
+}

@@ -9604,5 +9604,153 @@
         "alt": "#tag @V https://x.test/"
       }
     ]
+  },
+  {
+    "name": "an empty link after an attachment image shares its line, so the image is its alt text",
+    "input": "![a](attachment:01940000-0000-7000-8000-00000000000a)[](/rel)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "a",
+    "images": []
+  },
+  {
+    "name": "an image with an empty description after an attachment image shares its line",
+    "input": "![a](attachment:01940000-0000-7000-8000-00000000000a)![](/rel)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "a",
+    "images": []
+  },
+  {
+    "name": "a link to a user with an empty name before an attachment image shares its line",
+    "input": "[](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)![a](attachment:01940000-0000-7000-8000-00000000000a)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "a",
+    "images": []
+  },
+  {
+    "name": "a link of only whitespace after an attachment image shares its line",
+    "input": "![a](attachment:01940000-0000-7000-8000-00000000000a) [ ](/rel)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a  "
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "a",
+    "images": []
+  },
+  {
+    "name": "two attachment images on one line are both alt text",
+    "input": "![a](attachment:01940000-0000-7000-8000-00000000000a) ![b](attachment:01940000-0000-7000-8000-00000000000b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a b"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "a b",
+    "images": []
+  },
+  {
+    "name": "an image block's line can end in a hard break, a backslash or two spaces",
+    "input": "![a](attachment:01940000-0000-7000-8000-00000000000a)\\\nText\n![b](attachment:01940000-0000-7000-8000-00000000000b)  \nMore",
+    "ast": [
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "a"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Text"
+          }
+        ]
+      },
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000b",
+        "alt": "b"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "More"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Text\nMore",
+    "images": [
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "a"
+      },
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000b",
+        "alt": "b"
+      }
+    ]
   }
 ]

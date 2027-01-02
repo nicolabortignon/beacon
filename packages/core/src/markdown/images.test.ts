@@ -63,6 +63,47 @@ describe('image blocks', () => {
     ]);
   });
 
+  it('counts a link, image or mention that shows nothing but whitespace as sharing the line', () => {
+    // Each is tokens of its own, so the attachment image isn't alone on its line: it's alt text. So
+    // is one on a line that starts inside a link or ends inside one.
+    const mention = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+    for (const [source, plainText] of [
+      [`![a](attachment:${A})[](/rel)`, 'a'],
+      [`![a](attachment:${A})![](/rel)`, 'a'],
+      [`![a](attachment:${A})![ ](/rel)`, 'a'],
+      [`[](user:${mention})![a](attachment:${A})`, 'a'],
+      [`[ ](user:${mention}) ![a](attachment:${A})`, 'a'],
+      [`![a](attachment:${A}) [ ](/rel)`, 'a'],
+      [`[](attachment:${B})![a](attachment:${A})`, 'a'],
+      [`![a](attachment:${A})[\nx](/rel)`, 'a\nx'],
+      [`[x\n](/rel)![a](attachment:${A})`, 'x\na'],
+      [`[x\n](/rel) ![a](attachment:${A})[](/rel)`, 'x\n a'],
+      [`![a](attachment:${A})![b](attachment:${B})[](/rel)`, 'ab'],
+      [`![a](attachment:${A})![](attachment:${B})[](/rel)`, 'a'],
+    ]) {
+      const extracted = extractBeaconMarkdown(source);
+      expect(extracted.images, source).toStrictEqual([]);
+      expect(extracted.plainText, source).toBe(plainText);
+    }
+  });
+
+  it('places an attachment image after an invisible link on an earlier line', () => {
+    const extracted = extractBeaconMarkdown(`[x\n](/rel)\n![a](attachment:${A})\n[](/rel)b`);
+    expect(extracted.images).toStrictEqual([{ attachmentId: A, alt: 'a' }]);
+    expect(extracted.plainText).toBe('x\n\nb');
+  });
+
+  it('keeps the hashtags of alt text that an invisible link reveals, and the @ of a mention after it', () => {
+    const mention = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+    const extracted = extractBeaconMarkdown(
+      `x #a![bc](attachment:${A})d[](/rel)[ ](/rel)\n![f@](attachment:${A})[](/rel)[Vera](user:${mention})`,
+    );
+    expect(extracted.images).toStrictEqual([]);
+    expect(extracted.plainText).toBe('x #abcd \nf@Vera');
+    expect(extracted.hashtags).toStrictEqual(['abcd']);
+    expect(extracted.mentions).toHaveLength(1);
+  });
+
   it('finds every one of many image blocks', () => {
     let source = '';
     for (let n = 0; n < 2_000; n++) source += `line ${n}\n![${n}](attachment:${A})\n`;

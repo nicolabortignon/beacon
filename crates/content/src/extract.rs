@@ -231,6 +231,11 @@ struct Inline {
     /// Group frames on the stack, and group starts ignored past MAX_GROUP_DEPTH.
     groups: usize,
     ignored: usize,
+    /// Whether the current line of `root`, after its last break, holds a link shown as its text,
+    /// a mention with no name or an image other than an attachment image kept there. Each can
+    /// leave nothing on the line, or only whitespace, yet no attachment image on it is alone (see
+    /// [`Inline::append_sharing_line`]).
+    line_shared: bool,
 }
 
 impl Inline {
@@ -254,6 +259,32 @@ impl Inline {
 
     fn push(&mut self, node: Node) {
         append(self.children(), node);
+    }
+
+    fn push_break(&mut self) {
+        if self.frames.is_empty() {
+            self.line_shared = false;
+        }
+        self.children().push(Node::Break);
+    }
+
+    /// Appends what a link shown as its text, a mention with no name or an image leaves: its text,
+    /// or a link. markdown-it reads each of them as tokens of their own, so at the top level they
+    /// share their lines with any attachment image, even when they show nothing or only
+    /// whitespace: an attachment image on the line where they start, or later on the line where
+    /// they end, is alt text.
+    fn append_sharing_line(&mut self, nodes: impl IntoIterator<Item = Node>) {
+        let top = self.frames.is_empty();
+        if top && !self.line_shared {
+            expand_line_attachments(&mut self.root);
+        }
+        let parent = self.children();
+        for node in nodes {
+            append(parent, node);
+        }
+        if top {
+            self.line_shared = true;
+        }
     }
 
     fn open_group(&mut self) {
@@ -287,17 +318,15 @@ impl Inline {
                 let mut name = String::new();
                 plain_name(&children, &mut name);
                 let name = trim_white_space(&name);
+                if name.is_empty() {
+                    // Not a mention, and `user:` isn't an allowed scheme: the link renders as its text.
+                    self.append_sharing_line(children);
+                    return;
+                }
                 let parent = self.children();
                 // An attachment image right before a mention shares its line, so it's its alt
                 // text, whose `@` can belong to the mention.
                 expand_last_attachment(parent);
-                if name.is_empty() {
-                    // Not a mention, and `user:` isn't an allowed scheme: the link renders as its text.
-                    for child in children {
-                        append(parent, child);
-                    }
-                    return;
-                }
                 // One unescaped `@` right before the link belongs to the mention.
                 if let Some(Node::Text(last)) = parent.last_mut()
                     && last.text.ends_with('@')
@@ -313,12 +342,7 @@ impl Inline {
                     name: name.to_owned(),
                 });
             }
-            Frame::Unwrap(children) => {
-                let parent = self.children();
-                for child in children {
-                    append(parent, child);
-                }
-            }
+            Frame::Unwrap(children) => self.append_sharing_line(children),
         }
     }
 }
@@ -348,6 +372,28 @@ fn expand_last_attachment(children: &mut Vec<Node>) {
         && let Some(Node::Attachment { alt, .. }) = children.pop()
     {
         append(children, Node::Text(alt));
+    }
+}
+
+/// Turns every attachment image on the last line of `children`, after its last break, into its
+/// alt text, merged with the text around it.
+fn expand_line_attachments(children: &mut Vec<Node>) {
+    let start = children
+        .iter()
+        .rposition(|node| matches!(node, Node::Break))
+        .map_or(0, |index| index + 1);
+    if !children[start..]
+        .iter()
+        .any(|node| matches!(node, Node::Attachment { .. }))
+    {
+        return;
+    }
+    let line: Vec<Node> = children.drain(start..).collect();
+    for node in line {
+        match node {
+            Node::Attachment { alt, .. } => append(children, Node::Text(alt)),
+            node => append(children, node),
+        }
     }
 }
 
@@ -678,7 +724,7 @@ impl<'a> Extractor<'a> {
             }
             Event::InlineMath(text) | Event::DisplayMath(text) => self.push_text(&text, Vec::new()),
             Event::Html(html) | Event::InlineHtml(html) => self.raw_html(&html, &range),
-            Event::SoftBreak | Event::HardBreak => self.inline().children().push(Node::Break),
+            Event::SoftBreak | Event::HardBreak => self.inline().push_break(),
             Event::Rule => self.flush(),
             Event::FootnoteReference(_) | Event::TaskListMarker(_) => {}
         }
@@ -1130,9 +1176,12 @@ impl<'a> Extractor<'a> {
             && !in_heading
             && self.inline().frames.is_empty()
         {
-            self.inline()
-                .root
-                .push(Node::Attachment { id, alt: image.alt });
+            let inline = self.inline();
+            if inline.line_shared {
+                append(&mut inline.root, Node::Text(image.alt));
+            } else {
+                inline.root.push(Node::Attachment { id, alt: image.alt });
+            }
             return;
         }
         let alt = Node::Text(image.alt);
@@ -1140,9 +1189,10 @@ impl<'a> Extractor<'a> {
             let mut children = Vec::new();
             append(&mut children, alt);
             let href = web_href(&image.destination);
-            self.inline().children().push(Node::Link(href, children));
+            self.inline()
+                .append_sharing_line([Node::Link(href, children)]);
         } else {
-            self.inline().push(alt);
+            self.inline().append_sharing_line([alt]);
         }
     }
 
