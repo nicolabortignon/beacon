@@ -27,7 +27,8 @@ Made by the coordinator for Fomalhaut (2027-01-02), plus what building it needed
    - The admin count is the one thing the log doesn't quite give (an admin who leaves isn't audited): it's what the console is for, so it stays.
    - **What that still lets an owner or admin learn** (the second security review, 2027-01-02): deactivating someone and watching a hidden row's admin count, its "No admin" flag, or whether anyone is left to appoint, shows whether that person was its admin or its last member. As with appointments (decision 4), each try is destructive (someone loses access to Beacon) and audited under the actor's name. "Whether anyone is left to appoint" counts sample people in a real group while the automatic pick doesn't, so it can say yes and the appointment still answer `403`; a follow-up makes them agree.
    - **Search never matches it** (search is by name, and probing names would reveal them), and it **sorts after every named group**, by creation, so where it sits says nothing about its name; its cursor carries no name.
-   - **The one action on it** is appointing an admin when it has none, without naming anyone (decision 4). Archiving it or changing its privacy answers `404`, as its page and members do: the reader can't see it.
+   - **The one action on it** is appointing an admin when it has none, without naming anyone (decision 4). Archiving it or changing its privacy answers `404`, as its page and members do: the reader can't see it. (Part 2 adds one more, on a *deleted* hidden row only: restoring it.)
+   - **Deleted hidden rows** (part 2) show when the group was deleted, but not by whom (`deletedBy: null`), so hidden rows stay as bare as this list makes them. The audit log already shows owners and admins who deleted it.
    - Secret groups the reader *is* in are listed like any other group.
 
 3. **Groups without an active admin.** A group has an active admin when one of its admins is active and, in a real group, not a sample person: the count `keep_an_admin` already uses, so the console and the last-admin rule agree. A group loses its last active admin when that admin is deactivated (Enif decided, in its decision 13, to leave these to Fomalhaut) or when sample data is removed; the last admin can't leave or be demoted (`409 last_admin`). The company group always has the owners. Such groups are **flagged** ("No admin" in the Admins column), **counted** in every page (`withoutAdmin`, whatever the filters, so the page can say "3 groups have no admin"), and **filtered** with `needsAdmin=true`.
@@ -240,11 +241,12 @@ Requests took 16–38 ms end to end in the debug build (16 for a search matching
 Made by the coordinator (2027-01-02), plus what building it needed.
 
 1. **Soft delete, restorable.** Deleting sets `groups.deleted_at` and `deleted_by` and removes nothing: memberships, roles, posts, comments, saves, follows, pins, pending requests to join, announcements and notifications all stay, hidden. Governance safeguard 3 ("undo before delete", `docs/research/workplace-features.md` §4) keeps a deleted group restorable for 30 days, after which a retention job removes it. **That job comes with retention (post-MVP); until then deleted groups stay restorable for as long as nobody restores them.** The delete dialog says "You can restore it from Admin › Groups." and doesn't promise a deadline the server doesn't keep yet.
+   - **Every deleted group can be restored by every owner and admin, hidden ones included** (the review, 2027-01-02). Otherwise a deleted secret group could be stranded: admin Bob, a member of "Board", deletes it and is then demoted or deactivated; nobody else sees Board, nobody can join it or be added to it (it answers `404`), so only SQL could bring it back, and the retention job would purge it. So an owner or admin restores a deleted hidden row without typing a name. It reveals nothing: the answer is the hidden row, the audit entry's name stays stripped for them, and a deleted group has no activity whose lock could be timed.
 
-2. **Confirmation by typing the group's name, whatever the group holds,** in the dialog and on the server (`confirmName`). Matching is **trimmed, NFC and case-insensitive** (Unicode lower case on both sides): "design " confirms "Design". The point of typing is to make the reader look at which group they're deleting; case doesn't tell groups apart for a reader, and a name that only matches in the wrong case is still the right group. More than 200 characters never matches. The server checks the name **after** visibility and the company group (decision 3), so `confirmName` can never be used to guess a hidden group's name, and checks it again under the lock: a group renamed while the request waited answers `422`, since the reader confirmed a name it no longer has.
+2. **Confirmation by typing the group's name, whatever the group holds,** in the dialog and on the server (`confirmName`). Matching is **trimmed, NFC and case-insensitive** (Unicode lower case on both sides). Trimming strips one explicit set, the same in `groups_admin.rs` and `packages/core`: Unicode White_Space plus U+FEFF (Rust's `trim` keeps U+FEFF and JavaScript's keeps U+0085, so neither is used as is; a test on each side lists the set): "design " confirms "Design". The point of typing is to make the reader look at which group they're deleting; case doesn't tell groups apart for a reader, and a name that only matches in the wrong case is still the right group. More than 200 characters never matches. The server checks the name **after** visibility and the company group (decision 3), so `confirmName` can never be used to guess a hidden group's name, and checks it again under the lock: a group renamed while the request waited answers `422`, since the reader confirmed a name it no longer has.
 
 3. **What can't be deleted.**
-   - A **hidden row** (a secret group the reader isn't in): `404`, as its page and the part 1 actions answer, and refused **before the lock** (part 1 decision 7). The reader couldn't type its name anyway.
+   - A **hidden row** (a secret group the reader isn't in): `404`, as its page and the part 1 actions answer, and refused **before the lock** (part 1 decision 7). The reader couldn't type its name anyway. **Restoring** a *live* hidden row is refused the same way, before the lock, so restore can't probe a secret group's activity either. A *deleted* hidden row is restored (decision 1): the unlocked read shows it deleted, so it waits for the lock and is checked again under it (still deleted? the caller still an owner or admin?).
    - **The company group**, ever: `409 company_group` with its own reason ("The company group can't be deleted."). That code is already the company group's own (archiving it and changing its privacy answer it too) and every client already words it, so no new code is needed.
 
 4. **Who: organisation owners and admins, through the console,** like the other console powers (`policy::can_oversee_groups`). The research's roles (`workplace-features.md` §4) give group admins "settings, membership, roles, pin, archive", not delete, and put "archive/delete" under the admin panel's groups oversight. So group admins can't delete their own group. **A later option** (Follow-ups), not built now.
@@ -286,7 +288,7 @@ Made by the coordinator (2027-01-02), plus what building it needed.
 
 12. **The console.**
     - The `state` filter gains `deleted`. Leaving it out lists active and archived groups, never deleted ones; `deleted` lists only deleted ones (archived or not), in the same order as the rest (by name, hidden rows last).
-    - Each row gains `deletedAt` and `deletedBy`. `viewer` gains `canDelete` and `canRestore`.
+    - Each row gains `deletedAt` and `deletedBy` (`null` on hidden rows). `viewer` gains `canDelete` and `canRestore` (every deleted row, hidden ones included).
     - A deleted row offers only Restore. Appointing, privacy and archiving answer `404` there, as everywhere for a deleted group.
 
 ## Surfaces
@@ -334,8 +336,8 @@ Every read path that joins `groups`, `posts` or `group_members` was checked. I g
 | `delete_group(group, actor)`: a group they'd see by its privacy (deleting a deleted group changes nothing) | ✓ | ✓ | `403` |
 | … a hidden row | `404` | `404` | |
 | … the company group | `409 company_group` | | |
-| `restore_group(group, actor)`: a deleted group they'd see by its privacy | ✓ | ✓ | `403` |
-| … a hidden row | `404` | `404` | |
+| `restore_group(group, actor)`: any deleted group, hidden rows included (restoring a live group changes nothing) | ✓ | ✓ | `403` |
+| … a live hidden row | `404`, before the lock | `404`, before the lock | |
 | `show_group_notification(group, recipient)` (new): `see_group` | | | |
 | `appoint_group_admin`, `oversee_privacy`, `archive`, `unarchive` on a deleted group | `404` | `404` | |
 
@@ -425,10 +427,10 @@ The web labels them "Deleted a group" and "Restored a group".
     - its name isn't a link (its page is gone);
     - the State cell is a negative `StatusLight` "Deleted", with when and by whom under it in Geist Mono 12px ("2 Jan 2027, 10:15", then "by Ana Lima");
     - with the Deleted state and no other filter, an empty list says "No deleted groups" / "Groups you delete appear here, and can be restored.";
-    - its only action is **Restore…**.
+    - its only action is **Restore…**, on hidden rows too ("Restore the secret group created 3 Jan 2027, 09:00?" / "It comes back as it was, for its members. You're not in it, so you still won't see its name or posts.", then "The secret group was restored").
   - **Delete…**, last in a live row's menu when `viewer.canDelete` (never on hidden rows or the company group), opens an `AlertDialog variant="destructive"`:
     - **Title and body:** "Delete Design?" / "Nobody will see it, its posts or its members any more, anywhere in Beacon. You can restore it from Admin › Groups."
-    - **Confirmation:** a `TextField` "Type the group’s name to confirm" with the name in its description. The primary action "Delete" stays disabled (`isPrimaryActionDisabled`) until the typed name matches the way the server compares it (trimmed, NFC, ignoring case).
+    - **Confirmation:** a `TextField` "Type the group’s name to confirm" with the name in its description, focused when the dialog opens so keyboard users type straight away. The primary action "Delete" stays disabled (`isPrimaryActionDisabled`) until the typed name matches the way the server compares it (trimmed of the same set on both sides, Unicode White_Space and U+FEFF; NFC; ignoring case).
     - **Outcome:** a toast, "Design deleted". A failure toasts the reason, with "Try again" only when Beacon couldn't be reached (`tryAgain`).
   - **Restore…** opens an `AlertDialog variant="confirmation"`, "Restore Design?" / "Its members, posts and settings come back as they were." (plus "It stays archived." for an archived group), then "Restore". The outcome toast is "Design restored".
   - **After either:** the list and the group pages refresh, and focus moves to the table when the row leaves the view.
