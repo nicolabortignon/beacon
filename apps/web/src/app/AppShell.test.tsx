@@ -165,7 +165,9 @@ describe('AppShell', () => {
     renderApp('/');
 
     const footer = await screen.findByRole('contentinfo');
-    expect(footer.textContent).toBe('Beacon 0.0.2 · dev');
+    expect(within(footer).getAllByRole('link')[0]?.textContent).toBe('Beacon 0.0.2 · dev');
+    // The owner also has the Current deployment link beside it (Nunki).
+    expect(within(footer).getByRole('link', {name: 'Current deployment'})).toBeDefined();
   });
 
   it('shows your initials on your own Spectrum colour as the account button', async () => {
