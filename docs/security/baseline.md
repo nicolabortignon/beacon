@@ -2,7 +2,7 @@
 
 The checklist of Beacon's security baseline: what each item requires, whether Beacon meets it, where it's enforced and which test proves it. It covers the server, the web build and how both are deployed. Written for **Hadar** (design doc §10, row 32) and kept up to date as the code changes.
 
-- **Audited:** `develop` at 0.0.47 (`e810b680`), 2027-01-02, by Martin (agent), on `feature/hadar-security-baseline`.
+- **Audited:** `develop` at 0.0.47 (`e810b680`), 2027-01-02, by Martin (agent), on `feature/hadar-security-baseline`; rechecked after merging 0.0.48 (Fomalhaut part 3: the organisation's name and logo, whose changes share `ManageOrganisation`, 20 a minute, and whose public logo is in the rate-limit rows below).
 - **Status:** **met**; **fixed**, a gap closed on the Hadar branch (where and its test are named); **follow-up**, a gap left for later, with a recommendation (see [Follow-ups](#follow-ups)); **n/a**, doesn't apply to Beacon yet.
 - **Paths:** server files are under `crates/server/src/` unless they say otherwise; tests under `crates/server/tests/`. Line numbers are those of 0.0.47 and drift as the files change: search for the function named.
 
@@ -13,14 +13,14 @@ The checklist of Beacon's security baseline: what each item requires, whether Be
 | Authentication | 25 | 2 | 6 | 1 |
 | CSRF | 5 | 0 | 0 | 0 |
 | Headers | 9 | 5 | 0 | 0 |
-| Rate limits | 3 | 2 | 1 | 0 |
+| Rate limits | 3 | 2 | 2 | 0 |
 | Input and output | 10 | 0 | 1 | 0 |
 | Uploads | 7 | 0 | 0 | 0 |
 | Authorization and audit | 4 | 0 | 0 | 0 |
 | Secrets and logging | 5 | 0 | 1 | 0 |
 | Dependencies | 3 | 0 | 2 | 0 |
 | Deployment | 6 | 0 | 4 | 0 |
-| **Total** | **77** | **9** | **15** | **1** |
+| **Total** | **77** | **9** | **16** | **1** |
 
 The biggest gaps aren't code this branch should write: **nobody can change or reset a password**, **there's no TLS in front of staging**, and **the HTTP server has no header-read timeout**. All three are in [Follow-ups](#follow-ups).
 
@@ -146,6 +146,7 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | `ImportPreview` | 30 / min | person | CSV import previews |
 | `ImportPeople` | 10 / hour | person | CSV imports |
 | `ManageGroups` | 60 / min | person | Admin › Groups: appointing admins, privacy, delete, restore, required groups |
+| `ManageOrganisation` (0.0.48) | 20 / min | person | Admin › Organisation: the name, setting and removing the logo |
 | `Membership` (new) | 60 / min | person | joining, asking to join and cancelling, leaving, approving and declining requests, adding and removing members, changing their roles |
 
 | Item | Status | Enforced at | Test |
@@ -155,6 +156,7 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | The expensive reads are limited: search, typeahead, link previews, realtime connects, uploads | met | see the table | `tests/search.rs`, `tests/link_previews.rs`, `tests/realtime.rs`, `tests/uploads.rs` |
 | Writes without a limit at 0.0.47: group settings (edit, archive, unarchive), membership (join, leave, add, remove, change role, cancel, approve and decline requests), comment edits, deleting posts and comments, pinning, closing polls, ending and unpublishing announcements, profile and preferences, marking the feed seen; and the directory search (`GET /users?q=`, a trigram scan like typeahead). Each writes rows, and most fan out realtime events, notifications or audit entries, so one person could flood others or the audit log | **fixed** | `Limit::Edit` (30 / min) now also covers group settings, comment edits, deleting posts and comments, pins, closing polls, ending and unpublishing announcements, profile and preferences; a new `Limit::Membership` (60 / min, `groups::limit_membership`) covers joining, asking and cancelling, leaving, deciding requests and member changes; `MarkRead` covers marking the feed seen; `Typeahead` covers directory searches. Each is checked after the permission and validation checks, and only changes that change something count | `tests/rate_limits.rs` (eight tests, one per family, each refused with `429` and nothing changed; `group_settings_are_limited_after_who_may_and_whats_wrong` shows a forbidden or invalid request still answered as such) |
 | Left without a limit, by choice: signing out and ending one's own sessions, deleting one's own unattached uploads, the required-group preview (an admin-only count), and the reads that page through lists | met | cheap, or bounded by their page size | — |
+| The unauthenticated reads have no per-address limit: `GET /setup`, the organisation's logo (`GET /organisation/logo/{id}/{size}`, since 0.0.48: a lookup and a small file, with an ETag, the sandbox CSP, `nosniff` and CORP), `/api/health`, `/api/ready` and the OpenAPI document. Each is cheap, but nothing caps how often one address asks | follow-up | A per-address request cap belongs in front of Beacon, at the reverse proxy ([F4](#f4-http-server-timeouts-and-connection-limits)) | — |
 | Limits are per process: with more than one replica each would have its own | follow-up | Fine for one container (the design's capacity plan). Move them to Postgres or a shared store before running replicas | — |
 
 ## Input and output
@@ -278,7 +280,7 @@ For production: the same, with a certificate the organisation manages; and no pu
 ### F4. HTTP server timeouts and connection limits
 
 **What:** `axum::serve` gives hyper no timer, so there's no header-read timeout, and nothing caps open connections. A client can hold many connections by sending headers slowly (slowloris). The 30-second request timeout starts only once headers have arrived.
-**Recommendation:** in production, the reverse proxy from F3 enforces header timeouts and connection limits. In Beacon, replace `axum::serve` with a hyper-util accept loop with `TokioTimer` and `http1().header_read_timeout(10 s)`, and a connection cap (a semaphore around accepted sockets), keeping graceful shutdown and `ConnectInfo`. It's the server's core loop, so it deserves its own change and review.
+**Recommendation:** in production, the reverse proxy from F3 enforces header timeouts, connection limits and a per-address request rate (which also covers the unauthenticated reads: setup status, the logo, health). In Beacon, replace `axum::serve` with a hyper-util accept loop with `TokioTimer` and `http1().header_read_timeout(10 s)`, and a connection cap (a semaphore around accepted sockets), keeping graceful shutdown and `ConnectInfo`. It's the server's core loop, so it deserves its own change and review.
 
 ### F5. Sign-in activity
 
