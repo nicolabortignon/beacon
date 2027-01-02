@@ -624,6 +624,77 @@ async fn closed_and_secret_groups_are_heard_by_their_members_and_org_owners_and_
     outsiders.assert_quiet(Duration::from_millis(100)).await;
 }
 
+/// The company group's ID, as events name it.
+async fn company_group_id(app: &common::accounts::TestApp) -> Value {
+    let id: Uuid = sqlx::query_scalar("select id from groups where is_company")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    json!(id)
+}
+
+#[sqlx::test]
+async fn a_demoted_admin_stops_hearing_and_reading_a_secret_group_at_once(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let cal = app.person("Cal", "admin").await;
+    let mo = app.person("Mo", "member").await;
+    let secret = app.group(&mo, "Secret", "secret").await;
+    let open = app.group(&owner, "Open", "open").await;
+    let before = app.write(&mo, &secret, "Before").await;
+    let server = TestServer::start(&app).await;
+    let mut socket = server.connect(&cal).await;
+    let cursor = socket.expect("ready").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let heard = app.write(&mo, &secret, "While an admin").await;
+    assert_eq!(socket.event("post.created").await["postId"], heard["id"]);
+
+    ok(
+        &app,
+        owner.put(
+            &format!("/api/v1/admin/people/{}/role", cal.id),
+            json!({"orgRole": "member"}),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let after = app.write(&mo, &secret, "After").await;
+    let marker = marker(&app, &owner, &open).await;
+
+    // Live: the secret group's next post doesn't reach the socket still open (the company
+    // group's role changing with the organisation role comes first).
+    assert_eq!(
+        socket.event("membership.changed").await["groupId"],
+        company_group_id(&app).await
+    );
+    assert_eq!(socket.event("post.created").await["postId"], marker["id"]);
+    socket.close().await;
+    // Replayed from before: nothing of the secret group, not even what was heard as an admin.
+    let mut replay = server.connect_after(&cal, Some(&cursor)).await;
+    assert_eq!(
+        replay.expect("membership.changed").await["data"]["groupId"],
+        company_group_id(&app).await
+    );
+    assert_eq!(
+        replay.expect("post.created").await["data"]["postId"],
+        marker["id"]
+    );
+    replay.expect("ready").await;
+    // Over HTTP: 404, as for any member outside.
+    for uri in [
+        group_uri(&secret, ""),
+        group_uri(&secret, "/posts"),
+        post_uri(&before, ""),
+        post_uri(&heard, ""),
+        post_uri(&after, ""),
+    ] {
+        let (status, _) = answer(app.send(cal.get(&uri)).await).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
 #[sqlx::test]
 async fn replay_sends_a_secret_groups_events_to_org_admins_not_to_members_outside(db: PgPool) {
     let app = app_with(db, test_limits());
