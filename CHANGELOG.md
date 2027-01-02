@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.41] - 2027-01-02
+
 Import people from a spreadsheet: preview every row, then invite and update everyone at once (Enif, part 2 of 2).
 
 ### Added
