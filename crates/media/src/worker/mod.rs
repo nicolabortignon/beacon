@@ -23,10 +23,10 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 pub use job::{Job, Limits, Operation};
-pub use limits::{OPEN_FILES, shield_server};
+pub use limits::{OPEN_FILES, shield_server, shielded};
 pub use protocol::{
     CheckReport, Expected, ExpectedVariant, IMAGE_VARIANTS, MAGIC, MAX_PLACEHOLDER, MAX_TEXT,
-    ProtocolError, Response, decode, write,
+    ProtocolError, Response, STILL_BYTES_PER_PIXEL, answer_limit, decode, write,
 };
 
 use crate::{ImageLimits, probe, process_image};
@@ -52,6 +52,9 @@ pub fn main() -> ExitCode {
     };
     if let Err(error) = limits::apply(&job.limits) {
         return fail(exit::LIMITS, &format!("can't set limits: {error}"));
+    }
+    if let Some(inherited) = limits::inherited_descriptors() {
+        return fail(exit::LIMITS, &inherited);
     }
     // The deadline counts from here: waiting for a turn took nothing from it.
     let started = Instant::now();
@@ -182,9 +185,51 @@ mod tests {
         let mut out = Vec::new();
         write(&Response::Processed(processed.clone()), &mut out).unwrap();
         assert_eq!(
-            decode(&out, Expected::Processed(&IMAGE_VARIANTS)),
+            decode(out.clone(), Expected::Processed(&IMAGE_VARIANTS)),
             Ok(Response::Processed(processed))
         );
+    }
+
+    /// A PNG of `channels` channels of noise, which no encoder compresses: the largest answers.
+    fn noise_png(width: u32, height: u32, channels: usize) -> Vec<u8> {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let pixels: Vec<u8> = (0..width as usize * height as usize * channels)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 24) as u8
+            })
+            .collect();
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(if channels == 4 {
+            png::ColorType::Rgba
+        } else {
+            png::ColorType::Rgb
+        });
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+        writer.finish().unwrap();
+        out
+    }
+
+    #[test]
+    fn answers_stay_within_their_limit_even_for_noise() {
+        for channels in [3, 4] {
+            let (width, height) = (480, 360);
+            let png = noise_png(width, height, channels);
+            let image = process_image(&png, ImageFormat::Png, &ImageLimits::default()).unwrap();
+            let mut answer = Vec::new();
+            write(&Response::Processed(image), &mut answer).unwrap();
+            let limit = answer_limit(width, height, 1, png.len() as u64, &IMAGE_VARIANTS);
+            assert!(
+                (answer.len() as u64) <= limit,
+                "{channels} channels: {} > {limit}",
+                answer.len()
+            );
+        }
     }
 
     #[test]

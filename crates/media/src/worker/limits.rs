@@ -33,7 +33,12 @@ pub(crate) fn apply(limits: &Limits) -> io::Result<()> {
         processes?;
     }
     #[cfg(target_os = "linux")]
-    rustix::thread::set_no_new_privs(true)?;
+    {
+        rustix::thread::set_no_new_privs(true)?;
+        // Out of reach of other workers, as the server is out of its own: a worker a decoder bug
+        // has taken over can't trace another, read its memory or its `/proc` files.
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    }
     Ok(())
 }
 
@@ -68,19 +73,45 @@ pub(crate) fn report(limits: &Limits) -> CheckReport {
             .map(|dir| dir.display().to_string())
             .unwrap_or_default(),
         address_space_enforced: address_space_enforced(limits.address_space),
-        parent_environment_readable: parent_environment_readable(),
+        ..readable_environments()
     }
 }
 
-/// Whether the parent's environment can be read through `/proc` (Linux only; macOS has no
-/// `/proc`). What's read is dropped at once.
-fn parent_environment_readable() -> bool {
-    cfg!(target_os = "linux")
-        && std::fs::read(format!(
-            "/proc/{}/environ",
-            std::os::unix::process::parent_id()
-        ))
-        .is_ok()
+/// Which other processes' environments it can read through `/proc` (Linux only; macOS has no
+/// `/proc`): any of them may hold the server's secrets, as PID 1 does when it's an init process
+/// started with the server's environment. What's read is dropped at once.
+fn readable_environments() -> CheckReport {
+    let mut report = CheckReport::default();
+    if !cfg!(target_os = "linux") {
+        return report;
+    }
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return report;
+    };
+    let me = std::process::id();
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid == me || std::fs::read(format!("/proc/{pid}/environ")).is_err() {
+            continue;
+        }
+        report.readable_environments = report.readable_environments.saturating_add(1);
+        report.pid_one_environment_readable |= pid == 1;
+        let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        let listed = format!("{pid} ({})", name.trim());
+        if report.readable_processes.len() + listed.len() + 2 <= super::MAX_TEXT {
+            if !report.readable_processes.is_empty() {
+                report.readable_processes.push_str(", ");
+            }
+            report.readable_processes.push_str(&listed);
+        }
+    }
+    report
 }
 
 /// Keeps the calling process (the server) out of its workers' reach, before it runs the first:
@@ -91,6 +122,30 @@ pub fn shield_server() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
     Ok(())
+}
+
+/// Whether this process is out of reach of same-user processes: on Linux, not dumpable, as
+/// [`shield_server`] leaves it. Always false elsewhere.
+pub fn shielded() -> bool {
+    #[cfg(target_os = "linux")]
+    return rustix::process::dumpable_behavior()
+        .is_ok_and(|behavior| behavior == rustix::process::DumpableBehavior::NotDumpable);
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// On Linux, why the worker won't run if it has descriptors besides stdin, stdout and stderr:
+/// something in the server opened one without close-on-exec, and it came along. Nothing
+/// elsewhere: macOS's network library leaves a control socket (`com.apple.netsrc`) open that way
+/// once a process has looked up a host name, and every child gets it.
+pub(crate) fn inherited_descriptors() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let open = descriptors()?;
+    (open > 3).then(|| {
+        format!("{open} descriptors are open, not 3: one came from the server; refusing to run")
+    })
 }
 
 /// Descriptors open, not counting the one used to list them.

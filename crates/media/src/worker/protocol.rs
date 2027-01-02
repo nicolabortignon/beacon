@@ -7,6 +7,7 @@
 //! much it reads before any of this.
 
 use std::io::{self, Write};
+use std::ops::Range;
 
 use crate::{
     Dimensions, ImageFormat, MediaError, ProcessedImage, Sniffed, Variant, VariantName, sniff,
@@ -36,7 +37,7 @@ pub enum Response {
 }
 
 /// What a worker sees of itself, for the server's check at startup.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CheckReport {
     /// Soft limits as read back, with `u64::MAX` for none.
     pub address_space: u64,
@@ -52,9 +53,14 @@ pub struct CheckReport {
     pub working_directory: String,
     /// Whether reserving more address space than its limit failed: the limit is enforced.
     pub address_space_enforced: bool,
-    /// Whether it could read its parent's environment (`/proc/<parent>/environ`, on Linux): the
-    /// server's secrets, were it to ask. See [`shield_server`](super::shield_server).
-    pub parent_environment_readable: bool,
+    /// Whether it could read PID 1's environment (`/proc/1/environ`, on Linux). In a container
+    /// that's the server itself, out of reach (see [`shield_server`](super::shield_server)),
+    /// unless an init process started with the server's environment runs in its place.
+    pub pid_one_environment_readable: bool,
+    /// How many other processes' environments it could read, PID 1's included.
+    pub readable_environments: u32,
+    /// Those processes, as `pid (name)`, as many as fit in [`MAX_TEXT`].
+    pub readable_processes: String,
 }
 
 /// A variant the server asks for.
@@ -80,6 +86,44 @@ pub const IMAGE_VARIANTS: [ExpectedVariant; 3] = [
         max_side: VariantName::Thumb.max_side(),
     },
 ];
+
+/// Bytes per pixel an encoded still may take, for [`answer_limit`]. A lossless WebP of RGBA noise,
+/// which nothing compresses, takes 4.0; a JPEG of RGB noise at `full`'s quality 1.9. One more
+/// for safety.
+pub const STILL_BYTES_PER_PIXEL: u64 = 5;
+/// What a variant may take beyond its pixels: its ICC profile (at most 1 MiB is kept) and its
+/// headers.
+const VARIANT_OVERHEAD: u64 = crate::icc::MAX_BYTES as u64 + (64 << 10);
+/// The answer's own fields: sizes, names, the placeholder.
+const ANSWER_FIELDS: u64 = 4 << 10;
+
+/// The most a worker can legitimately answer when it processes a `width` × `height` image of
+/// `frames` frames and `input_len` bytes into `expected`: each still at most its largest side on
+/// each side, at [`STILL_BYTES_PER_PIXEL`], and an animation's first variant at most the rebuilt
+/// GIF's capacity (twice the input and a MiB). About 96 MiB for the largest still. The server
+/// reads no more than this.
+pub fn answer_limit(
+    width: u32,
+    height: u32,
+    frames: u32,
+    input_len: u64,
+    expected: &[ExpectedVariant],
+) -> u64 {
+    let mut limit = ANSWER_FIELDS;
+    for (i, variant) in expected.iter().enumerate() {
+        let bytes = if i == 0 && frames > 1 {
+            let input_len = usize::try_from(input_len).unwrap_or(usize::MAX);
+            crate::probe::rebuilt_capacity(input_len) as u64
+        } else {
+            // Whether it's scaled to fit or cropped square, neither side is longer than the
+            // image's or the variant's largest; one more each for rounding.
+            let side = |side: u32| u64::from(side.min(variant.max_side)) + 1;
+            side(width) * side(height) * STILL_BYTES_PER_PIXEL
+        };
+        limit = limit.saturating_add(bytes).saturating_add(VARIANT_OVERHEAD);
+    }
+    limit
+}
 
 /// The answer the server asked for. A probe or a processed image may be refused instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,8 +199,10 @@ pub fn write(response: &Response, out: &mut impl Write) -> io::Result<()> {
             write_text(out, &report.working_directory)?;
             out.write_all(&[
                 u8::from(report.address_space_enforced),
-                u8::from(report.parent_environment_readable),
+                u8::from(report.pid_one_environment_readable),
             ])?;
+            out.write_all(&report.readable_environments.to_le_bytes())?;
+            write_text(out, &report.readable_processes)?;
         }
     }
     Ok(())
@@ -218,15 +264,45 @@ fn invalid(what: &str) -> io::Error {
 }
 
 /// Reads an answer: `expected`, or a refusal where the server asked for an image or a probe.
-pub fn decode(bytes: &[u8], expected: Expected<'_>) -> Result<Response, ProtocolError> {
-    let mut reader = Reader { bytes };
+///
+/// It takes the answer's buffer: a processed image's first variant, usually by far its largest,
+/// is moved to the front of that buffer and kept in it, rather than copied. The others (at most
+/// 1,600 and 400 px on a side) are copied out.
+pub fn decode(answer: Vec<u8>, expected: Expected<'_>) -> Result<Response, ProtocolError> {
+    let (response, ranges) = read(&answer, expected)?;
+    let Response::Processed(mut image) = response else {
+        return Ok(response);
+    };
+    let mut answer = answer;
+    for (variant, range) in image.variants.iter_mut().zip(&ranges).skip(1) {
+        variant.bytes = answer[range.clone()].to_vec();
+    }
+    if let (Some(first), Some(range)) = (image.variants.first_mut(), ranges.first()) {
+        answer.truncate(range.end);
+        answer.drain(..range.start);
+        first.bytes = answer;
+    }
+    Ok(Response::Processed(image))
+}
+
+/// Reads and checks an answer; a processed image's variants come back empty, with where their
+/// bytes are in `bytes`.
+fn read(
+    bytes: &[u8],
+    expected: Expected<'_>,
+) -> Result<(Response, Vec<Range<usize>>), ProtocolError> {
+    let mut reader = Reader {
+        bytes,
+        total: bytes.len(),
+    };
+    let mut ranges = Vec::new();
     if reader.take(MAGIC.len())? != MAGIC {
         return Err(ProtocolError::new("it doesn't start with BMW1"));
     }
     let response = match (reader.u8()?, expected) {
         (PROBED, Expected::Probed) => Response::Probed(probed(&mut reader)?),
         (PROCESSED, Expected::Processed(variants)) => {
-            Response::Processed(processed(&mut reader, variants)?)
+            Response::Processed(processed(&mut reader, variants, &mut ranges)?)
         }
         (REFUSED, Expected::Probed | Expected::Processed(_)) => {
             Response::Refused(refusal(&mut reader)?)
@@ -244,7 +320,7 @@ pub fn decode(bytes: &[u8], expected: Expected<'_>) -> Result<Response, Protocol
             reader.bytes.len()
         )));
     }
-    Ok(response)
+    Ok((response, ranges))
 }
 
 fn probed(reader: &mut Reader<'_>) -> Result<Dimensions, ProtocolError> {
@@ -261,6 +337,7 @@ fn probed(reader: &mut Reader<'_>) -> Result<Dimensions, ProtocolError> {
 fn processed(
     reader: &mut Reader<'_>,
     expected: &[ExpectedVariant],
+    ranges: &mut Vec<Range<usize>>,
 ) -> Result<ProcessedImage, ProtocolError> {
     let width = reader.u32()?;
     let height = reader.u32()?;
@@ -309,6 +386,7 @@ fn processed(
             )));
         }
         let len = usize::try_from(reader.u32()?).expect("u32 fits in usize");
+        let start = reader.offset();
         let bytes = reader.take(len)?;
         if !matches!(sniff(bytes, ""), Sniffed::Image(format) if format.content_type() == content_type)
         {
@@ -317,12 +395,13 @@ fn processed(
                 want.name.as_str()
             )));
         }
+        ranges.push(start..start + len);
         variants.push(Variant {
             name: want.name,
             content_type,
             width: variant_width,
             height: variant_height,
-            bytes: bytes.to_vec(),
+            bytes: Vec::new(),
         });
     }
     if let Some(first) = variants.first()
@@ -379,7 +458,9 @@ fn checked(reader: &mut Reader<'_>) -> Result<CheckReport, ProtocolError> {
         descriptors: reader.u32()?,
         working_directory: reader.text(MAX_TEXT)?,
         address_space_enforced: reader.flag()?,
-        parent_environment_readable: reader.flag()?,
+        pid_one_environment_readable: reader.flag()?,
+        readable_environments: reader.u32()?,
+        readable_processes: reader.text(MAX_TEXT)?,
     })
 }
 
@@ -413,12 +494,18 @@ fn content_type(code: u8) -> Result<&'static str, ProtocolError> {
         .ok_or_else(|| ProtocolError::new(format!("unknown content type {code}")))
 }
 
-/// The unread rest of an answer.
+/// The unread rest of an answer of `total` bytes.
 struct Reader<'a> {
     bytes: &'a [u8],
+    total: usize,
 }
 
 impl<'a> Reader<'a> {
+    /// Where the unread rest starts in the answer.
+    fn offset(&self) -> usize {
+        self.total - self.bytes.len()
+    }
+
     fn take(&mut self, len: usize) -> Result<&'a [u8], ProtocolError> {
         if len > self.bytes.len() {
             return Err(ProtocolError::new(format!(
@@ -547,7 +634,9 @@ mod tests {
             descriptors: 3,
             working_directory: "/".to_owned(),
             address_space_enforced: true,
-            parent_environment_readable: false,
+            pid_one_environment_readable: true,
+            readable_environments: 2,
+            readable_processes: "1 (docker-init), 77 (beacon-server)".to_owned(),
         }
     }
 
@@ -601,7 +690,7 @@ mod tests {
     fn every_answer_survives_the_trip() {
         for (response, expected) in cases() {
             let bytes = encode(&response);
-            assert_eq!(decode(&bytes, expected), Ok(response));
+            assert_eq!(decode(bytes.clone(), expected), Ok(response));
         }
     }
 
@@ -611,14 +700,14 @@ mod tests {
             let bytes = encode(&response);
             for cut in 0..bytes.len() {
                 assert!(
-                    decode(&bytes[..cut], expected).is_err(),
+                    decode(bytes[..cut].to_vec(), expected).is_err(),
                     "{response:?} cut at {cut}"
                 );
             }
             let mut longer = bytes.clone();
             longer.push(0);
             assert_eq!(
-                decode(&longer, expected),
+                decode(longer.clone(), expected),
                 Err(ProtocolError::new("1 bytes after the end"))
             );
         }
@@ -629,21 +718,21 @@ mod tests {
         let probed = encode(&Response::Probed(dimensions()));
         let checked = encode(&Response::Checked(report()));
         let refused = encode(&Response::Refused(MediaError::TooSlow));
-        assert!(decode(&probed, IMAGE).is_err());
-        assert!(decode(&probed, Expected::Checked).is_err());
-        assert!(decode(&checked, Expected::Probed).is_err());
-        assert!(decode(&refused, Expected::Checked).is_err());
-        assert!(decode(b"BMW2\x04", Expected::Checked).is_err());
-        assert!(decode(b"", Expected::Probed).is_err());
-        assert!(decode(b"BMW1\x09", Expected::Probed).is_err());
-        assert!(decode(b"BMW1\x03\x07", Expected::Probed).is_err());
+        assert!(decode(probed.clone(), IMAGE).is_err());
+        assert!(decode(probed.clone(), Expected::Checked).is_err());
+        assert!(decode(checked.clone(), Expected::Probed).is_err());
+        assert!(decode(refused.clone(), Expected::Checked).is_err());
+        assert!(decode(b"BMW2\x04".to_vec(), Expected::Checked).is_err());
+        assert!(decode(b"".to_vec(), Expected::Probed).is_err());
+        assert!(decode(b"BMW1\x09".to_vec(), Expected::Probed).is_err());
+        assert!(decode(b"BMW1\x03\x07".to_vec(), Expected::Probed).is_err());
     }
 
     /// `still()` encoded, then changed by `change`.
     fn still_changed(change: impl FnOnce(&mut ProcessedImage)) -> Result<Response, ProtocolError> {
         let mut image = still();
         change(&mut image);
-        decode(&encode(&Response::Processed(image)), IMAGE)
+        decode(encode(&Response::Processed(image)), IMAGE)
     }
 
     #[test]
@@ -694,7 +783,7 @@ mod tests {
         let mut animation = animation();
         animation.variants[1] = variant(VariantName::Large, "image/gif", 640);
         assert!(
-            decode(&encode(&Response::Processed(animation)), IMAGE).is_err(),
+            decode(encode(&Response::Processed(animation)), IMAGE).is_err(),
             "only an animation's first variant is a GIF"
         );
     }
@@ -724,10 +813,70 @@ mod tests {
         };
         let bytes = encode(&Response::Processed(photo.clone()));
         assert_eq!(
-            decode(&bytes, Expected::Processed(&photo_variants)),
+            decode(bytes.clone(), Expected::Processed(&photo_variants)),
             Ok(Response::Processed(photo))
         );
-        assert!(decode(&bytes, IMAGE).is_err());
+        assert!(decode(bytes.clone(), IMAGE).is_err());
+    }
+
+    #[test]
+    fn the_first_variant_stays_in_the_answers_buffer() {
+        let answer = encode(&Response::Processed(still()));
+        let buffer = answer.as_ptr();
+
+        let Ok(Response::Processed(image)) = decode(answer, IMAGE) else {
+            panic!("the answer is read");
+        };
+
+        assert_eq!(image, still());
+        assert_eq!(
+            image.variants[0].bytes.as_ptr(),
+            buffer,
+            "moved, not copied"
+        );
+    }
+
+    #[test]
+    fn the_answer_limit_follows_the_image_and_its_variants() {
+        const MIB: u64 = 1 << 20;
+        // A small still: three variants of at most 65 × 49 pixels, and their overheads.
+        let small = answer_limit(64, 48, 1, 5000, &IMAGE_VARIANTS);
+        assert_eq!(
+            small,
+            ANSWER_FIELDS + 3 * (65 * 49 * STILL_BYTES_PER_PIXEL + VARIANT_OVERHEAD)
+        );
+        // The largest still: every variant at its largest side.
+        let largest = answer_limit(16_384, 16_384, 1, 128 * MIB, &IMAGE_VARIANTS);
+        assert!(
+            (90 * MIB..100 * MIB).contains(&largest),
+            "{}",
+            largest / MIB
+        );
+        // An animation: the rebuilt GIF's capacity, then stills of the canvas.
+        let animation = answer_limit(1000, 1000, 250, 50 * MIB, &IMAGE_VARIANTS);
+        assert_eq!(
+            animation,
+            ANSWER_FIELDS
+                + (100 * MIB + MIB)
+                + 1001 * 1001 * STILL_BYTES_PER_PIXEL
+                + 401 * 401 * STILL_BYTES_PER_PIXEL
+                + 3 * VARIANT_OVERHEAD
+        );
+        // A photo's square crop is never larger than its sides allow.
+        let photo = [
+            ExpectedVariant {
+                name: VariantName::Large,
+                max_side: 512,
+            },
+            ExpectedVariant {
+                name: VariantName::Thumb,
+                max_side: 128,
+            },
+        ];
+        assert_eq!(
+            answer_limit(4000, 3000, 1, MIB, &photo),
+            ANSWER_FIELDS + (513 * 513 + 129 * 129) * STILL_BYTES_PER_PIXEL + 2 * VARIANT_OVERHEAD
+        );
     }
 
     #[test]
@@ -736,7 +885,7 @@ mod tests {
             reason: "é".repeat(MAX_TEXT),
         });
         let Ok(Response::Refused(MediaError::Unreadable { reason })) =
-            decode(&encode(&long), Expected::Probed)
+            decode(encode(&long), Expected::Probed)
         else {
             panic!("a long reason is cut short, not refused");
         };
@@ -746,11 +895,11 @@ mod tests {
         let mut over = b"BMW1\x03\x05".to_vec();
         over.extend_from_slice(&u16::try_from(MAX_TEXT + 1).unwrap().to_le_bytes());
         over.extend(std::iter::repeat_n(b'a', MAX_TEXT + 1));
-        assert!(decode(&over, Expected::Probed).is_err());
+        assert!(decode(over.clone(), Expected::Probed).is_err());
 
         let not_utf8 = b"BMW1\x03\x05\x02\x00\xC3\x28";
         assert_eq!(
-            decode(not_utf8, Expected::Probed),
+            decode(not_utf8.to_vec(), Expected::Probed),
             Err(ProtocolError::new("a string isn't UTF-8"))
         );
     }
@@ -766,7 +915,7 @@ mod tests {
         bytes.extend_from_slice(&2048u32.to_le_bytes());
         bytes.extend_from_slice(&u32::MAX.to_le_bytes());
         assert!(
-            decode(&bytes, IMAGE)
+            decode(bytes.clone(), IMAGE)
                 .unwrap_err()
                 .to_string()
                 .starts_with("it ends")
