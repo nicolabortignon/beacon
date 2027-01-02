@@ -155,14 +155,15 @@ describe('ImageGrid', () => {
     const again = renderComponent(
       <ImageGrid images={[photo]} onOpen={() => {}} maxWidth={320} maxHeight={320} />
     );
-    // As wide as the frame: 320 pixels once the page is at its widest.
-    expect(images()[0]!.getAttribute('sizes')).toBe('(min-width: 1008px) 320px, 100vw');
+    // As wide as the frame at most, however wide the window: never the window's width, so a
+    // tablet doesn't fetch the large image for a 320-pixel one.
+    expect(images()[0]!.getAttribute('sizes')).toBe('320px');
     again.unmount();
 
     renderComponent(
       <ImageGrid images={[photo, imageFixture(3)]} onOpen={() => {}} maxWidth={320} />
     );
-    expect(images()[0]!.getAttribute('sizes')).toBe('(min-width: 1008px) 214px, 67vw');
+    expect(images()[0]!.getAttribute('sizes')).toBe('214px');
   });
 
   it('has nothing to choose between for an image no bigger than its thumbnail', () => {
