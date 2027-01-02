@@ -15,6 +15,7 @@ import EditIcon from '@react-spectrum/s2/icons/Edit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams} from '@tanstack/react-router';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageSection} from '../app/PageLayout';
@@ -91,7 +92,7 @@ export function PersonPage() {
     const notFound = problemOf(profile.error)?.status === 404;
     return (
       <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-        <title>{`${notFound ? 'Person not found' : 'Profile unavailable'} · Beacon`}</title>
+        <DocumentTitle page={notFound ? 'Person not found' : 'Profile unavailable'} />
         <IllustratedMessage>
           <PageHeading>
             {notFound ? 'This person isn’t in the directory' : 'This profile couldn’t be loaded'}
@@ -125,7 +126,7 @@ function Profile({person}: {person: UserProfile}) {
   const role = person.orgRole === 'member' ? null : ROLE_LABELS[person.orgRole];
   return (
     <div className={page}>
-      <title>{`${person.displayName} · Beacon`}</title>
+      <DocumentTitle page={person.displayName} />
       <div className={profileHeader}>
         <Initials name={person.displayName} id={person.id} size="L" />
         <div className={style({flexGrow: 1, minWidth: 0})}>

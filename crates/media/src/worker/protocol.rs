@@ -2,8 +2,8 @@
 //!
 //! The server reads it as hostile: a worker that a decoder bug has taken over can write anything.
 //! [`decode`] checks every length against what's left, accepts only the answer it asked for (or a
-//! refusal), and only the variants it asked for, in order, within their largest sides, each
-//! sniffing as the type it claims, and refuses anything after the end. The server also caps how
+//! refusal), and only the variants it asked for, in order, within their largest sides (exactly
+//! square, and in the one format, where asked), each sniffing as the type it claims, and refuses anything after the end. The server also caps how
 //! much it reads before any of this.
 
 use std::io::{self, Write};
@@ -69,6 +69,11 @@ pub struct ExpectedVariant {
     pub name: VariantName,
     /// Its longest side, in pixels.
     pub max_side: u32,
+    /// Whether it must be exactly `max_side` × `max_side`, as a logo's squares are.
+    pub square: bool,
+    /// The only format it may be, if only one will do: a logo's squares are WebPs, never a GIF
+    /// (so never animated), a JPEG or anything else.
+    pub format: Option<ImageFormat>,
 }
 
 /// The variants of [`process_image`](crate::process_image).
@@ -76,14 +81,36 @@ pub const IMAGE_VARIANTS: [ExpectedVariant; 3] = [
     ExpectedVariant {
         name: VariantName::Full,
         max_side: VariantName::Full.max_side(),
+        square: false,
+        format: None,
     },
     ExpectedVariant {
         name: VariantName::Large,
         max_side: VariantName::Large.max_side(),
+        square: false,
+        format: None,
     },
     ExpectedVariant {
         name: VariantName::Thumb,
         max_side: VariantName::Thumb.max_side(),
+        square: false,
+        format: None,
+    },
+];
+
+/// The variants of [`process_logo`](crate::process_logo): two squares of exactly these sides.
+pub const LOGO_VARIANTS: [ExpectedVariant; 2] = [
+    ExpectedVariant {
+        name: crate::LOGO_SIDES[0].0,
+        max_side: crate::LOGO_SIDES[0].1,
+        square: true,
+        format: Some(ImageFormat::WebP),
+    },
+    ExpectedVariant {
+        name: crate::LOGO_SIDES[1].0,
+        max_side: crate::LOGO_SIDES[1].1,
+        square: true,
+        format: Some(ImageFormat::WebP),
     },
 ];
 
@@ -349,6 +376,16 @@ fn processed(
     {
         return Err(ProtocolError::new("the placeholder isn't base64"));
     }
+    if animated
+        && expected
+            .first()
+            .and_then(|first| first.format)
+            .is_some_and(|format| format != ImageFormat::Gif)
+    {
+        return Err(ProtocolError::new(
+            "an animation where a still was asked for",
+        ));
+    }
     let count = usize::from(reader.u8()?);
     if count != expected.len() {
         return Err(ProtocolError::new(format!(
@@ -367,12 +404,24 @@ fn processed(
         }
         let content_type = content_type(reader.u8()?)?;
         let (variant_width, variant_height) = (reader.u32()?, reader.u32()?);
+        let off_square =
+            want.square && (variant_width, variant_height) != (want.max_side, want.max_side);
         if variant_width == 0
             || variant_height == 0
             || variant_width.max(variant_height) > want.max_side
+            || off_square
         {
             return Err(ProtocolError::new(format!(
                 "{} is {variant_width}×{variant_height}",
+                want.name.as_str()
+            )));
+        }
+        if want
+            .format
+            .is_some_and(|format| format.content_type() != content_type)
+        {
+            return Err(ProtocolError::new(format!(
+                "{} is {content_type}, not the format asked for",
                 want.name.as_str()
             )));
         }
@@ -789,15 +838,103 @@ mod tests {
     }
 
     #[test]
+    fn a_logo_answers_exact_squares() {
+        let square = |name: VariantName, side: u32| Variant {
+            height: side,
+            ..variant(name, "image/webp", side)
+        };
+        let logo = ProcessedImage {
+            width: 192,
+            height: 192,
+            animated: false,
+            placeholder: "AAAA".to_owned(),
+            variants: vec![
+                square(VariantName::Large, 192),
+                square(VariantName::Thumb, 96),
+            ],
+        };
+        let logos = Expected::Processed(&LOGO_VARIANTS);
+        assert_eq!(
+            decode(encode(&Response::Processed(logo.clone())), logos),
+            Ok(Response::Processed(logo.clone()))
+        );
+        type Change = fn(&mut ProcessedImage);
+        let refused: [(&str, Change); 3] = [
+            ("a short large", |l| {
+                l.variants[0].height = 191;
+                l.height = 191;
+            }),
+            ("a narrow thumb", |l| l.variants[1].width = 95),
+            ("a smaller square", |l| {
+                l.variants[1].width = 48;
+                l.variants[1].height = 48;
+            }),
+        ];
+        for (what, change) in refused {
+            let mut changed = logo.clone();
+            change(&mut changed);
+            assert!(
+                decode(encode(&Response::Processed(changed)), logos).is_err(),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_logo_answers_still_webps_only() {
+        let square = |name: VariantName, content_type: &'static str, side: u32| Variant {
+            height: side,
+            ..variant(name, content_type, side)
+        };
+        let logo = |large: &'static str, thumb: &'static str, animated: bool| ProcessedImage {
+            width: 192,
+            height: 192,
+            animated,
+            placeholder: "AAAA".to_owned(),
+            variants: vec![
+                square(VariantName::Large, large, 192),
+                square(VariantName::Thumb, thumb, 96),
+            ],
+        };
+        let logos = Expected::Processed(&LOGO_VARIANTS);
+        let answer = |image: ProcessedImage| decode(encode(&Response::Processed(image)), logos);
+        assert!(answer(logo("image/webp", "image/webp", false)).is_ok());
+        for (what, image) in [
+            ("a JPEG large", logo("image/jpeg", "image/webp", false)),
+            ("a JPEG thumb", logo("image/webp", "image/jpeg", false)),
+            ("an animated GIF", logo("image/gif", "image/webp", true)),
+            ("a still GIF", logo("image/gif", "image/webp", false)),
+            ("animated WebPs", logo("image/webp", "image/webp", true)),
+        ] {
+            assert!(answer(image).is_err(), "{what}");
+        }
+        // A PNG has no code in the protocol at all: the type byte of `large`, after the tag, the
+        // sizes, the flag, the placeholder and the count and name, set to the next code.
+        let mut png = encode(&Response::Processed(logo(
+            "image/webp",
+            "image/webp",
+            false,
+        )));
+        let type_at = MAGIC.len() + 1 + 4 + 4 + 1 + 2 + "AAAA".len() + 1 + 1;
+        assert_eq!(png[type_at], 2, "WebP's code");
+        png[type_at] = 4;
+        assert!(decode(png, logos).is_err(), "a PNG");
+    }
+
+    #[test]
     fn a_photo_asks_for_other_variants_without_a_new_answer() {
         let photo_variants = [
             ExpectedVariant {
                 name: VariantName::Large,
                 max_side: 512,
+                square: false,
+                format: None,
             },
             ExpectedVariant {
                 name: VariantName::Thumb,
                 max_side: 128,
+                square: false,
+                format: None,
             },
         ];
         let mut large = variant(VariantName::Large, "image/jpeg", 512);
@@ -867,10 +1004,14 @@ mod tests {
             ExpectedVariant {
                 name: VariantName::Large,
                 max_side: 512,
+                square: false,
+                format: None,
             },
             ExpectedVariant {
                 name: VariantName::Thumb,
                 max_side: 128,
+                square: false,
+                format: None,
             },
         ];
         assert_eq!(

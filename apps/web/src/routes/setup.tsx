@@ -118,7 +118,8 @@ export function SetupPage() {
     onSuccess: async (_response, request) => {
       queryClient.setQueryData<SetupStatus>(setupQueryKey, {
         needsSetup: false,
-        orgName: request.orgName
+        orgName: request.orgName,
+        orgLogo: null
       });
       clearAccountData(queryClient);
       await router.navigate({to: '/', replace: true});
@@ -129,7 +130,11 @@ export function SetupPage() {
       const errors: Partial<Record<Field, string>> = {};
       switch (problem?.code) {
         case 'setup_completed':
-          queryClient.setQueryData<SetupStatus>(setupQueryKey, {needsSetup: false, orgName: null});
+          queryClient.setQueryData<SetupStatus>(setupQueryKey, {
+            needsSetup: false,
+            orgName: null,
+            orgLogo: null
+          });
           setAlreadySetUp(true);
           return;
         case 'invalid_setup_token':

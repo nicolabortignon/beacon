@@ -8,7 +8,7 @@ describe('not-found page', () => {
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Page not found'})).toBeDefined();
     expect(screen.getByRole('link', {name: 'Go to Home'}).getAttribute('href')).toBe('/');
-    await waitFor(() => expect(document.title).toBe('Page not found · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Page not found · Northwind'));
   });
 
   it('keeps the app navigation available', async () => {

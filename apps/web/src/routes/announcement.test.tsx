@@ -56,7 +56,7 @@ describe('an announcement’s report', () => {
     expect(screen.getByRole('link', {name: 'All announcements'}).getAttribute('href')).toBe(
       '/admin/announcements'
     );
-    await waitFor(() => expect(document.title).toBe('Announcement number 1 · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Announcement number 1 · Northwind'));
   });
 
   it('lists who has acknowledged it, with when, and who hasn’t', async () => {

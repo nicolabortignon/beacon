@@ -61,6 +61,7 @@ describe('invite page', () => {
     });
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Join Northwind'})).toBeDefined();
+    await waitFor(() => expect(document.title).toBe('Join · Northwind'));
     const email = screen.getByRole<HTMLInputElement>('textbox', {name: 'Email'});
     expect(email.value).toBe('theo@northwind.example');
     expect(email.readOnly).toBe(true);
@@ -139,7 +140,7 @@ describe('invite page', () => {
       await screen.findByRole('heading', {level: 1, name: 'This invite link doesn’t work'})
     ).toBeDefined();
     expect(screen.getByRole('link', {name: 'Go to sign in'}).getAttribute('href')).toBe('/sign-in');
-    await waitFor(() => expect(document.title).toBe('Invite · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Invite · Northwind'));
   });
 
   it('explains an expired invite', async () => {

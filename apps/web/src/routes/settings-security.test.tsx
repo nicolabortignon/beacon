@@ -52,7 +52,7 @@ describe('security settings', () => {
     expect(items[1]!.textContent).toContain('Active 18 hours ago · 198.51.100.7');
     expect(items[2]!.textContent).toContain('Active 2 days ago · Signed in 5 Dec 2026');
     expect(within(items[0]!).queryByRole('button')).toBeNull();
-    await waitFor(() => expect(document.title).toBe('Security · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Security · Northwind'));
   });
 
   it('says that its own sign-out button is for this device', async () => {
