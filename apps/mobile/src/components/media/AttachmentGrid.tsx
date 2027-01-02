@@ -10,7 +10,7 @@ import { Image } from 'expo-image';
 import { useState } from 'react';
 import { PixelRatio, Pressable, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { gridLayout, imageLabel, initialGridWidth, prefixedLabel, type GridCell } from '@/lib/media/grid';
-import { imageCachePolicy } from '@/lib/media/imageCache';
+import { imageCachePolicy, type ImageCachePolicy } from '@/lib/media/imageCache';
 import { imagePathFor } from '@/lib/media/urls';
 import { useMediaSource, useReduceMotion } from './hooks';
 import { MediaIcon } from './MediaIcon';
@@ -76,7 +76,7 @@ interface GridImageProps {
   image: Attachment;
   cell: GridCell;
   count: number;
-  cachePolicy: 'disk' | 'memory';
+  cachePolicy: ImageCachePolicy;
   labelPrefix: string | null;
   onPress: () => void;
 }

@@ -83,8 +83,8 @@ export default function ConversationScreen() {
   }, []);
 
   // Photos and files for the next message, uploaded as they're picked, as the post composer does.
-  const attachments = useComposerAttachments(api, nativeAttachmentDeps);
-  const { items: attachmentItems, clearSent } = attachments;
+  const composerAttachments = useComposerAttachments(api, nativeAttachmentDeps);
+  const { items: attachmentItems, summary: uploads, clearSent } = composerAttachments;
   const { send: sendMessage } = thread;
   const send = useCallback(
     (text: string) => {
@@ -282,10 +282,10 @@ export default function ConversationScreen() {
           maxLength={CHAT_LIMITS.messageMaxLength}
           isDisabled={!canCompose}
           disabledReason={disabledReason}
-          leadingAction={canCompose ? <AttachButton attachments={attachments} target="message" /> : undefined}
-          attachments={canCompose && attachmentItems.length > 0 ? <ComposerAttachments attachments={attachments} target="message" /> : undefined}
-          hasAttachments={attachments.summary.done > 0}
-          sendBlockedReason={sendBlockedReason(attachments.summary)}
+          leadingAction={canCompose ? <AttachButton attachments={composerAttachments} target="message" /> : undefined}
+          attachments={canCompose && attachmentItems.length > 0 ? <ComposerAttachments attachments={composerAttachments} target="message" /> : undefined}
+          hasAttachments={uploads.done > 0}
+          sendBlockedReason={sendBlockedReason(uploads)}
           // Clear of the home indicator while the keyboard is down; above the keyboard it needn't be.
           style={{ paddingBottom: (keyboardVisible ? 0 : insets.bottom) + spacing[100] }}
         />
