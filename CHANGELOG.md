@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Reports sit under Admin for owners and admins (Eltanin).
+
+### Changed
+- Owners and admins find Reports under Admin only, with its count on Admin; group admins and moderators still have it in the navigation.
+
 ## [0.0.50] - 2027-01-02
 
 People who report something hear what came of it, authors hear when a moderator removes their post, comment or message, and a removed comment stays in its thread as "Removed by a moderator" with its replies (Eltanin, part 3 of 3).
