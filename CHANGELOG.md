@@ -7,11 +7,12 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
-Spectrum 2's progress indicators in the mobile app: a blue circle in place of the grey spinner, and a progress bar for uploads.
+In the mobile app, Spectrum 2's blue progress circle replaces the grey spinner, and a progress bar for uploads and toasts that confirm what happened or offer "Undo" or "Try again" join its building blocks.
 
 ### Added
 - A progress bar among the mobile app's building blocks, as in Spectrum 2, for the photo and attachment uploads to come: a label and the value ("Uploading photo", "40%") above a rounded bar like the acknowledgement meter's, filled in blue. While progress isn't known yet, a segment slides along it. Screen readers hear its name and how far along it is.
 - The mobile progress circle can show how far along something is, not only that it's busy, and comes in Spectrum 2's three sizes, with a white or black version for use over photos.
+- A toast among the mobile app's building blocks, as in Spectrum 2, ready for screens to use in place of alerts: a short message at the bottom of the screen, above the tab bar and the keyboard, in grey, blue, green or red with an icon, a Dismiss button and at most one action such as "Undo" or "Try again". Confirmations close themselves after 5 seconds, or longer if Android's "Time to take action" setting asks for it; errors and toasts with an action stay until dismissed, as on the web. One shows at a time, the newest first, and a toast that's touched or left behind when the app goes to the background waits. Screen readers hear each toast as it appears, with where to find its action ("Post deleted. Undo at the bottom of the screen."). With Reduce Motion toasts fade in and out instead of rising.
 
 ### Changed
 - Every loading spinner in the mobile app is now Spectrum 2's progress circle: a blue arc on a grey track that turns and grows, where it was the platform's grey spinner. Loaders in a page are a little larger and those inside a row or a button stay small. With Reduce Motion (Remove animations on Android) the arc stays still and fades gently in and out instead of turning.

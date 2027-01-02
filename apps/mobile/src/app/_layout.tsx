@@ -1,10 +1,10 @@
-import { ThemeProvider, useTheme, type FontFamilies } from '@beacon/ui-native';
+import { ThemeProvider, ToastProvider, useTheme, type FontFamilies } from '@beacon/ui-native';
 import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo } from 'react';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { useEffect, useMemo, type ReactNode } from 'react';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheetHost } from '@/components/ActionSheetHost';
 import { usePushedScreenOptions } from '@/components/navigation';
 import { LiveUpdates } from '@/lib/live/LiveUpdates';
@@ -42,11 +42,19 @@ function ThemedRoot({ fonts, fontsSettled }: { fonts: FontFamilies; fontsSettled
   const { colorScheme } = useThemePreference();
   return (
     <ThemeProvider colorScheme={colorScheme} fonts={fonts}>
-      <ActionSheetHost>
-        <RootNavigator fontsSettled={fontsSettled} />
-      </ActionSheetHost>
+      <Toasts>
+        <ActionSheetHost>
+          <RootNavigator fontsSettled={fontsSettled} />
+        </ActionSheetHost>
+      </Toasts>
     </ThemeProvider>
   );
+}
+
+/** Toasts for every screen (`useShowToast`), clear of the safe areas; the tabs keep them above the tab bar. */
+function Toasts({ children }: { children: ReactNode }) {
+  const insets = useSafeAreaInsets();
+  return <ToastProvider insets={insets}>{children}</ToastProvider>;
 }
 
 function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
