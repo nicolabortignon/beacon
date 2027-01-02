@@ -136,6 +136,7 @@ export function UnsentPostCard({
           <DraftEditor
             body={unsent.body}
             allowsEmpty={(unsent.attachments?.length ?? 0) > 0}
+            attachments={unsent.attachments}
             poll={unsent.poll ?? null}
             onSubmit={(body, poll) => {
               const version = {body, poll};
