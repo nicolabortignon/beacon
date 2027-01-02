@@ -1,9 +1,16 @@
-import {type ConversationMessage, IDEMPOTENCY_KEY_HEADER} from '@beacon/core';
+import {
+  type Attachment,
+  type AttachmentInput,
+  type ConversationMessage,
+  IDEMPOTENCY_KEY_HEADER,
+  type SendMessageRequest
+} from '@beacon/core';
 import {notifyManager, type QueryClient, queryOptions} from '@tanstack/react-query';
 import {chatApi, chatKeys} from '../lib/chat';
 import {errorMessage} from '../lib/errors';
 import {formatWait} from '../lib/format';
 import {problemOf} from '../lib/http';
+import {deleteUpload} from '../lib/mediaApi';
 import {notificationKeys} from '../lib/notifications';
 import {newIdempotencyKey} from '../lib/posts';
 import {sendAsMutation} from '../lib/sendAsMutation';
@@ -18,6 +25,11 @@ export interface OutboxEntry {
   /** The Idempotency-Key it goes with, so a retry after a lost answer can't send it twice. */
   key: string;
   body: string;
+  /**
+   * Its images and files, in order: the reader's uploads, as the server described them, with the
+   * descriptions given. Shown while it's on its way, and sent with it each time.
+   */
+  attachments: readonly Attachment[];
   /** When it was written, shown until the server's time replaces it. */
   createdAt: string;
   status: 'sending' | 'failed';
@@ -79,20 +91,23 @@ function enqueue(queryClient: QueryClient, conversationId: string, task: () => P
 }
 
 /**
- * Sends a message: it shows at once, as "Sending…", after the conversation's messages; the
- * server's message takes its place once it answers. If it fails, it stays as "Not sent", with a
- * toast saying why, for `retryMessage`. Resolves once it has settled.
+ * Sends a message, with the reader's uploaded `attachments` (with them, `body` may be `''`): it
+ * shows at once, as "Sending…", after the conversation's messages; the server's message takes its
+ * place once it answers. If it fails, it stays as "Not sent", with a toast saying why, for
+ * `retryMessage`. Resolves once it has settled.
  */
 export function sendMessage(
   queryClient: QueryClient,
   conversationId: string,
-  body: string
+  body: string,
+  attachments: readonly Attachment[] = []
 ): Promise<void> {
   const key = newIdempotencyKey();
   const entry: OutboxEntry = {
     id: `outbox:${key}`,
     key,
     body,
+    attachments,
     createdAt: new Date().toISOString(),
     status: 'sending'
   };
@@ -114,17 +129,45 @@ export function retryMessage(
   return enqueue(queryClient, conversationId, () => deliver(queryClient, conversationId, id));
 }
 
+/**
+ * Takes a failed message out of the outbox, for good: one the server refused (a file it won't
+ * attach, say) would be refused again. Its uploads are deleted, as best it can, without waiting:
+ * the server deletes only those no message has, so one that went after all keeps its own.
+ * Whether it was there to take out; a message on its way stays.
+ */
+export function discardMessage(
+  queryClient: QueryClient,
+  conversationId: string,
+  id: string
+): boolean {
+  const entry = entries(queryClient, conversationId).find(candidate => candidate.id === id);
+  if (entry?.status !== 'failed') return false;
+  writeEntries(queryClient, conversationId, list => list.filter(item => item.id !== id));
+  for (const attachment of entry.attachments) void deleteUpload(attachment.id).catch(() => {});
+  return true;
+}
+
 /** The server refused the key because it went with another message. */
 function isReusedKey(error: unknown): boolean {
   const problem = problemOf(error);
   return problem?.status === 422 && IDEMPOTENCY_KEY_HEADER in problem.fieldErrors;
 }
 
+/** What the server is sent for `entry`: its attachments by ID, descriptions for images only. */
+function requestOf(entry: OutboxEntry): SendMessageRequest {
+  if (entry.attachments.length === 0) return {body: entry.body};
+  const attachments = entry.attachments.map(
+    ({id, kind, altText}): AttachmentInput => (kind === 'image' ? {id, altText} : {id})
+  );
+  return {body: entry.body, attachments};
+}
+
 async function deliver(queryClient: QueryClient, conversationId: string, id: string) {
   const entry = entries(queryClient, conversationId).find(candidate => candidate.id === id);
   if (!entry) return;
+  const request = requestOf(entry);
   const attempt = (key: string) =>
-    sendAsMutation(queryClient, () => chatApi.send(conversationId, entry.body, key));
+    sendAsMutation(queryClient, () => chatApi.send(conversationId, request, key));
   let message: ConversationMessage;
   try {
     try {
@@ -138,7 +181,7 @@ async function deliver(queryClient: QueryClient, conversationId: string, id: str
     }
   } catch (error) {
     updateEntry(queryClient, conversationId, id, {status: 'failed'});
-    toast('negative', `Your message wasn’t sent. ${sendRefusal(error)}`);
+    toast('negative', `Your message wasn’t sent. ${sendRefusal(error, entry.attachments)}`);
     return;
   }
   const excerpt = await loadExcerpt(message);
@@ -160,14 +203,28 @@ async function deliver(queryClient: QueryClient, conversationId: string, id: str
   });
 }
 
-/** Why a message wasn't sent, for the reader. */
-export function sendRefusal(error: unknown): string {
+/** `attachments[2].id` or `attachments[2].altText`: which of the message's files, from 0. */
+const ATTACHMENT_FIELD = /^attachments\[(\d+)\]\./;
+
+/**
+ * Why a message wasn't sent, for the reader: the server's own words about its text or files,
+ * naming the file it refused ("report.pdf couldn't be attached. …") from the message's
+ * `attachments`, in the order sent.
+ */
+export function sendRefusal(error: unknown, attachments: readonly Attachment[] = []): string {
   const problem = problemOf(error);
   if (problem?.code === 'rate_limited') {
     return `You’re sending messages quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`;
   }
-  const body = problem?.fieldErrors.body;
-  if (problem?.code === 'validation_failed' && body) return body;
+  const fields = problem?.fieldErrors ?? {};
+  if (problem?.code === 'validation_failed' && fields.body) return fields.body;
+  const refused = Object.entries(fields).find(([name]) => name.startsWith('attachments'));
+  if (problem?.code === 'validation_failed' && refused) {
+    const [name, reason] = refused;
+    const position = ATTACHMENT_FIELD.exec(name)?.[1];
+    const file = position === undefined ? undefined : attachments[Number(position)];
+    return file ? `${file.name} couldn’t be attached. ${reason}` : reason;
+  }
   return errorMessage(error, {
     forbidden: 'You can’t send messages in this conversation.',
     not_found: 'This conversation isn’t available any more.'

@@ -1,7 +1,8 @@
 // What the realtime stream's chat events mean for an open conversation, as the chat routing
 // (routing.ts) tells it: a message to add, a message removed or edited, reactions, the conversation
-// as it is now, that the reader is no longer in it, and `resync`. And which conversations are on screen, so messages there aren't
-// counted as unread. Pure, so it can be unit-tested in Node.
+// as it is now or that it changed, that the reader is no longer in it, and `resync`. And which
+// conversations are on screen, so messages there aren't counted as unread. Pure, so it can be
+// unit-tested in Node.
 
 import type { Conversation, ConversationMessage, ReactionSummary, ReactionType } from '@beacon/core';
 import type { MessageEdit, MessageRemoval } from './model';
@@ -19,6 +20,11 @@ export type ChatSignal =
   | { readonly type: 'ownReaction'; readonly conversationId: string; readonly messageId: string; readonly reaction: ReactionType | null }
   /** The conversation was fetched again after it changed: its name, people or what the reader may do. */
   | { readonly type: 'conversation'; readonly conversation: Conversation }
+  /**
+   * The conversation changed (renamed, or its people or their roles), said at once whether or not the
+   * app knows it: a screen showing its people fetches them again (Bellatrix).
+   */
+  | { readonly type: 'updated'; readonly conversationId: string }
   /** The reader left or was removed: nothing more of it reaches them. */
   | { readonly type: 'removed'; readonly conversationId: string }
   /** What was missed can't be replayed: an open conversation looks again. */

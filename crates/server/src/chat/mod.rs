@@ -4,8 +4,9 @@
 //!
 //! - **Members only.** Every endpoint answers `not_found` to anyone who isn't a member, whatever
 //!   their organisation role, so nobody learns that a conversation exists
-//!   ([`crate::policy::read_conversation`]). Members see the messages sent since they joined
-//!   (`history_from`).
+//!   ([`crate::policy::read_conversation`]). Members see the messages numbered above their
+//!   `history_from`: those sent since they joined, or further back when whoever added them shared
+//!   the chat's history (as far back as that person could read).
 //! - **Order.** Every write locks its conversation's row first ([`lock`]), so messages are
 //!   numbered in commit order with no gaps, and membership changes queue with sends.
 //! - **Events.** Writes add their realtime events in their own transactions: `message.created`
@@ -115,6 +116,41 @@ impl TryFrom<String> for ChatRole {
     }
 }
 
+/// What someone in a conversation can read, chosen once, when they're added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatHistory {
+    /// There since it began: a one-to-one's two people, a group's first members.
+    FromStart,
+    /// Added later, with the chat's history: as far back as whoever added them could read.
+    Shared,
+    /// Added later, with the messages sent from then on.
+    SinceJoining,
+}
+
+impl ChatHistory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FromStart => "from_start",
+            Self::Shared => "shared",
+            Self::SinceJoining => "since_joining",
+        }
+    }
+}
+
+impl TryFrom<String> for ChatHistory {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, String> {
+        match value.as_str() {
+            "from_start" => Ok(Self::FromStart),
+            "shared" => Ok(Self::Shared),
+            "since_joining" => Ok(Self::SinceJoining),
+            _ => Err(format!("unknown chat history {value:?}")),
+        }
+    }
+}
+
 /// Someone in a conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -126,6 +162,14 @@ pub struct ConversationMember {
     pub joined_at: OffsetDateTime,
     /// `false` once their account is deactivated: they receive nothing until it's reactivated.
     pub active: bool,
+    /// What they can read: everything (`from_start`), the history shared with them when they
+    /// were added (`shared`), or only what was sent after (`since_joining`). Everyone in the
+    /// conversation sees it; it never changes.
+    pub history: ChatHistory,
+    /// Who added them, or `null`: for the first members, for people added before this was
+    /// recorded, and once that person's account is deleted.
+    #[schema(required = true)]
+    pub added_by: Option<UserSummary>,
 }
 
 /// How a reply's quote shows to whoever reads it.
@@ -249,6 +293,9 @@ pub struct ConversationViewer {
     /// Add people, remove others and change roles.
     pub can_manage_members: bool,
     pub can_leave: bool,
+    /// What the caller can read, as on their `ConversationMember`: with `since_joining`, the
+    /// thread can say it starts where they joined.
+    pub history: ChatHistory,
 }
 
 /// A conversation the caller is in.
@@ -278,8 +325,9 @@ pub struct Conversation {
     pub last_read_message_id: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
-    /// When the last message the caller can see was sent, or when they joined: the list's order.
-    /// (Nothing from before they joined shows, not even when it was said.)
+    /// The later of when the last message the caller can see was sent and when they joined: the
+    /// list's order. (Nothing from before their history shows, not even when it was said; and a
+    /// conversation whose history was shared with them comes to the top when they're added.)
     #[serde(with = "time::serde::rfc3339")]
     pub last_activity_at: OffsetDateTime,
     pub viewer: ConversationViewer,
@@ -488,6 +536,16 @@ macro_rules! sql_unsaid_direct {
 }
 pub(crate) use sql_unsaid_direct;
 
+/// When a conversation was last active for the caller, as a literal for `concat!`: the later of
+/// the last message they can see (`lm`) and when they joined (`m`). A conversation whose history
+/// is shared with someone comes to the top of their list when they're added, not where its last
+/// message was; for everyone else, their last message is never older than their joining.
+macro_rules! sql_activity_at {
+    () => {
+        "greatest(lm.created_at, m.joined_at)"
+    };
+}
+
 /// A conversation as the list reads it, from the caller's side.
 #[derive(sqlx::FromRow)]
 struct ConversationRow {
@@ -499,6 +557,8 @@ struct ConversationRow {
     activity_at: OffsetDateTime,
     #[sqlx(try_from = "String")]
     role: ChatRole,
+    #[sqlx(try_from = "String")]
+    history: ChatHistory,
     member_count: i64,
     unread_count: i64,
     last_read_message_id: Option<Uuid>,
@@ -528,8 +588,10 @@ macro_rules! select_conversations {
             " then now() else c.created_at end as created_at, \
                     case when ",
             sql_unsaid_direct!(),
-            " then now() else coalesce(lm.created_at, m.joined_at) end as activity_at, \
-                    m.role, \
+            " then now() else ",
+            sql_activity_at!(),
+            " end as activity_at, \
+                    m.role, m.history, \
                     (select count(*) from conversation_members x \
                      where x.conversation_id = c.id) as member_count, \
                     (select count(*) from (select 1 from chat_messages u \
@@ -622,6 +684,7 @@ impl ConversationRow {
                 can_rename: policy::rename_conversation(self.kind, member).is_ok(),
                 can_manage_members: policy::manage_conversation_members(self.kind, member).is_ok(),
                 can_leave: policy::leave_conversation(self.kind, member).is_ok(),
+                history: self.history,
             },
         }
     }
@@ -640,10 +703,49 @@ struct MemberRow {
     role: ChatRole,
     joined_at: OffsetDateTime,
     active: bool,
+    #[sqlx(try_from = "String")]
+    history: ChatHistory,
+    added_by_id: Option<Uuid>,
+    added_by_display_name: Option<String>,
+    added_by_job_title: Option<String>,
+    added_by_department: Option<String>,
+    added_by_photo: Option<PersonPhoto>,
 }
+
+/// The columns of a [`MemberRow`] after its user's, for the membership `$m` and who added them,
+/// `$by` (left-joined `users`), as a literal for `concat!`.
+macro_rules! sql_member_history {
+    ($m:literal, $by:literal) => {
+        concat!(
+            $m,
+            ".history, ",
+            $by,
+            ".id as added_by_id, ",
+            $by,
+            ".display_name as added_by_display_name, ",
+            $by,
+            ".job_title as added_by_job_title, ",
+            $by,
+            ".department as added_by_department, ",
+            $by,
+            ".photo_media_id as added_by_photo"
+        )
+    };
+}
+pub(crate) use sql_member_history;
 
 impl MemberRow {
     fn into_member(self) -> ConversationMember {
+        let added_by = match (self.added_by_id, self.added_by_display_name) {
+            (Some(id), Some(display_name)) => Some(UserSummary {
+                id,
+                display_name,
+                job_title: self.added_by_job_title,
+                department: self.added_by_department,
+                photo: self.added_by_photo,
+            }),
+            _ => None,
+        };
         ConversationMember {
             user: UserSummary {
                 id: self.id,
@@ -655,6 +757,8 @@ impl MemberRow {
             role: self.role,
             joined_at: self.joined_at,
             active: self.active,
+            history: self.history,
+            added_by,
         }
     }
 }
@@ -672,14 +776,17 @@ async fn present<'e>(
                 u.photo_media_id, p.role, \
                 case when ",
         sql_unsaid_direct!(),
-        " then now() else p.joined_at end as joined_at, u.status = 'active' as active \
-         from unnest($1::uuid[]) as w (id) \
+        " then now() else p.joined_at end as joined_at, u.status = 'active' as active, ",
+        sql_member_history!("p", "ab"),
+        " from unnest($1::uuid[]) as w (id) \
          join conversations c on c.id = w.id \
          cross join lateral ( \
-             select x.conversation_id, x.user_id, x.role, x.joined_at from conversation_members x \
+             select x.conversation_id, x.user_id, x.role, x.joined_at, x.history, x.added_by \
+             from conversation_members x \
              where x.conversation_id = c.id and x.user_id <> $2 \
              order by x.joined_at, x.user_id limit $3) p \
          join users u on u.id = p.user_id \
+         left join users ab on ab.id = p.added_by \
          order by p.conversation_id, p.joined_at, p.user_id"
     ))
     .bind(&ids)
@@ -839,9 +946,12 @@ pub(crate) async fn list(
     let rows: Vec<ConversationRow> = sqlx::query_as(concat!(
         select_conversations!(),
         "and (c.kind = 'group' or c.last_seq > 0) \
-           and ($4::timestamptz is null \
-                or (coalesce(lm.created_at, m.joined_at), c.id) < ($4, $5)) \
-         order by coalesce(lm.created_at, m.joined_at) desc, c.id desc limit $6"
+           and ($4::timestamptz is null or (",
+        sql_activity_at!(),
+        ", c.id) < ($4, $5)) \
+         order by ",
+        sql_activity_at!(),
+        " desc, c.id desc limit $6"
     ))
     .bind(auth.user.id)
     .bind(MAX_UNREAD)

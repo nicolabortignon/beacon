@@ -5,10 +5,14 @@
  * Nothing in this file exists at runtime.
  */
 
-import type { components } from '@beacon/api';
+import type { components, paths } from '@beacon/api';
 import type * as Accounts from './accounts';
 
 type Schemas = components['schemas'];
+
+type ListUsers = paths['/api/v1/users']['get'];
+type GetDirectoryFacets = paths['/api/v1/users/facets']['get'];
+type Query<T> = T extends { parameters: { query?: infer Query } } ? NonNullable<Query> : never;
 
 /** A plain object type, so an interface and the equivalent intersection compare as equal. */
 type Flat<T> = { [K in keyof T]: T[K] };
@@ -31,6 +35,10 @@ export type AccountsMatchTheContract = [
   Expect<Same<Accounts.Session, Schemas['Session']>>,
   Expect<Same<Accounts.Invite, Schemas['Invite']>>,
   Expect<Same<Accounts.Page<Accounts.UserSummary>, Schemas['UserPage']>>,
+  Expect<Same<Accounts.DirectoryFacet, Schemas['DirectoryFacet']>>,
+  Expect<Same<Accounts.DirectoryFacets, Schemas['DirectoryFacets']>>,
+  Expect<Same<Accounts.DirectoryFilters, Query<GetDirectoryFacets>>>,
+  Expect<Same<Accounts.DirectoryFilters, Pick<Query<ListUsers>, 'department' | 'location'>>>,
   Expect<Same<Accounts.SetupStatus, Schemas['SetupStatus']>>,
   Expect<Same<Accounts.SetupRequest, Schemas['SetupRequest']>>,
   Expect<Same<Accounts.LoginRequest, Schemas['LoginRequest']>>,
@@ -38,6 +46,11 @@ export type AccountsMatchTheContract = [
   Expect<Same<Accounts.SessionResponse, Schemas['SessionResponse']>>,
   Expect<Same<Accounts.SessionList, Schemas['SessionList']>>,
   Expect<Same<Accounts.RevokeOthersResponse, Schemas['RevokeOthersResponse']>>,
+  Expect<Same<Accounts.ChangePasswordRequest, Schemas['ChangePasswordRequest']>>,
+  Expect<Same<Accounts.ChangePasswordResponse, Schemas['ChangePasswordResponse']>>,
+  Expect<Same<Accounts.PasswordResetLink, Schemas['PasswordResetLink']>>,
+  Expect<Same<Accounts.PasswordResetPreview, Schemas['PasswordResetPreview']>>,
+  Expect<Same<Accounts.CompletePasswordResetRequest, Schemas['CompletePasswordResetRequest']>>,
   Expect<Same<Accounts.ProfileUpdate, Schemas['ProfileUpdate']>>,
   Expect<Same<Accounts.SetPhotoRequest, Schemas['SetPhotoRequest']>>,
   Expect<Same<Accounts.Theme, Schemas['Theme']>>,

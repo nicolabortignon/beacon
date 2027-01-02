@@ -35,6 +35,8 @@ export function memberOf(
     role: 'member',
     joinedAt: '2026-12-31T09:00:00Z',
     active: true,
+    history: 'from_start',
+    addedBy: null,
     ...fields
   };
 }
@@ -101,7 +103,13 @@ export function directFixture(n = 1, fields: Partial<Conversation> = {}): Conver
     lastReadMessageId: messageId(1),
     createdAt: '2026-12-31T09:00:00Z',
     lastActivityAt: messageTime(1),
-    viewer: {canSend: true, canRename: false, canManageMembers: false, canLeave: false},
+    viewer: {
+      canSend: true,
+      canRename: false,
+      canManageMembers: false,
+      canLeave: false,
+      history: 'from_start'
+    },
     ...fields
   };
 }
@@ -127,7 +135,13 @@ export function groupChatFixture(n = 2, fields: Partial<Conversation> = {}): Con
     lastReadMessageId: messageId(2),
     createdAt: '2026-12-31T09:00:00Z',
     lastActivityAt: messageTime(2),
-    viewer: {canSend: true, canRename: true, canManageMembers: true, canLeave: true},
+    viewer: {
+      canSend: true,
+      canRename: true,
+      canManageMembers: true,
+      canLeave: true,
+      history: 'from_start'
+    },
     ...fields
   };
 }

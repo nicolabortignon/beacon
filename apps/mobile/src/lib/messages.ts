@@ -69,6 +69,8 @@ function httpErrorMessage(error: Extract<ApiError, { kind: 'http' }>): ErrorMess
       return { title: 'Too many attempts', detail: retryAfterText(error.retryAfterSeconds) };
     case 'unauthorized':
       return { title: 'Your session has ended', detail: 'Sign in again to continue.' };
+    case 'password_changed':
+      return { title: 'Your password was changed', detail: 'Sign in again.' };
     case 'forbidden':
       return { title: "You don't have permission to do that", detail: 'Ask an administrator if you need access.' };
     case 'not_found':

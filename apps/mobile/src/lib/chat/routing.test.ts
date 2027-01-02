@@ -252,7 +252,18 @@ describe('conversation.updated', () => {
     const renamed = groupConversation({ name: 'Design' });
     await requests[0]!.answer(200, renamed);
     expect(store.find('k-2')).toEqual(renamed);
-    expect(received).toEqual([{ type: 'conversation', conversation: renamed }]);
+    expect(received.filter((signal) => signal.type !== 'updated')).toEqual([{ type: 'conversation', conversation: renamed }]);
+  });
+
+  it('tells whatever shows a conversation’s people at once, known to the list or not', async () => {
+    const { socket, received, waits } = setup();
+    socket().send('conversation.updated', { conversationId: 'k-2' });
+    socket().send('conversation.updated', { conversationId: 'k-8' });
+    await waits();
+    expect(received).toEqual([
+      { type: 'updated', conversationId: 'k-2' },
+      { type: 'updated', conversationId: 'k-8' },
+    ]);
   });
 
   it('removes one that’s gone', async () => {
@@ -261,7 +272,10 @@ describe('conversation.updated', () => {
     await waits();
     await requests[0]!.answer(404, { code: 'not_found', title: 'Not found', status: 404 });
     expect(store.find('k-2')).toBeUndefined();
-    expect(received).toEqual([{ type: 'removed', conversationId: 'k-2' }]);
+    expect(received).toEqual([
+      { type: 'updated', conversationId: 'k-2' },
+      { type: 'removed', conversationId: 'k-2' },
+    ]);
   });
 });
 
@@ -301,7 +315,8 @@ describe('resync and stopping', () => {
     stop();
     socket().send('message.created', { conversationId: 'k-1', message: message(5, ada) });
     await waits();
-    expect(received).toEqual([]);
+    // Only what was said at once, before it stopped.
+    expect(received).toEqual([{ type: 'updated', conversationId: 'k-2' }]);
     expect(requests).toEqual([]);
   });
 });

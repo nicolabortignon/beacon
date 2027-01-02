@@ -10,10 +10,11 @@
 mod common;
 
 use axum::http::StatusCode;
+use beacon_server::{reactions, views};
 use common::accounts::{Call, TestApp};
 use common::engagement::{REACTIONS, counts};
 use common::groups::{Person, answer, group_uri, post_uri};
-use common::record_log_levels_with;
+use common::{record_log_levels_with, record_logs_with};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -352,6 +353,50 @@ async fn a_feed_page_of_50_posts_loads_its_engagement_in_as_many_queries_as_5(db
         assert_eq!(face_ids(&item["reactions"]["recent"]), reactors, "post {n}");
         assert_eq!(face_ids(&item["recentlySeenBy"]), seen, "post {n}");
     }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_page_nobody_reacted_to_or_saw_looks_for_no_faces(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let company = app.company_group(&owner).await;
+    let posts = app.seed_posts(&owner, &company, 5).await;
+    // The owner wrote the posts, so may see who has seen them: only the missing views spare
+    // that query.
+    let text = record_logs_with(STATEMENTS);
+    let (quiet, quiet_statements) = page_and_statements(&app, &owner, "/api/v1/feed").await;
+    assert_eq!(quiet["items"].as_array().unwrap().len(), 5);
+    assert_eq!(quiet["items"][0]["viewer"]["canSeeSeenBy"], true);
+    assert_eq!(text.count(reactions::RECENT_SQL), 0, "nobody reacted");
+    assert_eq!(text.count(views::RECENT_SQL), 0, "nobody has seen them");
+
+    sqlx::query("insert into post_reactions (post_id, user_id, reaction) values ($1, $2, 'like')")
+        .bind(posts[0])
+        .bind(ada.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    sqlx::query("insert into post_views (post_id, user_id) values ($1, $2)")
+        .bind(posts[1])
+        .bind(ada.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let text = record_logs_with(STATEMENTS);
+    let (_, busy_statements) = page_and_statements(&app, &owner, "/api/v1/feed").await;
+    assert_eq!(
+        text.count(reactions::RECENT_SQL),
+        1,
+        "one post has a reaction"
+    );
+    assert_eq!(text.count(views::RECENT_SQL), 1, "one post has been seen");
+    assert_eq!(
+        busy_statements,
+        quiet_statements + 2,
+        "the faces' two queries are all a reaction and a view add"
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

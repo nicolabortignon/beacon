@@ -134,6 +134,7 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="settings/profile" options={{ ...pushed, title: 'Edit profile' }} />
           <Stack.Screen name="settings/security" options={{ ...pushed, title: 'Signed-in devices' }} />
+          <Stack.Screen name="settings/password" options={{ ...pushed, title: 'Change password' }} />
           <Stack.Screen name="settings/options" options={{ ...pushed, title: 'Options' }} />
           <Stack.Screen name="saved" options={{ ...pushed, title: 'Saved' }} />
           <Stack.Screen name="people/index" options={{ ...pushed, title: 'People' }} />
@@ -156,6 +157,7 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
           <Stack.Screen name="chat/[id]" options={{ ...pushed, title: 'Chat' }} />
           <Stack.Screen name="chat/[id]/people" options={{ ...pushed, title: 'People' }} />
           <Stack.Screen name="chat/[id]/reactions" options={{ ...pushed, title: 'Reactions' }} />
+          <Stack.Screen name="chat/[id]/add-people" options={{ ...pushed, title: 'Add people' }} />
           <Stack.Screen name="announcements/index" options={{ ...pushed, title: 'Announcements' }} />
           <Stack.Screen name="announcements/new" options={{ ...pushed, title: 'Make an announcement' }} />
           <Stack.Screen name="announcements/[id]" options={{ ...pushed, title: 'Announcement' }} />

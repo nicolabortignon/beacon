@@ -1,4 +1,5 @@
 import type {AcknowledgementEntry, Announcement} from '@beacon/core';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {formatDateTime} from '../lib/format';
@@ -11,6 +12,7 @@ import {
 import {colleagues, member, postId} from '../test/fixtures';
 import {json, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {measure} from '../ui/layout' with {type: 'macro'};
 
 const GET = 'GET /api/v1/announcements/:id';
 const ACKNOWLEDGEMENTS = 'GET /api/v1/announcements/:id/acknowledgements';
@@ -39,6 +41,16 @@ function renderReport(announcement: Announcement, routes: MockRoutes = {}) {
 }
 
 const heading = () => screen.findByRole('heading', {level: 1, name: 'Announcement number 1'});
+
+// The class the style macro gives the readable measure (`measure()` in ui/layout.ts, 66ch),
+// leaving out its per-style marker class.
+const MEASURE = style({...measure()})
+  .split(/\s+/)
+  .find(name => name !== '' && !name.startsWith('-macro'))!;
+
+/** What the page reports in `data-page-width`: `full` when it takes the whole width. */
+const pageWidth = () =>
+  document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
 
 describe('an announcement’s report', () => {
   it('says how many of its audience have acknowledged it', async () => {
@@ -206,6 +218,28 @@ describe('an announcement’s report', () => {
     // The list of announcements is in Admin, for owners and admins.
     expect(screen.queryByRole('link', {name: 'All announcements'})).toBeNull();
     expect(api.calls(ACKNOWLEDGEMENTS)).toHaveLength(0);
+  });
+
+  it('takes the whole width, with who has acknowledged it across it', async () => {
+    renderReport(authorsAnnouncementFixture(1));
+    await heading();
+
+    expect(pageWidth()).toBe('full');
+    // Who published it where, and when, at a readable length; the meter keeps its own width.
+    expect(screen.getByText(/^Published by /).parentElement?.classList).toContain(MEASURE);
+    expect(await screen.findByRole('tab', {name: /^Acknowledged/})).toBeDefined();
+  });
+
+  it('keeps its sentence for readers who can’t see the report at a readable length', async () => {
+    renderReport(announcementFixture(1));
+    await heading();
+
+    expect(pageWidth()).toBe('full');
+    expect(
+      screen.getByText(
+        'Only its author and your organisation’s owners and admins can see who has acknowledged it.'
+      ).classList
+    ).toContain(MEASURE);
   });
 
   it('explains an announcement that’s gone', async () => {

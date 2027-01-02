@@ -17,10 +17,14 @@ import {renderComponent} from '../../test/renderComponent';
 import {PostComposer, preloadComposer} from '../index';
 import {usePollComposer} from './PollBuilder';
 
-await preloadComposer();
+// The date picker loads in a chunk of its own, with the date library, when "On a date and time" is
+// chosen. It loads here, before any test: on a busy machine its first load could outlast the
+// one-second wait for it.
+await Promise.all([preloadComposer(), import('./ClosingDatePicker')]);
 
 const CREATE = 'POST /api/v1/groups/:id/posts';
-const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
 function created({body}: MockRequest): Response {
   return json(
@@ -185,7 +189,12 @@ describe('the poll builder', () => {
     await user.type(within(poll()).getByRole('textbox', {name: 'Option 2'}), 'Salad');
 
     await user.click(within(poll()).getByRole('button', {name: /Poll closes/}));
-    await user.click(await screen.findByRole('option', {name: 'On a date and time'}));
+    const custom = await screen.findByRole('option', {name: 'On a date and time'});
+    // The time is counted from the choice, not from the checks below: an hour could begin between
+    // the two.
+    const before = Date.now();
+    await user.click(custom);
+    const after = Date.now();
     expect(
       await within(poll()).findByRole('spinbutton', {name: /^hour, Closes on$/})
     ).toBeDefined();
@@ -196,8 +205,9 @@ describe('the poll builder', () => {
       (api.calls(CREATE)[0]?.body as CreatePostRequest).poll?.closesAt ?? ''
     );
     expect(closesAt.getMinutes()).toBe(0);
-    expect(closesAt.getTime() - Date.now()).toBeGreaterThan(DAY);
-    expect(closesAt.getTime() - Date.now()).toBeLessThanOrEqual(DAY + 2 * 3_600_000);
+    expect(closesAt.getTime()).toBeGreaterThan(before + DAY);
+    // Up to an hour after this time tomorrow, or two across a change of the clocks.
+    expect(closesAt.getTime()).toBeLessThanOrEqual(after + DAY + 2 * HOUR);
   });
 
   it('removes the poll, and returns to Add poll', async () => {

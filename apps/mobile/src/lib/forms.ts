@@ -5,6 +5,7 @@
 import type { ProfileUpdate, User } from '@beacon/core';
 import type { ApiError, ApiResult } from './api';
 import { apiErrorMessage, signInErrorMessage, type ErrorMessage } from './messages';
+import type { SignedOutReason } from './sessionState';
 import {
   PROFILE_FIELDS,
   SIGN_IN_FIELDS,
@@ -82,17 +83,25 @@ export async function saveProfile(
 /** Shown on sign-in after the server ended the session. */
 export const SESSION_ENDED: ErrorMessage = { title: 'Your session has ended', detail: 'Sign in again to continue.' };
 
+/** Shown on sign-in after a password change or reset (on another device) ended the session. */
+export const PASSWORD_CHANGED: ErrorMessage = { title: 'Your password was changed', detail: 'Sign in again.' };
+
+const SIGNED_OUT_NOTICES: Readonly<Record<SignedOutReason, ErrorMessage>> = {
+  expired: SESSION_ENDED,
+  password_changed: PASSWORD_CHANGED,
+};
+
 /**
  * The one message on the sign-in screen: the last attempt's alert, which stays until the next
- * outcome replaces it, or else the session-ended notice, only until the first attempt, so that
+ * outcome replaces it, or else why the session ended, only until the first attempt, so that
  * retries don't read it out again.
  */
 export function signInNotice(
   alert: ErrorMessage | null,
-  signedOutReason: 'expired' | null,
+  signedOutReason: SignedOutReason | null,
   attempts: number,
 ): { readonly message: ErrorMessage; readonly tone: 'error' | 'notice' } | null {
   if (alert !== null) return { message: alert, tone: 'error' };
-  if (signedOutReason === 'expired' && attempts === 0) return { message: SESSION_ENDED, tone: 'notice' };
+  if (signedOutReason !== null && attempts === 0) return { message: SIGNED_OUT_NOTICES[signedOutReason], tone: 'notice' };
   return null;
 }

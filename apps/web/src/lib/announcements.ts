@@ -91,23 +91,27 @@ export const announcementsApi = {
 };
 
 /**
- * Query keys. Everything about announcements sits under `all`. The realtime stream's events only
- * need invalidations (live/routing.ts does them):
- * - `announcement.published`: `pending()` and `list()`;
- * - `announcement.ended`: `all` (it leaves the pending list, and its report stops changing);
- * - `announcement.acknowledged` (from the reader's other devices): `pending()`.
- */
-/**
  * The acknowledging mutation's key. While one is on its way, the pending list is left alone: its
  * banner stays, showing progress, until the server answers, and the mutation checks the list again
  * when it settles.
  */
 export const ACKNOWLEDGE_MUTATION_KEY = ['announcements', 'acknowledge'] as const;
 
+/**
+ * Query keys. Everything about announcements sits under `all`. The realtime stream's events only
+ * need invalidations (live/routing.ts does them):
+ * - `announcement.published`: `pending()` and `list()`;
+ * - `announcement.ended`: `all` (it leaves the pending list, and its report stops changing);
+ * - `announcement.acknowledged` (from the reader's other devices): `pending()`.
+ *
+ * `latest()` sits under `list()`, so whatever refreshes the list (publishing, un-publishing, the
+ * stream) refreshes the feeds' side column too.
+ */
 export const announcementKeys = {
   all: ['announcements'] as const,
   pending: () => ['announcements', 'pending'] as const,
   list: () => ['announcements', 'list'] as const,
+  latest: () => ['announcements', 'list', 'latest'] as const,
   detail: (id: string) => ['announcements', 'detail', id] as const,
   acknowledgements: (id: string, status: AcknowledgementStatus) =>
     ['announcements', 'detail', id, 'acknowledgements', status] as const
@@ -131,6 +135,19 @@ export const announcementsQuery = infiniteQueryOptions({
   queryFn: ({pageParam, signal}) => announcementsApi.list({cursor: pageParam}, signal),
   initialPageParam: null as string | null,
   getNextPageParam: page => page.nextCursor
+});
+
+/** How many of the latest announcements the feeds' side column asks for: it shows up to 3. */
+export const LATEST_ANNOUNCEMENTS_LIMIT = 6;
+
+/**
+ * The newest announcements the reader can see, live or ended, for the side column beside the
+ * feeds (home/FeedAside.tsx). It leaves out those pinned for the reader, which is why it asks for
+ * twice what it shows: at most 3 are pending at once.
+ */
+export const latestAnnouncementsQuery = queryOptions({
+  queryKey: announcementKeys.latest(),
+  queryFn: ({signal}) => announcementsApi.list({limit: LATEST_ANNOUNCEMENTS_LIMIT}, signal)
 });
 
 export function announcementQuery(id: string) {
@@ -174,17 +191,21 @@ export function dropPending(queryClient: QueryClient, id: string): Announcement 
 
 /**
  * Stores an announcement the server just returned: its own query, and its row in the list of
- * announcements.
+ * announcements and in the latest ones.
  */
 export function storeAnnouncement(queryClient: QueryClient, announcement: Announcement): void {
   queryClient.setQueryData(announcementKeys.detail(announcement.id), announcement);
-  const list = queryClient.getQueryData<AnnouncementsData>(announcementKeys.list());
-  if (!list) return;
-  queryClient.setQueryData<AnnouncementsData>(announcementKeys.list(), {
-    ...list,
-    pages: list.pages.map(page => ({
-      ...page,
-      items: page.items.map(item => (item.id === announcement.id ? announcement : item))
-    }))
+  const replace = (page: AnnouncementPage): AnnouncementPage => ({
+    ...page,
+    items: page.items.map(item => (item.id === announcement.id ? announcement : item))
   });
+  const list = queryClient.getQueryData<AnnouncementsData>(announcementKeys.list());
+  if (list) {
+    queryClient.setQueryData<AnnouncementsData>(announcementKeys.list(), {
+      ...list,
+      pages: list.pages.map(replace)
+    });
+  }
+  const latest = queryClient.getQueryData<AnnouncementPage>(announcementKeys.latest());
+  if (latest) queryClient.setQueryData(announcementKeys.latest(), replace(latest));
 }

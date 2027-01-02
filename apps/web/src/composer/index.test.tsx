@@ -2,6 +2,12 @@ import {act, screen, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {design, groupRefOf, leadership} from '../test/fixtures';
 
+// Each test loads the composer afresh (vi.resetModules, below). The first load also prepares every
+// module it takes, S2's and Lexical's too: over a second on an idle machine, and past the first
+// test's five seconds on a busy one. So it happens here, before any test; each test's fresh copy
+// then only runs the modules again.
+await Promise.all([import('./index'), import('./Composer'), import('../test/renderComponent')]);
+
 /** How often the composer's chunk (the editor, with Lexical) has loaded; it waits for `ready`. */
 const chunk = {loads: 0, ready: Promise.resolve()};
 let idleCallbacks: IdleRequestCallback[] = [];

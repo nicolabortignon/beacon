@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ada, directConversation, file, groupConversation, member, message, photo, withLastMessage } from '../../test/chatFixtures';
+import { ada, bo, directConversation, file, groupConversation, member, message, photo, withLastMessage } from '../../test/chatFixtures';
 import { createApiClient, type ApiFetch } from '../api';
 import {
   CONVERSATIONS_PAGE_SIZE,
   MESSAGES_PAGE_SIZE,
+  addConversationMembers,
   createConversation,
   deleteMessage,
   editMessage,
@@ -94,6 +95,30 @@ describe('conversations', () => {
     const leave = clientAnswering(204);
     expect(await leaveConversation(leave.api, 'k-2', 'u-me')).toEqual({ ok: true, data: undefined });
     expect(sent(leave.fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-2/members/u-me`, method: 'DELETE' });
+  });
+});
+
+describe('addConversationMembers', () => {
+  it('adds people, sending the history choice as given, and answers with everyone in it', async () => {
+    const everyone = { items: [member(ada, { role: 'admin' }), member(bo, { history: 'shared', addedBy: ada })] };
+    const shared = clientAnswering(200, everyone);
+    expect(await addConversationMembers(shared.api, 'k-2', ['u-bo'], true)).toEqual({ ok: true, data: everyone });
+    expect(sent(shared.fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-2/members`, method: 'POST', body: { userIds: ['u-bo'], shareHistory: true } });
+
+    const newOnly = clientAnswering(200, everyone);
+    await addConversationMembers(newOnly.api, 'k-2', ['u-bo'], false);
+    expect(sent(newOnly.fetch).body).toEqual({ userIds: ['u-bo'], shareHistory: false });
+  });
+
+  it('leaves the choice out when there’s none to make, which shares nothing', async () => {
+    const { fetch, api } = clientAnswering(200, { items: [member(ada)] });
+    await addConversationMembers(api, 'k-2', ['u-ada']);
+    expect(sent(fetch).body).toEqual({ userIds: ['u-ada'] });
+  });
+
+  it('passes the server’s refusal on', async () => {
+    const { api } = clientAnswering(403, { code: 'forbidden', title: 'Forbidden', status: 403 });
+    expect(await addConversationMembers(api, 'k-2', ['u-bo'], false)).toMatchObject({ ok: false, error: { kind: 'http', status: 403, code: 'forbidden' } });
   });
 });
 
@@ -228,6 +253,25 @@ describe('parseConversation', () => {
     const { deletedAt: _deletedAt, removedByModerator: _removed, ...older } = shown.lastMessage!;
     expect(parseConversation({ ...shown, lastMessage: older })).toEqual(shown);
     expect(parseConversation({ ...shown, lastMessage: { ...older, removedByModerator: 'yes' } })).toBeUndefined();
+  });
+
+  it('reads who added each person and what they can read, leniently', () => {
+    const added = groupConversation({
+      members: [member(ada), member(bo, { history: 'shared', addedBy: ada })],
+      viewer: { ...groupConversation().viewer, history: 'since_joining' },
+    });
+    expect(parseConversation(JSON.parse(JSON.stringify(added)))).toEqual(added);
+    // A history this version doesn't know, or none (an older server), reads as from the start; who
+    // added them, missing or malformed, as nobody known. Neither drops the person.
+    const [first, second] = added.members;
+    const { history: _history, addedBy: _addedBy, ...older } = first!;
+    const parsed = parseConversation({
+      ...added,
+      members: [older, { ...second, history: 'everything', addedBy: { id: 7 } }],
+      viewer: { ...added.viewer, history: 'later' },
+    });
+    expect(parsed?.members).toEqual([member(ada), member(bo)]);
+    expect(parsed?.viewer.history).toBe('from_start');
   });
 
   it('refuses an unknown kind, a missing viewer or a bad count', () => {

@@ -3,14 +3,19 @@
 //! deleting posts and comments, group settings and membership, reactions, votes and
 //! acknowledgements, view reports, uploads and link previews, announcements, marking
 //! notifications and the feed read, profiles and preferences, chat, reports and moderation, and
-//! the admin consoles; and for searches, typeahead and opening realtime sockets. An attempt counts
+//! the admin consoles; and for searches, typeahead, the directory's filters and opening realtime
+//! sockets. An attempt counts
 //! against every (limit, key) it carries, each over its own sliding window. Limits are per server
 //! process, which is fine for one replica.
 //!
-//! Sign-in counts failures only (a successful attempt is forgiven). Each address gets 10
+//! Sign-in and password changes count failures only (a successful attempt is forgiven). For
+//! sign-in, each address gets 10
 //! failures a minute. Each email gets 50 failures in 15 minutes, but that cap only holds back
 //! addresses that have themselves failed on the email in that time, so guessing someone's
-//! password can't lock them out of their own device.
+//! password can't lock them out of their own device. Password changes work the same way, with
+//! sessions for addresses: 10 failures in 15 minutes per session, 50 per person for sessions that
+//! have failed, and 10 a minute per address, so a stolen session guessing the current password
+//! can't stop the owner changing it from their own device.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv6Addr};
@@ -41,6 +46,20 @@ pub enum Limit {
     /// `GET /invites/{token}/preview`, per IP address: 30 a minute. Unauthenticated, and each
     /// one looks a token up.
     InvitePreview,
+    /// Failed attempts to change a password from one session (`POST /me/password`): 10 in 15
+    /// minutes. Every attempt verifies the current password, so each failure is a guess at it (a
+    /// right current password with a refused new one isn't).
+    PasswordChange,
+    /// Failed password changes to one person's account, from all their sessions: 50 in 15
+    /// minutes, holding back only the sessions that have failed in that time, so guessing from a
+    /// stolen session can't stop the owner changing their password from their own device.
+    PasswordChangePerPerson,
+    /// Failed password changes from one address (IPv4, or IPv6 /64): 10 a minute, as sign-in.
+    PasswordChangePerIp,
+    /// `GET /password-resets/{token}/preview`, per IP address: 30 a minute.
+    PasswordResetPreview,
+    /// `POST /password-resets/{token}/complete`, per IP address and per link: 10 a minute.
+    PasswordReset,
     /// Posts, comments and groups created by one person, together: 20 a minute.
     Create,
     /// Reactions (to posts, comments and chat messages), poll votes and announcement
@@ -65,8 +84,9 @@ pub enum Limit {
     Announce,
     /// Searches by one person: 60 a minute.
     Search,
-    /// Typeahead suggestions and directory searches one person asks for, as they type: 300 a
-    /// minute.
+    /// Typeahead suggestions and directory searches one person asks for, as they type, plus the
+    /// directory's department and location filters and their choices (`GET /users/facets`),
+    /// which may read every active person too: 300 a minute.
     Typeahead,
     /// Realtime sockets one person opens: 30 a minute, so a client reconnecting in a loop
     /// can't make the server replay for it over and over.
@@ -112,8 +132,12 @@ pub enum Limit {
 impl Limit {
     pub(crate) fn allowed(self) -> usize {
         match self {
-            Self::LoginPerIp | Self::InviteAccept => 10,
-            Self::LoginPerAccount => 50,
+            Self::LoginPerIp
+            | Self::InviteAccept
+            | Self::PasswordChange
+            | Self::PasswordChangePerIp
+            | Self::PasswordReset => 10,
+            Self::LoginPerAccount | Self::PasswordChangePerPerson => 50,
             Self::LoginFailedHere => usize::MAX,
             Self::Setup => 5,
             Self::Create | Self::Report | Self::ManageOrganisation => 20,
@@ -132,6 +156,7 @@ impl Limit {
             | Self::LinkPreview
             | Self::ImportPreview
             | Self::InvitePreview
+            | Self::PasswordResetPreview
             | Self::DeploymentStats => 30,
             Self::Announce | Self::ImportPeople | Self::ProfilePhoto => 10,
         }
@@ -139,7 +164,10 @@ impl Limit {
 
     fn window(self) -> Duration {
         match self {
-            Self::LoginPerAccount | Self::LoginFailedHere => 15 * MINUTE,
+            Self::LoginPerAccount
+            | Self::LoginFailedHere
+            | Self::PasswordChange
+            | Self::PasswordChangePerPerson => 15 * MINUTE,
             Self::Announce | Self::Report | Self::ImportPeople | Self::ProfilePhoto => 60 * MINUTE,
             _ => MINUTE,
         }
@@ -163,8 +191,13 @@ pub fn user_key(user: uuid::Uuid) -> String {
     format!("user:{user}")
 }
 
-/// A sign-in attempt that passed the limits and was recorded. Pass it to
-/// [`RateLimiter::forgive`] if the sign-in succeeds.
+/// The key that limits what one session does.
+pub fn session_key(session: uuid::Uuid) -> String {
+    format!("session:{session}")
+}
+
+/// A sign-in or password change attempt that passed the limits and was recorded. Pass it to
+/// [`RateLimiter::forgive`] if it succeeds.
 pub type LoginAttempt = Vec<(Limit, String)>;
 
 /// Counts recent attempts per limit and key.
@@ -250,6 +283,26 @@ impl RateLimiter {
             .map_err(rate_limited)
     }
 
+    /// Checks and records an attempt to change `person`'s password from `session` at `ip`, like
+    /// [`check_login`](Self::check_login): 10 failures in 15 minutes per session, 10 a minute per
+    /// address, and 50 in 15 minutes per person for sessions that have failed in that time.
+    /// Forgive it if it succeeds, or if only the new password was refused.
+    pub fn check_password_change(
+        &self,
+        session: uuid::Uuid,
+        person: uuid::Uuid,
+        ip: Option<IpAddr>,
+    ) -> Result<LoginAttempt, ApiError> {
+        let ip = ip.map(ip_key);
+        self.check_password_change_at(
+            &session_key(session),
+            &user_key(person),
+            ip.as_deref(),
+            Instant::now(),
+        )
+        .map_err(rate_limited)
+    }
+
     /// Takes back attempts recorded by [`check`](Self::check) or
     /// [`check_login`](Self::check_login), for ones that shouldn't count (a successful sign-in).
     pub fn forgive(&self, attempts: &[(Limit, String)]) {
@@ -303,6 +356,38 @@ impl RateLimiter {
         };
         if failed_here {
             waits.extend(state.wait(Limit::LoginPerAccount, account, now));
+        }
+        if let Some(wait) = waits.into_iter().max() {
+            return Err(wait);
+        }
+        state.record(&attempt, now);
+        Ok(attempt)
+    }
+
+    fn check_password_change_at(
+        &self,
+        session: &str,
+        person: &str,
+        ip: Option<&str>,
+        now: Instant,
+    ) -> Result<LoginAttempt, Duration> {
+        let mut state = self.lock();
+        state.prune_now_and_then(now);
+        let mut attempt = vec![
+            (Limit::PasswordChange, session.to_owned()),
+            (Limit::PasswordChangePerPerson, person.to_owned()),
+        ];
+        let mut waits: Vec<Duration> = state
+            .wait(Limit::PasswordChange, session, now)
+            .into_iter()
+            .collect();
+        if let Some(ip) = ip {
+            waits.extend(state.wait(Limit::PasswordChangePerIp, ip, now));
+            attempt.push((Limit::PasswordChangePerIp, ip.to_owned()));
+        }
+        // The person's cap holds back only the sessions guessing.
+        if state.count(Limit::PasswordChange, session, now) > 0 {
+            waits.extend(state.wait(Limit::PasswordChangePerPerson, person, now));
         }
         if let Some(wait) = waits.into_iter().max() {
             return Err(wait);
@@ -443,6 +528,63 @@ mod tests {
         limiter
             .check_login_at(ADA, Some(ip), at)
             .unwrap_or_else(|wait| panic!("{ip} was refused for {wait:?}"));
+    }
+
+    const SESSION: &str = "session:one";
+    const PERSON: &str = "user:ada";
+
+    #[test]
+    fn password_changes_are_limited_per_session() {
+        let limiter = RateLimiter::default();
+        let now = Instant::now();
+        for n in 0..10 {
+            let ip = format!("ip:198.51.100.{n}");
+            limiter
+                .check_password_change_at(SESSION, PERSON, Some(&ip), now)
+                .unwrap();
+        }
+
+        let again = limiter.check_password_change_at(SESSION, PERSON, Some("ip:203.0.113.1"), now);
+        let elsewhere =
+            limiter.check_password_change_at("session:two", PERSON, Some("ip:203.0.113.2"), now);
+
+        assert_eq!(again, Err(15 * MINUTE));
+        assert!(elsewhere.is_ok(), "another session of theirs may still try");
+    }
+
+    #[test]
+    fn the_persons_password_cap_holds_back_only_sessions_that_failed() {
+        let limiter = RateLimiter::default();
+        let now = Instant::now();
+        for n in 0..50 {
+            let session = format!("session:{}", n / 10);
+            let ip = format!("ip:198.51.{}.{}", n / 10, n % 10);
+            limiter
+                .check_password_change_at(&session, PERSON, Some(&ip), now)
+                .unwrap();
+        }
+
+        // A session that hasn't failed may try; once it has, the cap holds it back.
+        let clean = "session:clean";
+        assert!(
+            limiter
+                .check_password_change_at(clean, PERSON, Some("ip:203.0.113.1"), now)
+                .is_ok()
+        );
+        assert_eq!(
+            limiter.check_password_change_at(clean, PERSON, Some("ip:203.0.113.2"), now),
+            Err(15 * MINUTE)
+        );
+        let forgiven = limiter
+            .check_password_change_at("session:owner", PERSON, Some("ip:203.0.113.3"), now)
+            .unwrap();
+        limiter.forgive(&forgiven);
+        assert!(
+            limiter
+                .check_password_change_at("session:owner", PERSON, Some("ip:203.0.113.3"), now)
+                .is_ok(),
+            "a success is forgiven, so the session stays clean"
+        );
     }
 
     #[test]

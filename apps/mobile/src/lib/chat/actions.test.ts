@@ -34,7 +34,7 @@ describe('chatMessageActions', () => {
   });
 
   it('offers only deleting one’s own once the reader may no longer send', () => {
-    const closed = directConversation({ viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false } });
+    const closed = directConversation({ viewer: { ...directConversation().viewer, canSend: false, canRename: false, canManageMembers: false, canLeave: false } });
     expect(chatMessageActions(message(1, me), closed, me.id, sent)).toEqual({ canReply: false, canReact: false, canEdit: false, canDelete: true, canReport: false });
   });
 

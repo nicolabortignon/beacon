@@ -1,5 +1,7 @@
 import {initialsHueFor} from '@beacon/tokens';
 import {Provider} from '@react-spectrum/s2';
+// The style macro, called as a plain function, names the classes a macro call would make.
+import {style} from '@react-spectrum/s2/style';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {ReactNode} from 'react';
@@ -91,6 +93,20 @@ describe('ChatThread', () => {
     // Announcements go through the shared announcer, not a log region.
     expect(screen.queryByRole('log')).toBeNull();
     expect(thread().closest('[aria-live]')).toBeNull();
+  });
+
+  it('keeps its messages’ hidden words inside it, so a long thread doesn’t lengthen the page', () => {
+    renderThread();
+    // Each message's spoken words are a VisuallyHidden span, absolutely positioned at its place in
+    // the thread. Their containing block is the nearest positioned ancestor: without one here, it
+    // was the frame outside the scroller, and a 34-message thread's spans stretched the window's
+    // scroll 2,000px past the app frame into empty grey. Positioned, the scroller holds them.
+    const classesOf = (styles: string) =>
+      styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+    const positioned = classesOf(style({position: 'relative'}));
+
+    expect(positioned.length).toBeGreaterThan(0);
+    expect(thread().className.split(' ')).toEqual(expect.arrayContaining(positioned));
   });
 
   it('marks each local day with a heading, so screen reader users can jump between days', () => {
@@ -233,6 +249,42 @@ describe('ChatThread', () => {
     expect(onRetry).toHaveBeenCalledWith('m1');
   });
 
+  it('offers to discard a failed message, when asked to, and keeps focus in the thread', async () => {
+    const onDiscard = vi.fn();
+    const {user, rerender} = renderThread({
+      messages: [mine('m1', at(8, 9, 0), 'First', 'failed')]
+    });
+    expect(within(items()[0]!).queryByRole('button', {name: 'Discard'})).toBeNull();
+
+    rerender({messages: [mine('m1', at(8, 9, 0), 'First', 'failed')], onDiscard});
+    const discard = within(items()[0]!).getByRole('button', {name: 'Discard'});
+    // Which message it discards is said with it, as "Try again"'s is.
+    expect(discard.getAttribute('aria-describedby')).toBe(
+      items()[0]!.querySelector('[id]')?.id
+    );
+    await user.click(discard);
+
+    expect(onDiscard).toHaveBeenCalledWith('m1');
+    expect(document.activeElement).toBe(screen.getByRole('region'));
+  });
+
+  it('draws its messages again only when they change, not whenever its page does', () => {
+    const renderBody = vi.fn((message: ChatMessage) => message.text);
+    const messages = [...conversation, mine('m5', at(8, 9, 11), 'Again?', 'failed')];
+    const props = {messages, renderBody, onRetry: vi.fn(), onDiscard: vi.fn()};
+    const {rerender} = renderThread(props);
+    expect(renderBody).toHaveBeenCalledTimes(messages.length);
+
+    // The page around it changes (an upload's progress, say): the same messages, and handlers
+    // that may be new each time.
+    rerender({...props, onRetry: vi.fn(), onDiscard: vi.fn(), typingNames: ['Ada Lovelace']});
+    expect(renderBody).toHaveBeenCalledTimes(messages.length);
+
+    // A new message is drawn, alone.
+    rerender({...props, messages: [...messages, ada('m6', at(8, 9, 12), 'Yes')]});
+    expect(renderBody).toHaveBeenCalledTimes(messages.length + 1);
+  });
+
   it('shows who is typing below the last message, without announcing it', () => {
     const {rerender} = renderThread();
 
@@ -252,11 +304,75 @@ describe('ChatThread', () => {
     expect(items()[0]!.textContent).toContain('One\nTwo <b>three</b>');
   });
 
+  it('caps a bubble at 85% of the thread, and at the readable measure on a wide one', () => {
+    renderThread();
+    // The classes a style sets, without the marker each style() call adds for itself.
+    const classesOf = (styles: string) =>
+      styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+    const capped = classesOf(style({maxWidth: '[min(85%, 66ch)]'}));
+    const bubbles = [screen.getByText('Lunch?'), screen.getByText('Yes')].map(
+      text => text.closest('[id]') as HTMLElement
+    );
+
+    expect(capped.length).toBeGreaterThan(0);
+    for (const bubble of bubbles) {
+      expect(bubble.className.split(' ')).toEqual(expect.arrayContaining(capped));
+    }
+  });
+
   it('renders message bodies with renderBody when given', () => {
     renderThread({renderBody: message => <strong>{message.text.toUpperCase()}</strong>});
 
     expect(within(items()[1]!).getByText('LUNCH?').tagName).toBe('STRONG');
     expect(spoken(items()[1]!).trim()).toBe('Ada Lovelace, 09:00: LUNCH?');
+  });
+
+  it('shows a message’s attachments above its text, with renderAttachments', () => {
+    const renderAttachments = vi.fn((message: ChatMessage) => (
+      <span>{`Media of ${message.id}`}</span>
+    ));
+    renderThread({
+      renderAttachments,
+      messages: [
+        {...ada('m1', at(8, 9, 0), 'The agenda'), attachmentSummary: 'File'},
+        ada('m2', at(8, 9, 1), 'Lunch?')
+      ]
+    });
+
+    expect(spoken(items()[0]!).trim()).toBe('Ada Lovelace, 09:00: Media of m1The agenda');
+    // Asked only for a message that has some.
+    expect(renderAttachments.mock.calls.map(([message]) => message.id)).toEqual(['m1']);
+    expect(spoken(items()[1]!).trim()).toBe('Ada Lovelace, 09:01: Lunch?');
+  });
+
+  it('shows only the attachments of a message that has no text', () => {
+    const renderBody = vi.fn((message: ChatMessage) => <strong>{message.text}</strong>);
+    renderThread({
+      renderBody,
+      renderAttachments: message => <span>{`Media of ${message.id}`}</span>,
+      messages: [{...mine('m1', at(8, 9, 0), '', 'sending'), attachmentSummary: '2 photos'}]
+    });
+
+    expect(spoken(items()[0]!).trim()).toBe('You, 09:00: Media of m1Sending…');
+    expect(renderBody).not.toHaveBeenCalled();
+  });
+
+  it('shows no attachments on a deleted message, only its tombstone', () => {
+    const renderAttachments = vi.fn(() => <span>Media</span>);
+    renderThread({
+      renderAttachments,
+      messages: [
+        {
+          ...ada('m1', at(8, 9, 0), ''),
+          attachmentSummary: 'Photo',
+          deletedAt: at(8, 10, 0),
+          removedByModerator: false
+        }
+      ]
+    });
+
+    expect(spoken(items()[0]!).trim()).toBe('Ada Lovelace, 09:00: This message was deleted');
+    expect(renderAttachments).not.toHaveBeenCalled();
   });
 
   it('shows a message a moderator removed as a tombstone in its place, with its time', () => {
@@ -310,6 +426,39 @@ describe('ChatThread', () => {
     expect(
       progress.compareDocumentPosition(items()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+  });
+
+  it('opens with its first line above the oldest message, as text rather than a message', () => {
+    renderThread({startNote: 'You can read messages sent since you joined'});
+
+    const note = within(thread()).getByText('You can read messages sent since you joined');
+    // Screen readers reach it first, and it isn't one of the messages.
+    expect(
+      note.compareDocumentPosition(screen.getAllByRole('heading')[0]!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(note.closest('li, ol')).toBeNull();
+    expect(items()).toHaveLength(conversation.length);
+  });
+
+  it('keeps its first line until the oldest message is loaded', () => {
+    const {rerender} = renderThread({
+      startNote: 'You can read messages sent since you joined',
+      onLoadOlder: () => {},
+      isLoadingOlder: true
+    });
+
+    expect(screen.queryByText('You can read messages sent since you joined')).toBeNull();
+    rerender({onLoadOlder: undefined, isLoadingOlder: false});
+    expect(screen.getByText('You can read messages sent since you joined')).toBeDefined();
+  });
+
+  it('shows its first line with no messages yet', () => {
+    renderThread({messages: [], startNote: 'You can read messages sent since you joined'});
+
+    expect(
+      within(thread()).getByText('You can read messages sent since you joined')
+    ).toBeDefined();
   });
 });
 

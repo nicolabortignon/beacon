@@ -386,6 +386,10 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         | Action::UserDeactivated
         | Action::UserReactivated
         | Action::UserPhotoRemoved
+        | Action::UserPasswordChanged
+        | Action::UserPasswordResetLinkCreated
+        | Action::UserPasswordResetLinkRevoked
+        | Action::UserPasswordReset
         | Action::PostRemoved
         | Action::PostPinned
         | Action::PostUnpinned

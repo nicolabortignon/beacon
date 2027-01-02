@@ -80,7 +80,7 @@ describe('chatApi', () => {
   it('sends a message with its idempotency key', async () => {
     const requests = answerWith(() => json(messageFixture(1), {status: 201}));
 
-    await chatApi.send('c1', 'Hello', 'key-1');
+    await chatApi.send('c1', {body: 'Hello'}, 'key-1');
 
     const [send] = requests;
     expect(send?.method).toBe('POST');
@@ -88,6 +88,15 @@ describe('chatApi', () => {
     expect(send?.headers.get(IDEMPOTENCY_KEY_HEADER)).toBe('key-1');
     expect(send?.headers.get(CLIENT_HEADER)).toBe('web');
     expect(await send?.json()).toEqual({body: 'Hello'});
+  });
+
+  it('sends a message’s attachments, in order, with no text if need be', async () => {
+    const requests = answerWith(() => json(messageFixture(1), {status: 201}));
+    const attachments = [{id: 'up-1', altText: 'The new office'}, {id: 'up-2'}];
+
+    await chatApi.send('c1', {body: '', attachments}, 'key-2');
+
+    expect(await requests[0]?.json()).toEqual({body: '', attachments});
   });
 
   it('marks read up to a message, and leaves a group', async () => {
@@ -102,6 +111,21 @@ describe('chatApi', () => {
     expect(await read?.json()).toEqual({upTo: 'm5'});
     expect(leave?.method).toBe('DELETE');
     expect(pathOf(leave)).toBe('/api/v1/conversations/c1/members/me');
+  });
+
+  it('adds people to a group, sharing its history only when asked', async () => {
+    const requests = answerWith(() => json({items: []}));
+
+    await chatApi.addMembers('c1', {userIds: ['u1', 'u2'], shareHistory: true});
+    await chatApi.addMembers('c1', {userIds: ['u3']});
+
+    const [shared, plain] = requests;
+    expect(shared?.method).toBe('POST');
+    expect(pathOf(shared)).toBe('/api/v1/conversations/c1/members');
+    expect(shared?.headers.get(CLIENT_HEADER)).toBe('web');
+    expect(await shared?.json()).toEqual({userIds: ['u1', 'u2'], shareHistory: true});
+    // Left out, the server shares nothing.
+    expect(await plain?.json()).toEqual({userIds: ['u3']});
   });
 });
 

@@ -1,5 +1,5 @@
-//! Authentication: passwords, tokens, sessions (a cookie for web, a bearer token for mobile),
-//! CSRF checks and rate limits.
+//! Authentication: passwords (and changing them), tokens, sessions (a cookie for web, a bearer
+//! token for mobile), CSRF checks and rate limits.
 
 use std::fmt;
 
@@ -8,6 +8,7 @@ use serde::Deserialize;
 pub mod csrf;
 pub(crate) mod handlers;
 pub mod password;
+pub(crate) mod password_change;
 pub mod rate_limit;
 pub mod session;
 pub mod token;
