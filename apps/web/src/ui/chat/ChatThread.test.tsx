@@ -252,6 +252,23 @@ describe('ChatThread', () => {
     expect(document.activeElement).toBe(screen.getByRole('region'));
   });
 
+  it('draws its messages again only when they change, not whenever its page does', () => {
+    const renderBody = vi.fn((message: ChatMessage) => message.text);
+    const messages = [...conversation, mine('m5', at(8, 9, 11), 'Again?', 'failed')];
+    const props = {messages, renderBody, onRetry: vi.fn(), onDiscard: vi.fn()};
+    const {rerender} = renderThread(props);
+    expect(renderBody).toHaveBeenCalledTimes(messages.length);
+
+    // The page around it changes (an upload's progress, say): the same messages, and handlers
+    // that may be new each time.
+    rerender({...props, onRetry: vi.fn(), onDiscard: vi.fn(), typingNames: ['Ada Lovelace']});
+    expect(renderBody).toHaveBeenCalledTimes(messages.length);
+
+    // A new message is drawn, alone.
+    rerender({...props, messages: [...messages, ada('m6', at(8, 9, 12), 'Yes')]});
+    expect(renderBody).toHaveBeenCalledTimes(messages.length + 1);
+  });
+
   it('shows who is typing below the last message, without announcing it', () => {
     const {rerender} = renderThread();
 

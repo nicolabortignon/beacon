@@ -4,8 +4,10 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../meta' with {type: 'macro'};
 import {
   Fragment,
+  memo,
   type ReactNode,
   type UIEvent,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -427,16 +429,19 @@ export function ChatThread({
     requestOlder(metrics);
   }
 
-  // The message and its button go: focus stays in the thread, where the reader was.
-  const discard = useMemo(
-    () =>
-      onDiscard &&
-      ((messageId: string) => {
-        onDiscard(messageId);
-        scroller.current?.focus({preventScroll: true});
-      }),
-    [onDiscard]
-  );
+  // The messages' buttons call the handlers given last, through functions that stay the same:
+  // each message is drawn again only when it changes, not whenever the page around the thread
+  // does (as a file uploads), even if that passes new handlers each time.
+  const handlers = useRef({onRetry, onDiscard});
+  useLayoutEffect(() => {
+    handlers.current = {onRetry, onDiscard};
+  });
+  const retry = useCallback((messageId: string) => handlers.current.onRetry?.(messageId), []);
+  const discard = useCallback((messageId: string) => {
+    handlers.current.onDiscard?.(messageId);
+    // The message and its button go: focus stays in the thread, where the reader was.
+    scroller.current?.focus({preventScroll: true});
+  }, []);
 
   function showLatest() {
     const element = scroller.current;
@@ -484,8 +489,8 @@ export function ChatThread({
                           isGroupStart={index === 0}
                           isFirstInDay={groupIndex === 0 && index === 0}
                           receipt={receiptFor(message, lastOwnId)}
-                          onRetry={onRetry}
-                          onDiscard={discard}
+                          onRetry={onRetry && retry}
+                          onDiscard={onDiscard && discard}
                           renderBody={renderBody}
                           renderAttachments={renderAttachments}
                         />
@@ -528,9 +533,10 @@ interface MessageItemProps {
  * One message, as a list item that reads "Ada Lovelace, 14:05: Lunch?" (or "You, …", with
  * ", Not sent" when it failed). The visible group header repeats that, so it's hidden from
  * screen readers. Its images and files come first in the bubble, then its text, if it has any. A
- * deleted message shows what its tombstone says in place of both.
+ * deleted message shows what its tombstone says in place of both. Drawn again only when its props
+ * change.
  */
-function MessageItem({
+const MessageItem = memo(function MessageItem({
   message,
   isGroupStart,
   isFirstInDay,
@@ -635,4 +641,4 @@ function MessageItem({
       {receiptRow}
     </li>
   );
-}
+});

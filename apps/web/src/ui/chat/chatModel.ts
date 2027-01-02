@@ -212,10 +212,12 @@ export interface ChatReceipt {
   canRetry: boolean;
 }
 
-const RECEIPT_LABELS: Record<Exclude<ChatMessageStatus, 'failed'>, string> = {
-  sending: 'Sending…',
-  sent: 'Sent',
-  seen: 'Seen'
+// One object per receipt, so a message drawn again with the same receipt is seen to be unchanged.
+const RECEIPTS: Readonly<Record<ChatMessageStatus, ChatReceipt>> = {
+  sending: {label: 'Sending…', canRetry: false},
+  sent: {label: 'Sent', canRetry: false},
+  seen: {label: 'Seen', canRetry: false},
+  failed: {label: 'Not sent', canRetry: true}
 };
 
 /** The id of the reader's newest message in the thread, which carries the receipt. */
@@ -230,9 +232,8 @@ export function lastOwnMessageId(messages: readonly ChatMessage[]): string | nul
  */
 export function receiptFor(message: ChatMessage, lastOwnId: string | null): ChatReceipt | null {
   if (!message.isOwn || !message.status || isTombstone(message)) return null;
-  if (message.status === 'failed') return {label: 'Not sent', canRetry: true};
-  if (message.id !== lastOwnId) return null;
-  return {label: RECEIPT_LABELS[message.status], canRetry: false};
+  if (message.status !== 'failed' && message.id !== lastOwnId) return null;
+  return RECEIPTS[message.status];
 }
 
 /** Whether the reader's own `message` failed to send. */

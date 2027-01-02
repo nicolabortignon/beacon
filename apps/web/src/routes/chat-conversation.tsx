@@ -43,7 +43,7 @@ import {useLivePollInterval} from '../live';
 import {BeaconMarkdown} from '../posts/BeaconMarkdown';
 import {PostMedia} from '../posts/media/PostMedia';
 import {announce} from '../ui/announce';
-import {CHAT_MEDIA_WIDTH, ChatComposer, ChatThread} from '../ui/chat';
+import {CHAT_MEDIA_WIDTH, ChatComposer, type ChatMessage, ChatThread} from '../ui/chat';
 
 const centred = style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32});
 
@@ -182,6 +182,25 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
     },
     [queryClient, id]
   );
+  // The thread's callbacks change only with its messages, so what changes beside it (a file
+  // uploading, a character typed) doesn't draw every message again.
+  const retry = useCallback(
+    (messageId: string) => void retryMessage(queryClient, id, messageId),
+    [queryClient, id]
+  );
+  const {fetchNextPage} = messages;
+  const loadOlder = useCallback(() => void fetchNextPage(), [fetchNextPage]);
+  const {blocks, attachments: messageMedia} = content;
+  const renderBody = useCallback(
+    (message: ChatMessage) => <BeaconMarkdown blocks={blocks.get(message.id) ?? []} />,
+    [blocks]
+  );
+  const renderAttachments = useCallback(
+    (message: ChatMessage) => (
+      <PostMedia attachments={messageMedia.get(message.id) ?? []} imageSize={MESSAGE_IMAGE_SIZE} />
+    ),
+    [messageMedia]
+  );
   useMarkRead(id, {
     newest: newest && {id: newest.id, isOwn: newest.author.id === reader.id},
     lastReadMessageId: conversation.lastReadMessageId
@@ -214,19 +233,12 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
               messages={content.messages}
               aria-label={`Messages in ${title}`}
               lastReadMessageId={lastReadAtOpen}
-              onLoadOlder={messages.hasNextPage ? () => void messages.fetchNextPage() : undefined}
+              onLoadOlder={messages.hasNextPage ? loadOlder : undefined}
               isLoadingOlder={messages.isFetchingNextPage}
-              onRetry={messageId => void retryMessage(queryClient, id, messageId)}
+              onRetry={retry}
               onDiscard={discard}
-              renderBody={message => (
-                <BeaconMarkdown blocks={content.blocks.get(message.id) ?? []} />
-              )}
-              renderAttachments={message => (
-                <PostMedia
-                  attachments={content.attachments.get(message.id) ?? []}
-                  imageSize={MESSAGE_IMAGE_SIZE}
-                />
-              )}
+              renderBody={renderBody}
+              renderAttachments={renderAttachments}
             />
           ) : messages.isError ? (
             <InlineAlert variant="negative">
