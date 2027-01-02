@@ -57,6 +57,13 @@ pub fn can_manage_organisation(actor: OrgRole) -> bool {
     matches!(actor, OrgRole::Owner | OrgRole::Admin)
 }
 
+/// Whether `actor` may see the current deployment's numbers (Nunki): what's running, what the
+/// server uses and stores. Owners and admins, who run Beacon; nothing there is personal, but it
+/// describes the machine.
+pub fn can_view_deployment(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
 // People (Enif's admin console). Owners and admins run it; only owners touch the owner role, and
 // the organisation always keeps an active owner.
 
@@ -1527,6 +1534,16 @@ mod tests {
         let allowed: Vec<OrgRole> = ROLES
             .into_iter()
             .filter(|role| can_manage_organisation(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
+    }
+
+    #[test]
+    fn owners_and_admins_see_the_current_deployment() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_view_deployment(*role))
             .collect();
 
         assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);

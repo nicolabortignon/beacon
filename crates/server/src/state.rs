@@ -10,6 +10,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::auth::password::Passwords;
 use crate::auth::rate_limit::RateLimiter;
 use crate::config::{PublicUrl, TrustedProxies};
+use crate::deployment::{Deployment, Probe};
 use crate::http::health::Readiness;
 use crate::jobs::JobSignal;
 use crate::link_previews::LinkPreviews;
@@ -38,6 +39,7 @@ struct Inner {
     readiness: Readiness,
     sample_data: bool,
     realtime: Realtime,
+    deployment: Deployment,
 }
 
 impl AppState {
@@ -66,6 +68,7 @@ impl AppState {
                 readiness: Readiness::default(),
                 sample_data: false,
                 realtime: Realtime::default(),
+                deployment: Deployment::default(),
             }),
         }
     }
@@ -191,6 +194,21 @@ impl AppState {
     /// The realtime stream: its sockets, and the dispatcher's wake-up.
     pub fn realtime(&self) -> &Realtime {
         &self.inner.realtime
+    }
+
+    /// Reads the host from `probe` for the Current deployment page, for tests; servers read this
+    /// machine. Call before sharing the state.
+    pub fn with_deployment_probe(mut self, probe: Probe) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("the deployment probe is set before the state is shared")
+            .deployment = Deployment::new(probe);
+        self
+    }
+
+    /// The Current deployment page's per-process state: the host's readers, its CPU gauge and
+    /// cached numbers.
+    pub fn deployment(&self) -> &Deployment {
+        &self.inner.deployment
     }
 
     /// Whether owners may add and remove sample data.

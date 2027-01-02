@@ -62,6 +62,12 @@ pub trait MediaStore: Send + Sync + fmt::Debug + 'static {
     /// Bytes free for new media.
     fn available_space(&self) -> io::Result<u64>;
 
+    /// The size of the volume media is stored on, in bytes, for the Current deployment page.
+    /// Stores that can't tell say `Unsupported`.
+    fn total_space(&self) -> io::Result<u64> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     /// Deletes spooled files older than `age`: uploads cut off by a crash. Returns how many.
     fn remove_stale_spools(&self, age: Duration) -> BoxFuture<'_, io::Result<usize>>;
 }
@@ -228,6 +234,11 @@ impl MediaStore for LocalStore {
     fn available_space(&self) -> io::Result<u64> {
         let stats = rustix::fs::statvfs(&self.objects)?;
         Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
+    }
+
+    fn total_space(&self) -> io::Result<u64> {
+        let stats = rustix::fs::statvfs(&self.objects)?;
+        Ok(stats.f_blocks.saturating_mul(stats.f_frsize))
     }
 
     fn remove_stale_spools(&self, age: Duration) -> BoxFuture<'_, io::Result<usize>> {

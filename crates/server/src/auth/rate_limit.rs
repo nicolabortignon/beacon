@@ -86,6 +86,9 @@ pub enum Limit {
     /// Changes one owner or admin makes to how the organisation appears (its name, setting and
     /// removing its logo): 20 a minute.
     ManageOrganisation,
+    /// Reads of the Current deployment page by one owner or admin: 30 a minute (the page asks
+    /// twice a minute).
+    DeploymentStats,
 }
 
 impl Limit {
@@ -105,7 +108,11 @@ impl Limit {
             | Self::ManagePeople
             | Self::ManageGroups => 60,
             Self::Typeahead | Self::ChatRead => 300,
-            Self::Edit | Self::Upload | Self::LinkPreview | Self::ImportPreview => 30,
+            Self::Edit
+            | Self::Upload
+            | Self::LinkPreview
+            | Self::ImportPreview
+            | Self::DeploymentStats => 30,
             Self::Announce | Self::ImportPeople => 10,
         }
     }
