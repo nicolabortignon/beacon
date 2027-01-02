@@ -57,6 +57,8 @@ const section = style({display: 'flex', flexDirection: 'column', gap: 16});
 const heading = style({font: 'heading', color: 'heading', margin: 0, outlineStyle: 'none'});
 // Sentences keep a readable length on the page's whole width; the preview's table spans it.
 const text = style({font: 'body', color: 'body', margin: 0, ...measure()});
+// Alerts hold sentences too (S2's InlineAlert has no width of its own).
+const readable = style({...measure()});
 const list = style({font: 'body', color: 'body', margin: 0, paddingStart: 20});
 // Column names and values as typed: Geist Mono at 12px.
 const code = style({...metaFont(), color: 'body'});
@@ -246,7 +248,7 @@ function ChooseFile({
           Choose a file
         </StepHeading>
         {problems && (
-          <InlineAlert variant="negative" autoFocus>
+          <InlineAlert variant="negative" autoFocus styles={readable}>
             <Heading>This file can’t be imported</Heading>
             <Content>
               <ul className={list}>
@@ -362,7 +364,7 @@ function PreviewStep({
       </StepHeading>
       <p className={text}>{importSummary(counts)}</p>
       {counts.problem > 0 ? (
-        <InlineAlert variant="negative">
+        <InlineAlert variant="negative" styles={readable}>
           <Heading>
             {counts.problem === 1
               ? 'Fix 1 row before importing'
@@ -375,7 +377,7 @@ function PreviewStep({
         </InlineAlert>
       ) : (
         changes === 0 && (
-          <InlineAlert variant="informative">
+          <InlineAlert variant="informative" styles={readable}>
             <Heading>Nothing to change</Heading>
             <Content>Everyone in this file is already in Beacon as the file says.</Content>
           </InlineAlert>
@@ -428,7 +430,7 @@ function DoneStep({
       <h2 id="import-done" className={heading}>
         Imported
       </h2>
-      <InlineAlert variant="positive" autoFocus>
+      <InlineAlert variant="positive" autoFocus styles={readable}>
         <Heading>Import complete</Heading>
         <Content>
           {resultSummary(result.counts, result.invitesSent)}

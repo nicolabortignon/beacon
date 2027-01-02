@@ -48,6 +48,7 @@ import {groupHref, personHref, postHref} from '../lib/links';
 import {profileQuery, roleLine} from '../lib/people';
 import {useShowMore} from '../lib/useShowMore';
 import {MetaButton} from '../ui/MetaButton';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** Typing pauses this long before people are searched for the Person filter. */
@@ -81,6 +82,10 @@ const filterBar = style({
 // (688px). Inline-size containment keeps the region's width from depending on the table's,
 // whatever sizes the boxes around it.
 const tableRegion = style({minWidth: 0, width: 'full', contain: 'inline-size'});
+
+// The "Show more" controls hold a sentence when a page fails: it keeps a readable length on the
+// page's whole width.
+const readable = style({...measure()});
 
 const facts = style({
   display: 'grid',
@@ -226,7 +231,7 @@ export function AdminAuditPage() {
         </div>
       )}
       {log.hasNextPage && (
-        <div ref={controls}>
+        <div ref={controls} className={readable}>
           {log.isFetchNextPageError ? (
             <InlineAlert variant="negative">
               <Heading>More entries couldn’t be loaded</Heading>

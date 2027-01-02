@@ -41,7 +41,7 @@ import {useAnnounceResults} from '../lib/useAnnounceResults';
 import {useShowMore} from '../lib/useShowMore';
 import {InviteButton} from '../people-admin/InviteDialog';
 import {PersonActions} from '../people-admin/PersonActions';
-import {pageInset} from '../ui/layout' with {type: 'macro'};
+import {measure, pageInset} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** Typing pauses this long before the list is searched. */
@@ -187,6 +187,10 @@ const filterBar = style({
 
 const pageActions = style({display: 'flex', flexWrap: 'wrap', gap: 12});
 
+// Alerts and the "Show more" controls hold sentences: they keep a readable length on the page's
+// whole width (S2's InlineAlert has no width of its own).
+const readable = style({...measure()});
+
 // The table scrolls sideways inside its own region when its columns need more than the page has
 // (at 1024px, and on phones), never the page. Its columns' least widths (884px before, now 876)
 // are more than the 704px inside the page's padding at 1024px (688px beside a classic scrollbar),
@@ -250,7 +254,7 @@ export function AdminPeoplePage() {
         </div>
       }>
       {isOnlyOwner && (
-        <InlineAlert variant="informative">
+        <InlineAlert variant="informative" styles={readable}>
           <Heading>You’re the only owner</Heading>
           <Content>
             To hand on ownership or step down, first make someone else an owner: choose Change role
@@ -397,7 +401,7 @@ export function AdminPeoplePage() {
         </div>
       )}
       {people.hasNextPage && (
-        <div ref={controls}>
+        <div ref={controls} className={readable}>
           {people.isFetchNextPageError ? (
             <InlineAlert variant="negative">
               <Heading>More people couldn’t be loaded</Heading>

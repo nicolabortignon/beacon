@@ -40,6 +40,7 @@ import {groupHref} from '../lib/links';
 import {useCurrentUser} from '../lib/session';
 import {useAnnounceResults} from '../lib/useAnnounceResults';
 import {useShowMore} from '../lib/useShowMore';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {SearchFilter} from './admin-people';
 
@@ -72,6 +73,10 @@ const filterBar = style({
 // Inline-size containment keeps the region's width from depending on the table's, whatever sizes
 // the boxes around it.
 const tableRegion = style({minWidth: 0, width: 'full', contain: 'inline-size'});
+
+// Alerts and the "Show more" controls hold sentences: they keep a readable length on the page's
+// whole width (S2's InlineAlert has no width of its own).
+const readable = style({...measure()});
 
 /** How many groups the filters found, for the shared announcer. */
 function announcedGroups(count: number): string {
@@ -132,7 +137,7 @@ export function AdminGroupsPage() {
         'groups that are done, and delete or restore groups.'
       }>
       {withoutAdmin > 0 && !filters.needsAdmin && (
-        <InlineAlert variant="notice">
+        <InlineAlert variant="notice" styles={readable}>
           <Heading>{`${plural(withoutAdmin, 'group has', 'groups have')} no admin`}</Heading>
           <Content>
             Nobody can change their settings, manage their members or answer requests to join
@@ -307,7 +312,7 @@ export function AdminGroupsPage() {
         </div>
       )}
       {groups.hasNextPage && (
-        <div ref={controls}>
+        <div ref={controls} className={readable}>
           {groups.isFetchNextPageError ? (
             <InlineAlert variant="negative">
               <Heading>More groups couldn’t be loaded</Heading>
