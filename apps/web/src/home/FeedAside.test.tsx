@@ -47,7 +47,10 @@ async function panel(name: string): Promise<HTMLElement> {
   return heading.closest('section')!;
 }
 
-/** Waits until every panel has loaded: no list shows its spinner. */
+/**
+ * Waits until every panel has loaded: no list shows its spinner. (While a list loads, its one row
+ * is the spinner, so waiting for rows isn't enough.)
+ */
 async function loaded() {
   await waitFor(() => expect(screen.queryAllByRole('progressbar')).toHaveLength(0));
 }
@@ -68,7 +71,7 @@ describe('Announcements', () => {
 
     const announcements = await panel('Announcements');
     const list = within(announcements).getByRole('grid', {name: 'Latest announcements'});
-    await within(list).findAllByRole('row');
+    await loaded();
     const rows = within(list).getAllByRole('row');
     expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
       'Announcement number 5',
@@ -96,7 +99,7 @@ describe('Announcements', () => {
     );
 
     const list = within(await panel('Announcements')).getByRole('grid');
-    await within(list).findAllByRole('row');
+    await loaded();
     expect(within(list).getAllByRole('row').map(row => row.getAttribute('aria-label'))).toEqual([
       'Announcement number 2',
       'Announcement number 1'
@@ -110,7 +113,7 @@ describe('Announcements', () => {
     });
 
     const list = within(await panel('Announcements')).getByRole('grid');
-    await within(list).findAllByRole('row');
+    await loaded();
     expect(within(list).getAllByRole('row').map(row => row.getAttribute('aria-label'))).toEqual([
       'Announcement number 2',
       'Announcement number 1'
@@ -164,7 +167,7 @@ describe('Your groups', () => {
 
     const yours = await panel('Your groups');
     const list = within(yours).getByRole('grid', {name: 'Your groups'});
-    await within(list).findAllByRole('row');
+    await loaded();
     const rows = within(list).getAllByRole('row');
     // Everyone and Leadership posted on 30 December, after the others.
     expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
@@ -216,7 +219,7 @@ describe('Chats', () => {
 
     const chats = await panel('Chats');
     const list = within(chats).getByRole('grid', {name: 'Chats'});
-    await within(list).findAllByRole('row');
+    await loaded();
     const rows = within(list).getAllByRole('row');
     expect(rows).toHaveLength(5);
     expect(rows[0]?.getAttribute('aria-label')).toMatch(/^Design team, 3 people, 3 unread, /);
