@@ -88,8 +88,8 @@ const excerptText = style({font: 'body', margin: 0, lineClamp: 3, overflowWrap: 
  *   `Card` renders a plain `div` that takes no `tabIndex` and no role, so it can't be the `article`
  *   the strip below moves focus to when the banner before it goes; it's also a preview, 112–400px
  *   wide. A `Card href` is a link, which mustn't contain the Acknowledge button.
- * - **Composes.** S2 `Badge` (`neutral`, `subtle`) for the kind, S2 `Button` for Acknowledge, and a
- *   React Aria `Link` for the title (S2's standalone `Link` sets its own font).
+ * - **Composes.** S2 `Badge` (`neutral`, `subtle`, size `M`) for the kind, S2 `Button` for
+ *   Acknowledge, and a React Aria `Link` for the title (S2's standalone `Link` sets its own font).
  * - **Tokens.** `layer-1` with a 1px `gray-200` border (one separation method), `lg` radius, 16
  *   padding, gaps of 12 and 4; `title-lg` title, `body` excerpt, the meta line in Geist Mono 12/16
  *   `gray-700` (Beacon's meta rule); a `focus-ring` outline.
@@ -123,7 +123,13 @@ export function AnnouncementBanner({
       data-announcement-id={id}
       className={banner}>
       <div className={header}>
-        <Badge variant="neutral" fillStyle="subtle" styles={style({alignSelf: 'start'})}>
+        {/* Size M: its label is 14px, in Switzer by Beacon's type rule. S2's default, S, sets 12px
+            in the sans, which the rule keeps for Geist Mono. */}
+        <Badge
+          variant="neutral"
+          fillStyle="subtle"
+          size="M"
+          styles={style({alignSelf: 'start'})}>
           Announcement
         </Badge>
         <h2 id={titleId} className={title}>
