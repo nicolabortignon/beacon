@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+An avatar group arrives in the mobile app's building blocks: overlapping avatars with "+3" for the rest, heard once by screen readers.
+
 ### Added
 - An avatar group among the mobile app's building blocks, as in Spectrum 2: a few people's avatars in an overlapping row, each outlined in the colour behind it, with "+3" after them when there are more people than avatars shown. Screen readers hear the group once, as "Ada, Ben and 3 others", rather than each avatar. It flips for right-to-left languages. Group conversations, and later who has seen a message, will use it. Avatars smaller than 28 points, as in the smallest groups, show one initial so it fits.
 
