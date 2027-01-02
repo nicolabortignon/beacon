@@ -713,6 +713,7 @@ pub(crate) async fn replies(
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`group_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn update(
@@ -735,6 +736,9 @@ pub(crate) async fn update(
         .await?;
     let (body, extracted) = checked?;
     if body != current.body {
+        state
+            .rate_limiter()
+            .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
         sqlx::query(
             "insert into comment_revisions (id, comment_id, body, edited_by) \
              values ($1, $2, $3, $4)",
@@ -791,6 +795,7 @@ pub(crate) async fn update(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn delete(
@@ -809,6 +814,15 @@ pub(crate) async fn delete(
             )?)
         })
         .await?;
+    // Taking down someone else's comment is moderation, and counts as moderation does.
+    let limit = if comment.by(&auth.user) {
+        Limit::Edit
+    } else {
+        Limit::Moderate
+    };
+    state
+        .rate_limiter()
+        .check(&[(limit, rate_limit::user_key(auth.user.id))])?;
     delete_for_everyone(
         &mut tx,
         Deletion {

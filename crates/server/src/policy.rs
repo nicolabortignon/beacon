@@ -250,10 +250,7 @@ impl Actor {
 
     /// A group admin or moderator.
     fn moderates(&self) -> bool {
-        matches!(
-            self.group_role,
-            Some(GroupRole::Admin | GroupRole::Moderator)
-        )
+        self.group_role.is_some_and(moderating_role)
     }
 
     fn is_group_admin(&self) -> bool {
@@ -1184,8 +1181,7 @@ pub fn moderate_case(
     group_deleted: bool,
 ) -> Decision {
     let org_admin = matches!(org_role, OrgRole::Owner | OrgRole::Admin);
-    let group_moderator =
-        !group_deleted && matches!(group_role, Some(GroupRole::Admin | GroupRole::Moderator));
+    let group_moderator = !group_deleted && group_role.is_some_and(moderating_role);
     let allowed = match kind {
         ContentKind::Post | ContentKind::Comment => org_admin || group_moderator,
         ContentKind::Message => org_admin,
@@ -1354,13 +1350,30 @@ macro_rules! sql_moderates_any_case {
 }
 pub(crate) use sql_moderates_any_case;
 
+/// The group roles that moderate a group: its admins and moderators.
+pub fn moderating_role(role: GroupRole) -> bool {
+    matches!(role, GroupRole::Admin | GroupRole::Moderator)
+}
+
+/// SQL for [`moderating_role`]: whether membership `$member` (a table alias, such as `"gm"`) is
+/// one that moderates its group. A literal for `concat!`.
+macro_rules! sql_moderating_role {
+    ($member:literal) => {
+        concat!("(", $member, ".role in ('admin', 'moderator'))")
+    };
+}
+pub(crate) use sql_moderating_role;
+
 /// SQL for [`moderate_case`] as it answers group admins and moderators whose organisation role is
 /// member: whether the caller moderates case `mc`, where `gm` is the caller's membership of the
 /// case's group and `mg` that group (not while it's deleted). A literal for `concat!`.
 macro_rules! sql_moderates_group_case {
     () => {
-        "(mc.content_kind <> 'message' and gm.role in ('admin', 'moderator') \
-          and mc.author_id <> gm.user_id and mg.deleted_at is null)"
+        concat!(
+            "(mc.content_kind <> 'message' and ",
+            $crate::policy::sql_moderating_role!("gm"),
+            " and mc.author_id <> gm.user_id and mg.deleted_at is null)"
+        )
     };
 }
 pub(crate) use sql_moderates_group_case;
@@ -1398,6 +1411,18 @@ pub(crate) use sql_sees_message;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sql_moderating_roles_are_the_rules() {
+        let sql = sql_moderating_role!("m");
+        for role in [GroupRole::Admin, GroupRole::Moderator, GroupRole::Member] {
+            assert_eq!(
+                sql.contains(&format!("'{}'", role.as_str())),
+                moderating_role(role),
+                "{role:?}"
+            );
+        }
+    }
 
     const ROLES: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
 

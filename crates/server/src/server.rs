@@ -36,7 +36,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .with_trusted_proxies(config.trusted_proxies.clone())
         .with_media(media.clone())
         .with_link_previews(link_previews)
-        .with_sample_data(config.sample_data);
+        .with_sample_data(config.sample_data)
+        .with_hsts_max_age(config.hsts_max_age);
+    if let Some(max_age) = config.hsts_max_age {
+        tracing::info!(
+            max_age,
+            "HSTS is on over HTTPS (BEACON_HSTS_MAX_AGE); it covers every port of this host name"
+        );
+    }
     if config.sample_data {
         tracing::info!("owners may add and remove sample data (BEACON_SAMPLE_DATA=on)");
     }

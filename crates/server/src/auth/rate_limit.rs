@@ -1,10 +1,11 @@
-//! In-memory rate limits for the public endpoints that check secrets (sign-in, setup and invite
-//! acceptance), for creating posts, comments and groups, for editing posts, for reactions, votes
-//! and acknowledgements, for view reports, for uploads and link previews, for publishing
-//! announcements, for marking notifications read, for searches and typeahead, for opening
-//! realtime sockets, for sending chat messages and marking conversations read, and for reporting
-//! content and deciding reports. An attempt counts against every (limit, key) it carries, each
-//! over its own sliding window. Limits are per server process, which is fine for one replica.
+//! In-memory rate limits for the public endpoints that check secrets (sign-in, setup, invite
+//! previews and acceptance), and for every kind of change people make: creating, editing and
+//! deleting posts and comments, group settings and membership, reactions, votes and
+//! acknowledgements, view reports, uploads and link previews, announcements, marking
+//! notifications and the feed read, profiles and preferences, chat, reports and moderation, and
+//! the admin consoles; and for searches, typeahead and opening realtime sockets. An attempt counts
+//! against every (limit, key) it carries, each over its own sliding window. Limits are per server
+//! process, which is fine for one replica.
 //!
 //! Sign-in counts failures only (a successful attempt is forgiven). Each address gets 10
 //! failures a minute. Each email gets 50 failures in 15 minutes, but that cap only holds back
@@ -37,26 +38,34 @@ pub enum Limit {
     Setup,
     /// `POST /invites/{token}/accept`, per IP address and per invite: 10 a minute.
     InviteAccept,
+    /// `GET /invites/{token}/preview`, per IP address: 30 a minute. Unauthenticated, and each
+    /// one looks a token up.
+    InvitePreview,
     /// Posts, comments and groups created by one person, together: 20 a minute.
     Create,
     /// Reactions, poll votes and announcement acknowledgements by one person: 120 a minute.
     React,
     /// Requests reporting which posts one person has seen: 60 a minute.
     ViewReport,
-    /// Edits one person makes to posts, and to chat conversations (renaming them, adding and
-    /// removing people, changing roles): 30 a minute.
+    /// Edits and deletions one person makes, together: 30 a minute. Editing posts and
+    /// comments, deleting their own, pinning and unpinning, closing polls; group settings (editing,
+    /// archiving, unarchiving); ending and unpublishing announcements; chat conversations
+    /// (renaming them, adding and removing people, changing roles); and their own profile and
+    /// preferences.
     Edit,
     /// Files one person uploads: 30 a minute.
     Upload,
     /// Link previews one person asks for: 30 a minute.
     LinkPreview,
-    /// Requests marking one person's notifications read, one or all: 120 a minute.
+    /// Requests marking one person's notifications read, one or all, and their home feed seen:
+    /// 120 a minute.
     MarkRead,
     /// Announcements one person publishes: 10 an hour.
     Announce,
     /// Searches by one person: 60 a minute.
     Search,
-    /// Typeahead suggestions one person asks for, as they type: 300 a minute.
+    /// Typeahead suggestions and directory searches one person asks for, as they type: 300 a
+    /// minute.
     Typeahead,
     /// Realtime sockets one person opens: 30 a minute, so a client reconnecting in a loop
     /// can't make the server replay for it over and over.
@@ -69,7 +78,8 @@ pub enum Limit {
     /// New reports one person makes about posts, comments and chat messages: 20 an hour, far
     /// above what anyone reports by hand, and low enough that nobody floods the queue.
     Report,
-    /// Decisions one moderator makes about reports (dismissing, removing): 60 a minute.
+    /// Decisions one moderator makes about reports (dismissing, removing), and posts and
+    /// comments they delete that aren't their own: 60 a minute.
     Moderate,
     /// Changes one owner or admin makes to people (invites, new links and revoking them; role
     /// changes; deactivating and reactivating): 60 a minute, so a stolen admin session can't
@@ -86,6 +96,11 @@ pub enum Limit {
     /// Changes one owner or admin makes to how the organisation appears (its name, setting and
     /// removing its logo): 20 a minute.
     ManageOrganisation,
+    /// Changes one person makes to groups' members: joining, asking to join and cancelling,
+    /// leaving, approving and declining requests, adding and removing people, changing their
+    /// roles. 60 a minute, so nobody floods a group's admins with requests or its members with
+    /// comings and goings.
+    Membership,
 }
 
 impl Limit {
@@ -103,9 +118,14 @@ impl Limit {
             | Self::ChatMessage
             | Self::Moderate
             | Self::ManagePeople
-            | Self::ManageGroups => 60,
+            | Self::ManageGroups
+            | Self::Membership => 60,
             Self::Typeahead | Self::ChatRead => 300,
-            Self::Edit | Self::Upload | Self::LinkPreview | Self::ImportPreview => 30,
+            Self::Edit
+            | Self::Upload
+            | Self::LinkPreview
+            | Self::ImportPreview
+            | Self::InvitePreview => 30,
             Self::Announce | Self::ImportPeople => 10,
         }
     }

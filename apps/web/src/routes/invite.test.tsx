@@ -173,6 +173,36 @@ describe('invite page', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Password')));
   });
 
+  it('says what the server found wrong with the password', async () => {
+    const reason =
+      "Choose a password that isn't based on your name, your email address or your " +
+      "organisation's name.";
+    const {user} = renderInvite({
+      'POST /api/v1/invites/:token/accept': () =>
+        problem(422, 'weak_password', {
+          detail: reason,
+          errors: [{field: 'password', message: reason}]
+        })
+    });
+
+    await accept(user);
+
+    expect(await screen.findByText(reason)).toBeDefined();
+    expect(screen.queryByText(/too easy to guess/)).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Password')));
+  });
+
+  it('shows the password rules, names and the organisation included', async () => {
+    renderInvite();
+
+    expect(
+      await screen.findByText(
+        'Use at least 12 characters. Avoid common passwords, your name, your email address and ' +
+          'your organisation’s name.'
+      )
+    ).toBeDefined();
+  });
+
   it('explains when the email address already has an account', async () => {
     const {user} = renderInvite({
       'POST /api/v1/invites/:token/accept': () => problem(409, 'email_taken')

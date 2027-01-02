@@ -50,7 +50,12 @@ pub fn app(state: AppState) -> Router {
         // The nested fallback covers `/api` and `/api/<anything>` but not `/api/` itself.
         .route("/api/", any(problem::not_found))
         .merge(static_files::routes(state.web_dir()));
-    middleware::wrap(router).with_state(state)
+    middleware::wrap(router)
+        .layer(from_fn_with_state(
+            state.clone(),
+            middleware::strict_transport_security,
+        ))
+        .with_state(state)
 }
 
 /// The API endpoints described in the OpenAPI document, relative to [`API_PREFIX`]. Routes and
