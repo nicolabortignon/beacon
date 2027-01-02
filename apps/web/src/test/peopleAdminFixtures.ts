@@ -138,9 +138,11 @@ export function peopleRoutes(
       return json({invite: inviteFor(person, by), inviteUrl: INVITE_URL}, {status: 201});
     },
     'POST /api/v1/admin/people/:id/password-reset': ({params}) =>
-      people.some(person => person.id === params.id)
+      update(params.id!, {passwordResetExpiresAt: RESET_EXPIRES_AT})
         ? json({resetUrl: RESET_URL, expiresAt: RESET_EXPIRES_AT}, {status: 201})
         : problem(404, 'not_found'),
+    'DELETE /api/v1/admin/people/:id/password-reset': ({params}) =>
+      update(params.id!, {passwordResetExpiresAt: null}) ? noContent() : problem(404, 'not_found'),
     'DELETE /api/v1/admin/people/:id/invite': ({params}) => {
       people = people.filter(person => person.id !== params.id);
       return noContent();

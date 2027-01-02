@@ -160,6 +160,13 @@ export const peopleAdminApi = {
       api.POST('/api/v1/admin/people/{id}/password-reset', {
         params: {path: {id}}
       })
+    ),
+  /** Stops their pending reset link working (Hadar); nothing happens without one. */
+  revokeResetLink: (id: string) =>
+    contractData(
+      api.DELETE('/api/v1/admin/people/{id}/password-reset', {
+        params: {path: {id}}
+      })
     )
 };
 

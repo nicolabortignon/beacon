@@ -8,8 +8,12 @@ import {listed, peopleRoutes, RESET_EXPIRES_AT, RESET_URL} from '../test/peopleA
 import {renderApp} from '../test/renderApp';
 
 /** Admin › People with Maya (owner), Priya (admin) and Theo (member). */
-function renderPeople({user = owner, routes = {}}: {user?: User; routes?: MockRoutes} = {}) {
-  const people: AdminPerson[] = [listed(owner), listed(admin), listed(member)];
+function renderPeople({
+  user = owner,
+  routes = {},
+  theo = {}
+}: {user?: User; routes?: MockRoutes; theo?: Partial<AdminPerson>} = {}) {
+  const people: AdminPerson[] = [listed(owner), listed(admin), listed(member, theo)];
   const server = peopleRoutes(people, user);
   return renderApp('/admin/people', {user, routes: {...server.routes, ...routes}});
 }
@@ -130,6 +134,63 @@ describe('admin: password reset links', () => {
     } finally {
       if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
     }
+  });
+
+  it('offers no revoking when no link is pending', async () => {
+    const {user} = renderPeople();
+
+    const dialog = await openResetDialog(user);
+
+    expect(within(dialog).queryByRole('button', {name: 'Revoke link'})).toBeNull();
+    expect(dialog.textContent).not.toContain('pending');
+  });
+
+  it('says when a link is pending, and revokes it', async () => {
+    const {user, api} = renderPeople({theo: {passwordResetExpiresAt: RESET_EXPIRES_AT}});
+    const dialog = await openResetDialog(user);
+    expect(dialog.textContent).toContain(
+      `Theo Mensah has a reset link that works until ${formatDateTime(RESET_EXPIRES_AT)}.`
+    );
+
+    await user.click(within(dialog).getByRole('button', {name: 'Revoke link'}));
+
+    expect(await screen.findByText('Reset link for Theo Mensah revoked')).toBeDefined();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const [revoke] = api.calls('DELETE /api/v1/admin/people/:id/password-reset');
+    expect(revoke?.path).toBe(`/api/v1/admin/people/${member.id}/password-reset`);
+    expect(revoke?.headers.get('X-Beacon-Client')).toBe('web');
+    expect(api.calls('POST /api/v1/admin/people/:id/password-reset')).toHaveLength(0);
+    // The list learns there's nothing pending any more.
+    const again = await openResetDialog(user);
+    await waitFor(() =>
+      expect(within(again).queryByRole('button', {name: 'Revoke link'})).toBeNull()
+    );
+  });
+
+  it('says why revoking failed, in the dialog', async () => {
+    const {user} = renderPeople({
+      theo: {passwordResetExpiresAt: RESET_EXPIRES_AT},
+      routes: {'DELETE /api/v1/admin/people/:id/password-reset': () => problem(403, 'forbidden')}
+    });
+    const dialog = await openResetDialog(user);
+
+    await user.click(within(dialog).getByRole('button', {name: 'Revoke link'}));
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('You don’t have permission to do that.');
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+  });
+
+  it('shows a new link as pending once it’s made', async () => {
+    const {user} = renderPeople();
+    const dialog = await openResetDialog(user);
+    await user.click(within(dialog).getByRole('button', {name: 'Create link'}));
+    await user.click(await within(dialog).findByRole('button', {name: 'Done'}));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    const again = await openResetDialog(user);
+
+    expect(await within(again).findByRole('button', {name: 'Revoke link'})).toBeDefined();
   });
 
   it('is offered to admins for members, but not for other admins', async () => {

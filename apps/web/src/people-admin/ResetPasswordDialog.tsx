@@ -13,11 +13,11 @@ import {
 } from '@react-spectrum/s2';
 import CopyIcon from '@react-spectrum/s2/icons/Copy';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {useMutation} from '@tanstack/react-query';
+import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {useRef, useState} from 'react';
 import {errorMessage} from '../lib/errors';
 import {formatDateTime} from '../lib/format';
-import {peopleAdminApi, personName} from '../lib/peopleAdmin';
+import {ADMIN_PEOPLE_KEY, peopleAdminApi, personName} from '../lib/peopleAdmin';
 import {toast} from '../lib/toast';
 
 const body = style({font: 'body', color: 'body', margin: 0});
@@ -25,25 +25,43 @@ const stack = style({display: 'flex', flexDirection: 'column', gap: 16});
 
 /**
  * "Create password reset link…" (Hadar): confirm, since any earlier link stops working, then the
- * link, shown once, to copy and send by hand. Its state lives here, above the S2 `Dialog`, which
- * renders its children more than once to lay them out.
+ * link, shown once, to copy and send by hand. A pending link can be revoked from here instead.
+ * Its state lives here, above the S2 `Dialog`, which renders its children more than once to lay
+ * them out.
  */
 export function CreateResetLink({person, onDone}: {person: AdminPerson; onDone: () => void}) {
   const name = personName(person);
+  const queryClient = useQueryClient();
   const [created, setCreated] = useState<PasswordResetLink | null>(null);
   const [failure, setFailure] = useState<{
     id: number;
     message: string;
   } | null>(null);
+  const failed = (error: unknown) =>
+    setFailure(previous => ({
+      id: (previous?.id ?? 0) + 1,
+      message: errorMessage(error)
+    }));
+  // The console shows whether a link is pending: it learns of every change here.
+  const refresh = () => queryClient.invalidateQueries({queryKey: ADMIN_PEOPLE_KEY});
   const create = useMutation({
     mutationFn: () => peopleAdminApi.createResetLink(person.id),
-    onSuccess: setCreated,
-    onError: error =>
-      setFailure(previous => ({
-        id: (previous?.id ?? 0) + 1,
-        message: errorMessage(error)
-      }))
+    onSuccess: link => {
+      setCreated(link);
+      void refresh();
+    },
+    onError: failed
   });
+  const revoke = useMutation({
+    mutationFn: () => peopleAdminApi.revokeResetLink(person.id),
+    onSuccess: () => {
+      toast('positive', `Reset link for ${name} revoked`);
+      void refresh();
+      onDone();
+    },
+    onError: failed
+  });
+  const pendingUntil = person.passwordResetExpiresAt;
   if (created) {
     return (
       <Dialog>
@@ -76,13 +94,32 @@ export function CreateResetLink({person, onDone}: {person: AdminPerson; onDone: 
             Their current password keeps working until they use it. Using it signs them out
             everywhere.
           </p>
+          {pendingUntil && (
+            <p className={body}>
+              {`${name} has a reset link that works until ${formatDateTime(pendingUntil)}. ` +
+                'Revoke it if it went to the wrong person or isn’t needed any more.'}
+            </p>
+          )}
         </div>
       </Content>
       <ButtonGroup>
         <Button variant="secondary" onPress={onDone}>
           Cancel
         </Button>
-        <Button variant="accent" isPending={create.isPending} onPress={() => create.mutate()}>
+        {pendingUntil && (
+          <Button
+            variant="secondary"
+            isPending={revoke.isPending}
+            isDisabled={create.isPending}
+            onPress={() => revoke.mutate()}>
+            Revoke link
+          </Button>
+        )}
+        <Button
+          variant="accent"
+          isPending={create.isPending}
+          isDisabled={revoke.isPending}
+          onPress={() => create.mutate()}>
           Create link
         </Button>
       </ButtonGroup>
