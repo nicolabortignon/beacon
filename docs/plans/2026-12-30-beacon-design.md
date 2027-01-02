@@ -332,7 +332,10 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 29 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | 0.0.40 (part 1 of 3: groups oversight, privacy, appointing admins); 0.0.45 (part 2 of 3: deleting and restoring groups); 0.0.48 (part 3 of 3: the organisation's name and logo) |
 | 30 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | 0.0.47 |
 | 31 | **Gienah** | Images decoded in a separate process with memory and time limits, as defence in depth against decoder bugs | server, dark | — | F12, F34 | 0.0.37 |
-| 32 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | |
+| 32 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | 0.0.52 (mobile dependency advisories) |
+| 33 | **Miaplacidus** | Headings (Paragraph, Heading 1 to 3) and lists in the post editor's toolbar, on web and mobile (the owner, 2027-01-02) | web, mobile | — | — | 0.0.51 |
+| 34 | **Mirfak** | Images anywhere in a post, between its paragraphs, not only as a gallery at the end (the owner, 2027-01-02) | server, web, mobile | — | F12 | |
+| 35 | **Nunki** | Current deployment: a page for owners and admins, linked from the footer, with disk, memory and CPU use, refreshed regularly and kept over time (the owner, 2027-01-02) | server, web | footer link | — | |
 
 
 When the queue is done, the next release is **0.1.0, the MVP**.
