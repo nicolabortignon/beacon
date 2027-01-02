@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.33] - 2027-01-02
+
 Chat in the mobile app: your conversations in the Chat tab, live, with unread counts.
 
 ### Added
