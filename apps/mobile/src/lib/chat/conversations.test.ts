@@ -123,6 +123,7 @@ describe('conversationsReducer', () => {
         id: messageId(20),
         author: ada,
         excerpt: null,
+        attachmentCount: 0,
         createdAt: tombstone.createdAt,
         ...removal,
       });

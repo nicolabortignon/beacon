@@ -123,7 +123,7 @@ pub struct SetPhotoRequest {
         (status = 200, description = "The caller's account, with the new photo.", body = User),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller was deactivated while the request waited.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed` on `uploadId`: not one of the caller's uploads that no post or chat message has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`: 10 new photos an hour, or 10 images of the caller's waiting to be processed.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`busy`: the server is busy with other images, and this one waited 2 minutes for its turn. Try again after the `Retry-After` header's seconds (30).", body = Problem, content_type = "application/problem+json"),
     ),
@@ -198,14 +198,17 @@ async fn take_back(db: &sqlx::PgPool, media: &Media, row: &MediaRow) {
     }
 }
 
-/// The upload `id` if the caller may make it their photo: theirs, on no post, an image, and at
-/// least 128 px on each side, as uploaded and in its `large` variant. `validation_failed` on
-/// `uploadId` otherwise.
+/// The upload `id` if the caller may make it their photo: theirs, on no post or chat message (by
+/// its attachment rows as well as `attached_at`, so no attachment ever becomes something anyone
+/// signed in can see), an image, and at least 128 px on each side, as uploaded and in its `large`
+/// variant. `validation_failed` on `uploadId` otherwise.
 async fn usable_upload(auth: &AuthSession, id: Uuid) -> Result<MediaRow, ApiError> {
     let row = sqlx::query_as::<_, MediaRow>(concat!(
         "select ",
         media_columns!(),
-        " from media m where m.id = $1"
+        " from media m where m.id = $1 \
+         and not exists (select 1 from post_attachments pa where pa.media_id = m.id) \
+         and not exists (select 1 from chat_message_attachments cma where cma.media_id = m.id)"
     ))
     .bind(id)
     .fetch_optional(&auth.db)

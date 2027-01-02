@@ -1,6 +1,8 @@
-//! Attachments: the uploads a post shows, in display order, with descriptions for images.
-//! Creating and editing a post check the list with [`check_list`] and [`check_uploads`], then
-//! make it the post's with [`replace`]; loading posts reads it with [`of_posts`].
+//! Attachments: the uploads a post or chat message shows, in display order, with descriptions
+//! for images. Creating and editing a post check the list with [`check_list`] and
+//! [`check_uploads`], then make it the post's with [`replace`]; loading posts reads it with
+//! [`of_posts`]. Sending a chat message checks it the same way and attaches it with
+//! [`attach_to_message`], for good: loading messages reads it with [`of_messages`].
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,15 +12,15 @@ use uuid::Uuid;
 use super::{Attachment, AttachmentInput, AttachmentKind, MediaRow, media_columns};
 use crate::http::{ApiError, FieldError};
 
-/// Most attachments on one post.
+/// Most attachments on one post or chat message.
 pub const MAX_ATTACHMENTS: usize = 10;
 /// Longest image description, in characters after trimming.
 pub const MAX_ALT_TEXT: usize = 1_000;
 
-/// Why an upload can't be attached: it's someone else's, on another post, deleted or unknown.
-/// One message for all of them, so nobody learns about other people's uploads.
-const UNAVAILABLE: &str =
-    "This upload isn't available: it may be on another post or deleted. Upload the file again.";
+/// Why an upload can't be attached: it's someone else's, on another post or message, deleted or
+/// unknown. One message for all of them, so nobody learns about other people's uploads.
+const UNAVAILABLE: &str = "This upload isn't available: it may be attached elsewhere or deleted. \
+     Upload the file again.";
 
 /// An attachment as asked for: an upload and its description, trimmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,8 +93,9 @@ struct Candidate {
 }
 
 /// Locks the items `wanted` names until the transaction ends, and checks that each can be on
-/// `post` (`None` while it's being created): an upload of `owner`'s that no post has, or one of
-/// `post`'s own attachments. Only images take a description.
+/// `post` (`None` while it's being created, and for a chat message): an upload of `owner`'s that
+/// nothing has taken (`attached_at`, set by posts and messages alike), or one of `post`'s own
+/// attachments. Only images take a description.
 pub(crate) async fn check_uploads(
     conn: &mut PgConnection,
     owner: Uuid,
@@ -205,6 +208,96 @@ pub(crate) async fn replace(
         .execute(&mut *conn)
         .await?;
     Ok(true)
+}
+
+/// Makes `wanted` the attachments of chat message `message`, in order, for good: a message's
+/// attachments never change. Call after [`check_uploads`] (with no post), in its transaction.
+pub(crate) async fn attach_to_message(
+    conn: &mut PgConnection,
+    message: Uuid,
+    wanted: &[Wanted],
+) -> Result<(), sqlx::Error> {
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = wanted.iter().map(|wanted| wanted.id).collect();
+    let positions: Vec<i16> = (0..).take(wanted.len()).collect();
+    let alt_texts: Vec<&str> = wanted
+        .iter()
+        .map(|wanted| wanted.alt_text.as_str())
+        .collect();
+    sqlx::query(
+        "insert into chat_message_attachments (message_id, media_id, position, alt_text) \
+         select $1, t.id, t.position, t.alt_text \
+         from unnest($2::uuid[], $3::int2[], $4::text[]) as t (id, position, alt_text)",
+    )
+    .bind(message)
+    .bind(&ids)
+    .bind(&positions)
+    .bind(&alt_texts)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("update media set attached_at = now() where id = any($1)")
+        .bind(&ids)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Loads the attachments of the chat messages `$1` (a `uuid[]`), in display order: one query for
+/// a page, by the attachments' primary key. Rows of [`AttachedToMessage`].
+pub const CHAT_ATTACHMENTS_SQL: &str = concat!(
+    "select cma.message_id, cma.alt_text, ",
+    media_columns!(),
+    " from chat_message_attachments cma join media m on m.id = cma.media_id \
+     where cma.message_id = any($1) order by cma.message_id, cma.position"
+);
+
+/// A chat message's attachment, with its message.
+#[derive(Debug, sqlx::FromRow)]
+struct AttachedToMessage {
+    message_id: Uuid,
+    alt_text: String,
+    #[sqlx(flatten)]
+    media: MediaRow,
+}
+
+/// The attachments of each of `messages`, in display order. Pass only messages that aren't
+/// deleted: a tombstone shows none.
+pub(crate) async fn of_messages<'e>(
+    db: impl PgExecutor<'e>,
+    messages: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<Attachment>>, sqlx::Error> {
+    if messages.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<AttachedToMessage> = sqlx::query_as(CHAT_ATTACHMENTS_SQL)
+        .bind(messages)
+        .fetch_all(db)
+        .await?;
+    let mut attachments: HashMap<Uuid, Vec<Attachment>> = HashMap::new();
+    for row in rows {
+        attachments
+            .entry(row.message_id)
+            .or_default()
+            .push(row.media.into_attachment(row.alt_text));
+    }
+    Ok(attachments)
+}
+
+/// Chat message `message`'s attachments as they were sent: their IDs and descriptions, in
+/// display order.
+pub(crate) async fn listed_on_message<'e>(
+    db: impl PgExecutor<'e>,
+    message: Uuid,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "select media_id, alt_text from chat_message_attachments where message_id = $1 \
+         order by position",
+    )
+    .bind(message)
+    .fetch_all(db)
+    .await
 }
 
 /// A post's attachment, with its post.

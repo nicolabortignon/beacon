@@ -49,6 +49,7 @@ function cached() {
     id: messageId(4),
     author: messageFixture(4).author,
     excerpt: 'Message number 4',
+    attachmentCount: 0,
     createdAt: messageTime(4),
     deletedAt: null,
     removedByModerator: false
