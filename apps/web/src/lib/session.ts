@@ -1,7 +1,7 @@
 import type {OrgRole, SessionResponse, User} from '@beacon/core';
 import {type QueryClient, queryOptions, useQuery} from '@tanstack/react-query';
 import {accountsApi} from './accounts';
-import {isUnauthorized} from './http';
+import {isUnauthorized, problemOf} from './http';
 import {keepUnsentPosts, restoreKeptUnsentPosts} from './unsent';
 
 export const sessionQueryKey = ['session'] as const;
@@ -25,21 +25,42 @@ export const setupStatusQuery = queryOptions({
   staleTime: Infinity
 });
 
-/** For route guards: the session from the cache or the server, or null when signed out. */
-export async function loadSession(queryClient: QueryClient): Promise<SessionResponse | null> {
+/**
+ * Why a session ended, when the sign-in page should say so: the person's password was changed
+ * or reset, on another device or with a reset link (Hadar).
+ */
+export type SignedOutReason = 'password_changed';
+
+/** The reason a 401 gives for the session ending, if it's one the sign-in page explains. */
+export function signedOutReason(error: unknown): SignedOutReason | undefined {
+  return problemOf(error)?.code === 'password_changed' ? 'password_changed' : undefined;
+}
+
+/**
+ * For route guards: the session from the cache or the server, or none (`session: null`) and, when
+ * the server said, why it ended.
+ */
+export async function loadSessionOrReason(
+  queryClient: QueryClient
+): Promise<{session: SessionResponse} | {session: null; reason: SignedOutReason | undefined}> {
   try {
-    return await queryClient.ensureQueryData(sessionQuery);
+    return {session: await queryClient.ensureQueryData(sessionQuery)};
   } catch (error) {
-    if (isUnauthorized(error)) return null;
+    if (isUnauthorized(error)) return {session: null, reason: signedOutReason(error)};
     throw error;
   }
 }
 
+/** For route guards: the session from the cache or the server, or null when signed out. */
+export async function loadSession(queryClient: QueryClient): Promise<SessionResponse | null> {
+  return (await loadSessionOrReason(queryClient)).session;
+}
+
 /**
  * Queries that don't belong to the signed-in person, so they survive signing in and out: the
- * server's identity, its setup status and (public) invite previews.
+ * server's identity, its setup status and (public) invite and password reset link previews.
  */
-const SHARED_QUERIES: ReadonlySet<unknown> = new Set(['health', 'setup', 'invite']);
+const SHARED_QUERIES: ReadonlySet<unknown> = new Set(['health', 'setup', 'invite', 'reset']);
 
 /** Forgets the session and everything that was loaded on the signed-in person's behalf. */
 export function clearAccountData(queryClient: QueryClient): void {
@@ -51,19 +72,23 @@ export const SIGNS_OUT = {signsOut: true} as const;
 
 /**
  * When the server answers 401 to any query or mutation while someone is signed in (their session
- * expired or was revoked), clears the account data and calls `onSignedOut`, once. The reader's
- * unsent posts are kept for this tab first (see lib/unsent.ts), unless they were signing out. 401s
- * while signed out, such as a failed sign-in, are left to the page that made the request.
+ * expired or was revoked), clears the account data and calls `onSignedOut`, once, with the reason
+ * the 401 gave (`password_changed`), if any. The reader's unsent posts are kept for this tab first
+ * (see lib/unsent.ts), unless they were signing out. 401s while signed out, such as a failed
+ * sign-in, are left to the page that made the request.
  *
  * Returns a function that stops watching.
  */
-export function watchForSignOut(queryClient: QueryClient, onSignedOut: () => void): () => void {
+export function watchForSignOut(
+  queryClient: QueryClient,
+  onSignedOut: (reason: SignedOutReason | undefined) => void
+): () => void {
   function handle(error: unknown, signingOut = false) {
     const session = queryClient.getQueryData<SessionResponse>(sessionQueryKey);
     if (!isUnauthorized(error) || session === undefined) return;
     if (!signingOut) keepUnsentPosts(queryClient, session.user.id);
     clearAccountData(queryClient);
-    onSignedOut();
+    onSignedOut(signedOutReason(error));
   }
   const stopQueries = queryClient.getQueryCache().subscribe(event => {
     if (event.type === 'updated' && event.action.type === 'error') handle(event.action.error);

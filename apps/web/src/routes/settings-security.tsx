@@ -1,4 +1,4 @@
-import type {Session} from '@beacon/core';
+import type {ChangePasswordRequest, Session} from '@beacon/core';
 import {
   AlertDialog,
   Badge,
@@ -6,22 +6,35 @@ import {
   ButtonGroup,
   Content,
   DialogTrigger,
+  Form,
   Heading,
   IllustratedMessage,
-  ProgressCircle
+  InlineAlert,
+  ProgressCircle,
+  TextField
 } from '@react-spectrum/s2';
 import DeviceDesktopIcon from '@react-spectrum/s2/icons/DeviceDesktop';
 import DevicePhoneIcon from '@react-spectrum/s2/icons/DevicePhone';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {queryOptions, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useRef} from 'react';
+import {type FormEvent, useEffect, useRef, useState} from 'react';
+import {focusFirstInvalid} from '../app/focusFirstInvalid';
 import {PageLayout, PageSection} from '../app/PageLayout';
 import {accountsApi} from '../lib/accounts';
 import {describeDevice} from '../lib/device';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatLastActive, plural} from '../lib/format';
+import {problemOf} from '../lib/http';
+import {useCurrentUser} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
 import {useSignOut} from '../lib/useSignOut';
+import {
+  confirmPasswordError,
+  newPasswordError,
+  PASSWORD_RULES,
+  required,
+  weakPasswordMessage
+} from '../lib/validation';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 export const sessionsQuery = queryOptions({
@@ -69,7 +82,10 @@ const metadata = style({
 
 const icon = iconStyle({size: 'L', color: 'neutral'});
 
-/** Where you're signed in, with ways to sign out of other devices or this one. */
+/**
+ * Your password (change it), and where you're signed in, with ways to sign out of other devices
+ * or this one.
+ */
 export function SecuritySettingsPage() {
   const signOut = useSignOut();
   const devicesHeading = useRef<HTMLHeadingElement>(null);
@@ -78,19 +94,145 @@ export function SecuritySettingsPage() {
       title="Security"
       width="form"
       description={
-        'These are the devices signed in to your account. If you don’t recognise one, sign it ' +
-        'out.'
+        'Your password, and the devices signed in to your account. If you don’t recognise a ' +
+        'device, sign it out.'
       }
       actions={
         <Button variant="secondary" onPress={() => signOut.mutate()} isPending={signOut.isPending}>
           Sign out of this device
         </Button>
       }>
+      <PageSection heading="Password">
+        <PasswordForm />
+      </PageSection>
       <PageSection heading="Signed-in devices" headingRef={devicesHeading}>
         {/* Signing a device out removes its row, and the button that had focus with it. */}
         <SessionList onSignedOut={() => devicesHeading.current?.focus()} />
       </PageSection>
     </PageLayout>
+  );
+}
+
+/**
+ * Changing your password (Hadar): the current one, then the new one twice. The server ends every
+ * other session and gives this one a new cookie, so the page carries on signed in.
+ */
+function PasswordForm() {
+  const queryClient = useQueryClient();
+  const email = useCurrentUser()?.email;
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [failure, setFailure] = useState<{id: number; message: string} | null>(null);
+
+  // Server errors on fields: focus the first one, so its message is read out.
+  const fields = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (Object.keys(fieldErrors).length > 0) focusFirstInvalid(fields.current);
+  }, [fieldErrors]);
+
+  const change = useMutation({
+    mutationFn: (request: ChangePasswordRequest) => accountsApi.changePassword(request),
+    onSuccess: ({sessionsEnded}) => {
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmation('');
+      toast(
+        'positive',
+        sessionsEnded > 0 ? 'Password changed. Other devices were signed out.' : 'Password changed.'
+      );
+      void queryClient.invalidateQueries({queryKey: sessionsQuery.queryKey});
+    },
+    onError: error => {
+      const problem = problemOf(error);
+      const errors =
+        problem?.code === 'weak_password'
+          ? {newPassword: weakPasswordMessage(problem)}
+          : problem?.code === 'validation_failed'
+            ? problem.fieldErrorsIn(['currentPassword', 'newPassword'])
+            : {};
+      if (Object.keys(errors).length > 0) {
+        setFieldErrors(errors);
+      } else {
+        setFailure(previous => ({id: (previous?.id ?? 0) + 1, message: errorMessage(error)}));
+      }
+    }
+  });
+
+  function update(field: 'currentPassword' | 'newPassword', set: (value: string) => void) {
+    return (value: string) => {
+      set(value);
+      setFieldErrors(({[field]: _cleared, ...rest}) => rest);
+    };
+  }
+
+  // The form is always handled here: if the browser sent it, the passwords would end up in the
+  // URL.
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFailure(null);
+    change.mutate({currentPassword, newPassword});
+  }
+
+  return (
+    <div
+      ref={fields}
+      className={style({display: 'flex', flexDirection: 'column', gap: 24})}>
+      {failure && (
+        <InlineAlert key={failure.id} variant="negative" autoFocus>
+          <Content>{`Your password wasn’t changed. ${failure.message}`}</Content>
+        </InlineAlert>
+      )}
+      <Form onSubmit={submit} validationErrors={fieldErrors}>
+        {/* Read-only, and marked as the username so password managers update the password saved
+            for this account. */}
+        <TextField
+          label="Email"
+          name="email"
+          type="email"
+          autoComplete="username"
+          isReadOnly
+          value={email ?? ''}
+        />
+        <TextField
+          label="Current password"
+          name="currentPassword"
+          type="password"
+          autoComplete="current-password"
+          isRequired
+          value={currentPassword}
+          onChange={update('currentPassword', setCurrentPassword)}
+          validate={required('Enter your current password.')}
+        />
+        <TextField
+          label="New password"
+          name="newPassword"
+          type="password"
+          autoComplete="new-password"
+          isRequired
+          description={PASSWORD_RULES}
+          value={newPassword}
+          onChange={update('newPassword', setNewPassword)}
+          validate={value =>
+            value === '' ? 'Enter a new password.' : newPasswordError(value, email)
+          }
+        />
+        <TextField
+          label="Confirm new password"
+          name="confirmPassword"
+          type="password"
+          autoComplete="new-password"
+          isRequired
+          value={confirmation}
+          onChange={setConfirmation}
+          validate={value => confirmPasswordError(value, newPassword)}
+        />
+        <Button type="submit" variant="accent" isPending={change.isPending}>
+          Change password
+        </Button>
+      </Form>
+    </div>
   );
 }
 

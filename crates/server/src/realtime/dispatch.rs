@@ -371,12 +371,15 @@ impl Facts {
         let (groups, posts, comments) = (list(groups), list(posts), list(comments));
 
         let mut facts = Self::default();
+        // One moment for the whole batch, so counts and faces (and everything else) agree.
+        let mut snapshot = db.begin_with(crate::db::READ_SNAPSHOT).await?;
+        let conn = &mut *snapshot;
         let people: Vec<(Uuid, String)> = sqlx::query_as(
             "select id, org_role from users \
              where id = any($1) and status = 'active' and not is_sample",
         )
         .bind(recipients)
-        .fetch_all(db)
+        .fetch_all(&mut *conn)
         .await?;
         for (id, role) in people {
             facts
@@ -390,7 +393,7 @@ impl Facts {
                  from groups where id = any($1)",
             )
             .bind(&groups)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?;
             for row in rows {
                 facts.groups.insert(
@@ -410,7 +413,7 @@ impl Facts {
             )
             .bind(&groups)
             .bind(recipients)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?;
             for (group, user, role) in roles {
                 let role = GroupRole::try_from(role).map_err(anyhow::Error::msg)?;
@@ -422,7 +425,7 @@ impl Facts {
                 "select id from posts where id = any($1) and deleted_at is null",
             )
             .bind(&posts)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?
             .into_iter()
             .collect();
@@ -436,21 +439,22 @@ impl Facts {
                 sql_comment_listed!("t")
             ))
             .bind(&comments)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?
             .into_iter()
             .collect();
         }
         // Nobody's own reaction: the nil ID never reacted.
-        facts.post_reactions = reactions::for_posts(db, &list(reacted_posts), Uuid::nil()).await?;
+        facts.post_reactions =
+            reactions::for_posts(&mut *conn, &list(reacted_posts), Uuid::nil()).await?;
         let still_reacted: Vec<Uuid> = facts.post_reactions.keys().copied().collect();
-        facts.post_faces = reactions::recent_for_posts(db, &still_reacted).await?;
+        facts.post_faces = reactions::recent_for_posts(&mut *conn, &still_reacted).await?;
         facts.comment_reactions =
-            reactions::for_comments(db, &list(reacted_comments), Uuid::nil()).await?;
-        facts.comment_counts = comments::counts(db, &list(counted_posts)).await?;
-        facts.seen_counts = views::counts(db, &list(seen_posts)).await?;
-        facts.polls = polls::results(db, &list(poll_posts)).await?;
-        facts.showing_notifications = notifications::showing(db, &notified).await?;
+            reactions::for_comments(&mut *conn, &list(reacted_comments), Uuid::nil()).await?;
+        facts.comment_counts = comments::counts(&mut *conn, &list(counted_posts)).await?;
+        facts.seen_counts = views::counts(&mut *conn, &list(seen_posts)).await?;
+        facts.polls = polls::results(&mut *conn, &list(poll_posts)).await?;
+        facts.showing_notifications = notifications::showing(&mut *conn, &notified).await?;
         if !conversations.is_empty() {
             let rows: Vec<(Uuid, Uuid, String, i64, OffsetDateTime)> = sqlx::query_as(
                 "select conversation_id, user_id, role, history_from, joined_at \
@@ -459,7 +463,7 @@ impl Facts {
             )
             .bind(list(conversations))
             .bind(recipients)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?;
             for (conversation, user, role, history_from, joined_at) in rows {
                 let role = ChatRole::try_from(role).map_err(anyhow::Error::msg)?;
@@ -473,7 +477,8 @@ impl Facts {
                 );
             }
         }
-        facts.messages = chat::messages::for_delivery(db, &messages).await?;
+        facts.messages = chat::messages::for_delivery(&mut *conn, &messages).await?;
+        snapshot.commit().await?;
         Ok(facts)
     }
 }
@@ -832,18 +837,18 @@ async fn pump(realtime: &Realtime, db: &PgPool, delivered: &mut i64) -> anyhow::
 }
 
 /// Closes the sockets whose sessions have ended since they connected: revoked (a deactivated
-/// person's sessions are revoked by a trigger), expired, or their person no longer active. The
-/// conditions are the session extractor's.
+/// person's sessions are revoked by a trigger), expired or past their cap, or their person no
+/// longer active. The conditions are the session extractor's.
 pub(crate) async fn check_sessions(realtime: &Realtime, db: &PgPool) -> Result<(), sqlx::Error> {
     let sessions = realtime.sessions();
     if sessions.is_empty() {
         return Ok(());
     }
-    let valid: HashSet<Uuid> = sqlx::query_scalar(
-        "select s.id from sessions s join users u on u.id = s.user_id \
-         where s.id = any($1) and s.revoked_at is null and s.expires_at > now() \
-           and u.status = 'active' and not u.is_sample",
-    )
+    let valid: HashSet<Uuid> = sqlx::query_scalar(concat!(
+        "select s.id from sessions s join users u on u.id = s.user_id where s.id = any($1) and ",
+        crate::auth::session::sql_session_live!("s"),
+        " and u.status = 'active' and not u.is_sample"
+    ))
     .bind(&sessions)
     .fetch_all(db)
     .await?

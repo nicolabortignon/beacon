@@ -181,6 +181,42 @@ describe('sign-in page', () => {
     expect(router.state.location.pathname).toBe('/');
   });
 
+  it('offers help with a forgotten password, collapsed until asked, sending nothing', async () => {
+    const {user, api} = renderApp('/sign-in', signedOut);
+    const toggle = await screen.findByRole('button', {name: 'Forgot your password?'});
+    const panel = document.getElementById(toggle.getAttribute('aria-controls') ?? '');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(panel?.hidden).toBe(true);
+    // A heading under the page's, so it can be found by heading too.
+    expect(screen.getByRole('heading', {level: 2, name: 'Forgot your password?'})).toBeDefined();
+    const requests = api.requests.length;
+
+    await user.click(toggle);
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(panel?.hidden).toBe(false);
+    expect(panel?.textContent).toBe(
+      'Ask an admin in your organisation for a password reset link.'
+    );
+    expect(api.requests.length).toBe(requests);
+  });
+
+  it('says the password was changed when that ended the session', async () => {
+    renderApp('/sign-in?reason=password_changed', signedOut);
+
+    const notice = await screen.findByRole('alert');
+    expect(notice.textContent).toContain('Your password was changed. Sign in again.');
+    expect(screen.getByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+  });
+
+  it('says nothing about passwords otherwise', async () => {
+    renderApp('/sign-in?reason=something_else', signedOut);
+
+    await screen.findByRole('heading', {level: 1, name: 'Sign in'});
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/Your password was changed/)).toBeNull();
+  });
+
   it('never sends people to another site after signing in', async () => {
     const {user, api, router} = renderApp('/sign-in?redirect=%2F%2Fevil.example%2Fphish', {
       ...signedOut,
