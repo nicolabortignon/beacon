@@ -96,16 +96,18 @@ function enqueue(queryClient: QueryClient, conversationId: string, task: () => P
 }
 
 /**
- * Sends a message, with the reader's uploaded `attachments` (with them, `body` may be `''`): it
- * shows at once, as "Sending…", after the conversation's messages; the server's message takes its
- * place once it answers. If it fails, it stays as "Not sent", with a toast saying why, for
- * `retryMessage`. Resolves once it has settled.
+ * Sends a message, with the reader's uploaded `attachments` (with them, `body` may be `''`) and,
+ * for a reply, the quote of the message it answers (`replyTo`, as the reader saw it): it shows at
+ * once, as "Sending…", after the conversation's messages; the server's message takes its place
+ * once it answers. If it fails, it stays as "Not sent", with a toast saying why, for
+ * `retryMessage`, which sends all of it again. Resolves once it has settled.
  */
 export function sendMessage(
   queryClient: QueryClient,
   conversationId: string,
   body: string,
-  attachments: readonly Attachment[] = []
+  attachments: readonly Attachment[] = [],
+  {replyTo = null}: {replyTo?: ConversationMessageQuote | null} = {}
 ): Promise<void> {
   const key = newIdempotencyKey();
   const entry: OutboxEntry = {
@@ -113,6 +115,7 @@ export function sendMessage(
     key,
     body,
     attachments,
+    ...(replyTo ? {replyTo} : {}),
     createdAt: new Date().toISOString(),
     status: 'sending'
   };
@@ -140,13 +143,18 @@ function isReusedKey(error: unknown): boolean {
   return problem?.status === 422 && IDEMPOTENCY_KEY_HEADER in problem.fieldErrors;
 }
 
-/** What the server is sent for `entry`: its attachments by ID, descriptions for images only. */
+/**
+ * What the server is sent for `entry`, the same each time: its attachments by ID, descriptions for
+ * images only, and the ID of the message it answers.
+ */
 function requestOf(entry: OutboxEntry): SendMessageRequest {
-  if (entry.attachments.length === 0) return {body: entry.body};
+  const replyToId = entry.replyTo?.id;
+  const reply = replyToId ? {replyToId} : {};
+  if (entry.attachments.length === 0) return {body: entry.body, ...reply};
   const attachments = entry.attachments.map(
     ({id, kind, altText}): AttachmentInput => (kind === 'image' ? {id, altText} : {id})
   );
-  return {body: entry.body, attachments};
+  return {body: entry.body, attachments, ...reply};
 }
 
 async function deliver(queryClient: QueryClient, conversationId: string, id: string) {
@@ -198,7 +206,9 @@ export function sendRefusal(error: unknown): string {
   }
   const fields = problem?.fieldErrors ?? {};
   const field =
-    fields.body ?? Object.entries(fields).find(([name]) => name.startsWith('attachments'))?.[1];
+    fields.body ??
+    fields.replyToId ??
+    Object.entries(fields).find(([name]) => name.startsWith('attachments'))?.[1];
   if (problem?.code === 'validation_failed' && field) return field;
   return errorMessage(error, {
     forbidden: 'You can’t send messages in this conversation.',

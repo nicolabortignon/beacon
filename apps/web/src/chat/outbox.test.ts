@@ -300,6 +300,56 @@ describe('retryMessage', () => {
     expect(messageIds()).toEqual([messageId(1), messageId(2)]);
   });
 
+  it('sends a reply again with the same key, text, attachments and the message it answers', async () => {
+    const api = mockApi({routes: {[SEND]: () => problem(503, 'busy')}});
+    const quote = {
+      state: 'visible' as const,
+      id: messageId(1),
+      author: messageFixture(1).author,
+      excerpt: 'Message number 1',
+      attachmentCount: 0
+    };
+    await sendMessage(queryClient, id, 'Sure', [fileFixture(3)], {replyTo: quote});
+    const [failed] = outbox();
+    expect(failed?.replyTo).toEqual(quote);
+    api.on(SEND, sent(2));
+
+    await retryMessage(queryClient, id, failed?.id ?? '');
+
+    const [first, second] = api.calls(SEND);
+    const request = {body: 'Sure', attachments: [{id: mediaId(3)}], replyToId: messageId(1)};
+    expect(first?.body).toEqual(request);
+    expect(second?.body).toEqual(request);
+    expect(second?.headers.get(IDEMPOTENCY_KEY_HEADER)).toBe(
+      first?.headers.get(IDEMPOTENCY_KEY_HEADER)
+    );
+  });
+
+  it('says why the server refused the message a reply answers, in its words', async () => {
+    mockApi({
+      routes: {
+        [SEND]: () =>
+          problem(422, 'validation_failed', {
+            errors: [{field: 'replyToId', message: 'That message was deleted.'}]
+          })
+      }
+    });
+    const quote = {
+      state: 'visible' as const,
+      id: messageId(1),
+      author: messageFixture(1).author,
+      excerpt: null,
+      attachmentCount: 1
+    };
+
+    await sendMessage(queryClient, id, 'Sure', [], {replyTo: quote});
+
+    expect(toast).toHaveBeenCalledWith(
+      'negative',
+      'Your message wasn’t sent. That message was deleted.'
+    );
+  });
+
   it('does nothing for a message that isn’t failed', async () => {
     const api = mockApi({routes: {[SEND]: sent(2)}});
     await retryMessage(queryClient, id, 'outbox:unknown');

@@ -172,6 +172,76 @@ export function messagesWithRemoval(
   });
 }
 
+/** What deleting a message changes in the caches, to put back if the server refuses it. */
+export interface RemovalSnapshot {
+  message: ConversationMessage;
+  /** The quotes of it, by the ID of the message quoting it. */
+  quotes: ReadonlyMap<string, ConversationMessageQuote>;
+  /** The list's and the open conversation's preview of it, where it's the last message. */
+  listedPreview?: Conversation['lastMessage'];
+  openPreview?: Conversation['lastMessage'];
+}
+
+/** What deleting `messageId` would change, if it's cached and not deleted already. */
+export function removalSnapshot(
+  queryClient: QueryClient,
+  conversationId: string,
+  messageId: string
+): RemovalSnapshot | undefined {
+  const messages = messagesInOrder(
+    queryClient.getQueryData<MessagesData>(chatKeys.messages(conversationId))
+  );
+  const message = messages.find(item => item.id === messageId);
+  if (!message || message.deletedAt !== null) return undefined;
+  const quotes = new Map<string, ConversationMessageQuote>();
+  for (const item of messages) {
+    if (item.replyTo?.id === messageId) quotes.set(item.id, item.replyTo);
+  }
+  const previewOf = (conversation: Conversation | undefined) =>
+    conversation?.lastMessage?.id === messageId ? conversation.lastMessage : undefined;
+  return {
+    message,
+    quotes,
+    listedPreview: previewOf(listedConversation(queryClient, conversationId)),
+    openPreview: previewOf(
+      queryClient.getQueryData<Conversation>(chatKeys.conversation(conversationId))
+    )
+  };
+}
+
+/**
+ * Puts back what deleting a message changed, from `snapshot`: the message in its place, its
+ * quotes, and the previews, unless something newer has replaced them meanwhile.
+ */
+export function undoRemoval(
+  queryClient: QueryClient,
+  conversationId: string,
+  {message, quotes, listedPreview, openPreview}: RemovalSnapshot
+): void {
+  const key = chatKeys.messages(conversationId);
+  const data = queryClient.getQueryData<MessagesData>(key);
+  const restored =
+    data &&
+    mapMessages(data, item => {
+      if (item.id === message.id) return item.deletedAt !== null ? message : item;
+      const quote = quotes.get(item.id);
+      return quote && item.replyTo?.id === message.id && item.replyTo.state === 'deleted'
+        ? {...item, replyTo: quote}
+        : item;
+    });
+  const putBack =
+    (preview: Conversation['lastMessage'] | undefined) =>
+    (conversation: Conversation): Conversation =>
+      preview && conversation.lastMessage?.id === message.id
+        ? {...conversation, lastMessage: preview}
+        : conversation;
+  notifyManager.batch(() => {
+    if (restored !== data) queryClient.setQueryData<MessagesData>(key, restored);
+    if (listedPreview) patchListed(queryClient, conversationId, putBack(listedPreview));
+    if (openPreview) patchConversation(queryClient, conversationId, putBack(openPreview));
+  });
+}
+
 /** What an edit changes, as `message.updated` says. */
 export interface MessageEdit {
   messageId: string;
