@@ -13,6 +13,18 @@ export function directoryQuery(q: string) {
   });
 }
 
+/**
+ * The first ten people in the directory matching `q` (`GET /users?q=&limit=10`), for a people
+ * picker (`ui/PeoplePicker.tsx`'s `search`).
+ */
+export function directorySearch(q: string) {
+  return {
+    queryKey: ['users', 'directory', 'pick', q] as const,
+    queryFn: async ({signal}: {signal: AbortSignal}) =>
+      (await accountsApi.directory({q, limit: 10}, signal)).items
+  };
+}
+
 /** A person's profile (`GET /users/{id}`), with their manager and reports. */
 export function profileQuery(id: string) {
   return queryOptions({

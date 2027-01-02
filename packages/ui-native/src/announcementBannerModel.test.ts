@@ -2,6 +2,7 @@ import { colors } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
 import {
   ACKNOWLEDGE_VARIANT,
+  ANNOUNCEMENT_KIND_VARIANT,
   acknowledgeLabel,
   announcementActionLabel,
   announcementDoneMessage,
@@ -9,6 +10,20 @@ import {
   announcementMeta,
 } from './announcementBannerModel';
 import { buttonColors } from './buttonStyle';
+import { statusColors } from './componentModel';
+
+// WCAG 2.x contrast ratio of two `rgb(r, g, b)` colours.
+function luminance(rgb: string): number {
+  const [r, g, b] = (rgb.match(/\d+/g) ?? []).map((part) => {
+    const s = Number(part) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+}
+function contrast(a: string, b: string): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
+}
 
 const closure = {
   title: 'Office closed on Friday',
@@ -62,6 +77,19 @@ describe('dismissing instead of acknowledging', () => {
   it('gives the screen the right words to announce once it has gone', () => {
     expect(announcementDoneMessage(true)).toBe('Announcement acknowledged');
     expect(announcementDoneMessage(false)).toBe('Announcement dismissed');
+  });
+});
+
+describe('ANNOUNCEMENT_KIND_VARIANT', () => {
+  it('labels the kind with a neutral badge, as the web does: a category, not a status, and never blue', () => {
+    expect(ANNOUNCEMENT_KIND_VARIANT).toBe('neutral');
+  });
+
+  it('keeps the 12px label readable on the badge: at least 4.5:1, in both schemes', () => {
+    for (const scheme of ['light', 'dark'] as const) {
+      const { subtleBackground, content } = statusColors(colors[scheme], ANNOUNCEMENT_KIND_VARIANT);
+      expect(contrast(subtleBackground, content)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 
