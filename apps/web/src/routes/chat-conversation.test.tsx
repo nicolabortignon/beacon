@@ -236,7 +236,7 @@ describe('a conversation', () => {
     expect(field.hasAttribute('disabled')).toBe(true);
     // The reason is @beacon/core's, shared with the mobile app.
     expect(
-      screen.getByText("Theo Mensah's account is deactivated, so they can't receive messages.")
+      screen.getByText('Theo Mensah’s account is deactivated, so they can’t receive messages.')
     ).toBeDefined();
     expect(field.getAttribute('aria-describedby')).toBeTruthy();
   });
