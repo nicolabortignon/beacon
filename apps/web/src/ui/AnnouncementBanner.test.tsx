@@ -1,9 +1,12 @@
+// The style macros, called as plain functions, name the classes a macro call would make.
+import {css, style} from '@react-spectrum/s2/style';
 import {act, screen, within} from '@testing-library/react';
 import {useState} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {PageHeading} from '../app/PageHeading';
 import {postHref} from '../lib/links';
 import {renderComponent} from '../test/renderComponent';
+import {hitArea} from './hitArea';
 import {type Announcement, AnnouncementBanner, AnnouncementStrip} from './AnnouncementBanner';
 import {announce} from './announce';
 
@@ -33,6 +36,11 @@ const office = announcementFixture(1, {
 
 const articleNamed = (name: string) => screen.getByRole('article', {name});
 
+// The classes a style sets, without the marker each style() call adds for itself.
+function classesOf(styles: string): string[] {
+  return styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+}
+
 describe('AnnouncementBanner', () => {
   it('is an article named by its title, which links to the announcement', () => {
     renderComponent(<AnnouncementBanner {...office} onAcknowledge={() => {}} />);
@@ -42,6 +50,15 @@ describe('AnnouncementBanner', () => {
     const links = within(article).getAllByRole('link');
     expect(links.map(link => link.textContent)).toEqual([office.title]);
     expect(links[0]!.getAttribute('href')).toBe('/posts/p1');
+  });
+
+  it('lets its title be pressed over at least 24px square, 44px on touch screens', () => {
+    renderComponent(<AnnouncementBanner {...office} onAcknowledge={() => {}} />);
+
+    const classes = within(articleNamed(office.title)).getByRole('link').className.split(' ');
+    // A title-lg line is 23.4px (ui/hitArea.test.ts); the area is centred on the link's own box.
+    expect(classes).toContain(css(hitArea(24, 44)));
+    expect(classes).toEqual(expect.arrayContaining(classesOf(style({position: 'relative'}))));
   });
 
   it('says it is an announcement, who posted it, where and when, and what it says', () => {

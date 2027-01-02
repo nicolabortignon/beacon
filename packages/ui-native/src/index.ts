@@ -53,6 +53,6 @@ export { TextField, type TextFieldProps } from './TextField';
 export { MIN_TOUCH_TARGET, ThemeProvider, createTheme, useTheme, type ThemeProviderProps } from './theme';
 export type { Theme } from './themeModel';
 export { Tag, type TagProps } from './Tag';
-export { ToastProvider, useClearToasts, useShowToast, useToastBottomInset, type ShowToast, type ToastProviderProps } from './Toast';
-export { TOAST_TIMEOUT_MS, toastAnnouncement, toastStays, type ToastOptions, type ToastVariant } from './toastModel';
+export { ScreenToastRegion, ToastProvider, useClearToasts, useShowToast, useToastBottomInset, type ScreenToastRegionProps, type ShowToast, type ToastProviderProps } from './Toast';
+export { TOAST_TIMEOUT_MS, presentationCoversToasts, toastAnnouncement, toastStays, type ToastOptions, type ToastVariant } from './toastModel';
 export { Tray, type TrayProps } from './Tray';
