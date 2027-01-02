@@ -859,9 +859,9 @@ async fn people_added_later_fetch_only_what_was_sent_since(db: PgPool) {
     assert_eq!(page["items"][0]["attachments"][0]["id"], after["id"]);
 
     // Access follows where someone's history starts, and nothing else: given the history (as
-    // sharing it will), Cy fetches the earlier one too.
+    // sharing it does), Cy fetches the earlier one too.
     sqlx::query(
-        "update conversation_members set history_from = 0 \
+        "update conversation_members set history_from = 0, history = 'shared' \
          where conversation_id = $1 and user_id = $2",
     )
     .bind(id_of(&chat))

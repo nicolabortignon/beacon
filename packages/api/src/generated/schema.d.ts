@@ -1001,9 +1001,12 @@ export interface paths {
         /**
          * Add people to a group conversation
          * @description Adds active people to a group conversation, as members. For its admins. Those already in it
-         *     are skipped. Newcomers see the messages sent from now on, not the ones before. Each newcomer
-         *     gets `conversation.membership.changed`, and the members `conversation.updated`. Shares the
-         *     limit on editing: 30 a minute per person.
+         *     are skipped, and keep what they can read. Newcomers see the messages sent from now on, not the
+         *     ones before, unless `shareHistory` is `true`: then they can read the chat's history too, as
+         *     far back as the caller can, arriving already read. Everyone sees the choice, and who made it,
+         *     in each newcomer's `history` and `addedBy`. Nothing from before is sent to them live: they
+         *     load it in pages. Each newcomer gets `conversation.membership.changed`, and the members
+         *     `conversation.updated`. Shares the limit on editing: 30 a minute per person.
          */
         post: operations["addConversationMembers"];
         delete?: never;
@@ -1054,8 +1057,8 @@ export interface paths {
         /**
          * A conversation's messages
          * @description The messages of one of the caller's conversations that they can see (those sent since they
-         *     joined): the newest page first, oldest first within each page. `olderCursor` loads the page
-         *     before.
+         *     joined, or since where the history shared with them starts): the newest page first, oldest
+         *     first within each page. `olderCursor` loads the page before.
          */
         get: operations["listConversationMessages"];
         put?: never;
@@ -2845,6 +2848,13 @@ export interface components {
         };
         /** @description Add people to a group conversation. */
         AddConversationMembersRequest: {
+            /**
+             * @description `true` shares the chat's history with everyone this adds: they can read what was said
+             *     before, as far back as the caller can. Left out or `false`: only the messages sent from
+             *     now on. Everyone in the conversation sees which was chosen, and by whom; it can't be
+             *     changed afterwards.
+             */
+            shareHistory?: boolean;
             /** @description Active people; those already in it are skipped. At most 250 people in all. */
             userIds: string[];
         };
@@ -3356,6 +3366,11 @@ export interface components {
             role: components["schemas"]["GroupRole"];
         };
         /**
+         * @description What someone in a conversation can read, chosen once, when they're added.
+         * @enum {string}
+         */
+        ChatHistory: "from_start" | "shared" | "since_joining";
+        /**
          * @description Someone's role in a conversation. Both people in a one-to-one are members.
          * @enum {string}
          */
@@ -3527,8 +3542,9 @@ export interface components {
             kind: components["schemas"]["ConversationKind"];
             /**
              * Format: date-time
-             * @description When the last message the caller can see was sent, or when they joined: the list's order.
-             *     (Nothing from before they joined shows, not even when it was said.)
+             * @description The later of when the last message the caller can see was sent and when they joined: the
+             *     list's order. (Nothing from before their history shows, not even when it was said; and a
+             *     conversation whose history was shared with them comes to the top when they're added.)
              */
             lastActivityAt: string;
             lastMessage: components["schemas"]["ConversationMessagePreview"] | null;
@@ -3570,6 +3586,13 @@ export interface components {
         ConversationMember: {
             /** @description `false` once their account is deactivated: they receive nothing until it's reactivated. */
             active: boolean;
+            addedBy: components["schemas"]["UserSummary"] | null;
+            /**
+             * @description What they can read: everything (`from_start`), the history shared with them when they
+             *     were added (`shared`), or only what was sent after (`since_joining`). Everyone in the
+             *     conversation sees it; it never changes.
+             */
+            history: components["schemas"]["ChatHistory"];
             /**
              * Format: date-time
              * @description When they joined (for a one-to-one, when it was started).
@@ -3669,6 +3692,11 @@ export interface components {
             canRename: boolean;
             /** @description `false` in a one-to-one with someone whose account is deactivated. */
             canSend: boolean;
+            /**
+             * @description What the caller can read, as on their `ConversationMember`: with `since_joining`, the
+             *     thread can say it starts where they joined.
+             */
+            history: components["schemas"]["ChatHistory"];
         };
         /** @description A page of the caller's conversations. */
         ConversationsPage: {
@@ -9140,7 +9168,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all. */
+            /** @description `validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all; `shareHistory` not a boolean. */
             422: {
                 headers: {
                     [name: string]: unknown;
