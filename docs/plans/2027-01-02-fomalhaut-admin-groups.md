@@ -270,6 +270,12 @@ Made by the coordinator (2027-01-02), plus what building it needed.
    - A poll there that closes by itself at its time **tells nobody**, because the notify rule refuses deleted groups.
    - A post's **link-preview** job still fetches (nobody sees it, and a restored post shows its preview).
    - Sample data's removal deletes sample groups outright, deleted or not, as before.
+   - **Moderation (Eltanin)**, Martin's decision after Eltanin's review:
+     - Organisation **owners and admins keep** a deleted group's post and comment cases, and decide them as before. The place reads `deleted_group` (a new `PlaceKind`, the smaller change than a flag on `secret_group`): named when they could see the group by its privacy, `group: null` for a secret group they aren't in, as `secret_group` is. Nobody can open the item (`live.postId` is `null`): it's a post that doesn't exist.
+     - The group's **own admins and moderators lose** its cases while it's deleted, since they can't see it: `policy::moderate_case` takes `group_deleted`, `sql_moderates_group_case!` requires `mg.deleted_at is null`, and `moderation_scope` counts only live groups. The list and the overview's count leave the cases out, and the case and its decisions answer `404`. Someone who moderated only that group moderates nothing until it's restored (`403`, scope `none`). A restore gives the cases back, with whatever was decided meanwhile.
+     - **A removal decided while the group is deleted stays** after a restore: the post answers `410 content_removed` again and stays out of the feed.
+     - While the group is deleted, its posts answer `404` **before** the removed-post `410` (`read_posts` refuses first), so a removed post in a deleted group doesn't say it was removed. Reporting its posts and comments is `404` like every other endpoint there, and writes nothing.
+     - The purge must keep moderation records (Follow-ups).
 
 9. **Lock discipline, as part 1.**
    - Each change first reads the group without a lock (`peek`), ignoring deletion. Before waiting for anything it refuses: anyone who may not use the console (`403`); no such group, a non-UUID or a hidden row (`404`); the company group (`409`); a name that doesn't match (`422`).
@@ -312,6 +318,8 @@ Every read path that joins `groups`, `posts` or `group_members` was checked. I g
 | Search: posts, comments, hashtags, groups; typeahead | `GET /search`, `/search/typeahead` | `sql_can_read_posts!`, `sql_can_see_group!` | `search_never_finds_a_deleted_group` |
 | Notifications and unread counts (mentions included) | `GET /me/notifications`, `/me/unread-counts` | `sql_notification_visible!` | `notifications_about_a_deleted_group_stop_showing` |
 | Notifications written while deleted (a poll closing by itself) | the `poll.notify_closed` job | `sql_notify!` | `a_poll_closing_in_a_deleted_group_tells_nobody` |
+| Reporting its posts and comments | `POST /posts/{id}/report`, `/comments/{id}/report` | `InGroup.facts()` (`group_deleted`), checked again under the locks | `every_endpoint_answers_404_for_a_deleted_group` |
+| The moderation queue: list, overview, a case, deciding | `GET /moderation/cases…`, `/moderation/overview`, `POST …/dismiss`, `…/remove` | `moderate_case(…, group_deleted)`, `sql_moderates_group_case!` (`mg.deleted_at`), `moderates_a_group`; place `deleted_group` | `owners_and_admins_keep_a_deleted_groups_cases_and_its_moderators_lose_them`, `a_deleted_secret_groups_cases_keep_its_name_from_outsiders`, `a_removal_decided_while_the_group_is_deleted_stays_after_a_restore`; `policy.rs::a_deleted_groups_cases_stay_with_org_admins_and_leave_its_moderators` and the SQL parity test |
 | Realtime: its events, replayed or live; `notification.created` | the socket | `receive_group_events`, `notifications::showing` | `realtime_events.rs::a_deleted_groups_events_reach_nobody`, `::a_poll_closing_in_a_deleted_group_is_heard_by_nobody` |
 | Realtime: members told of delete and restore | the socket | `membership.changed` | `realtime_events.rs::members_hear_a_group_deleted_and_restored` |
 | Restore brings it all back | every surface above | — | `restoring_brings_everything_back` |
@@ -408,6 +416,10 @@ export type NotificationDestination =
 
 // auditLog.ts
 AUDIT_ACTIONS gains 'group.deleted', 'group.restored'; AuditEntry gains targetDeleted: boolean.
+
+// moderation.ts (Eltanin)
+export type PlaceKind = 'group' | 'secret_group' | 'deleted_group' | 'conversation';
+// ModerationPlace.group: also set for 'deleted_group' when the reader could see the group.
 ```
 
 ### Audit
