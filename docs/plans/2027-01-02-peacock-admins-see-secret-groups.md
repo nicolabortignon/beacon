@@ -196,7 +196,7 @@ Nothing to add. The sample secret groups ("the leadership team", and from 300 pe
 > - Secret groups are no longer hidden from the organisation's owners and admins: they can find them, see who's in them and read their posts, comments and polls. They can't post, comment, react or vote without joining. Closed groups' posts are readable by them too. Chats stay private to the people in them.
 >
 > ### Added
-> - Owners and admins can join a secret group straight away. Joining is recorded in the audit log, and the group's members get a notification saying who joined.
+> - Owners and admins can join a secret group straight away. Joining is recorded in the audit log, and the group's members get a notification saying who joined. When an owner or admin opens a secret group they aren't in, that's recorded in the audit log too (at most once an hour for each group), and their views count in "Seen by" as anyone's do.
 
 **Parts 3 and 4:**
 > Peacock, part 3 of 4: reading groups as an owner or admin (web). A note on groups you're reading without being in them, and a confirmation before joining a secret group; Admin › Groups names every group. *(Part 4 of 4, mobile: "in the mobile app", without the console.)*
