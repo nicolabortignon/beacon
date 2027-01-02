@@ -1,5 +1,6 @@
 # Shared by the fake psql, pg_dump and pg_restore (scripts/test/fake/pg/), which stand in for the
 # PostgreSQL client tools in the backup and restore containers (deploy/nas/backup/beacon-backup).
+# (Next to them, a fake mv gives macOS GNU mv's -T, as the containers have; see fake/pg/mv.)
 # They model the databases on top of the fake Docker's (scripts/test/fake/docker), in $FAKE:
 #
 #   db                the database beacon: one line of content, as the fake Docker keeps it

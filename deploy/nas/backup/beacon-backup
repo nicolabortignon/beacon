@@ -490,7 +490,7 @@ cmd_run() {
   give_away "$PARTIAL"
   sync
   # The one step that makes it a backup.
-  mv "$PARTIAL" "$ROOT/$NAME" || fail "Can't rename $PARTIAL into place"
+  mv -T "$PARTIAL" "$ROOT/$NAME" || fail "Can't rename $PARTIAL into place"
   PARTIAL=""
   write_status ok
   STATUS_WRITTEN=1
@@ -769,15 +769,17 @@ cmd_restore_switch() {
       ;;
   esac
   if [ "$had" = 1 ]; then log "Database switched (the one from before is now $before)"; else log "Database switched"; fi
-  if [ -e "$MEDIA_DIR/objects" ] && ! mv "$MEDIA_DIR/objects" "$MEDIA_DIR/objects.before-restore-$stamp"; then
+  # Every media move is mv -T (GNU): if a folder is already where the media goes, the move fails
+  # rather than putting the media inside it and calling that done.
+  if [ -e "$MEDIA_DIR/objects" ] && ! mv -T "$MEDIA_DIR/objects" "$MEDIA_DIR/objects.before-restore-$stamp"; then
     log "ERROR: couldn't move the media aside: putting the database from before back"
     if undo_db_swap "$stamp" "$had"; then exit 3; fi
     log "ERROR: and that failed too: the database in use is the restored one, the media the one from before"
     exit 2
   fi
-  if ! mv "$MEDIA_DIR/objects.restoring" "$MEDIA_DIR/objects"; then
+  if ! mv -T "$MEDIA_DIR/objects.restoring" "$MEDIA_DIR/objects"; then
     log "ERROR: couldn't put the restored media in place: putting the media and database from before back"
-    if { [ ! -e "$MEDIA_DIR/objects.before-restore-$stamp" ] || mv "$MEDIA_DIR/objects.before-restore-$stamp" "$MEDIA_DIR/objects"; } &&
+    if { [ ! -e "$MEDIA_DIR/objects.before-restore-$stamp" ] || mv -T "$MEDIA_DIR/objects.before-restore-$stamp" "$MEDIA_DIR/objects"; } &&
       undo_db_swap "$stamp" "$had"; then
       exit 3
     fi
@@ -821,15 +823,15 @@ cmd_restore_unswitch() {
     return 0
   fi
   if [ -e "$MEDIA_DIR/objects" ]; then
-    if [ -e "$media_restored" ] || ! mv "$MEDIA_DIR/objects" "$media_restored"; then
+    if [ -e "$media_restored" ] || ! mv -T "$MEDIA_DIR/objects" "$media_restored"; then
       log "ERROR: couldn't move the restored media aside"
       if [ "$swapped" = 1 ] && renames_checked "$DB" "$before" "$restored" "$DB"; then exit 3; fi
       exit 2
     fi
   fi
-  if ! mv "$media_before" "$MEDIA_DIR/objects"; then
+  if ! mv -T "$media_before" "$MEDIA_DIR/objects"; then
     log "ERROR: couldn't put the media from before back"
-    if [ "$swapped" = 1 ] && { [ ! -e "$media_restored" ] || mv "$media_restored" "$MEDIA_DIR/objects"; } &&
+    if [ "$swapped" = 1 ] && { [ ! -e "$media_restored" ] || mv -T "$media_restored" "$MEDIA_DIR/objects"; } &&
       renames_checked "$DB" "$before" "$restored" "$DB"; then
       exit 3
     fi

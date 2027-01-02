@@ -1740,6 +1740,43 @@ assert_eq "data+$R1+later" "$(db)" "...which brings back the database from befor
 assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects/0a/item-9/full" 2> /dev/null)" "...and its media"
 ctl discard-restore-leftovers --yes > /dev/null 2>&1
 
+section "beaconctl restore-backup: a folder in the way of a media move"
+# A folder turns up where a move is about to put media (someone else's, or a leftover): the move
+# must fail, never put the media inside it.
+echo "data+$R1+later" > "$FAKE/db"
+echo 'objects.before-restore-*' > "$FAKE/appear-before-mv"
+assert_eq 1 "$(rc restore-backup "$b" --confirm "$b")" "a folder where the media from before goes: the restore fails"
+assert_eq "data+$R1+later" "$(db)" "...the database swap is undone"
+assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects/0a/item-9/full" 2> /dev/null)" "...the media stays where it was"
+assert_eq "left-here" "$(ls "$FAKE/media"/objects.before-restore-* 2> /dev/null)" "...nothing is moved into that folder"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon runs again"
+rm -rf "$FAKE/media"/objects.before-restore-*
+echo objects > "$FAKE/appear-before-mv"
+assert_eq 2 "$(rc restore-backup "$b" --confirm "$b")" "a folder where the restored media goes, so the media from before can't go back either: a person is needed (2)"
+stamp="$(sed -n 's/.*undo-restore \([0-9]\{14\}\) --yes.*/\1/p' "$STACK/NEEDS_ATTENTION" | head -n 1)"
+assert_eq "left-here" "$(ls "$FAKE/media/objects" 2> /dev/null)" "...nothing is moved into it"
+assert_ok "...the restored media is still staged" test -d "$FAKE/media/objects.restoring"
+assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects.before-restore-$stamp/0a/item-9/full" 2> /dev/null)" \
+  "...and the media from before is aside, under the stamp NEEDS_ATTENTION gives"
+rm -f "$STACK/NEEDS_ATTENTION"
+if ctl undo-restore "$stamp" --yes; then pass; else fail "...undo-restore puts back the data from before"; show_output; fi
+assert_eq "data+$R1+later" "$(db)" "...its database"
+assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects/0a/item-9/full" 2> /dev/null)" "...and its media"
+assert_eq "left-here" "$(ls "$FAKE/media/objects.restored-$stamp" 2> /dev/null)" "...keeping the folder that was in the way aside"
+ctl discard-restore-leftovers --yes > /dev/null 2>&1
+if ctl restore-backup "$b" --confirm "$b"; then pass; else fail "a restore succeeds"; show_output; fi
+stamp="$(sed -n 's/.*undo-restore \([0-9]\{14\}\) --yes.*/\1/p' "$OUT" | head -n 1)"
+echo 'objects.restored-*' > "$FAKE/appear-before-mv"
+assert_eq 1 "$(rc undo-restore "$stamp" --yes)" "a folder where an undo puts the restored media aside: the undo fails"
+assert_eq "data+$R1" "$(db)" "...and puts the restored database back in use"
+assert_eq "photo one" "$(cat "$FAKE/media/objects/5b/item-1/full" 2> /dev/null)" "...with the restored media"
+assert_eq "left-here" "$(ls "$FAKE/media/objects.restored-$stamp" 2> /dev/null)" "...nothing is moved into that folder"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon runs"
+rm -rf "$FAKE/media/objects.restored-$stamp"
+if ctl undo-restore "$stamp" --yes; then pass; else fail "...once it's gone, the undo goes through"; show_output; fi
+assert_eq "data+$R1+later" "$(db)" "...bringing back the data from before"
+ctl discard-restore-leftovers --yes > /dev/null 2>&1
+
 section "beaconctl restore-backup: restored, but not healthy"
 echo never-ready > "$FAKE/behaviour-$R1"
 assert_eq 2 "$(rc restore-backup "$b" --confirm "$b")" "a version that isn't healthy on the restored data needs a person (2)"

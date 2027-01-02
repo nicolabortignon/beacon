@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Stands in for GNU mv in the backup and restore containers, which have GNU coreutils: macOS's mv
+# has no -T (the destination is a name to rename to, never a folder to move into). With -T, a
+# destination that's a folder with something in it is an error, an empty one is replaced, as
+# rename(2) does. Everything else goes to the real mv.
+#
+#   $FAKE/appear-before-mv   a glob: the next move whose destination's name matches it finds a
+#                            folder with a file (left-here) already there, as if someone had
+#                            made it meanwhile; then the trigger is gone
+set -u
+T=0
+opts=()
+ops=()
+for a in "$@"; do
+  case "$a" in
+    -T) T=1 ;;
+    -*) opts+=("$a") ;;
+    *) ops+=("$a") ;;
+  esac
+done
+[ "${#ops[@]}" -ge 2 ] || { echo "fake mv: needs a source and a destination" >&2; exit 1; }
+dst="${ops[${#ops[@]}-1]}"
+if [ -n "${FAKE:-}" ] && [ -f "$FAKE/appear-before-mv" ]; then
+  # shellcheck disable=SC2254 # the trigger is a glob
+  case "${dst##*/}" in
+    $(cat "$FAKE/appear-before-mv"))
+      rm -f "$FAKE/appear-before-mv"
+      mkdir -p "$dst"
+      echo "not the restore's" > "$dst/left-here"
+      ;;
+  esac
+fi
+if [ "$T" = 1 ]; then
+  [ "${#ops[@]}" = 2 ] || { echo "mv: extra operand '${ops[2]}'" >&2; exit 1; }
+  src="${ops[0]}"
+  if [ -d "$dst" ] && [ ! -L "$dst" ]; then
+    [ -d "$src" ] || { echo "mv: cannot overwrite directory '$dst' with non-directory" >&2; exit 1; }
+    [ -z "$(ls -A "$dst")" ] || { echo "mv: cannot move '$src' to '$dst': Directory not empty" >&2; exit 1; }
+    rmdir "$dst" || exit 1
+  elif [ -e "$dst" ] && [ -d "$src" ]; then
+    echo "mv: cannot overwrite non-directory '$dst' with directory '$src'" >&2
+    exit 1
+  fi
+fi
+for real in /bin/mv /usr/bin/mv; do
+  [ -x "$real" ] && exec "$real" ${opts[@]+"${opts[@]}"} "${ops[@]}"
+done
+echo "fake mv: no real mv found" >&2
+exit 1
