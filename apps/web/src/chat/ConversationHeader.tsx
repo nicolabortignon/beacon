@@ -1,4 +1,4 @@
-import {type Conversation, conversationTitle} from '@beacon/core';
+import {type Conversation, conversationTitle, memberHistoryLine} from '@beacon/core';
 import {
   ActionMenu,
   AlertDialog,
@@ -160,7 +160,9 @@ function PeopleDialog({conversation, close}: {conversation: Conversation; close:
               const details = [
                 member.role === 'admin' ? 'Admin' : null,
                 member.active ? null : 'Deactivated',
-                roleLine(member.user) || null
+                roleLine(member.user) || null,
+                // Who added them and what they chose, which everyone in it can see.
+                memberHistoryLine(member, readerId ?? '')
               ]
                 .filter(Boolean)
                 .join(' · ');
