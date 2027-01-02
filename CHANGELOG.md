@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.55] - 2027-01-02
+
 Reports sit under Admin for owners and admins (Eltanin).
 
 ### Changed
