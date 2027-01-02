@@ -44,6 +44,7 @@ import {
   commentsPageFixture,
   pollFixture,
   pollOptionsFixture,
+  postReactionsFixture,
   reactionsFixture
 } from '../test/engagementFixtures';
 import {latestSocket} from '../test/fakeWebSocket';
@@ -275,7 +276,7 @@ describe('counts', () => {
   const post = postFixture(1, {
     commentCount: 2,
     seenCount: 1,
-    reactions: reactionsFixture({like: 1}, 'like'),
+    reactions: postReactionsFixture({like: 1}, 'like'),
     poll: pollFixture({
       options: pollOptionsFixture([1, 0]),
       voterCount: 1,
@@ -310,11 +311,12 @@ describe('counts', () => {
       commentId: null,
       groupId: design.id,
       counts: reactionsFixture({like: 2, love: 3}).counts,
-      total: 5
+      total: 5,
+      recent: []
     });
     await settle();
 
-    expect(cached(queryClient).reactions).toEqual(reactionsFixture({like: 2, love: 3}, 'like'));
+    expect(cached(queryClient).reactions).toEqual(postReactionsFixture({like: 2, love: 3}, 'like'));
   });
 
   it('keeps a count that arrives while more posts are loading', async () => {
@@ -339,7 +341,8 @@ describe('counts', () => {
       commentId: null,
       groupId: design.id,
       counts: reactionsFixture({like: 6}).counts,
-      total: 6
+      total: 6,
+      recent: []
     });
     await settle();
     more.resolve();
@@ -358,7 +361,7 @@ describe('counts', () => {
         useReaction({kind: 'post', id: post.id}, cached(queryClient).reactions, summary =>
           queryClient.setQueryData<FeedData>(
             home,
-            feed({items: [{...post, reactions: summary}], nextCursor: null})
+            feed({items: [{...post, reactions: {...post.reactions, ...summary}}], nextCursor: null})
           )
         ),
       {
@@ -375,11 +378,12 @@ describe('counts', () => {
       commentId: null,
       groupId: design.id,
       counts: reactionsFixture({like: 4}).counts,
-      total: 4
+      total: 4,
+      recent: []
     });
     await settle();
 
-    expect(cached(queryClient).reactions).toEqual(reactionsFixture({love: 1}, 'love'));
+    expect(cached(queryClient).reactions).toEqual(postReactionsFixture({love: 1}, 'love'));
   });
 
   describe('once the reader’s own reaction has settled', () => {
@@ -399,7 +403,10 @@ describe('counts', () => {
       const {result} = renderHook(
         () =>
           useReaction({kind: 'post', id: post.id}, cached(queryClient).reactions, summary =>
-            patchCachedPost(queryClient, post.id, current => ({...current, reactions: summary}))
+            patchCachedPost(queryClient, post.id, current => ({
+              ...current,
+              reactions: {...current.reactions, ...summary}
+            }))
           ),
         {
           wrapper: ({children}: {children: ReactNode}) => (
@@ -421,7 +428,8 @@ describe('counts', () => {
         commentId: null,
         groupId: design.id,
         counts: reactionsFixture({like: 1, love: 1, celebrate: 1}).counts,
-        total: 3
+        total: 3,
+        recent: []
       });
       await settle();
       expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(0);
@@ -443,7 +451,8 @@ describe('counts', () => {
         commentId: null,
         groupId: design.id,
         counts: reactionsFixture({like: 1, love: 1}).counts,
-        total: 2
+        total: 2,
+        recent: []
       });
 
       reply.resolve();
@@ -743,7 +752,8 @@ describe('counts', () => {
         commentId: commentFixture(1).id,
         groupId: design.id,
         counts: reactionsFixture({funny: 2}).counts,
-        total: 2
+        total: 2,
+        recent: null
       });
       await settle();
 

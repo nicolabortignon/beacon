@@ -438,7 +438,12 @@ export function routeLiveEvents(
   };
 }
 
-const withCounts = (summary: ReactionSummary, counts: ReactionCounts, total: number) => ({
+/** `summary` with these counts; anything else it holds (a post's faces) stays. */
+const withCounts = <S extends ReactionSummary>(
+  summary: S,
+  counts: ReactionCounts,
+  total: number
+): S => ({
   ...summary,
   counts: {...counts},
   total

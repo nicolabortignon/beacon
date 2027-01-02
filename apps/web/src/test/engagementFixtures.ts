@@ -4,8 +4,10 @@ import type {
   CommentViewer,
   Poll,
   PollOption,
+  PostReactionSummary,
   ReactionSummary,
-  ReactionType
+  ReactionType,
+  UserSummary
 } from '@beacon/core';
 import {member, noReactionsFixture, postId, summaryOf} from './fixtures';
 
@@ -22,6 +24,15 @@ export function reactionsFixture(
     total: Object.values(all).reduce((sum, count) => sum + count, 0),
     viewerReaction
   };
+}
+
+/** A post's reactions: `reactionsFixture`'s, with the last people to react (none by default). */
+export function postReactionsFixture(
+  counts: Partial<Record<ReactionType, number>> = {},
+  viewerReaction: ReactionType | null = null,
+  recent: UserSummary[] = []
+): PostReactionSummary {
+  return {...reactionsFixture(counts, viewerReaction), recent};
 }
 
 /** Comment IDs grow with `n`, as UUIDv7s grow with time. */

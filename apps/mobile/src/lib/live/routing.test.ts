@@ -315,8 +315,8 @@ describe('comments', () => {
 describe('reactions', () => {
   it('sets a post’s or a comment’s counts in place', () => {
     const live = setup();
-    live.socket().send('reactions.changed', { postId: 'p-1', commentId: null, groupId: 'g-1', counts, total: 1 });
-    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts, total: 1 });
+    live.socket().send('reactions.changed', { postId: 'p-1', commentId: null, groupId: 'g-1', counts, total: 1, recent: [] });
+    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts, total: 1, recent: null });
     expect(live.received).toEqual([
       { type: 'post-counts', postId: 'p-1', counts: { reactions: { counts, total: 1 } } },
       { type: 'comment-reactions', postId: 'p-1', commentId: 'c-1', counts, total: 1 },
@@ -326,10 +326,10 @@ describe('reactions', () => {
   it('leaves them to the reader’s own reaction on its way, then sets the last ones', async () => {
     const live = setup();
     const end = live.changes.begin(localChangeKeys.reaction('comment', 'c-1'));
-    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts, total: 1 });
-    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts: { ...counts, love: 1 }, total: 2 });
+    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts, total: 1, recent: null });
+    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts: { ...counts, love: 1 }, total: 2, recent: null });
     // Another post's aren't held back.
-    live.socket().send('reactions.changed', { postId: 'p-2', commentId: null, groupId: 'g-1', counts, total: 1 });
+    live.socket().send('reactions.changed', { postId: 'p-2', commentId: null, groupId: 'g-1', counts, total: 1, recent: [] });
     expect(live.received.map((signal) => signal.type)).toEqual(['post-counts']);
     end();
     await live.waits();

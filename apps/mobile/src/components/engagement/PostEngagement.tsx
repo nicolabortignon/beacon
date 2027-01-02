@@ -39,7 +39,9 @@ export function PostEngagement({ post }: { post: Post }) {
     target: { kind: 'post', id: post.id },
     summary: post.reactions,
     // Only the reactions: other screens keep the rest of their copy of the post, which may be fresher.
-    onConfirmed: (reactions) => appEvents.emit({ type: 'post-patched', postId: post.id, patch: { reactions } }),
+    // A post's answers bring its faces (`recent`); a summary without them keeps the ones it had.
+    onConfirmed: (reactions) =>
+      appEvents.emit({ type: 'post-patched', postId: post.id, patch: { reactions: { ...post.reactions, ...reactions } } }),
     onFailed: (error) => showFailure('Your reaction wasn’t saved', error),
   });
   const summary = reaction.shown;

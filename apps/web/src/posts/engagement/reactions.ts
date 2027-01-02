@@ -31,11 +31,14 @@ export function topReactions(summary: ReactionSummary, limit = 3): ReactionType[
     .slice(0, limit);
 }
 
-/** The summary once the viewer's reaction is `next` (null: none), as the server will count it. */
-export function withViewerReaction(
-  summary: ReactionSummary,
+/**
+ * The summary once the viewer's reaction is `next` (null: none), as the server will count it.
+ * Anything else it holds (a post's faces) stays until the server's answer replaces it.
+ */
+export function withViewerReaction<S extends ReactionSummary>(
+  summary: S,
   next: ReactionType | null
-): ReactionSummary {
+): S {
   const previous = summary.viewerReaction;
   if (previous === next) return summary;
   const counts = {...summary.counts};
@@ -48,7 +51,7 @@ export function withViewerReaction(
     counts[next] += 1;
     total += 1;
   }
-  return {counts, total, viewerReaction: next};
+  return {...summary, counts, total, viewerReaction: next};
 }
 
 /** "7 reactions: Like, Love and Celebrate": the total and the most used, as shown. */

@@ -20,12 +20,12 @@ const counts = { like: 2, love: 1, celebrate: 0, thanks: 0, insightful: 0, funny
 
 describe('withLiveCounts', () => {
   it('sets the counts an event carries and keeps the rest of the post', () => {
-    const before = post({ reactions: { counts: { ...counts, like: 0, love: 0 }, total: 0, viewerReaction: 'like' } });
+    const before = post({ reactions: { counts: { ...counts, like: 0, love: 0 }, total: 0, viewerReaction: 'like', recent: [] } });
     const after = withLiveCounts(before, { commentCount: 4, seenCount: 9, reactions: { counts, total: 3 } });
     expect(after.commentCount).toBe(4);
     expect(after.seenCount).toBe(9);
-    // The reader's own reaction is theirs: events don't carry it.
-    expect(after.reactions).toEqual({ counts, total: 3, viewerReaction: 'like' });
+    // The reader's own reaction is theirs: events don't carry it. The faces stay.
+    expect(after.reactions).toEqual({ counts, total: 3, viewerReaction: 'like', recent: [] });
     expect(after.body).toBe('Hello');
   });
 

@@ -73,10 +73,15 @@ export function PostEngagement({
   const [focusSignal, setFocusSignal] = useState(0);
   const commentsId = useId();
   const postId = post.id;
+  // The server's answers bring the post's faces (`recent`); a change shown before its answer
+  // keeps the ones shown until then.
   const writeReactions = useCallback(
     (reactions: ReactionSummary) =>
       void writeOverFetches(queryClient, postFilters(postId), () =>
-        patchCachedPost(queryClient, postId, current => ({...current, reactions}))
+        patchCachedPost(queryClient, postId, current => ({
+          ...current,
+          reactions: {...current.reactions, ...reactions}
+        }))
       ),
     [queryClient, postId]
   );

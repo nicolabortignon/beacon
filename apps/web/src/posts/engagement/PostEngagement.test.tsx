@@ -10,6 +10,7 @@ import {
   commentsPageFixture,
   pollFixture,
   pollOptionsFixture,
+  postReactionsFixture,
   reactionsFixture
 } from '../../test/engagementFixtures';
 import {owner, postFixture, summaryOf} from '../../test/fixtures';
@@ -50,7 +51,7 @@ describe('post engagement', () => {
   it('shows the reactions, comment count and views under the post', async () => {
     renderCard(
       postFixture(1, {
-        reactions: reactionsFixture({like: 2, celebrate: 1}),
+        reactions: postReactionsFixture({like: 2, celebrate: 1}),
         commentCount: 4,
         seenCount: 9
       })
@@ -115,7 +116,7 @@ describe('post engagement', () => {
   });
 
   it('reacts to the post at once, wherever the post is shown', async () => {
-    const post = postFixture(1, {viewer: member, reactions: reactionsFixture({love: 1})});
+    const post = postFixture(1, {viewer: member, reactions: postReactionsFixture({love: 1})});
     const {user, api} = renderCard(post, {
       'PUT /api/v1/posts/:id/reaction': () => json(reactionsFixture({love: 1, like: 1}, 'like'))
     });
@@ -128,7 +129,7 @@ describe('post engagement', () => {
   });
 
   it('keeps a reaction when a refresh of the post that began before it lands', async () => {
-    const post = postFixture(1, {viewer: member, reactions: reactionsFixture({love: 1})});
+    const post = postFixture(1, {viewer: member, reactions: postReactionsFixture({love: 1})});
     let gets = 0;
     let release: () => void = () => {};
     const {user, queryClient} = renderCard(post, {
@@ -173,7 +174,7 @@ describe('post engagement', () => {
   });
 
   it('puts the post’s reactions back when the server refuses', async () => {
-    const post = postFixture(1, {viewer: member, reactions: reactionsFixture({love: 1})});
+    const post = postFixture(1, {viewer: member, reactions: postReactionsFixture({love: 1})});
     const {user} = renderCard(post, {
       'PUT /api/v1/posts/:id/reaction': () => problem(403, 'forbidden')
     });
