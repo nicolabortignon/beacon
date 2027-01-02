@@ -24,14 +24,20 @@ pub fn required_line(value: &str, max: usize) -> Result<String, String> {
     }
 }
 
-/// The zero-width space (U+200B), left-to-right and right-to-left marks (U+200E, U+200F),
-/// bidirectional embeddings and overrides (U+202A–U+202E), bidirectional isolates
+/// The zero-width space (U+200B), left-to-right, right-to-left and Arabic letter marks (U+200E,
+/// U+200F, U+061C), bidirectional embeddings and overrides (U+202A–U+202E), bidirectional isolates
 /// (U+2066–U+2069) and the byte order mark (U+FEFF). The zero-width non-joiner and joiner
 /// (U+200C, U+200D) aren't among them: Persian and Indic names and emoji sequences need them.
 fn is_invisible_formatting(c: char) -> bool {
     matches!(
         c,
-        '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{061C}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
     )
 }
 
@@ -182,8 +188,8 @@ mod tests {
     #[test]
     fn names_reject_invisible_and_direction_formatting() {
         for c in [
-            '\u{200B}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}',
-            '\u{FEFF}',
+            '\u{200B}', '\u{200E}', '\u{200F}', '\u{061C}', '\u{202A}', '\u{202E}', '\u{2066}',
+            '\u{2069}', '\u{FEFF}',
         ] {
             let name = format!("Ada{c}Lovelace");
             assert_eq!(
@@ -248,7 +254,8 @@ mod tests {
     fn image_descriptions_stay_on_one_line_without_invisible_formatting() {
         for c in [
             '\n', '\t', '\r', '\0', '\u{7f}', '\u{85}', '\u{2028}', '\u{2029}', '\u{200B}',
-            '\u{200E}', '\u{200F}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}', '\u{FEFF}',
+            '\u{200E}', '\u{200F}', '\u{061C}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}',
+            '\u{FEFF}',
         ] {
             assert_eq!(
                 image_description(&format!("A{c}dog"), 300),

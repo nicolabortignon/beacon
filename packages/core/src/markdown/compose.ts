@@ -37,10 +37,11 @@ export function serializeMention(name: string, userId: string): string {
 }
 
 // Characters that break a line without being control characters (U+2028, U+2029), and invisible
-// formatting the server refuses in an image's description: the zero-width space, bidi marks,
-// embeddings, overrides and isolates, and the byte order mark. Joiners stay: emoji need them.
+// formatting the server refuses in an image's description: the zero-width space, direction marks
+// (the Arabic letter mark too), embeddings, overrides and isolates, and the byte order mark.
+// Joiners stay: emoji need them.
 const SEPARATORS = /[\u2028\u2029\t]/g;
-const INVISIBLE_FORMATTING = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+const INVISIBLE_FORMATTING = /[\u200b\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]/g;
 // Noncharacters, which no text needs: the web composer's export uses them as stand-ins for
 // Markdown characters in the text, and one in an alt text would come back as one of those.
 const STAND_INS = /[\ufdd0-\ufdef]/g;

@@ -229,6 +229,8 @@ describe('serializeImage', () => {
     expect(cleanImageAlt('  Two\r\nlines\nand\ta tab\u2028and more  ')).toBe('Two lines and a tab and more');
     expect(cleanImageAlt('a\u0000b\u0007c\u007fd')).toBe('abcd');
     expect(cleanImageAlt('left\u202eright\u2067iso\u2069\u200b\u200e\u200f\ufeff')).toBe('leftrightiso');
+    // The Arabic letter mark is a direction mark too.
+    expect(cleanImageAlt('\u0645\u061c(1)')).toBe('\u0645(1)');
     // Joiners stay: emoji sequences and Persian need them.
     expect(cleanImageAlt('\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e')).toBe('\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e');
     roundTrip('  Two\nlines\u202e  ', 'Two lines');
