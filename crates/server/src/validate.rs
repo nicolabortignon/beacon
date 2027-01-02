@@ -57,6 +57,27 @@ pub fn optional_line(value: &str, max: usize) -> Result<Option<String>, String> 
     Ok((!line.is_empty()).then(|| line.to_owned()))
 }
 
+/// What [`image_description`] says about a description that breaks a line or holds invisible
+/// formatting.
+pub const ONE_LINE_DESCRIPTION: &str =
+    "Keep the description on one line, without invisible formatting characters.";
+
+/// An image's description (its alt text): trimmed, at most `max` characters, on one line (no
+/// control characters, tab included, or line and paragraph separators) and without invisible or
+/// text-direction formatting characters, which could hide or reorder what screen readers read
+/// out. Empty is fine: not every image needs one.
+pub fn image_description(value: &str, max: usize) -> Result<String, String> {
+    let description = value.trim();
+    if description
+        .chars()
+        .any(|c| breaks_a_line(c) || is_invisible_formatting(c))
+    {
+        return Err(ONE_LINE_DESCRIPTION.to_owned());
+    }
+    check_length(description, max)?;
+    Ok(description.to_owned())
+}
+
 /// Optional text that may span lines: trimmed, with Windows line endings normalised; empty means
 /// none.
 pub fn optional_text(value: &str, max: usize) -> Result<Option<String>, String> {
@@ -197,6 +218,50 @@ mod tests {
                 "{name:?}"
             );
         }
+    }
+
+    #[test]
+    fn image_descriptions_are_trimmed_and_may_be_empty() {
+        assert_eq!(
+            image_description("  The new office  ", 300),
+            Ok("The new office".to_owned())
+        );
+        assert_eq!(image_description(" \u{2028} ", 300), Ok(String::new()));
+        assert_eq!(image_description("", 300), Ok(String::new()));
+        // Persian and emoji sequences need the joiners.
+        let persian = "علی\u{200C}رضا";
+        assert_eq!(image_description(persian, 300), Ok(persian.to_owned()));
+    }
+
+    #[test]
+    fn image_descriptions_hold_at_most_max_characters() {
+        assert!(image_description(&"é".repeat(300), 300).is_ok());
+        assert_eq!(
+            image_description(&"é".repeat(301), 300),
+            Err("Use at most 300 characters.".to_owned())
+        );
+        // Counted after trimming.
+        assert!(image_description(&format!("  {}  ", "é".repeat(300)), 300).is_ok());
+    }
+
+    #[test]
+    fn image_descriptions_stay_on_one_line_without_invisible_formatting() {
+        for c in [
+            '\n', '\t', '\r', '\0', '\u{7f}', '\u{85}', '\u{2028}', '\u{2029}', '\u{200B}',
+            '\u{200E}', '\u{200F}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}', '\u{FEFF}',
+        ] {
+            assert_eq!(
+                image_description(&format!("A{c}dog"), 300),
+                Err(ONE_LINE_DESCRIPTION.to_owned()),
+                "U+{:04X}",
+                u32::from(c)
+            );
+        }
+        // Refused before the length is counted.
+        assert_eq!(
+            image_description(&format!("{}\u{202E}", "x".repeat(400)), 300),
+            Err(ONE_LINE_DESCRIPTION.to_owned())
+        );
     }
 
     #[test]
