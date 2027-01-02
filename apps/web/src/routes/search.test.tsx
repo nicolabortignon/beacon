@@ -119,7 +119,7 @@ describe('search page', () => {
     expect(screen.getByRole('searchbox', {name: 'Search for'})).toBeDefined();
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(api.calls('GET /api/v1/search')).toHaveLength(0);
-    await waitFor(() => expect(document.title).toBe('Search · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Search · Northwind'));
   });
 
   it('shows the best people and groups above posts and comments, each linking to its page', async () => {
@@ -139,7 +139,7 @@ describe('search page', () => {
     expect(request?.url.searchParams.get('q')).toBe('launch');
     expect(request?.url.searchParams.has('type')).toBe(false);
     expect(request?.url.searchParams.get('limit')).toBe('20');
-    await waitFor(() => expect(document.title).toBe('Search: launch · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Search: launch · Northwind'));
 
     const people = screen.getByRole('list', {name: 'People'});
     expect(within(people).getByRole('link', {name: 'Maya Lindqvist'}).getAttribute('href')).toBe(

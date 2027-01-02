@@ -15,6 +15,7 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams, useSearch} from '@tanstack/react-router';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {GroupHeader} from '../groups/GroupHeader';
 import {MembersPanel} from '../groups/MembersPanel';
@@ -55,7 +56,7 @@ export function GroupPage() {
     const notFound = problemOf(group.error)?.status === 404;
     return (
       <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-        <title>{`${notFound ? 'Group not found' : 'Group unavailable'} · Beacon`}</title>
+        <DocumentTitle page={notFound ? 'Group not found' : 'Group unavailable'} />
         <IllustratedMessage>
           <PageHeading>
             {notFound ? 'This group isn’t available' : 'This group couldn’t be loaded'}
@@ -88,7 +89,7 @@ function GroupView({group}: {group: Group}) {
   const navigate = useNavigate({from: '/groups/$id'});
   return (
     <div className={page}>
-      <title>{`${group.name} · Beacon`}</title>
+      <DocumentTitle page={group.name} />
       <GroupHeader group={group} />
       <Tabs
         aria-label={`${group.name} sections`}

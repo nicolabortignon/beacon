@@ -65,6 +65,10 @@ const pages = {
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
   adminGroups: lazyRouteComponent(() => import('./routes/admin-groups'), 'AdminGroupsPage'),
+  adminOrganisation: lazyRouteComponent(
+    () => import('./routes/admin-organisation'),
+    'AdminOrganisationPage'
+  ),
   adminPeopleImport: lazyRouteComponent(
     () => import('./routes/admin-people-import'),
     'AdminPeopleImportPage'
@@ -395,6 +399,13 @@ const adminAnnouncementsRoute = createRoute({
   component: pages.announcements
 });
 
+/** The organisation's name and logo. */
+const adminOrganisationRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'organisation',
+  component: pages.adminOrganisation
+});
+
 const adminSampleDataRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'sample-data',
@@ -491,6 +502,7 @@ const routeTree = rootRoute.addChildren([
       adminPeopleImportRoute,
       adminGroupsRoute,
       adminAnnouncementsRoute,
+      adminOrganisationRoute,
       adminAuditRoute,
       adminSampleDataRoute
     ]),

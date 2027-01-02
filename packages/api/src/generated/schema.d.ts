@@ -256,6 +256,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/organisation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename the organisation
+         * @description Changes the organisation's name, which `GET /setup` gives as `orgName` (the sign-in screens,
+         *     the composer's audience line, invites). Checked as setup checks it. The same name again
+         *     changes nothing and writes no entry. For owners and admins; audited (`instance.updated`).
+         *     Name and logo changes share one limit: 20 a minute.
+         */
+        patch: operations["updateOrganisation"];
+        trace?: never;
+    };
+    "/api/v1/admin/organisation/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the organisation's logo
+         * @description Makes one of the caller's uploads the organisation's logo. Upload it first (`POST /uploads`:
+         *     JPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). Its longest side must be
+         *     at least 96 px. The media worker remakes it, from the upload's `large` variant, as two
+         *     lossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,
+         *     centred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The
+         *     logo is media of its own; the upload is deleted. A logo it replaces stops being served at
+         *     once. For owners and admins; audited (`instance.updated`); counted against the limit of 20
+         *     changes a minute before the image is processed.
+         */
+        put: operations["setOrganisationLogo"];
+        post?: never;
+        /**
+         * Remove the organisation's logo
+         * @description Leaves the organisation without a logo, so clients show Beacon's wordmark. The logo stops
+         *     being served at once. Without a logo, it changes nothing and writes no entry. For owners and
+         *     admins; audited (`instance.updated`).
+         */
+        delete: operations["removeOrganisationLogo"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/people": {
         parameters: {
             query?: never;
@@ -1917,6 +1973,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organisation/logo/{id}/{size}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organisation's logo
+         * @description One square of the organisation's logo, as a lossless WebP: `96` or `192` px. Needs no session
+         *     (the sign-in screen shows it), and answers only while `{id}` is the current logo: an old logo,
+         *     any other media's ID or another size is `not_found`. `Cache-Control: no-cache`, with an ETag,
+         *     so a replaced or removed logo stops showing at once. Supports `If-None-Match`.
+         */
+        get: operations["getOrganisationLogo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/post-views": {
         parameters: {
             query?: never;
@@ -2363,7 +2442,8 @@ export interface paths {
         };
         /**
          * Setup status
-         * @description Whether the organisation still has to be set up, and its name once it has.
+         * @description Whether the organisation still has to be set up, and its name and logo once it has. Needs no
+         *     session: the sign-in screens show them.
          */
         get: operations["getSetupStatus"];
         put?: never;
@@ -2896,7 +2976,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -4133,11 +4213,35 @@ export interface components {
              */
             reportCount: number;
         };
+        /** @description The organisation's logo: transparent squares, served without a session while it's the logo. */
+        OrgLogo: {
+            /**
+             * Format: uuid
+             * @description The logo's media ID: a new one each time the logo changes.
+             */
+            id: string;
+            /**
+             * @description The 192 × 192 square: larger places, such as the sign-in screen.
+             * @example /api/v1/organisation/logo/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/192
+             */
+            large: string;
+            /**
+             * @description The 96 × 96 square: a header's 32 px mark, up to 3×.
+             * @example /api/v1/organisation/logo/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/96
+             */
+            small: string;
+        };
         /**
          * @description An organisation-wide role.
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member";
+        /** @description How the organisation appears: its name, and its logo, if it has one. */
+        Organisation: {
+            logo: components["schemas"]["OrgLogo"] | null;
+            /** @example Example Ltd */
+            name: string;
+        };
         /** @description The caller's pending announcements. */
         PendingAnnouncements: {
             /**
@@ -4952,6 +5056,15 @@ export interface components {
             added: number;
             group: components["schemas"]["AdminGroup"];
         };
+        /** @description `PUT /admin/organisation/logo`. */
+        SetOrganisationLogoRequest: {
+            /**
+             * Format: uuid
+             * @description One of the caller's uploads (`POST /uploads`) that no post has: a JPEG, PNG, GIF or WebP
+             *     whose longest side is at least 96 px.
+             */
+            uploadId: string;
+        };
         /** @description React to a post or comment. A different reaction replaces the caller's earlier one. */
         SetReactionRequest: {
             type: components["schemas"]["ReactionType"];
@@ -4980,9 +5093,13 @@ export interface components {
              */
             setupToken: string;
         };
-        /** @description Whether this Beacon still needs first-run setup. */
+        /**
+         * @description Whether this Beacon still needs first-run setup, and what anyone may see of the organisation
+         *     before signing in.
+         */
         SetupStatus: {
             needsSetup: boolean;
+            orgLogo: components["schemas"]["OrgLogo"] | null;
             /**
              * @description The organisation's name, once set up.
              * @example Example Ltd
@@ -5043,6 +5160,15 @@ export interface components {
              * @example Launch crew
              */
             name: string | null;
+        };
+        /** @description `PATCH /admin/organisation`. */
+        UpdateOrganisationRequest: {
+            /**
+             * @description The organisation's name, checked as setup checks it: trimmed, required, one line, at
+             *     most 100 characters.
+             * @example Example Ltd
+             */
+            name: string;
         };
         /**
          * @description Changes to a post: at least one field. Fields left out stay as they are; a poll can't be
@@ -5901,6 +6027,182 @@ export interface operations {
             };
             /** @description `not_found`: no such group, or a live secret group the caller isn't in. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    updateOrganisation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOrganisationRequest"];
+            };
+        };
+        responses: {
+            /** @description The organisation, as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organisation"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `name`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    setOrganisationLogo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOrganisationLogoRequest"];
+            };
+        };
+        responses: {
+            /** @description The organisation, with its new logo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organisation"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 96 px on its longest side, or an image the worker refused or couldn't process. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the server is busy with other images, and this one waited 2 minutes for its turn. Try again after the `Retry-After` header's seconds (30). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    removeOrganisationLogo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisation, without a logo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organisation"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10951,6 +11253,47 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad `limit` or `cursor`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getOrganisationLogo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The logo's ID, from `orgLogo`. */
+                id: string;
+                /** @description `96` or `192`. */
+                size: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The square, as `image/webp`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": number[];
+                };
+            };
+            /** @description Not modified: the `If-None-Match` ETag still holds. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `not_found`: not the current logo, or no such size. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

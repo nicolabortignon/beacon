@@ -15,6 +15,18 @@ Beacon's security baseline is checked and tightened: stricter browser headers, l
 - When Beacon is reached over HTTPS, the web session cookie is now `__Host-beacon_session`: browsers take a cookie with that name only from a secure page of Beacon's own host, so no other site of the organisation's domain, and no page sent over plain HTTP, can plant one that signs you in as someone else. Only that name counts over HTTPS, so people signed in on the web over HTTPS sign in once more after this update. Over plain HTTP (a server only reached on the office network) the cookie keeps its old name. Signing out clears both.
 - New passwords (at setup and when accepting an invite) must be harder to guess. Besides the common passwords and your email address refused already, Beacon now refuses a common word dressed up with digits, symbols or look-alike characters (`Password2027!`, `Welcome12345`, `P@ssw0rd!!!!`, `Summer2027!!`), your own name or your email address's name with digits around it, your organisation's name, keyboard walks (`qwertyuiopas`), runs (`abcdefghijkl`, `234567890123`) and short repeated blocks (`abcabcabcabc`). Longer phrases that merely contain such words are fine ("summer in the alps 2027"). Everything is checked on the server, with no outside service. Existing passwords keep working.
 
+## [0.0.48] - 2027-01-02
+
+Admin › Organisation: owners and admins rename the organisation and give it a logo, which the header, the sign-in screens and browser tabs then show (Fomalhaut, part 3 of 3).
+
+### Added
+- Admin › Organisation, a new tab for owners and admins: change the organisation's name (checked as setup checks it), and give it a logo by dragging an image in or choosing one (PNG, JPEG, GIF or WebP, at least 96 pixels on its longest side; SVG isn't accepted). Beacon remakes the logo as two transparent squares, 96 and 192 pixels, in its sandboxed image worker, fitting a wide logo into the square with space above and below rather than squeezing or cropping it. The page previews both sizes on a light and a dark background, and Remove logo brings back Beacon's wordmark. Renaming, setting and removing the logo are recorded in the audit log ("Updated the organisation"), at most 20 changes a minute.
+- `GET /setup` gains `orgLogo`, and the logo's squares are served without signing in, so the sign-in screen can show them, but only while they're the logo: a replaced or removed logo stops being served at once. New API: `PATCH /admin/organisation`, `PUT` and `DELETE /admin/organisation/logo`, `GET /organisation/logo/{id}/{size}`.
+- The header and the sign-in, setup and invite screens show your organisation's logo and name once it has a logo, and browser tabs say "Home · Your organisation" instead of "Home · Beacon".
+
+### Fixed
+- One-line fields (people's names, job titles and the like, group and chat names, announcement titles, the organisation's name) refuse the Unicode line and paragraph separators, as they already refused line breaks.
+
 ## [0.0.47] - 2027-01-02
 
 Owners and admins make a group required, for everyone or for the people they choose, and the people it's required for stay in it (Gacrux).

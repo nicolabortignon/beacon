@@ -2027,6 +2027,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     ),
     // Into media, which removal only detaches.
     (
+        "instance (logo_media_id) -> media, on delete no action",
+        "the organisation's logo is never sample media",
+    ),
+    (
         "link_previews (image_media_id) -> media, on delete no action",
         "media rows stay",
     ),
