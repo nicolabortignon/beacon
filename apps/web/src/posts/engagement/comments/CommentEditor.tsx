@@ -39,6 +39,7 @@ import {COMPOSER_NODES} from '../../../composer/nodes';
 import {composerTheme} from '../../../composer/theme';
 import {isAllowedUrl, refocus} from '../../../composer/Toolbar';
 import {TypeaheadPlugin} from '../../../composer/TypeaheadPlugin';
+import {metaFont} from '../../../ui/meta' with {type: 'macro'};
 import {commentBodyProblem} from './commentBody';
 
 // The comment composer: the post composer's editor (Markdown shortcuts, mentions, hashtags and
@@ -100,9 +101,7 @@ const footer = style({
 });
 
 const hint = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 

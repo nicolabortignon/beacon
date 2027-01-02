@@ -4,6 +4,7 @@ import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useId} from 'react';
 import {Link, VisuallyHidden} from 'react-aria-components';
 import type {ExternalHref} from '../../lib/links';
+import {metaFont} from '../../ui/meta' with {type: 'macro'};
 import {MediaImage} from './MediaImage';
 
 /** Wide enough to go above the text, at the card's width, without being blown up. */
@@ -59,9 +60,7 @@ const text = style({
 });
 
 const site = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   truncate: true
 });

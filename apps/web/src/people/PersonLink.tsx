@@ -4,14 +4,13 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {Initials} from '../app/Initials';
 import {personHref} from '../lib/links';
 import {roleLine} from '../lib/people';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 const personRow = style({display: 'flex', alignItems: 'center', gap: 12});
 
 // Metadata: Geist Mono at a fixed 12px.
 const mono = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 

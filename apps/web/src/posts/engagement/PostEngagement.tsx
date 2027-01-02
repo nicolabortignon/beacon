@@ -4,8 +4,8 @@ import CommentIcon from '@react-spectrum/s2/icons/Comment';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQueryClient} from '@tanstack/react-query';
 import {useCallback, useId, useState} from 'react';
-import {Button} from 'react-aria-components';
 import {plural} from '../../lib/format';
+import {MetaButton} from '../../ui/MetaButton';
 import {type CommentTarget, Comments} from './comments/Comments';
 import {PollView} from './poll/PollView';
 import {writeOverFetches} from './cacheWrites';
@@ -13,7 +13,7 @@ import {patchCachedPost, postFilters} from './postCache';
 import {ReactionControls} from './ReactionControls';
 import {ReactionSummaryButton} from './ReactionSummary';
 import {SeenBy} from './SeenBy';
-import {metadataButton, metadataText} from './styles';
+import {metadataText} from './styles';
 
 const footer = style({display: 'flex', flexDirection: 'column', gap: 4});
 
@@ -94,17 +94,16 @@ export function PostEngagement({
               <ReactionSummaryButton target={{kind: 'post', id: post.id}} summary={reactions} />
               <span className={counts}>
                 {commentCount > 0 && (
-                  <Button
+                  <MetaButton
                     aria-expanded={commentsOpen}
                     aria-controls={commentsId}
-                    className={renderProps => metadataButton(renderProps)}
                     onPress={() => {
                       setCommentsOpen(open => !open);
                       // Opened this way, focus stays here; only Comment sends it to the composer.
                       setFocusSignal(0);
                     }}>
                     {plural(commentCount, 'comment', 'comments')}
-                  </Button>
+                  </MetaButton>
                 )}
                 {commentCount > 0 && seenCount > 0 && (
                   <span aria-hidden="true" className={metadataText}>
