@@ -7,6 +7,17 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Reading groups as an owner or admin in the mobile app: a note on groups you're reading without being in them, and a confirmation before joining a secret group (Peacock, part 4 of 4).
+
+### Added
+- In the mobile app, an organisation owner or admin reading a closed or secret group they're not in sees a note above its posts: "You're not in Board. As an organisation owner or admin you can read it. Join to post, comment, react or vote.", with "Its members will be told." in a secret group, and Join group beside it.
+- Joining a secret group in the mobile app asks first: "Join Board?", "Board is a secret group. Its members will be told you joined, and it's recorded in the audit log.", with Join and Cancel; a toast then says "You joined Board.". Closed groups are joined straight away, as before.
+- The mobile app's notifications say when an owner or admin joins a secret group you're in, such as "Ana Lima used their admin rights to join Board", and open the group.
+
+### Changed
+- Leaving a closed or secret group as an owner or admin in the mobile app says "Its posts will leave your feed. You can still open it and join again at any time.", and its posts stay in hashtag feeds and Saved. Once Discover, which now lists secret groups for owners and admins marked Secret, has none left to join, it says "You're in every group." to them.
+- When the server refuses something, the mobile app gives its reason, such as "Join the group to post in it.", after "You don't have permission to do that", instead of asking you to see an administrator.
+
 Groups say who can see them: secret and closed groups' descriptions now include the organisation's owners and admins (Peacock, part 1 of 4).
 
 ### Changed
