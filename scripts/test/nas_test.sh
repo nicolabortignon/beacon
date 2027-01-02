@@ -1616,6 +1616,16 @@ assert_ok "...and there's no NEEDS_ATTENTION" test ! -e "$STACK/NEEDS_ATTENTION"
 assert_ok "deploy.log records it" logged "restore-backup 0.0.1-1111111 -> $b: ok"
 assert_ok "the output says how to undo it" grep -q "undo-restore $stamp --yes" "$OUT"
 
+# The server the backup is restored into may sort text differently from the one it was taken on
+# (its default collation): the tables are listed in byte order, so their counts still compare.
+ctl undo-restore "$stamp" --yes > /dev/null 2>&1
+ctl discard-restore-leftovers --yes > /dev/null 2>&1
+touch "$FAKE/collation-beacon_restore"
+if ctl restore-backup "$b" --confirm "$b"; then pass; else fail "a restore into a database that sorts text another way succeeds"; show_output; fi
+rm -f "$FAKE/collation-beacon_restore"
+assert_eq "data+$R1" "$(db)" "...with the backup's database in use"
+stamp="$(sed -n 's/.*undo-restore \([0-9]\{14\}\) --yes.*/\1/p' "$OUT" | head -n 1)"
+
 section "beaconctl undo-restore and discard-restore-leftovers"
 assert_eq 1 "$(rc undo-restore "$stamp")" "undo-restore without --yes refuses"
 assert_eq "data+$R1" "$(db)" "...changing nothing"

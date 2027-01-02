@@ -74,8 +74,9 @@ CLEANUP_LOCK=7090180268063862371
 NAME_RE='^[0-9]{8}T[0-9]{6}Z$'
 STAMP_RE='^[0-9]{14}$'
 
-# Every table's exact row count, as "<schema>.<table><tab><count>", one query in one snapshot.
-TABLES_SQL="COPY (SELECT n.nspname || '.' || c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%' ORDER BY 1) TO STDOUT"
+# Every table's exact row count, as "<schema>.<table><tab><count>", one query in one snapshot. In
+# byte order (COLLATE "C"), whatever the database's collation, so the lists compare with cmp.
+TABLES_SQL="COPY (SELECT n.nspname || '.' || c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%' ORDER BY (n.nspname || '.' || c.relname) COLLATE \"C\") TO STDOUT"
 # PostgreSQL's version and the newest migration; fails when there's no migrations table.
 SCHEMA_SQL="COPY (SELECT current_setting('server_version'), max(version) FROM _sqlx_migrations) TO STDOUT"
 

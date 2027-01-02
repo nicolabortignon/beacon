@@ -61,7 +61,7 @@ run_command() {
       [ "$(db_get "$name")" = "<missing>" ] || sql_error "database \"$name\" already exists"
       db_set "$name" ""; step "create $name"
       ;;
-    "COPY (SELECT n.nspname"*) tables_of "$(db_get "$dbname")" ;;
+    "COPY (SELECT n.nspname"*) tables_in_order "$dbname" "$c" ;;
     *) echo "fake psql: unsupported: $c" >&2; exit 2 ;;
   esac
 }
@@ -122,7 +122,7 @@ while IFS= read -r line; do
       n="$(migrations_of "$content")"
       if [ "$n" = 0 ]; then printf '19.1\t\\N\n' >> "$out"; else printf '19.1\t%s\n' "$n" >> "$out"; fi
       ;;
-    "COPY (SELECT n.nspname"*) tables_of "$(db_get "$dbname")" >> "$out" ;;
+    "COPY (SELECT n.nspname"*) tables_in_order "$dbname" "$line" >> "$out" ;;
     "SELECT pg_advisory_unlock("*)
       key="${line#SELECT pg_advisory_unlock(}"; key="${key%);}"
       if [ -e "$F/pin-disconnect" ]; then

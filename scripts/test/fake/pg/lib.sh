@@ -22,6 +22,9 @@
 #   restore-loses-rows
 #                     pg_restore loads one row less than the dump has
 #   dbsize            what pg_database_size says, in bytes (100000 when it's missing)
+#   collation-<name>  that database's default collation ignores punctuation, as en_US does: a
+#                     list of tables ordered by it, not by COLLATE "C", puts content before
+#                     _sqlx_migrations
 #
 # A database's tables follow from its content: _sqlx_migrations has one row per "+<rev>" in it
 # (each version that started added one), content as many as it has characters; empty content
@@ -40,6 +43,13 @@ tables_of() {
   [ -n "$1" ] || return 0
   printf 'public._sqlx_migrations\t%s\n' "$(migrations_of "$1")"
   printf 'public.content\t%s\n' "${#1}"
+}
+# tables_in_order <database> <query>: its tables and row counts, in the order the query asks for.
+tables_in_order() {
+  case "$2" in
+    *'COLLATE "C"'*) tables_of "$(db_get "$1")" ;;
+    *) if [ -e "$F/collation-$1" ]; then tables_of "$(db_get "$1")" | sort -r; else tables_of "$(db_get "$1")"; fi ;;
+  esac
 }
 dump_ok() { [ "$(head -n 1 "$1" 2> /dev/null)" = PGDMP-fake ]; }
 dump_whole() { dump_ok "$1" && [ "$(tail -n 1 "$1")" = END ]; }
