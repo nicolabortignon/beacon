@@ -17,7 +17,9 @@ const lastBy = (author: typeof owner, excerpt: string | null = 'See you at ten')
   id: messageId(9),
   author: summaryOf(author),
   excerpt,
-  createdAt: messageTime(9)
+  createdAt: messageTime(9),
+  deletedAt: null,
+  removedByModerator: false
 });
 
 describe('conversationItem', () => {

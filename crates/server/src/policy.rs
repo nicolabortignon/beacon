@@ -5,6 +5,7 @@ use crate::chat::{ChatRole, ConversationKind};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::ApiError;
 use crate::invites::InviteRole;
+use crate::moderation::{ContentKind, ModerationScope};
 use crate::users::{OrgRole, UserStatus};
 
 /// Whether `actor` may invite people, see pending invites and revoke them.
@@ -935,6 +936,99 @@ pub fn see_message(history_from: i64, seq: i64) -> bool {
     seq > history_from
 }
 
+// Reporting and moderation (Eltanin).
+//
+// Reporting follows reading: someone who can't read an item gets `NotFound`, whatever it is, so a
+// report never shows that something exists; nobody reports their own. Moderating follows who
+// answers for the content: organisation owners and admins for everything, a group's admins and
+// moderators for its posts and comments (they can already delete them), and chat messages only
+// owners and admins, who see the one message a member reported. Nobody moderates what they wrote,
+// and a case someone may not moderate is `NotFound` to them.
+
+/// Reporting a post: anyone who can read it, but not its author.
+pub fn report_post(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_posts(group, actor).map_err(|_| Denied::NotFound)?;
+    allow_if(!is_author, "You can't report your own post.")
+}
+
+/// Reporting a comment: anyone who can read its post, but not its author. (The comment and its
+/// thread must be undeleted, which the caller checks.)
+pub fn report_comment(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(!is_author, "You can't report your own comment.")
+}
+
+/// Reporting a chat message: a member whose history includes it (`sees`, from
+/// [`see_message`]), but not its author.
+pub fn report_message(member: Option<ChatRole>, sees: bool, is_author: bool) -> Decision {
+    read_conversation(member)?;
+    if !sees {
+        return Err(Denied::NotFound);
+    }
+    allow_if(!is_author, "You can't report your own message.")
+}
+
+/// Which cases someone moderates: every case for organisation owners and admins; for anyone
+/// else who is an admin or moderator of a group (`moderates_a_group`), those groups' posts and
+/// comments. The one place an organisation moderator role would join.
+pub fn moderation_scope(org_role: OrgRole, moderates_a_group: bool) -> ModerationScope {
+    match org_role {
+        OrgRole::Owner | OrgRole::Admin => ModerationScope::Organisation,
+        OrgRole::Member if moderates_a_group => ModerationScope::Groups,
+        OrgRole::Member => ModerationScope::None,
+    }
+}
+
+/// Listing cases: anyone who moderates something.
+pub fn list_cases(scope: ModerationScope) -> Decision {
+    allow_if(
+        scope != ModerationScope::None,
+        "Only moderators can see reports.",
+    )
+}
+
+/// Reading a case and deciding it, for someone with `org_role` and, for a post or comment,
+/// `group_role` in its group: organisation owners and admins any case; a group's admins and
+/// moderators its posts' and comments' cases; never a case about what they wrote
+/// (`is_author`). `NotFound` otherwise, so nobody learns of a case they can't see.
+pub fn moderate_case(
+    kind: ContentKind,
+    org_role: OrgRole,
+    group_role: Option<GroupRole>,
+    is_author: bool,
+) -> Decision {
+    let org_admin = matches!(org_role, OrgRole::Owner | OrgRole::Admin);
+    let group_moderator = matches!(group_role, Some(GroupRole::Admin | GroupRole::Moderator));
+    let allowed = match kind {
+        ContentKind::Post | ContentKind::Comment => org_admin || group_moderator,
+        ContentKind::Message => org_admin,
+    };
+    if allowed && !is_author {
+        Ok(())
+    } else {
+        Err(Denied::NotFound)
+    }
+}
+
+/// Whether the queue's list shows a case's author and an excerpt of what was reported: not for
+/// chat messages, which moderators see only by opening the case ([`audit_case_view`]).
+pub fn list_shows_case_content(kind: ContentKind) -> bool {
+    kind != ContentKind::Message
+}
+
+/// Whether showing a case is audited (`moderation.message_viewed`), every time, whether opened
+/// or in the answer to a decision: for chat messages, a member's words from a conversation the
+/// moderator isn't in.
+pub fn audit_case_view(kind: ContentKind) -> bool {
+    kind == ContentKind::Message
+}
+
+/// Whether a moderator sees which group a case is in: as they see the group ([`see_group`]), so a
+/// secret group's cases show organisation admins outside it that it's a secret group, not which.
+pub fn see_case_group(group: &GroupFacts, actor: &Actor) -> bool {
+    see_group(group, actor).is_ok()
+}
+
 /// SQL for [`read_posts`], so lists and feeds filter exactly as single posts are checked:
 /// whether the caller may read posts in group `g`, where `vm` is the caller's membership row,
 /// left-joined (null when they aren't a member). A literal for `concat!`.
@@ -989,6 +1083,27 @@ macro_rules! sql_can_see_group {
     };
 }
 pub(crate) use sql_can_see_group;
+
+/// SQL for [`moderate_case`] as it answers organisation owners and admins: whether the caller
+/// `$viewer` (a parameter, such as `"$1"`) moderates case `mc`, which is any case but one about
+/// what they wrote. A literal for `concat!`.
+macro_rules! sql_moderates_any_case {
+    ($viewer:literal) => {
+        concat!("(mc.author_id <> ", $viewer, ")")
+    };
+}
+pub(crate) use sql_moderates_any_case;
+
+/// SQL for [`moderate_case`] as it answers group admins and moderators whose organisation role is
+/// member: whether the caller moderates case `mc`, where `gm` is the caller's membership of the
+/// case's group. A literal for `concat!`.
+macro_rules! sql_moderates_group_case {
+    () => {
+        "(mc.content_kind <> 'message' and gm.role in ('admin', 'moderator') \
+          and mc.author_id <> gm.user_id)"
+    };
+}
+pub(crate) use sql_moderates_group_case;
 
 /// SQL for [`read_conversation`] and [`see_message`] together, so every list, page, preview and
 /// count shows exactly the messages a member sees: whether the caller sees message `msg`, where
@@ -3272,6 +3387,308 @@ mod group_tests {
                     seen, expected,
                     "history from {history_from:?}, message {seq}"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod moderation_tests {
+    //! Reporting follows reading, and moderating follows who answers for the content. Group
+    //! tables have one row per kind of group and one letter per group role (admin, moderator,
+    //! member, not a member): `Y` allowed, `N` not found (404), `F` forbidden (403).
+
+    use super::*;
+
+    const EVERYONE: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
+    const GROUP_ROLES: [Option<GroupRole>; 4] = [
+        Some(GroupRole::Admin),
+        Some(GroupRole::Moderator),
+        Some(GroupRole::Member),
+        None,
+    ];
+    const KINDS: [(GroupPrivacy, bool, &str); 4] = [
+        (GroupPrivacy::Open, false, "open"),
+        (GroupPrivacy::Closed, false, "closed"),
+        (GroupPrivacy::Secret, false, "secret"),
+        (GroupPrivacy::Open, true, "company"),
+    ];
+
+    fn letter(decision: Decision) -> char {
+        match decision {
+            Ok(()) => 'Y',
+            Err(Denied::NotFound) => 'N',
+            Err(Denied::Forbidden(_)) => 'F',
+            Err(other) => panic!("reporting and moderating never answer {other:?}"),
+        }
+    }
+
+    /// `rule`'s letters for each kind of group (archived or not, with either posting mode,
+    /// whatever the organisation role: none of them changes the answer), one per group role.
+    fn table(rule: impl Fn(&GroupFacts, &Actor) -> Decision) -> Vec<(&'static str, String)> {
+        KINDS
+            .iter()
+            .map(|&(privacy, is_company, name)| {
+                let mut answers = Vec::new();
+                for archived in [false, true] {
+                    for posting in [GroupPosting::Members, GroupPosting::Admins] {
+                        for org_role in EVERYONE {
+                            let group = GroupFacts {
+                                privacy,
+                                posting,
+                                is_company,
+                                archived,
+                            };
+                            let letters: String = GROUP_ROLES
+                                .iter()
+                                .map(|&group_role| {
+                                    letter(rule(
+                                        &group,
+                                        &Actor {
+                                            org_role,
+                                            group_role,
+                                        },
+                                    ))
+                                })
+                                .collect();
+                            answers.push(letters);
+                        }
+                    }
+                }
+                answers.dedup();
+                assert_eq!(answers.len(), 1, "{name}: {answers:?}");
+                (name, answers.remove(0))
+            })
+            .collect()
+    }
+
+    fn expected(rows: [(&'static str, &str); 4]) -> Vec<(&'static str, String)> {
+        rows.iter()
+            .map(|(kind, letters)| (*kind, letters.split_whitespace().collect()))
+            .collect()
+    }
+
+    #[test]
+    fn people_report_posts_they_can_read_but_not_their_own() {
+        assert_eq!(
+            table(|group, actor| report_post(group, actor, false)),
+            expected([
+                ("open", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+            ])
+        );
+        assert_eq!(
+            table(|group, actor| report_post(group, actor, true)),
+            expected([
+                ("open", "F F F F"),
+                ("closed", "F F F N"),
+                ("secret", "F F F N"),
+                ("company", "F F F F"),
+            ])
+        );
+    }
+
+    #[test]
+    fn people_report_comments_they_can_read_but_not_their_own() {
+        assert_eq!(
+            table(|group, actor| report_comment(group, actor, false)),
+            expected([
+                ("open", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+            ])
+        );
+        assert_eq!(
+            table(|group, actor| report_comment(group, actor, true)),
+            expected([
+                ("open", "F F F F"),
+                ("closed", "F F F N"),
+                ("secret", "F F F N"),
+                ("company", "F F F F"),
+            ])
+        );
+    }
+
+    #[test]
+    fn members_report_messages_in_their_history_but_not_their_own() {
+        let members = [Some(ChatRole::Admin), Some(ChatRole::Member), None];
+        let mut answers = Vec::new();
+        for member in members {
+            for sees in [true, false] {
+                for is_author in [false, true] {
+                    answers.push(letter(report_message(member, sees, is_author)));
+                }
+            }
+        }
+        // Per member: (sees, not author), (sees, author), (unseen, not author), (unseen, author).
+        assert_eq!(
+            answers.iter().collect::<String>(),
+            ["YFNN", "YFNN", "NNNN"].concat()
+        );
+    }
+
+    #[test]
+    fn owners_and_admins_moderate_the_organisation_and_group_moderators_their_groups() {
+        let scopes: Vec<(ModerationScope, ModerationScope)> = EVERYONE
+            .into_iter()
+            .map(|role| (moderation_scope(role, false), moderation_scope(role, true)))
+            .collect();
+
+        assert_eq!(
+            scopes,
+            [
+                (ModerationScope::Organisation, ModerationScope::Organisation),
+                (ModerationScope::Organisation, ModerationScope::Organisation),
+                (ModerationScope::None, ModerationScope::Groups),
+            ]
+        );
+        assert_eq!(letter(list_cases(ModerationScope::Organisation)), 'Y');
+        assert_eq!(letter(list_cases(ModerationScope::Groups)), 'Y');
+        assert_eq!(letter(list_cases(ModerationScope::None)), 'F');
+    }
+
+    /// One letter per group role (admin, moderator, member, not a member), for each
+    /// organisation role (owner, admin, member).
+    fn moderators(kind: ContentKind, is_author: bool) -> [String; 3] {
+        EVERYONE.map(|org_role| {
+            GROUP_ROLES
+                .iter()
+                .map(|&group_role| letter(moderate_case(kind, org_role, group_role, is_author)))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn posts_and_comments_are_moderated_by_org_admins_and_the_groups_admins_and_moderators() {
+        for kind in [ContentKind::Post, ContentKind::Comment] {
+            assert_eq!(
+                moderators(kind, false),
+                ["YYYY", "YYYY", "YYNN"],
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_messages_are_moderated_by_org_owners_and_admins_only() {
+        assert_eq!(
+            moderators(ContentKind::Message, false),
+            ["YYYY", "YYYY", "NNNN"]
+        );
+    }
+
+    #[test]
+    fn nobody_moderates_their_own_content() {
+        for kind in [
+            ContentKind::Post,
+            ContentKind::Comment,
+            ContentKind::Message,
+        ] {
+            assert_eq!(moderators(kind, true), ["NNNN", "NNNN", "NNNN"], "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn moderators_see_a_cases_group_as_they_see_the_group() {
+        assert_eq!(
+            table(|group, actor| if see_case_group(group, actor) {
+                Ok(())
+            } else {
+                Err(Denied::NotFound)
+            }),
+            expected([
+                ("open", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("secret", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+            ])
+        );
+    }
+
+    #[test]
+    fn lists_show_what_was_reported_except_chat_messages_whose_opening_is_audited() {
+        for kind in [
+            ContentKind::Post,
+            ContentKind::Comment,
+            ContentKind::Message,
+        ] {
+            let message = kind == ContentKind::Message;
+            assert_eq!(list_shows_case_content(kind), !message, "{kind:?}");
+            assert_eq!(audit_case_view(kind), message, "{kind:?}");
+        }
+    }
+
+    /// `sql_moderates_any_case!`, which lists and counts the cases of organisation owners and
+    /// admins, agrees with [`moderate_case`] for them, in every kind of content, as author or not.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_organisation_moderators_agrees_with_the_rules(db: sqlx::PgPool) {
+        for kind in [
+            ContentKind::Post,
+            ContentKind::Comment,
+            ContentKind::Message,
+        ] {
+            for org_role in [OrgRole::Owner, OrgRole::Admin] {
+                for is_author in [false, true] {
+                    let answer: bool = sqlx::query_scalar(concat!(
+                        "select ",
+                        sql_moderates_any_case!("$1"),
+                        " from (select case when $2 then $1::uuid else uuidv7() end \
+                                as author_id) mc"
+                    ))
+                    .bind(uuid::Uuid::now_v7())
+                    .bind(is_author)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        answer,
+                        moderate_case(kind, org_role, None, is_author).is_ok(),
+                        "{kind:?}, {org_role:?}, author {is_author}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// `sql_moderates_group_case!`, which lists a group moderator's cases, agrees with
+    /// [`moderate_case`] for people whose organisation role is member, in every group role and
+    /// kind of content, as author or not.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_group_moderators_agrees_with_the_rules(db: sqlx::PgPool) {
+        for kind in [
+            ContentKind::Post,
+            ContentKind::Comment,
+            ContentKind::Message,
+        ] {
+            for group_role in GROUP_ROLES {
+                for is_author in [false, true] {
+                    let role = group_role.map(GroupRole::as_str);
+                    let answer: bool = sqlx::query_scalar(concat!(
+                        "select coalesce((select ",
+                        sql_moderates_group_case!(),
+                        " from (select $1::text as content_kind, \
+                                       case when $3 then $4::uuid else uuidv7() end as author_id) mc \
+                          join (select $4::uuid as user_id, $2::text as role) gm \
+                            on gm.role is not null), false)"
+                    ))
+                    .bind(kind.as_str())
+                    .bind(role)
+                    .bind(is_author)
+                    .bind(uuid::Uuid::now_v7())
+                    .fetch_one(&db)
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        answer,
+                        moderate_case(kind, OrgRole::Member, group_role, is_author).is_ok(),
+                        "{kind:?}, {group_role:?}, author {is_author}"
+                    );
+                }
             }
         }
     }

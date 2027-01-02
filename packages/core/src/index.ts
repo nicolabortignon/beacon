@@ -23,3 +23,4 @@ export * from './postSettings';
 export * from './announcements';
 export * from './search';
 export * from './chat';
+export * from './moderation';

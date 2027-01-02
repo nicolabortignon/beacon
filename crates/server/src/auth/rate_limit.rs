@@ -2,8 +2,9 @@
 //! acceptance), for creating posts, comments and groups, for editing posts, for reactions, votes
 //! and acknowledgements, for view reports, for uploads and link previews, for publishing
 //! announcements, for marking notifications read, for searches and typeahead, for opening
-//! realtime sockets, and for sending chat messages and marking conversations read. An attempt counts against every (limit, key) it carries, each over its own
-//! sliding window. Limits are per server process, which is fine for one replica.
+//! realtime sockets, for sending chat messages and marking conversations read, and for reporting
+//! content and deciding reports. An attempt counts against every (limit, key) it carries, each
+//! over its own sliding window. Limits are per server process, which is fine for one replica.
 //!
 //! Sign-in counts failures only (a successful attempt is forgiven). Each address gets 10
 //! failures a minute. Each email gets 50 failures in 15 minutes, but that cap only holds back
@@ -65,6 +66,11 @@ pub enum Limit {
     /// Requests marking one person's conversations read: 300 a minute, since clients mark read
     /// as messages arrive in an open conversation.
     ChatRead,
+    /// New reports one person makes about posts, comments and chat messages: 20 an hour, far
+    /// above what anyone reports by hand, and low enough that nobody floods the queue.
+    Report,
+    /// Decisions one moderator makes about reports (dismissing, removing): 60 a minute.
+    Moderate,
     /// Changes one owner or admin makes to people (invites, new links and revoking them; role
     /// changes; deactivating and reactivating): 60 a minute, so a stolen admin session can't
     /// empty the organisation in seconds.
@@ -86,12 +92,13 @@ impl Limit {
             Self::LoginPerAccount => 50,
             Self::LoginFailedHere => usize::MAX,
             Self::Setup => 5,
-            Self::Create => 20,
+            Self::Create | Self::Report => 20,
             Self::RealtimeConnect => 30,
             Self::React | Self::MarkRead => 120,
             Self::ViewReport
             | Self::Search
             | Self::ChatMessage
+            | Self::Moderate
             | Self::ManagePeople
             | Self::ManageGroups => 60,
             Self::Typeahead | Self::ChatRead => 300,
@@ -103,7 +110,7 @@ impl Limit {
     fn window(self) -> Duration {
         match self {
             Self::LoginPerAccount | Self::LoginFailedHere => 15 * MINUTE,
-            Self::Announce | Self::ImportPeople => 60 * MINUTE,
+            Self::Announce | Self::Report | Self::ImportPeople => 60 * MINUTE,
             _ => MINUTE,
         }
     }

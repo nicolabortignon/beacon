@@ -627,8 +627,18 @@ async fn messages_are_beacon_markdown_under_the_body_rules(db: PgPool) {
     let keys: Vec<&String> = message.as_object().unwrap().keys().collect();
     assert_eq!(
         keys,
-        ["author", "body", "conversationId", "createdAt", "id"]
+        [
+            "author",
+            "body",
+            "conversationId",
+            "createdAt",
+            "deletedAt",
+            "id",
+            "removedByModerator"
+        ]
     );
+    assert_eq!(message["deletedAt"], Value::Null);
+    assert_eq!(message["removedByModerator"], false);
 
     for body in ["", "   ", &"x".repeat(4001), "nul\u{0}"] {
         let (status, problem) = answer(app.send(send(&ada, &chat, body)).await).await;

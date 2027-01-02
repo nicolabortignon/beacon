@@ -328,7 +328,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 25 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | 0.0.18 |
 | 26 | **Elnath** | Audit log viewer | server, web | — | F30 | 0.0.21 |
 | 27 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | |
-| 28 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | 0.0.38 (part 1 of 2: people, roles, deactivation, invites) |
+| 28 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | 0.0.38 (part 1 of 2: people, roles, deactivation, invites); 0.0.41 (part 2 of 2: CSV import) |
 | 29 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | 0.0.40 (part 1 of 3: groups oversight, privacy, appointing admins) |
 | 30 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | |
 | 31 | **Gienah** | Images decoded in a separate process with memory and time limits, as defence in depth against decoder bugs | server, dark | — | F12, F34 | 0.0.37 |

@@ -123,7 +123,14 @@ export function conversationsReducer(state: ConversationsState, action: Conversa
       if (current === undefined || !isNewerId(message.id, current.lastMessage?.id)) return state;
       let next: Conversation = {
         ...current,
-        lastMessage: { id: message.id, author: message.author, excerpt: excerptOf(message.body), createdAt: message.createdAt },
+        lastMessage: {
+          id: message.id,
+          author: message.author,
+          excerpt: excerptOf(message.body),
+          createdAt: message.createdAt,
+          deletedAt: message.deletedAt,
+          removedByModerator: message.removedByModerator,
+        },
         lastActivityAt: message.createdAt,
       };
       if (own) next = { ...next, unreadCount: 0, lastReadMessageId: message.id };
