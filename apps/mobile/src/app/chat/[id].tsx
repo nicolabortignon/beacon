@@ -10,6 +10,7 @@ import { ChatBody } from '@/components/chat/ChatBody';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Icon } from '@/components/Icon';
+import { usePhotoSource } from '@/components/PersonAvatar';
 import { endsSession, isProblem } from '@/lib/api';
 import { leaveConversation } from '@/lib/chat/chatApi';
 import { conversationsStore } from '@/lib/chat/conversations';
@@ -46,7 +47,8 @@ export default function ConversationScreen() {
   const userId = user?.id;
   const userName = user?.displayName;
   const reader = useMemo(() => (userId === undefined || userName === undefined ? null : { id: userId, displayName: userName }), [userId, userName]);
-  const thread = useConversation(api, id, reader);
+  const photoSource = usePhotoSource();
+  const thread = useConversation(api, id, reader, { photoSource });
   const { conversation, removed } = thread;
   const title = conversation === null ? 'Chat' : conversationTitle(conversation);
 

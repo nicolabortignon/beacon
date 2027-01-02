@@ -12,6 +12,7 @@ import {
   type Page,
   type UnreadCounts,
 } from '@beacon/core';
+import type { MediaRequest, PhotoSource } from './media/urls';
 import { createListReducer, type ListAction, type ListState } from './pagedList';
 import { formatTimeAgo, parseTime } from './time';
 
@@ -230,9 +231,15 @@ export interface NotificationRow {
   readonly time: string;
   readonly isUnread: boolean;
   readonly accessibilityHint: string;
+  /** The actor's photo, over their initials; null without one. */
+  readonly actorPhoto: MediaRequest | null;
 }
 
-export function notificationRow(notification: ListedNotification, now: number): NotificationRow {
+/** NotificationListItem's avatar, in points, for the variant of the actor's photo. */
+const ACTOR_AVATAR_PT = 40;
+
+/** `photoSource` loads the actor's photo (the app's `usePhotoSource`); without it, the row shows initials. */
+export function notificationRow(notification: ListedNotification, now: number, photoSource?: PhotoSource): NotificationRow {
   const created = parseTime(notification.createdAt);
   return {
     ...notificationSummary(notification),
@@ -241,6 +248,7 @@ export function notificationRow(notification: ListedNotification, now: number): 
     time: created === null ? '' : formatTimeAgo(created, now),
     isUnread: notification.readAt === null,
     accessibilityHint: hintFor(notificationDestination(notification)),
+    actorPhoto: photoSource?.(notification.actor.photo, ACTOR_AVATAR_PT) ?? null,
   };
 }
 

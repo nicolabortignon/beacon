@@ -5,7 +5,7 @@
 // answer can never send it, or a request, anywhere else: Beacon makes no third-party calls at
 // runtime. Pure, so it runs in Node tests.
 
-import type { MediaUrls } from '@beacon/core';
+import type { MediaUrls, PersonPhoto } from '@beacon/core';
 import type { ApiClient } from '../api';
 import { serverPath } from '../mediaApi';
 
@@ -42,4 +42,43 @@ const THUMB_PX = 400;
 export function imagePathFor(urls: MediaUrls, boxPx: number): string {
   if (boxPx <= THUMB_PX && urls.thumb !== null) return urls.thumb;
   return urls.large ?? urls.full;
+}
+
+/** A profile photo's `thumb` is this many pixels square; `large` is up to 512 (the server's variants). */
+const PHOTO_THUMB_PX = 128;
+/**
+ * How much a `thumb` may be scaled up and still be used: a tenth, which looks the same in a circle
+ * this small, so a list row's 44 pt avatar (132 px on a 3× phone) takes the 5 KB thumb, not `large`.
+ */
+const PHOTO_THUMB_STRETCH = 1.1;
+
+/** A profile photo's variant for an avatar `boxPx` device pixels across: `thumb` up to 128 (and a tenth), otherwise `large`. */
+export function photoPathFor(photo: PersonPhoto, boxPx: number): string {
+  return boxPx <= PHOTO_THUMB_PX * PHOTO_THUMB_STRETCH ? photo.thumb : photo.large;
+}
+
+/** What an avatar `sizePt` points across loads for a person's photo: null without one. */
+export type PhotoSource = (photo: PersonPhoto | null | undefined, sizePt: number) => MediaRequest | null;
+
+/** Requests remembered by one photo source before it starts again: a few screens of people. */
+const PHOTO_REQUESTS_KEPT = 500;
+
+/**
+ * Profile photos on the connected server, for a screen with `pixelRatio` device pixels to the point:
+ * the variant each avatar's size needs, with the session's token, and only for paths on the server
+ * (`mediaRequest`). The same request object for the same address, so avatars aren't asked to load
+ * again each time a list redraws.
+ */
+export function createPhotoSource(api: MediaClient, pixelRatio: number): PhotoSource {
+  const requests = new Map<string, MediaRequest | null>();
+  return (photo, sizePt) => {
+    if (photo === null || photo === undefined) return null;
+    const path = photoPathFor(photo, sizePt * pixelRatio);
+    const known = requests.get(path);
+    if (known !== undefined) return known;
+    if (requests.size >= PHOTO_REQUESTS_KEPT) requests.clear();
+    const request = mediaRequest(api, path);
+    requests.set(path, request);
+    return request;
+  };
 }
