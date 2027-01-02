@@ -97,7 +97,7 @@ describe('chat', () => {
     const mine = { author: { id: me }, createdAt: sent, deletedAt: null };
     const theirs = { author: { id: 'u-ada' }, createdAt: sent, deletedAt: null };
     const canSend = conversation();
-    const cannotSend = conversation({ viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false } });
+    const cannotSend = conversation({ viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false, history: 'from_start' } });
 
     it('lets authors edit their messages for 24 hours and delete them at any time', () => {
       expect(messageActions(mine, canSend, me, at(0))).toEqual({ canReply: true, canReact: true, canEdit: true, canDelete: true });
