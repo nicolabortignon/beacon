@@ -1500,6 +1500,19 @@ async fn removal_takes_sample_reactions_and_messages_and_real_replies_lose_the_q
     assert_eq!(deleted[0].1["messageId"], json!(sample_message));
     assert_eq!(deleted[0].1["seq"], json!(sample_seq));
     assert_eq!(deleted[0].1["removedByModerator"], false);
+    // Ada's message lost the sample reaction: its readers get the counts again, once.
+    let recounted: Vec<(Option<Uuid>, Value)> = sqlx::query_as(
+        "select conversation_id, data from realtime_outbox \
+         where id > $1 and kind = 'message.reactions.changed' order by id",
+    )
+    .bind(outbox_before)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        recounted,
+        [(Some(group_id), json!({"messageId": first["id"]}))]
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

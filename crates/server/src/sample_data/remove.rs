@@ -21,7 +21,8 @@
 //! messages keep their text and lose the quote), a group left with nobody real in it goes, and one
 //! whose admin went gets the person there longest as admin (the one real row removal changes).
 //! Real people in chats that go or change are told over the realtime stream, with
-//! `message.deleted` for each sample message that leaves a chat that stays.
+//! `message.deleted` for each sample message that leaves a chat that stays, and
+//! `message.reactions.changed` for each real message there that loses sample reactions.
 
 use anyhow::Context;
 use serde::Serialize;
@@ -466,11 +467,20 @@ async fn delete_chats(
     .bind(&doomed.people)
     .fetch_all(&mut **tx)
     .await?;
-    // Sample people's reactions go wherever they are (those on messages that go, with them).
-    sqlx::query("delete from chat_reactions where user_id = any($1)")
-        .bind(&doomed.people)
-        .execute(&mut **tx)
-        .await?;
+    // Sample people's reactions go wherever they are. Real messages that stay, in conversations
+    // that stay, change their counts, and their readers are told.
+    let recounted: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "with gone as (delete from chat_reactions where user_id = any($1) \
+             returning message_id) \
+         select distinct m.id, m.conversation_id from gone \
+         join chat_messages m on m.id = gone.message_id \
+         where m.conversation_id <> all($2) and m.author_id <> all($1) \
+         order by m.conversation_id, m.id",
+    )
+    .bind(&doomed.people)
+    .bind(&whole)
+    .fetch_all(&mut **tx)
+    .await?;
     // Real replies to the messages that go keep their text and lose the quote (`set null`).
     let gone: Vec<(Uuid, Uuid, i64, bool, OffsetDateTime)> = sqlx::query_as(
         "with gone as (delete from chat_messages \
@@ -568,8 +578,15 @@ async fn delete_chats(
                 },
             )
         });
+    let reactions_changed = recounted.into_iter().map(|(message_id, conversation)| {
+        (
+            Scope::Conversation(conversation),
+            Change::MessageReactionsChanged { message_id },
+        )
+    });
     let events: Vec<(Scope, Change)> = messages_gone
         .into_iter()
+        .chain(reactions_changed)
         .chain(told)
         .chain(staying)
         .collect();
