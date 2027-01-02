@@ -22,7 +22,10 @@ interface ThemeChange {
 /** How Beacon looks and works for you, on every device you sign in on. */
 export function OptionsSettingsPage() {
   return (
-    <PageLayout title="Options" description="How Beacon looks for you, on all your devices.">
+    <PageLayout
+      title="Options"
+      description="How Beacon looks for you, on all your devices."
+      width="form">
       <ThemeSetting />
     </PageLayout>
   );
