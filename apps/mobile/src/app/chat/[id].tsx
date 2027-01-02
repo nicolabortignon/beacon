@@ -1,5 +1,5 @@
 import { CHAT_LIMITS, cannotSendReason, conversationTitle, threadStartNote, type Conversation } from '@beacon/core';
-import { ActionButton, Button, ChatComposer, ChatThread, InlineAlert, ProgressCircle, Text, useTheme, type ChatMessage } from '@beacon/ui-native';
+import { ActionButton, Button, ChatComposer, ChatThread, InlineAlert, ProgressCircle, Text, useTheme, type ActionSheetAction, type ChatMessage } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
@@ -15,7 +15,7 @@ import { usePhotoSource } from '@/components/PersonAvatar';
 import { endsSession, isProblem } from '@/lib/api';
 import { leaveConversation } from '@/lib/chat/chatApi';
 import { conversationsStore } from '@/lib/chat/conversations';
-import { conversationAvatar, emptyThreadText } from '@/lib/chat/model';
+import { conversationAvatar, conversationMenuItems, emptyThreadText, type ConversationMenuItem } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
 import { useConversation } from '@/lib/chat/useConversation';
 import { announce, showFailure } from '@/lib/feedback';
@@ -33,7 +33,9 @@ const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
  * first unread one; new ones arrive live and older ones load as the reader scrolls up. Messages show
  * at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" and "Try again". The
  * header shows who it's with (the other person's avatar, or a group's first three members') and its
- * name; its menu has "View profile" in a one-to-one, and "People" and "Leave conversation…" in a group.
+ * name; its menu has "View profile" in a one-to-one, and "People", "Add people" (for its admins) and
+ * "Leave conversation…" in a group. Someone added with only new messages is told so above the
+ * oldest message (or in the empty state).
  */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -132,20 +134,30 @@ export default function ConversationScreen() {
         ],
         { cancelable: true },
       );
-    showActionSheet({
-      title,
-      actions: [
-        ...(other !== undefined
-          ? [{ key: 'profile', label: 'View profile', onPress: () => router.push({ pathname: '/people/[id]', params: { id: other.user.id } }) }]
-          : []),
-        ...(conversation.kind === 'group'
-          ? [{ key: 'people', label: 'People', accessibilityHint: 'Shows everyone in this conversation', onPress: () => router.push({ pathname: '/chat/[id]/people', params: { id: conversation.id } }) }]
-          : []),
-        ...(conversation.kind === 'group' && conversation.viewer.canLeave && !removed
-          ? [{ key: 'leave', label: 'Leave conversation…', destructive: true, accessibilityHint: 'Asks you to confirm first', onPress: confirmLeave }]
-          : []),
-      ],
-    });
+    const action = (item: ConversationMenuItem): ActionSheetAction => {
+      switch (item) {
+        case 'profile':
+          return {
+            key: item,
+            label: 'View profile',
+            onPress: () => {
+              if (other !== undefined) router.push({ pathname: '/people/[id]', params: { id: other.user.id } });
+            },
+          };
+        case 'people':
+          return { key: item, label: 'People', accessibilityHint: 'Shows everyone in this conversation', onPress: () => router.push({ pathname: '/chat/[id]/people', params: { id: conversation.id } }) };
+        case 'add-people':
+          return {
+            key: item,
+            label: 'Add people',
+            accessibilityHint: 'Opens a screen to choose people and whether they can read the chat’s history',
+            onPress: () => router.push({ pathname: '/chat/[id]/add-people', params: { id: conversation.id } }),
+          };
+        case 'leave':
+          return { key: item, label: 'Leave conversation…', destructive: true, accessibilityHint: 'Asks you to confirm first', onPress: confirmLeave };
+      }
+    };
+    showActionSheet({ title, actions: conversationMenuItems(conversation, removed).map(action) });
   }, [conversation, removed, title, leave, router, showActionSheet]);
 
   // Changed only with the title, the avatars and the menu.

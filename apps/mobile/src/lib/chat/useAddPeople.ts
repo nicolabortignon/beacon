@@ -39,7 +39,7 @@ export interface AddPeople {
   readonly isFull: boolean;
   /** There's a history to share (the reader can see a message), so "Chat history" is asked. */
   readonly canShare: boolean;
-  /** Whether someone is in it already (the reader included): they aren't offered. */
+  /** Whether someone is in it already (the reader included): they aren't offered. The same function until its people change. */
   readonly isInIt: (userId: string) => boolean;
   readonly chosen: ReadonlyMap<string, UserSummary>;
   readonly toggle: (person: UserSummary) => void;
@@ -143,6 +143,7 @@ export function useAddPeople(api: ApiClient, id: string, myId: string, dependenc
   const room = loaded === null ? 0 : roomToAdd(loaded.conversation.memberCount);
   const canShare = loaded !== null && (loaded.conversation.lastMessage !== null || sawMessage);
   const memberIds = loaded?.memberIds;
+  const isInIt = useCallback((userId: string) => memberIds?.has(userId) ?? userId === myId, [memberIds, myId]);
 
   const toggle = useCallback(
     (person: UserSummary) => {
@@ -189,7 +190,7 @@ export function useAddPeople(api: ApiClient, id: string, myId: string, dependenc
     room,
     isFull: loaded !== null && room === 0,
     canShare,
-    isInIt: (userId) => memberIds?.has(userId) ?? userId === myId,
+    isInIt,
     chosen,
     toggle,
     history,
