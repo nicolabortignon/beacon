@@ -40,6 +40,7 @@ import {
   ALL_CHOICE,
   directoryAnnouncement,
   directoryLabel,
+  directoryNobody,
   directoryQuery,
   facetsQuery,
   filterChoices,
@@ -282,7 +283,7 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
           emptyState={
             isFiltered ? (
               <IllustratedMessage>
-                <Heading>No one matches these filters</Heading>
+                <Heading>{directoryNobody(q, filters)}</Heading>
                 <Content>
                   {q
                     ? 'Try other filters or another search, or clear the filters.'
@@ -296,14 +297,14 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
               </IllustratedMessage>
             ) : q ? (
               <IllustratedMessage>
-                <Heading>{`No one matches “${q}”`}</Heading>
+                <Heading>{directoryNobody(q, filters)}</Heading>
                 <Content>
                   Check the spelling, or search for a name, email address, job title or department.
                 </Content>
               </IllustratedMessage>
             ) : (
               <IllustratedMessage>
-                <Heading>No one’s here yet</Heading>
+                <Heading>{directoryNobody(q, filters)}</Heading>
                 <Content>
                   {isAdmin
                     ? 'Invite your colleagues from Admin, and they’ll appear here once they join.'

@@ -154,6 +154,10 @@ describe('directoryLabel and directoryAnnouncement', () => {
     expect(some(12)).toBe('12 people in Engines, London');
     expect(some(1)).toBe('1 person in Engines, London');
     expect(directoryAnnouncement('ada', {}).none).toBe('No one matches “ada”.');
+    // With filters too, the search may be what empties the list.
+    expect(directoryAnnouncement('zzz', {department: 'Engines'}).none).toBe(
+      'No one in Engines matches “zzz”.'
+    );
     expect(directoryAnnouncement('ada', {location: 'London'}).some(2)).toBe(
       '2 people in London, matching “ada”'
     );

@@ -736,6 +736,25 @@ describe('directory filters', () => {
     expect(document.activeElement).toBe(searchField());
   });
 
+  it('says when the search, within the filters, finds nobody', async () => {
+    const {user} = renderFiltered('/people?department=Engines', {
+      'GET /api/v1/users': request =>
+        request.url.searchParams.has('q') ? page([]) : filtered(request)
+    });
+    await screen.findByRole('grid', {name: 'People in Engines'});
+
+    await user.type(searchField(), 'zzz');
+
+    expect(
+      await screen.findByRole(
+        'heading',
+        {name: 'No one in Engines matches “zzz”'},
+        {timeout: 2000}
+      )
+    ).toBeDefined();
+    await waitFor(() => expect(lastAnnouncement()).toBe('No one in Engines matches “zzz”.'));
+  });
+
   it('says how many people a new filter finds', async () => {
     const {user} = renderFiltered('/people');
     await screen.findByRole('row', {name: /Maya Lindqvist/});

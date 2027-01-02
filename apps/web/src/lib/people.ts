@@ -3,7 +3,6 @@ import {
   type DirectoryFilters,
   directoryFilters,
   directoryFiltersText,
-  hasDirectoryFilters,
   type User,
   type UserSummary
 } from '@beacon/core';
@@ -97,6 +96,17 @@ export function directoryLabel(q: string, filters: DirectoryFilters): string {
 }
 
 /**
+ * Why the directory lists nobody, for its empty state's heading: "No one in Engines matches
+ * “zzz”" when there's a search (which may be what empties the list), "No one matches these
+ * filters" without one.
+ */
+export function directoryNobody(q: string, filters: DirectoryFilters): string {
+  const where = directoryFiltersText(filters);
+  if (where === null) return q ? `No one matches “${q}”` : 'No one’s here yet';
+  return q ? `No one in ${where} matches “${q}”` : 'No one matches these filters';
+}
+
+/**
  * What screen readers hear when a search or a filter changes the directory
  * (`useAnnounceResults`): "12 people in Engines, London", or why nobody is listed.
  */
@@ -104,13 +114,11 @@ export function directoryAnnouncement(
   q: string,
   filters: DirectoryFilters
 ): {none: string; some: (count: number) => string} {
-  const none = hasDirectoryFilters(filters)
-    ? 'No one matches these filters.'
-    : q
-      ? `No one matches “${q}”.`
-      : 'No one’s here yet.';
   const scope = directoryScope(q, filters);
-  return {none, some: count => `${plural(count, 'person', 'people')}${scope}`};
+  return {
+    none: `${directoryNobody(q, filters)}.`,
+    some: count => `${plural(count, 'person', 'people')}${scope}`
+  };
 }
 
 /** The key of a filter picker's first choice, everyone ("All departments"). */
