@@ -169,6 +169,8 @@ describe('the limit', () => {
     expect(slotsFor([], 12)).toEqual({ accepted: MEDIA_LIMITS.maxAttachments, dropped: 2 });
     expect(limitNotice(2)).toBe('You can attach up to 10 photos and files to a post. 2 weren’t added.');
     expect(limitNotice(1)).toBe('You can attach up to 10 photos and files to a post. 1 wasn’t added.');
+    // A chat message takes as many.
+    expect(limitNotice(3, 'message')).toBe('You can attach up to 10 photos and files to a message. 3 weren’t added.');
   });
 
   it('refuses to hold more than the limit, whatever it’s asked to add', () => {
@@ -186,6 +188,20 @@ describe('the status line', () => {
     expect(attachmentsStatus({ total: 5, pending: 1, uploading: 1, failed: 1, done: 3 })).toBe('1 attachment wasn’t uploaded. Retry or remove it to post.');
     expect(attachmentsStatus({ total: 5, pending: 0, uploading: 0, failed: 2, done: 3 })).toBe('2 attachments weren’t uploaded. Retry or remove them to post.');
     expect(attachmentsStatus({ total: 3, pending: 0, uploading: 0, failed: 0, done: 3 })).toBe('3 of 10 attachments');
+  });
+
+  it('says "send" for a chat message', () => {
+    expect(attachmentsStatus({ total: 2, pending: 0, uploading: 0, failed: 1, done: 1 }, 'message')).toBe('1 attachment wasn’t uploaded. Retry or remove it to send.');
+    expect(attachmentsStatus({ total: 2, pending: 0, uploading: 0, failed: 2, done: 0 }, 'message')).toBe('2 attachments weren’t uploaded. Retry or remove them to send.');
+    expect(attachmentsStatus({ total: 2, pending: 1, uploading: 1, failed: 0, done: 1 }, 'message')).toBe('1 of 2 still uploading…');
+  });
+});
+
+describe('clearing', () => {
+  it('starts again with nothing, once what was there has been sent', () => {
+    const state = apply(empty, { type: 'added', items: [{ key: 'k1', file: file('a.jpg'), preparing: false }] });
+    expect(apply(state, { type: 'cleared' })).toEqual(empty);
+    expect(apply(empty, { type: 'cleared' })).toBe(empty);
   });
 });
 

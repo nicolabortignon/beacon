@@ -62,7 +62,12 @@ export type AttachmentsAction =
   | { readonly type: 'removed'; readonly key: string }
   | { readonly type: 'alt-text'; readonly key: string; readonly text: string }
   /** Editing: the post's attachments, in order. Replaces everything. */
-  | { readonly type: 'loaded'; readonly attachments: readonly Attachment[] };
+  | { readonly type: 'loaded'; readonly attachments: readonly Attachment[] }
+  /** Sent with a chat message: the composer starts empty again. */
+  | { readonly type: 'cleared' };
+
+/** What the attachments go on: a post, or a chat message. Only some words differ. */
+export type AttachmentTarget = 'post' | 'message';
 
 /** Uploads that run at once; the rest wait their turn (the server allows 30 uploads a minute). */
 export const MAX_CONCURRENT_UPLOADS = 2;
@@ -106,6 +111,8 @@ export function attachmentsReducer(state: AttachmentsState, action: AttachmentsA
     }
     case 'alt-text':
       return update(state, action.key, (item) => ({ ...item, altText: cleanAltText(action.text) }));
+    case 'cleared':
+      return state.items.length === 0 ? state : initialAttachmentsState;
     case 'loaded':
       return {
         items: action.attachments.slice(0, MEDIA_LIMITS.maxAttachments).map(
@@ -149,9 +156,10 @@ export interface AttachmentsSummary {
 }
 
 /** The line under the composer's attachments: what failed, what's still uploading, or how many there are. */
-export function attachmentsStatus(summary: AttachmentsSummary): string {
-  if (summary.failed === 1) return '1 attachment wasn’t uploaded. Retry or remove it to post.';
-  if (summary.failed > 1) return `${summary.failed} attachments weren’t uploaded. Retry or remove them to post.`;
+export function attachmentsStatus(summary: AttachmentsSummary, target: AttachmentTarget = 'post'): string {
+  const verb = target === 'post' ? 'post' : 'send';
+  if (summary.failed === 1) return `1 attachment wasn’t uploaded. Retry or remove it to ${verb}.`;
+  if (summary.failed > 1) return `${summary.failed} attachments weren’t uploaded. Retry or remove them to ${verb}.`;
   if (summary.pending > 0) return `${summary.pending} of ${summary.total} still uploading…`;
   return `${summary.total} of ${MEDIA_LIMITS.maxAttachments} attachments`;
 }
@@ -188,9 +196,9 @@ export function slotsFor(items: readonly DraftAttachment[], picked: number): { r
   return { accepted, dropped: picked - accepted };
 }
 
-/** Said when a pick goes over the limit. */
-export function limitNotice(dropped: number): string {
-  return `You can attach up to ${MEDIA_LIMITS.maxAttachments} photos and files to a post. ${dropped === 1 ? '1 wasn’t added.' : `${dropped} weren’t added.`}`;
+/** Said when a pick goes over the limit (a chat message takes as many as a post). */
+export function limitNotice(dropped: number, target: AttachmentTarget = 'post'): string {
+  return `You can attach up to ${MEDIA_LIMITS.maxAttachments} photos and files to a ${target}. ${dropped === 1 ? '1 wasn’t added.' : `${dropped} weren’t added.`}`;
 }
 
 /** The post's `attachments`: finished items in order, with each image's trimmed description. */
