@@ -1,6 +1,7 @@
 // The full-screen image viewer (the design's "media lightbox" gap component, for mobile): the `full`
-// variant of each image on black, swiping between them, with Previous and Next buttons as the
-// single-pointer way to do the same (WCAG 2.5.7). "Image 2 of 5" is announced as the person moves.
+// variant of each image on black (`large` for chat's memory-only images, lib/media/imageCache.ts),
+// swiping between them, with Previous and Next buttons as the single-pointer way to do the same
+// (WCAG 2.5.7). "Image 2 of 5" is announced as the person moves.
 // Animated GIFs play here only, start paused with Reduce Motion, and can always be paused.
 //
 // Zoom: on iOS each page is a native zooming scroll view, so pinching and double-tapping zoom in and
@@ -27,7 +28,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { imageLabel } from '@/lib/media/grid';
-import { imageCachePolicy, viewerPlaceholder } from '@/lib/media/imageCache';
+import { imageCachePolicy, viewerImagePath, viewerPlaceholder } from '@/lib/media/imageCache';
 import { clampIndex, isDoubleTap, MAX_ZOOM, positionLabel, zoomRectAt, type Tap } from '@/lib/media/viewer';
 import { useMediaSource, useReduceMotion } from './hooks';
 import { MediaIcon, type MediaIconName } from './MediaIcon';
@@ -211,7 +212,8 @@ interface ViewerPageProps {
 }
 
 function ViewerPage({ image, label, width, height, active, playing, memoryOnly, onZoomChange }: ViewerPageProps) {
-  const full = useMediaSource(image.urls.full);
+  // A post image's `full`; a chat image's `large`, so no 4,096 px decode stays in the memory-only cache.
+  const shown = useMediaSource(viewerImagePath(image, memoryOnly));
   // The `large` variant is usually cached from the post already: it stands in while `full` loads
   // (not for chat images, whose placeholder would be kept on disk).
   const large = useMediaSource(memoryOnly ? null : image.urls.large);
@@ -247,9 +249,9 @@ function ViewerPage({ image, label, width, height, active, playing, memoryOnly, 
   };
 
   const picture =
-    full === null ? null : (
+    shown === null ? null : (
       <Image
-        source={full}
+        source={shown}
         placeholder={viewerPlaceholder(large, image.placeholder, memoryOnly)}
         placeholderContentFit="contain"
         contentFit="contain"
