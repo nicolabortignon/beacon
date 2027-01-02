@@ -1,6 +1,6 @@
 {
   "name": "beacon",
-  "version": "0.0.78",
+  "version": "0.0.79",
   "private": true,
   "description": "Beacon: self-hosted company communications (groups, feeds, announcements, chat) for web, iOS and Android.",
   "workspaces": [
@@ -11,7 +11,7 @@
     "node": ">=26 <27"
   },
   "scripts": {
-    "dev:web": "npm run dev -w @beacon/web",
+    "dev:web": "npm run dev -w @beacon/web --",
     "build:web": "npm run build -w @beacon/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",

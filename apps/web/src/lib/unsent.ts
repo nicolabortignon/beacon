@@ -257,7 +257,7 @@ async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Po
       updateUnsent(queryClient, posts => posts.filter(candidate => candidate.id !== unsent.id));
       showNewPost(queryClient, post);
     });
-    toast('positive', `Posted in ${unsent.group.name}.`);
+    toast('positive', `Posted in ${unsent.group.name}`);
     return post;
   } catch (error) {
     if (!isStillTheirs(queryClient, unsent)) return null;

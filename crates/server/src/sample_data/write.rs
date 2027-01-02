@@ -526,6 +526,34 @@ async fn write(
     // group, so their rows are held for as short a time as possible.
     progress.set(Some(SampleDataStep::Finishing), 96).await;
     count_hashtags(tx, org, company).await?;
+    mark_company_posted(tx, org, company).await?;
+    Ok(())
+}
+
+/// Moves the company group's last post to its latest sample post, as posting does (sample groups
+/// are written with theirs), unless a real post there is later. Last of all, after the hashtag
+/// counts, as posting takes them: the company group's row is shared with real posts, so it's held
+/// for as short a time as possible, and taken in the same order.
+async fn mark_company_posted(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &SampleOrg,
+    company: Uuid,
+) -> Result<(), sqlx::Error> {
+    let latest = org
+        .posts
+        .iter()
+        .filter(|post| post.place == Place::Company)
+        .map(|post| post.created_at)
+        .max();
+    let Some(latest) = latest else {
+        return Ok(());
+    };
+    // `greatest` ignores a null: a company group nobody has posted in yet.
+    sqlx::query("update groups set last_post_at = greatest(last_post_at, $2) where id = $1")
+        .bind(company)
+        .bind(latest)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 

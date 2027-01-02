@@ -43,7 +43,7 @@ describe('sendNewPost', () => {
 
     expect(post?.body).toBe('Launch day!');
     expect(queryClient.getQueryData(unsentPostsKey)).toEqual([]);
-    expect(await screen.findByText('Posted in Design.')).toBeDefined();
+    expect(await screen.findByText('Posted in Design')).toBeDefined();
   });
 
   it('keeps a post out of the next person’s feeds and toasts if they signed in meanwhile', async () => {
@@ -73,6 +73,6 @@ describe('sendNewPost', () => {
     expect(queryClient.getQueryData(postKeys.detail(postFixture(50).id))).toBeUndefined();
     expect(queryClient.getQueryData(unsentPostsKey) ?? []).toEqual([]);
     await new Promise(resolve => setTimeout(resolve, 20));
-    expect(screen.queryByText('Posted in Design.')).toBeNull();
+    expect(screen.queryByText('Posted in Design')).toBeNull();
   });
 });

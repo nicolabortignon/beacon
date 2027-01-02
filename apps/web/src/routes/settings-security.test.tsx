@@ -92,7 +92,7 @@ describe('security settings', () => {
 
     await user.click(screen.getByRole('button', {name: 'Sign out of Firefox on Windows'}));
 
-    expect(await screen.findByText('Signed out of Firefox on Windows.')).toBeDefined();
+    expect(await screen.findByText('Signed out of Firefox on Windows')).toBeDefined();
     const [revoke] = api.calls('DELETE /api/v1/me/sessions/:id');
     expect(revoke?.path).toBe(`/api/v1/me/sessions/${otherSessions[0]!.id}`);
     expect(revoke?.headers.get('X-Beacon-Client')).toBe('web');
@@ -114,7 +114,7 @@ describe('security settings', () => {
     ).toBeDefined();
     await user.click(within(dialog).getByRole('button', {name: 'Sign out'}));
 
-    expect(await screen.findByText('Signed out of 2 other devices.')).toBeDefined();
+    expect(await screen.findByText('Signed out of 2 other devices')).toBeDefined();
     const [revokeOthers] = api.calls('POST /api/v1/me/sessions/revoke-others');
     expect(revokeOthers?.headers.get('X-Beacon-Client')).toBe('web');
     await waitFor(() =>
@@ -173,7 +173,7 @@ describe('security settings', () => {
     failing = false;
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
-    expect(await screen.findByText('Signed out of Beacon app on iOS.')).toBeDefined();
+    expect(await screen.findByText('Signed out of Beacon app on iOS')).toBeDefined();
     expect(api.calls('DELETE /api/v1/me/sessions/:id').map(call => call.path)).toEqual([
       `/api/v1/me/sessions/${otherSessions[1]!.id}`,
       `/api/v1/me/sessions/${otherSessions[1]!.id}`
@@ -287,6 +287,37 @@ describe('security settings: password', () => {
 
     expect(await screen.findByText('The passwords don’t match.')).toBeDefined();
     expect(api.calls('POST /api/v1/me/password')).toHaveLength(0);
+    // Focus moves to the field to fix, so its label and error are read out.
+    await waitFor(() => expect(document.activeElement).toBe(confirmField()));
+  });
+
+  it('says the passwords don’t match when sent, not as the field loses focus', async () => {
+    // Shown as the field lost focus, on the way to the button, the message pushed the button down
+    // from under the pointer: the click never landed, and focus stayed on the button.
+    const {user} = renderSecurity();
+    await screen.findByRole('heading', {level: 2, name: 'Password'});
+    await user.type(currentField(), OLD);
+    await user.type(newField(), NEW);
+    await user.type(confirmField(), 'quiet harbour lanterns');
+    await user.tab();
+    expect(screen.queryByText('The passwords don’t match.')).toBeNull();
+
+    await user.click(screen.getByRole('button', {name: 'Change password'}));
+
+    expect(await screen.findByText('The passwords don’t match.')).toBeDefined();
+    await waitFor(() => expect(document.activeElement).toBe(confirmField()));
+    // Typing again takes the message away until the next try.
+    await user.type(confirmField(), '{Backspace}');
+    expect(screen.queryByText('The passwords don’t match.')).toBeNull();
+  });
+
+  it('focuses the first field to fix when several are', async () => {
+    const {user} = renderSecurity();
+
+    await changePassword(user, {current: '', confirmation: 'quiet harbour lanterns'});
+
+    expect(await screen.findByText('Enter your current password.')).toBeDefined();
+    await waitFor(() => expect(document.activeElement).toBe(currentField()));
   });
 
   it('changes the password, clears the fields and refreshes the devices', async () => {
@@ -323,7 +354,7 @@ describe('security settings: password', () => {
 
     await changePassword(user);
 
-    expect(await screen.findByText('Password changed.')).toBeDefined();
+    expect(await screen.findByText('Password changed')).toBeDefined();
     expect(screen.queryByText(/Other devices were signed out/)).toBeNull();
   });
 

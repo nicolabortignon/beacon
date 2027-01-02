@@ -8,6 +8,11 @@ describe('not-found page', () => {
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Page not found'})).toBeDefined();
     expect(screen.getByRole('link', {name: 'Go to Home'}).getAttribute('href')).toBe('/');
+    expect(
+      screen.getByText(
+        'This page doesn’t exist or has moved. Check the address, or start again from Home.'
+      )
+    ).toBeDefined();
     await waitFor(() => expect(document.title).toBe('Page not found · Northwind'));
   });
 

@@ -16,6 +16,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useState} from 'react';
 import {COLUMN_LABELS, OUTCOME_LABELS} from '../lib/peopleImport';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {tableHeight} from '../ui/table';
 
 /** Rows shown at a time: the table has no height (layout rule 1), so it grows by pages. */
 export const IMPORT_ROWS_PAGE = 100;
@@ -80,7 +81,7 @@ export function ImportRows({rows, label}: {rows: ImportRow[]; label: string}) {
   const items = rows.slice(0, shown).map(row => ({...row, id: row.line}));
   return (
     <div className={region}>
-      <TableView aria-label={label} overflowMode="wrap">
+      <TableView aria-label={label} styles={tableHeight(items.length)} overflowMode="wrap">
         {/* Weighted, so a wide page's extra width goes to what happens to each row, then to the
             addresses; a name stops at 320px, and the line and result keep their own widths. */}
         <TableHeader>

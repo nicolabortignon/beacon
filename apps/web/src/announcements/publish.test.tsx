@@ -124,7 +124,7 @@ describe('making an announcement', () => {
     expect(api.calls(PUBLISH).map(request => request.body)).toEqual([
       {postId: postId(1), title: 'Office move', requiresAcknowledgement: true}
     ] satisfies PublishAnnouncementRequest[]);
-    expect(await screen.findByText('Announcement published.')).toBeDefined();
+    expect(await screen.findByText('Announcement published')).toBeDefined();
     expect(await screen.findByRole('heading', {level: 1, name: 'Office move'})).toBeDefined();
   });
 
@@ -241,7 +241,7 @@ describe('making an announcement', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     answer.release();
 
-    expect(await screen.findByText('Announcement published.')).toBeDefined();
+    expect(await screen.findByText('Announcement published')).toBeDefined();
     expect(router.state.location.pathname).toBe(`/posts/${postId(1)}`);
   });
 

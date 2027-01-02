@@ -178,6 +178,26 @@ function LightboxContent({
     return () => element.removeEventListener('keydown', listener);
   }, []);
 
+  // One Escape closes the viewer, wherever focus is in it. React Aria's tooltips take an Escape
+  // for themselves first, with a listener on the document that stops it going further, so with
+  // Close's tooltip showing (on focus, or under the pointer) the viewer took two. This listener
+  // on the window hears it before them, and closes the viewer as the modal would: focus goes back
+  // to the image that opened it, and the tooltip goes with the viewer.
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      const dialog = dialogRef.current;
+      if (event.key !== 'Escape' || event.isComposing || !dialog) return;
+      if (!(event.target instanceof Node) || !dialog.contains(event.target)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      close.current();
+    };
+    window.addEventListener('keydown', listener, true);
+    return () => window.removeEventListener('keydown', listener, true);
+  }, []);
+
   function onPointerDown(event: PointerEvent) {
     swipe.current = event.pointerType === 'mouse' ? null : {x: event.clientX, y: event.clientY};
   }

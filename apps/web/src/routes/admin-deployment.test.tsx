@@ -7,6 +7,7 @@ import {admin, member, owner} from '../test/fixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+import {hasEmptyTableHeight} from '../test/tables';
 
 const STATS = 'GET /api/v1/admin/deployment';
 
@@ -73,7 +74,7 @@ describe('admin: current deployment', () => {
   });
 
   it('says what this server can’t read', async () => {
-    renderPage('/admin/deployment', {[STATS]: () => json(unreadableStats())});
+    const {user} = renderPage('/admin/deployment', {[STATS]: () => json(unreadableStats())});
     await page();
 
     expect(screen.queryByRole('meter')).toBeNull();
@@ -84,6 +85,11 @@ describe('admin: current deployment', () => {
       screen.getByText(/cover the server process alone: this server can’t read its container’s/)
     ).toBeDefined();
     expect(screen.getAllByText('Not measured in the last 24 hours')).toHaveLength(6);
+
+    await user.click(screen.getByRole('radio', {name: 'Table'}));
+    const table = await screen.findByRole('grid', {name: 'Measurements over the last 24 hours'});
+    expect(within(table).getByText('Nothing measured in the last 24 hours')).toBeDefined();
+    expect(hasEmptyTableHeight(table)).toBe(true);
   });
 
   it('draws each figure over time, with a table of every point as the alternative', async () => {
