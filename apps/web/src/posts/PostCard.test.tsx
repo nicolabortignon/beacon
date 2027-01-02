@@ -54,6 +54,26 @@ describe('PostCard', () => {
     expect(article().className.split(/\s+/)).toContain(focusRing);
   });
 
+  it('holds its colour in S2’s container colour, as S2’s Card does, for the faces’ rings', () => {
+    // S2's avatars in a group draw their rings in `--s2-container-bg`, the Provider's background
+    // unless a container sets its own.
+    const classes = (styles: string) =>
+      styles.split(/\s+/).filter(name => name !== '' && !name.startsWith('-macro'));
+    const containerColour = classes(
+      style({
+        '--s2-container-bg': {
+          type: 'backgroundColor',
+          value: {default: 'layer-2', forcedColors: 'Background'}
+        },
+        backgroundColor: '--s2-container-bg'
+      })
+    );
+    renderComponent(<PostCard post={postFixture(1)} />);
+
+    const card = article().lastElementChild as HTMLElement;
+    expect(card.className.split(/\s+/)).toEqual(expect.arrayContaining(containerColour));
+  });
+
   it('is labelled by its byline and described by its body', () => {
     renderComponent(<PostCard post={postFixture(1, {body: 'Launch day!'})} />);
 

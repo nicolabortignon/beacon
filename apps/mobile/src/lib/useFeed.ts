@@ -261,13 +261,18 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
     dispatch(step);
   });
 
-  // The routing fetches an edited post only when a screen holds it.
+  // The routing fetches an edited post only when a screen holds it (and, for its "Seen by" faces,
+  // when the reader may see who has seen it).
   useEffect(
     () =>
       postHolders.hold((postId) => {
         const { items, pinned, pending } = latest.current;
         const lists = pending === null ? [items, pinned] : [items, pinned, pending.items, pending.pinned ?? []];
-        return lists.some((list) => list.some((post) => post.id === postId));
+        for (const list of lists) {
+          const post = list.find((held) => held.id === postId);
+          if (post !== undefined) return post;
+        }
+        return undefined;
       }),
     [],
   );

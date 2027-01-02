@@ -1,5 +1,9 @@
 import type {Comment, Page, GroupSummary, Post} from '@beacon/core';
-import {createRealtimeClient, type RealtimeClient} from '@beacon/realtime';
+import {
+  createRealtimeClient,
+  type ReactionsChangedData,
+  type RealtimeClient
+} from '@beacon/realtime';
 import {
   InfiniteQueryObserver,
   MutationObserver,
@@ -10,7 +14,7 @@ import {
 } from '@tanstack/react-query';
 import {act, renderHook, waitFor} from '@testing-library/react';
 import type {ReactNode} from 'react';
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
   ACKNOWLEDGE_MUTATION_KEY,
   announcementKeys,
@@ -44,6 +48,7 @@ import {
   commentsPageFixture,
   pollFixture,
   pollOptionsFixture,
+  postReactionsFixture,
   reactionsFixture
 } from '../test/engagementFixtures';
 import {latestSocket} from '../test/fakeWebSocket';
@@ -61,8 +66,16 @@ import {
   postsFixture,
   summaryOf
 } from '../test/fixtures';
-import {json, type MockApi, type MockRoutes, mockApi} from '../test/mockApi';
-import {routeLiveEvents} from './routing';
+import {
+  json,
+  type MockApi,
+  type MockRoutes,
+  mockApi,
+  postWithFaces,
+  reactorFaces,
+  viewerFaces
+} from '../test/mockApi';
+import {LIVE_REFETCH_SPREAD_MS, routeLiveEvents} from './routing';
 
 const home = feedKey({kind: 'home'});
 const designFeed = feedKey({kind: 'group', groupId: design.id});
@@ -91,12 +104,15 @@ interface SetUp {
   stop: () => void;
 }
 
-/** A live connection whose events are routed into a fresh query client, as the owner. */
-function setUp(routes: MockRoutes = {}): SetUp {
+/**
+ * A live connection whose events are routed into a fresh query client, as the owner. Refetches
+ * wait `random()` of their spread: none, unless a test says otherwise.
+ */
+function setUp(routes: MockRoutes = {}, {random = () => 0}: {random?: () => number} = {}): SetUp {
   const api = mockApi({routes});
   const queryClient = createQueryClient({maxRetries: 0});
   const client = createRealtimeClient({baseUrl: 'http://localhost:3000', auth: {kind: 'cookie'}});
-  const stop = routeLiveEvents(client, queryClient, {readerId: owner.id, random: () => 0});
+  const stop = routeLiveEvents(client, queryClient, {readerId: owner.id, random});
   client.start();
   const socket = latestSocket();
   socket.ready();
@@ -276,7 +292,7 @@ describe('counts', () => {
   const post = postFixture(1, {
     commentCount: 2,
     seenCount: 1,
-    reactions: reactionsFixture({like: 1}, 'like'),
+    reactions: postReactionsFixture({like: 1}, 'like'),
     poll: pollFixture({
       options: pollOptionsFixture([1, 0]),
       voterCount: 1,
@@ -303,6 +319,90 @@ describe('counts', () => {
     expect(queryClient.getQueryData<Post>(postKeys.detail(post.id))?.seenCount).toBe(5);
   });
 
+  it('only changes the seen-by count for readers who can’t see who', async () => {
+    const {queryClient, socket, api} = seeded({'GET /api/v1/posts/:id': () => json(post)});
+    keepShown(new QueryObserver(queryClient, {...postQuery(post.id), staleTime: Infinity}));
+
+    socket.send('seen.changed', {postId: post.id, groupId: design.id, seenCount: 5});
+    await settle();
+
+    expect(cached(queryClient).seenCount).toBe(5);
+    expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(0);
+  });
+
+  describe('for readers who may see who', () => {
+    // The post's author, whose "Seen by" shows the last people to see it.
+    const authored = postWithFaces(1, {author: summaryOf(owner)});
+    const seenAgain: Post = {
+      ...authored,
+      seenCount: 58,
+      recentlySeenBy: [summaryOf(member), ...viewerFaces().slice(0, 2)]
+    };
+
+    function shown({random}: {random?: () => number} = {}) {
+      const setup = setUp({'GET /api/v1/posts/:id': () => json(seenAgain)}, {random});
+      setup.queryClient.setQueryData(home, feed({items: [authored], nextCursor: null}));
+      keepShown(
+        new InfiniteQueryObserver(setup.queryClient, {
+          ...feedQuery({kind: 'home'}),
+          staleTime: Infinity
+        })
+      );
+      return setup;
+    }
+
+    it('fetches the post again when its count changes, so its faces follow', async () => {
+      const {queryClient, socket, api} = shown();
+
+      socket.send('seen.changed', {postId: authored.id, groupId: design.id, seenCount: 58});
+      await settle();
+
+      expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(1);
+      expect(posts(queryClient, home)[0]).toEqual(seenAgain);
+    });
+
+    it('spreads the fetch over a few seconds, one for a burst of views', async () => {
+      vi.useFakeTimers({shouldAdvanceTime: true});
+      try {
+        const {queryClient, socket, api} = shown({random: () => 0.5});
+        const wait = LIVE_REFETCH_SPREAD_MS.content / 2;
+
+        socket.send('seen.changed', {postId: authored.id, groupId: design.id, seenCount: 57 + 1});
+        socket.send('seen.changed', {postId: authored.id, groupId: design.id, seenCount: 57 + 2});
+        // The count shows at once; the faces come with the fetch.
+        await act(() => vi.advanceTimersByTimeAsync(wait - 100));
+        expect(posts(queryClient, home)[0]?.seenCount).toBe(59);
+        expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(0);
+        await act(() => vi.advanceTimersByTimeAsync(200));
+
+        expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('asks for nothing when the count is the one it shows, as when the stream repeats', async () => {
+      const {socket, api} = shown();
+
+      socket.send('seen.changed', {postId: authored.id, groupId: design.id, seenCount: 57});
+      await settle();
+
+      expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(0);
+    });
+
+    it('only marks the post when it’s off screen, to be fetched when next shown', async () => {
+      const {queryClient, socket, api} = setUp({'GET /api/v1/posts/:id': () => json(seenAgain)});
+      queryClient.setQueryData(postKeys.detail(authored.id), authored);
+
+      socket.send('seen.changed', {postId: authored.id, groupId: design.id, seenCount: 58});
+      await settle();
+
+      expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(0);
+      expect(queryClient.getQueryData<Post>(postKeys.detail(authored.id))?.seenCount).toBe(58);
+      expect(isInvalidated(queryClient, postKeys.detail(authored.id))).toBe(true);
+    });
+  });
+
   it('keeps reactions up to date, with the reader’s own', async () => {
     const {queryClient, socket} = seeded();
 
@@ -311,11 +411,53 @@ describe('counts', () => {
       commentId: null,
       groupId: design.id,
       counts: reactionsFixture({like: 2, love: 3}).counts,
-      total: 5
+      total: 5,
+      recent: []
     });
     await settle();
 
-    expect(cached(queryClient).reactions).toEqual(reactionsFixture({like: 2, love: 3}, 'like'));
+    expect(cached(queryClient).reactions).toEqual(postReactionsFixture({like: 2, love: 3}, 'like'));
+  });
+
+  it('replaces a post’s faces with the last reactors the stream sends', async () => {
+    const {queryClient, socket} = seeded();
+    const recent = reactorFaces();
+
+    socket.send('reactions.changed', {
+      postId: post.id,
+      commentId: null,
+      groupId: design.id,
+      counts: reactionsFixture({like: 2, love: 1}).counts,
+      total: 3,
+      recent
+    });
+    await settle();
+
+    expect(cached(queryClient).reactions).toEqual(
+      postReactionsFixture({like: 2, love: 1}, 'like', recent)
+    );
+    expect(queryClient.getQueryData<Post>(postKeys.detail(post.id))?.reactions.recent).toEqual(
+      recent
+    );
+  });
+
+  it('leaves a post’s faces alone when the stream sends none, as an older server', async () => {
+    const recent = reactorFaces();
+    const {queryClient, socket} = setUp();
+    const withFaces = {...post, reactions: postReactionsFixture({like: 1}, 'like', recent)};
+    queryClient.setQueryData(home, feed({items: [withFaces], nextCursor: null}));
+
+    const older: Omit<ReactionsChangedData, 'recent'> = {
+      postId: post.id,
+      commentId: null,
+      groupId: design.id,
+      counts: reactionsFixture({like: 2}).counts,
+      total: 2
+    };
+    socket.send('reactions.changed', older as ReactionsChangedData);
+    await settle();
+
+    expect(cached(queryClient).reactions).toEqual(postReactionsFixture({like: 2}, 'like', recent));
   });
 
   it('keeps a count that arrives while more posts are loading', async () => {
@@ -340,7 +482,8 @@ describe('counts', () => {
       commentId: null,
       groupId: design.id,
       counts: reactionsFixture({like: 6}).counts,
-      total: 6
+      total: 6,
+      recent: []
     });
     await settle();
     more.resolve();
@@ -359,7 +502,7 @@ describe('counts', () => {
         useReaction({kind: 'post', id: post.id}, cached(queryClient).reactions, summary =>
           queryClient.setQueryData<FeedData>(
             home,
-            feed({items: [{...post, reactions: summary}], nextCursor: null})
+            feed({items: [{...post, reactions: {...post.reactions, ...summary}}], nextCursor: null})
           )
         ),
       {
@@ -376,11 +519,12 @@ describe('counts', () => {
       commentId: null,
       groupId: design.id,
       counts: reactionsFixture({like: 4}).counts,
-      total: 4
+      total: 4,
+      recent: []
     });
     await settle();
 
-    expect(cached(queryClient).reactions).toEqual(reactionsFixture({love: 1}, 'love'));
+    expect(cached(queryClient).reactions).toEqual(postReactionsFixture({love: 1}, 'love'));
   });
 
   describe('once the reader’s own reaction has settled', () => {
@@ -400,7 +544,10 @@ describe('counts', () => {
       const {result} = renderHook(
         () =>
           useReaction({kind: 'post', id: post.id}, cached(queryClient).reactions, summary =>
-            patchCachedPost(queryClient, post.id, current => ({...current, reactions: summary}))
+            patchCachedPost(queryClient, post.id, current => ({
+              ...current,
+              reactions: {...current.reactions, ...summary}
+            }))
           ),
         {
           wrapper: ({children}: {children: ReactNode}) => (
@@ -422,7 +569,8 @@ describe('counts', () => {
         commentId: null,
         groupId: design.id,
         counts: reactionsFixture({like: 1, love: 1, celebrate: 1}).counts,
-        total: 3
+        total: 3,
+        recent: []
       });
       await settle();
       expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(0);
@@ -439,6 +587,52 @@ describe('counts', () => {
       );
     });
 
+    it('fetches the post when the stream’s faces differ, even with the same counts', async () => {
+      // Theo reacted again (changing his reaction) after the server read the answer: the same
+      // counts, with him first.
+      const answer = postReactionsFixture({like: 1, love: 1}, 'love', [
+        summaryOf(owner),
+        summaryOf(member)
+      ]);
+      const {socket, api, reply} = reacting(answer);
+      await settle();
+      socket.send('reactions.changed', {
+        postId: post.id,
+        commentId: null,
+        groupId: design.id,
+        counts: reactionsFixture({like: 1, love: 1}).counts,
+        total: 2,
+        recent: [summaryOf(member), summaryOf(owner)]
+      });
+
+      reply.resolve();
+      await settle();
+
+      expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(1);
+    });
+
+    it('asks for nothing when the stream’s faces and counts are the answer’s', async () => {
+      const recent = [summaryOf(owner), summaryOf(member)];
+      const {queryClient, socket, api, reply} = reacting(
+        postReactionsFixture({like: 1, love: 1}, 'love', recent)
+      );
+      await settle();
+      socket.send('reactions.changed', {
+        postId: post.id,
+        commentId: null,
+        groupId: design.id,
+        counts: reactionsFixture({like: 1, love: 1}).counts,
+        total: 2,
+        recent
+      });
+
+      reply.resolve();
+      await settle();
+
+      expect(api.calls('GET /api/v1/posts/:id')).toHaveLength(0);
+      expect(cached(queryClient).reactions.recent).toEqual(recent);
+    });
+
     it('asks for nothing when the stream only echoed it', async () => {
       const {socket, api, reply} = reacting(reactionsFixture({like: 1, love: 1}, 'love'));
       await settle();
@@ -447,7 +641,8 @@ describe('counts', () => {
         commentId: null,
         groupId: design.id,
         counts: reactionsFixture({like: 1, love: 1}).counts,
-        total: 2
+        total: 2,
+        recent: []
       });
 
       reply.resolve();
@@ -801,6 +996,26 @@ describe('counts', () => {
       expect(cached(queryClient).commentCount).toBe(2);
     });
 
+    it('gives a comment no faces, whatever the stream sends', async () => {
+      const {queryClient, socket} = withComments([commentFixture(1)]);
+
+      socket.send('reactions.changed', {
+        postId: post.id,
+        commentId: commentFixture(1).id,
+        groupId: design.id,
+        counts: reactionsFixture({funny: 1}).counts,
+        total: 1,
+        recent: reactorFaces()
+      });
+      await settle();
+
+      expect(
+        queryClient.getQueryData<CommentsData>(commentKeys.list(post.id))?.pages[0]?.items[0]
+          ?.reactions
+      ).toEqual(reactionsFixture({funny: 1}));
+      expect(cached(queryClient).reactions).toEqual(post.reactions);
+    });
+
     it('updates a comment’s reactions, with the reader’s own', async () => {
       const {queryClient, socket} = withComments([
         commentFixture(1, {reactions: reactionsFixture({funny: 1}, 'funny')})
@@ -811,7 +1026,8 @@ describe('counts', () => {
         commentId: commentFixture(1).id,
         groupId: design.id,
         counts: reactionsFixture({funny: 2}).counts,
-        total: 2
+        total: 2,
+        recent: null
       });
       await settle();
 

@@ -4,15 +4,18 @@
 // (there's no shared cache on mobile), so each listens here and changes its own copy, as they do for
 // the reader's own changes on the app's event bus (events.ts). Pure, so it can be unit-tested in Node.
 
-import type { Post, ReactionSummary } from '@beacon/core';
+import type { Post, ReactionSummary, UserSummary } from '@beacon/core';
 import type { GroupRole, PollChangedData, ReactionCounts } from '@beacon/realtime';
 
 /** Counts an event carries for a post: each is the server's, as it is now. */
 export interface LiveCounts {
   readonly commentCount?: number;
   readonly seenCount?: number;
-  /** Everyone's reactions; the reader's own choice isn't in them, and stays as it is. */
-  readonly reactions?: { readonly counts: ReactionCounts; readonly total: number };
+  /**
+   * Everyone's reactions; the reader's own choice isn't in them, and stays as it is. `recent`, the
+   * post's last reactors, replaces its faces; without it, they stay as they are.
+   */
+  readonly reactions?: { readonly counts: ReactionCounts; readonly total: number; readonly recent?: readonly UserSummary[] };
   /** Each option's votes, the voters and when it closed; the reader's own votes stay as they are. */
   readonly poll?: Pick<PollChangedData, 'options' | 'voterCount' | 'closedAt'>;
 }
@@ -77,28 +80,37 @@ export function createLiveSignals(): LiveSignals {
 /** The app's one channel. */
 export const liveSignals: LiveSignals = createLiveSignals();
 
+/** What a screen holds of a post, for the routing: its viewer flags say what the reader may see. */
+export type HeldPost = Pick<Post, 'viewer'>;
+
 /**
  * Which posts the screens hold: an edited post is fetched only when one does, and then once for all
  * of them. Feeds and post screens each register what they hold while they're mounted.
  */
 export interface PostHolders {
-  /** `holds` says whether this screen has the post. Returns the function that lets go. */
-  hold(holds: (postId: string) => boolean): () => void;
+  /** `find` gives this screen's copy of the post, or undefined when it hasn't got it. Returns the function that lets go. */
+  hold(find: (postId: string) => HeldPost | undefined): () => void;
   isHeld(postId: string): boolean;
+  /**
+   * Whether a screen holds the post for a reader who may see who has seen it (`viewer.canSeeSeenBy`):
+   * the faces beside its "Seen by" come only with the post.
+   */
+  isHeldSeeingWho(postId: string): boolean;
 }
 
 export function createPostHolders(): PostHolders {
-  const holders = new Set<(postId: string) => boolean>();
+  const holders = new Set<(postId: string) => HeldPost | undefined>();
   return {
-    hold(holds) {
+    hold(find) {
       // Wrapped, so the same function registered twice is let go of once each.
-      const entry = (postId: string) => holds(postId);
+      const entry = (postId: string) => find(postId);
       holders.add(entry);
       return () => {
         holders.delete(entry);
       };
     },
-    isHeld: (postId) => [...holders].some((holds) => holds(postId)),
+    isHeld: (postId) => [...holders].some((find) => find(postId) !== undefined),
+    isHeldSeeingWho: (postId) => [...holders].some((find) => find(postId)?.viewer.canSeeSeenBy === true),
   };
 }
 
@@ -108,14 +120,27 @@ export const postHolders: PostHolders = createPostHolders();
 const sameCounts = (summary: ReactionSummary, counts: ReactionCounts, total: number) =>
   summary.total === total && (Object.keys(counts) as (keyof ReactionCounts)[]).every((type) => summary.counts[type] === counts[type]);
 
+/** The same faces, as they're drawn: the same people in the same order, with the same names and photos. */
+const sameFaces = (shown: readonly UserSummary[] | undefined, next: readonly UserSummary[]) =>
+  shown !== undefined &&
+  shown.length === next.length &&
+  shown.every((person, index) => {
+    const other = next[index];
+    return other !== undefined && person.id === other.id && person.displayName === other.displayName && person.photo?.thumb === other.photo?.thumb;
+  });
+
 /** The post with the counts an event carries; the same post when they're what it has already. */
 export function withLiveCounts(post: Post, counts: LiveCounts): Post {
   let next = post;
   if (counts.commentCount !== undefined && counts.commentCount !== next.commentCount) next = { ...next, commentCount: counts.commentCount };
   if (counts.seenCount !== undefined && counts.seenCount !== next.seenCount) next = { ...next, seenCount: counts.seenCount };
   const { reactions, poll } = counts;
-  if (reactions !== undefined && !sameCounts(next.reactions, reactions.counts, reactions.total)) {
-    next = { ...next, reactions: { ...next.reactions, counts: { ...reactions.counts }, total: reactions.total } };
+  if (reactions !== undefined) {
+    // A post kept from before faces has no `recent`.
+    const recent = reactions.recent !== undefined && !sameFaces(next.reactions.recent, reactions.recent) ? [...reactions.recent] : undefined;
+    if (recent !== undefined || !sameCounts(next.reactions, reactions.counts, reactions.total)) {
+      next = { ...next, reactions: { ...next.reactions, counts: { ...reactions.counts }, total: reactions.total, ...(recent === undefined ? {} : { recent }) } };
+    }
   }
   if (poll !== undefined && next.poll !== null) {
     const votes = new Map(poll.options.map((option) => [option.id, option.voteCount]));

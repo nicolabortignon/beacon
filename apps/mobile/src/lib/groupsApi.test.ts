@@ -35,6 +35,11 @@ import {
 } from './groupsApi';
 import { noReactionsFixture, postPlaceholders, postViewer } from '../test/fixtures';
 
+/** Someone on a post's faces. */
+function face(n: number): UserSummary {
+  return { id: `u-${n}`, displayName: `Person ${n}`, jobTitle: null, department: null, photo: n % 2 === 0 ? { thumb: `/api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4${n}/thumb`, large: `/api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4${n}/large` } : null };
+}
+
 const BASE = 'https://beacon.example.com';
 const ada: UserSummary = { id: 'u-ada', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: null, photo: null };
 
@@ -287,12 +292,30 @@ describe('parsing', () => {
         viewerVotes: ['o-2'],
         viewer: { canVote: true, canClose: false },
       },
-      reactions: { ...noReactionsFixture(), counts: { ...noReactionsFixture().counts, like: 2, thanks: 1 }, total: 3, viewerReaction: 'like' },
+      reactions: { ...noReactionsFixture(), counts: { ...noReactionsFixture().counts, like: 2, thanks: 1 }, total: 3, viewerReaction: 'like', recent: [face(1), face(2)] },
       commentCount: 4,
       seenCount: 9,
+      recentlySeenBy: [face(3), face(4), face(5)],
       viewer: postViewer({ canComment: true, canReact: true, canSeeSeenBy: true }),
     });
     expect(parsePost(full)).toEqual(full);
+  });
+
+  it("reads a post's faces, dropping malformed people and keeping at most three", () => {
+    const read = parsePost({
+      ...post('p-1'),
+      reactions: { ...noReactionsFixture(), total: 4, recent: [face(1), { id: 'x' }, face(2), face(3), face(4)] },
+      recentlySeenBy: [null, face(5), face(6), face(7), face(8)],
+    });
+    expect(read?.reactions.recent).toEqual([face(1), face(2), face(3)]);
+    expect(read?.recentlySeenBy).toEqual([face(5), face(6), face(7)]);
+  });
+
+  it('reads no faces from a server before them', () => {
+    const { recentlySeenBy: _f, ...older } = post('p-1');
+    const { recent: _r, ...reactions } = older.reactions;
+    expect(parsePost({ ...older, reactions })).toEqual(post('p-1'));
+    expect(parsePost({ ...post('p-1'), recentlySeenBy: 'nobody' })?.recentlySeenBy).toEqual([]);
   });
 
   it('reads a post from a server older than 0.0.4 as having none of its parts', () => {
@@ -304,6 +327,7 @@ describe('parsing', () => {
       reactions: _r,
       commentCount: _c,
       seenCount: _s,
+      recentlySeenBy: _f,
       ...older
     } = post('p-1');
     expect(parsePost(older)).toEqual(post('p-1'));

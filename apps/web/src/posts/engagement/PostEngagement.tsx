@@ -1,4 +1,4 @@
-import type {Post, ReactionSummary} from '@beacon/core';
+import {type Post, postFaces, type ReactionSummary} from '@beacon/core';
 import {ActionButton, Text} from '@react-spectrum/s2';
 import CommentIcon from '@react-spectrum/s2/icons/Comment';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
@@ -58,8 +58,9 @@ export interface PostEngagementProps {
 }
 
 /**
- * Everything under a post's body: its poll; the reactions, "N comments" and "Seen by N"; the
- * reader's reaction and Comment, as `post.viewer` allows; and the comments, once opened.
+ * Everything under a post's body: its poll; the reactions, "N comments" and "Seen by N", with the
+ * faces of the last people to react and (for those who may see who) to see it; the reader's
+ * reaction and Comment, as `post.viewer` allows; and the comments, once opened.
  */
 export function PostEngagement({
   post,
@@ -73,10 +74,15 @@ export function PostEngagement({
   const [focusSignal, setFocusSignal] = useState(0);
   const commentsId = useId();
   const postId = post.id;
+  // The server's answers bring the post's faces (`recent`); a change shown before its answer
+  // keeps the ones shown until then.
   const writeReactions = useCallback(
     (reactions: ReactionSummary) =>
       void writeOverFetches(queryClient, postFilters(postId), () =>
-        patchCachedPost(queryClient, postId, current => ({...current, reactions}))
+        patchCachedPost(queryClient, postId, current => ({
+          ...current,
+          reactions: {...current.reactions, ...reactions}
+        }))
       ),
     [queryClient, postId]
   );
@@ -84,6 +90,7 @@ export function PostEngagement({
   const {viewer, reactions, commentCount, seenCount, author} = post;
   const hasCounts = reactions.total > 0 || commentCount > 0 || seenCount > 0;
   const hasActions = viewer.canReact || viewer.canComment;
+  const faces = postFaces(post);
   return (
     <>
       {post.poll && <PollView post={post} poll={post.poll} questionId={questionId} />}
@@ -91,7 +98,11 @@ export function PostEngagement({
         <div className={footer}>
           {hasCounts && (
             <div className={summaryRow}>
-              <ReactionSummaryButton target={{kind: 'post', id: post.id}} summary={reactions} />
+              <ReactionSummaryButton
+                target={{kind: 'post', id: post.id}}
+                summary={reactions}
+                people={faces.reactors}
+              />
               <span className={counts}>
                 {commentCount > 0 && (
                   <MetaButton
@@ -110,7 +121,12 @@ export function PostEngagement({
                     ·
                   </span>
                 )}
-                <SeenBy postId={post.id} count={seenCount} canSeeList={viewer.canSeeSeenBy} />
+                <SeenBy
+                  postId={post.id}
+                  count={seenCount}
+                  canSeeList={viewer.canSeeSeenBy}
+                  people={faces.seenBy}
+                />
               </span>
             </div>
           )}
