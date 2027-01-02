@@ -287,22 +287,23 @@ export interface ImportResult extends ImportPreview {
 | Action | Target | Details |
 |---|---|---|
 | `people.imported` (new, kind "People and devices") | the organisation (`instance`) | `{rows, created, updated, unchanged, invitesSent}` |
-| `invite.created` / `invite.revoked` | each invite | as part 1, plus `via: "import"` |
+| `invite.created` | each invite | as part 1, plus `via: "import"` (and `replaces` for a new link) |
+| `invite.revoked` | each link a new one replaces | as part 1: `via: "new_link"` |
 | `user.updated` | each person changed | `{fields, via: "import"}` (field names, never values, as for profile edits). Its label becomes "Updated a profile", as an admin may now be the one |
 
 Entries are written in batches (one statement each), in the import's transaction.
 
 ### Web: Admin › People › Import (`routes/admin-people-import.tsx`, `people-admin/Import*.tsx`, `lib/peopleImport.ts`)
 
-- **"Import people"** (secondary button) beside "Invite people" opens `/admin/people/import`, a page under the People tab, with S2 `Breadcrumbs` (People › Import people).
+- **"Import people"** (a secondary `LinkButton`) beside "Invite people" opens `/admin/people/import`, a page under the People tab (which stays selected), with "Back to People" beside its heading.
 - **Choose a file:** an S2 `DropZone` holding an `IllustratedMessage` ("Drag and drop a CSV file", with the limits) and a `FileTrigger` button ("Choose file", `.csv`); under it, the columns and what each does, and "Download template" (a CSV with just the header row). The file is checked in the browser (size, strict UTF-8) before it's sent.
 - **Preview:** a summary ("12 new, 3 to update, 40 unchanged, 2 with problems"); with problems, an `InlineAlert` ("Fix these rows in your file, then choose it again"), and nothing can be applied. A `Picker` shows all rows or one outcome. A `TableView` (no height, "Show more") with Line (Geist Mono), Email, Name, Result (`StatusLight`: New informative, Update notice, Unchanged neutral, Problem negative) and Details (problems, what changes, a new link, notes). "Import" (accent: "Import 15 people") asks first (`AlertDialog`), and "Choose another file".
 - **Result:** an `InlineAlert` (positive) with the counts and "Download results" (the links are in it and nowhere else: "Download it now: the links can't be shown again"), "Import another file" and a link back to People. Failures (`email_taken`, rate limits, Beacon unreachable) are toasts, with `tryAgain` where asking again could help; a `422` on apply (the data changed since the preview) previews again.
 
 ### Spectrum
 
-- **S2 components:** `DropZone`, `FileTrigger`, `IllustratedMessage`, `Breadcrumbs`/`Breadcrumb`, `Button`, `LinkButton`, `ButtonGroup`, `InlineAlert`, `Picker`, `TableView` (with `Column`, `Row`, `Cell`), `StatusLight`, `AlertDialog`, `ProgressCircle` (while reading the file), `Link`, toasts through `lib/toast`.
-- **Considered:** a `FullscreenDialog` for the whole flow (the playbook's home for takeover workflows): a page keeps the browser's Back button and the admin tabs, and its table can grow with the page (layout rule 1) where a dialog's would scroll inside it. `Badge` for the result (a `StatusLight` reads as a status, with text, in tables, as the People list does). `Meter`/`ProgressBar` for the apply: it's one request, a second or two.
+- **S2 components:** `DropZone`, `FileTrigger`, `IllustratedMessage` (no illustration, §2.5), `Button` (pending while the file is read and checked), `LinkButton`, `ButtonGroup`, `InlineAlert`, `Picker`/`PickerItem`, `TableView` (with `Column`, `Row`, `Cell`), `StatusLight`, `AlertDialog` in a `DialogContainer`, `Tabs` (Admin's), toasts through `lib/toast`.
+- **Considered:** S2 `Breadcrumbs` (People › Import people): `PageLayout`, in Aston's shell, has no place above the heading, and the People tab already says where you are, so "Back to People" goes beside the heading. A `FullscreenDialog` for the whole flow (the playbook's home for takeover workflows): a page keeps the browser's Back button and the admin tabs, and its table can grow with the page (layout rule 1) where a dialog's would scroll inside it. `Badge` for the result (a `StatusLight` reads as a status, with text, in tables, as the People list does). `Meter`/`ProgressBar` for the apply: it's one request, a second or two.
 - **Custom pieces:** none.
 
 ### Accessibility
@@ -311,7 +312,7 @@ Entries are written in batches (one statement each), in the import's transaction
 
 ### Performance
 
-Measured with 3,000 rows on the Mac (debug build; see Tests): preview and apply are a few statements each (people by email, their invites, the reporting lines above them; batch inserts and updates through `unnest`), never one per row.
+Preview and apply are a few statements each (people by email, their invites, the reporting lines above them; batch inserts, updates and audit entries through `unnest`), never one per row. `three_thousand_people_at_once` (3,000 new people, 2,999 managers, debug build on the Mac): preview 91 ms, import 332 ms, end to end over HTTP. The web shows the table 100 rows at a time.
 
 ## Tests (part 2)
 
