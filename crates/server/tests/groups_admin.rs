@@ -285,7 +285,9 @@ async fn secret_groups_outside_the_reader_are_listed_without_their_name(db: PgPo
             "isHidden": true,
             "archivedAt": null,
             "createdAt": secret["createdAt"],
-            "memberCount": 2,
+            // How many are in it isn't shown: joining an open group and leaving aren't audited,
+            // so the count would say more than the audit log does.
+            "memberCount": null,
             "adminCount": 1,
             "lastPostAt": null,
             "viewerRole": null,
@@ -491,6 +493,8 @@ async fn foreign_and_out_of_range_cursors_are_refused_not_failed(db: PgPool) {
         encode(json!({"gh": "no", "gn": "a", "gi": id})),
         encode(json!({"gh": false, "gn": "a", "gi": "not a uuid"})),
         encode(json!({"gh": false, "gn": "a", "gi": id, "extra": 1})),
+        // A hidden group's cursor never carries a name.
+        encode(json!({"gh": true, "gn": "a", "gi": id})),
     ];
     cursors.extend(foreign);
     for cursor in cursors {
@@ -595,12 +599,11 @@ async fn only_active_members_are_appointed(db: PgPool) {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
         assert_eq!(problem["errors"][0]["field"], "userId", "{problem}");
     }
-    let (status, problem) = answer(
-        app.send(appoint(&owner, &group, json!({"userId": "nope"})))
-            .await,
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    // Not a member's ID, and not `null` either: leaving the member out is how to ask Beacon.
+    for body in [json!({"userId": "nope"}), json!({"userId": null})] {
+        let (status, problem) = answer(app.send(appoint(&owner, &group, body)).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    }
     assert!(app.audit("group.admin_appointed").await.is_empty());
 }
 
@@ -713,7 +716,7 @@ async fn secret_groups_outside_the_reader_get_an_admin_only_by_beacons_choice(db
     joined(&app, &empty, &mel, "member", 5).await;
     app.deactivate(&mel).await;
     let listed = row(&app, &ada, &empty).await;
-    assert_eq!(listed["memberCount"], 0);
+    assert_eq!(listed["memberCount"], Value::Null);
     assert_eq!(listed["viewer"]["canAppointAdmin"], false);
     let (status, problem) = answer(app.send(appoint(&ada, &empty, json!({}))).await).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
@@ -788,6 +791,137 @@ async fn the_new_admin_is_told(db: PgPool) {
         mos.event("membership.changed").await,
         json!({"groupId": group["id"], "role": "admin"})
     );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_outsider_is_refused_before_waiting_for_a_secret_groups_lock(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let secret = app.group(&mo, "Skunkworks", "secret").await;
+    // Its members are busy: the group's row is held, as posting, joining or leaving holds it.
+    let held = hold_row(&app, "groups", id_of(&secret)).await;
+
+    // Whatever an outside admin may never do there is refused at once, so the time an answer
+    // takes says nothing about what's happening inside.
+    let refusals = [
+        (set_privacy(&ada, &secret, "closed"), StatusCode::NOT_FOUND),
+        (
+            appoint(&ada, &secret, json!({"userId": mo.id})),
+            StatusCode::FORBIDDEN,
+        ),
+        // It has an admin, so Beacon won't pick another.
+        (appoint(&ada, &secret, json!({})), StatusCode::FORBIDDEN),
+    ];
+    for (call, expected) in refusals {
+        let answered = tokio::time::timeout(Duration::from_secs(5), app.send(call))
+            .await
+            .expect("answered without waiting for the group's lock");
+        assert_eq!(answered.status(), expected);
+    }
+    held.rollback().await.unwrap();
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_post_that_comes_first_stops_the_group_becoming_more_open(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let group = app.group(&mo, "Quiet", "closed").await;
+    let held = hold_row(&app, "groups", id_of(&group)).await;
+    let post = send_in_background(
+        &app,
+        mo.post(&group_uri(&group, "/posts"))
+            .json(json!({"body": "For members only"})),
+    );
+    until_waiting_for_locks(&app, 1).await;
+    let widening = send_in_background(&app, set_privacy(&ada, &group, "open"));
+    until_waiting_for_locks(&app, 2).await;
+    held.rollback().await.unwrap();
+
+    assert_eq!(post.await.unwrap().0, StatusCode::CREATED);
+    let (status, problem) = widening.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+    assert_eq!(problem["code"], "privacy_widening");
+    assert_eq!(privacy_of(&app, &group).await, "closed");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn beacon_passes_over_a_member_deactivated_while_it_chooses(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let (first, second) = (
+        app.person("First In", "member").await,
+        app.person("Second In", "member").await,
+    );
+    let group = orphan(&app, "Left behind", "open").await;
+    joined(&app, &group, &first, "member", 60).await;
+    joined(&app, &group, &second, "member", 30).await;
+    // The member there longest is being deactivated: Beacon waits for their row, held here.
+    let mut deactivating = app.db.begin().await.unwrap();
+    sqlx::query("select 1 from users where id = $1 for update")
+        .bind(first.id)
+        .execute(&mut *deactivating)
+        .await
+        .unwrap();
+    let appointing = send_in_background(&app, appoint(&owner, &group, json!({})));
+    until_waiting_for_locks(&app, 1).await;
+    sqlx::query("update users set status = 'deactivated', deactivated_at = now() where id = $1")
+        .bind(first.id)
+        .execute(&mut *deactivating)
+        .await
+        .unwrap();
+    deactivating.commit().await.unwrap();
+
+    let (status, appointed) = appointing.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{appointed}");
+    assert_eq!(
+        role_in(&app, &group, &first).await.as_deref(),
+        Some("member")
+    );
+    assert_eq!(
+        role_in(&app, &group, &second).await.as_deref(),
+        Some("admin")
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_automatic_appointment_in_a_hidden_group_shows_owners_who_was_appointed(db: PgPool) {
+    // A disclosure made on purpose (plan, decision 4): owners and admins must know who holds
+    // admin power in a secret group, as `group.role_changed` already shows them, so the audit
+    // entry names the new admin, though never the group.
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let hidden = orphan(&app, "Skunkworks", "secret").await;
+    joined(&app, &hidden, &mo, "member", 10).await;
+    let (status, _) = answer(app.send(appoint(&ada, &hidden, json!({}))).await).await;
+    assert_eq!(status, StatusCode::OK);
+
+    for reader in [&owner, &ada] {
+        let (status, page) = answer(
+            app.send(reader.get(&format!(
+                "/api/v1/admin/audit?action=group.admin_appointed&targetId={}&targetType=group",
+                id_of(&hidden)
+            )))
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let entry = &page["items"][0];
+        assert_eq!(entry["targetLabel"], Value::Null, "{entry}");
+        assert_eq!(
+            entry["details"],
+            json!({"userId": mo.id, "from": "member", "automatic": true})
+        );
+    }
 }
 
 // Privacy from the console.

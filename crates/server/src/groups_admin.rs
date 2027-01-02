@@ -4,13 +4,26 @@
 //! 0.0.3. See `docs/plans/2027-01-02-fomalhaut-admin-groups.md`.
 //!
 //! Who may do what is in `policy` (`can_oversee_groups`, `appoint_group_admin`,
-//! `oversee_privacy`). A secret group the caller isn't in stays hidden: it's listed with what the
-//! audit log already shows them (that it exists, when it was created, and its membership in
-//! numbers), never its name or anything written in it, and searching never matches it.
+//! `oversee_privacy`). A secret group the caller isn't in stays hidden: it's listed with its ID,
+//! privacy, when it was created, whether it's archived or sample data, how many active admins it
+//! has and whether anyone is left to appoint; never its name, anything written in it, or how many
+//! members it has, and searching never matches it. The audit log already shows owners and admins
+//! that such a group exists and its membership changes, but not everything: joining an open group
+//! and leaving aren't audited, so member counts would say more, and admin counts say a little
+//! more (the plan's decision 2).
 //!
-//! Every change takes the group's row lock, then reads the caller's role again, holding their row
-//! until it commits, so someone demoted or deactivated while their request waited acts with the
-//! role they have now; every change is audited in the same transaction.
+//! **A disclosure made on purpose:** appointing an admin in a hidden group, where Beacon picks the
+//! member there longest, names that member in the audit log (`group.admin_appointed`), since
+//! owners must know who holds admin power in a secret group, as `group.role_changed` already shows
+//! them. So it reveals one member to owners and admins; deactivating appointees again and again
+//! would reveal more, but each round is destructive and audited under the actor's name.
+//!
+//! What a caller who can't see a group may never do there is refused before waiting for the
+//! group's lock, so only people who can see it, or who may act in it, ever wait for it (as
+//! `groups::lock_visible`): the time a refusal takes says nothing about the group's activity.
+//! Every change then takes the group's row lock and reads the caller's role again, holding their
+//! row until it commits, so someone demoted or deactivated while their request waited acts with
+//! the role they have now; every change is audited in the same transaction.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -65,16 +78,18 @@ pub struct AdminGroup {
     pub is_company: bool,
     /// Made-up groups from sample data.
     pub is_sample: bool,
-    /// A secret group the caller isn't in: no name and no last post, and the only thing to do is
-    /// have an admin appointed while it has none.
+    /// A secret group the caller isn't in: no name, member count or last post, and the only thing
+    /// to do is have an admin appointed while it has none.
     pub is_hidden: bool,
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
     pub archived_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
-    /// Active members.
-    pub member_count: i64,
+    /// Active members; `null` for hidden groups (joining an open group and leaving aren't
+    /// audited, so the count would say more than the audit log does).
+    #[schema(required = true)]
+    pub member_count: Option<i64>,
     /// Active admins (in a real group, sample people don't count). 0: nobody runs the group.
     pub admin_count: i64,
     /// When the latest post was written; `null` without posts, and for hidden groups.
@@ -144,7 +159,7 @@ pub struct AppointGroupAdminRequest {
     /// An active member of the group. Leave it out, in a group without an active admin, to
     /// appoint the member there longest (a moderator first); in a secret group you aren't in,
     /// that's the only way.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "groups::not_null")]
     #[schema(nullable = false)]
     pub user_id: Option<Uuid>,
 }
@@ -343,7 +358,15 @@ impl AdminGroupsQuery {
         )?;
         let cursor = collect(
             &mut errors,
-            GroupsCursor::decode_named(self.cursor.as_deref(), |cursor| &cursor.name),
+            GroupsCursor::decode_named(self.cursor.as_deref(), |cursor| &cursor.name).and_then(
+                |cursor| match cursor {
+                    // A hidden group's cursor never carries a name: one that does was made up.
+                    Some(cursor) if cursor.hidden && !cursor.name.is_empty() => Err(
+                        ApiError::invalid("cursor", "This cursor isn't valid for this list."),
+                    ),
+                    cursor => Ok(cursor),
+                },
+            ),
         )?;
         match (limit, cursor) {
             (Some(limit), Some(cursor)) if errors.is_empty() => Ok(Filters {
@@ -443,7 +466,7 @@ fn admin_group(
         is_hidden: row.hidden,
         archived_at: row.archived_at,
         created_at: row.created_at,
-        member_count: members,
+        member_count: (!row.hidden).then_some(members),
         admin_count: admins,
         last_post_at: if row.hidden { None } else { row.last_post_at },
         viewer_role,
@@ -528,10 +551,27 @@ async fn load(
     Ok(shown.remove(0))
 }
 
+/// The group `id` as it is before its lock, with the caller's membership, and whether they can't
+/// see it (a secret group they aren't in); `404` when there's no such group. Each change refuses
+/// here what such a caller may never do, so only people who can see a group, or who may act in
+/// it, ever wait for its lock (as `groups::lock_visible`).
+async fn peek(
+    conn: &mut PgConnection,
+    auth: &AuthSession,
+    id: Uuid,
+) -> Result<(GroupRow, bool), ApiError> {
+    let group = groups::load(conn, id, auth.user.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let hidden = policy::see_group(&group.facts(), &group.actor(auth.user.org_role)?).is_err();
+    Ok((group, hidden))
+}
+
 /// Takes the group's row lock (as every change to a group does), then reads who the caller is
 /// now, holding their row until the change commits: demoting or deactivating them waits, and a
 /// demotion that came first is seen. `403` unless they may still oversee groups; `404` when
-/// there's no such group. Then the group, with the caller's membership, as it is now.
+/// there's no such group. Then the group, with the caller's membership, as it is now: every
+/// rule is checked again on that.
 async fn lock_group(
     conn: &mut PgConnection,
     auth: &AuthSession,
@@ -645,13 +685,25 @@ pub(crate) async fn appoint_admin(
 ) -> Result<Json<AdminGroup>, ApiError> {
     may_oversee(&auth)?;
     let id = groups::parse_id(&id)?;
+    let named = request.user_id.is_some();
     let mut tx = auth.db.begin().await?;
+    let (seen, hidden) = peek(&mut tx, &auth, id).await?;
+    if hidden {
+        // Naming someone, or asking while it has an admin, is refused before the lock.
+        let has_active_admin = has_active_admin(&mut tx, id).await?;
+        policy::appoint_group_admin(
+            &seen.facts(),
+            &seen.actor(auth.user.org_role)?,
+            named,
+            has_active_admin,
+        )?;
+    }
     let (org_role, group) = lock_group(&mut tx, &auth, id).await?;
     let has_active_admin = has_active_admin(&mut tx, group.id).await?;
     policy::appoint_group_admin(
         &group.facts(),
         &group.actor(org_role)?,
-        request.user_id.is_some(),
+        named,
         has_active_admin,
     )?;
     let (user, from, automatic) = match request.user_id {
@@ -740,6 +792,11 @@ pub(crate) async fn change_privacy(
     let id = groups::parse_id(&id)?;
     let to = request.privacy;
     let mut tx = auth.db.begin().await?;
+    let (_, hidden) = peek(&mut tx, &auth, id).await?;
+    if hidden {
+        // A group they can't see, refused before the lock, as everywhere.
+        return Err(ApiError::NotFound);
+    }
     let (org_role, group) = lock_group(&mut tx, &auth, id).await?;
     let from = group.privacy;
     let widens = to.audience() > from.audience();
@@ -784,6 +841,10 @@ mod tests {
         let left_out: AppointGroupAdminRequest = serde_json::from_value(json!({})).unwrap();
         assert_eq!(left_out.user_id, None);
         assert!(serde_json::from_value::<AppointGroupAdminRequest>(json!({"user": 1})).is_err());
+        // Leaving it out asks Beacon to choose; `null` isn't another way of saying so.
+        assert!(
+            serde_json::from_value::<AppointGroupAdminRequest>(json!({"userId": null})).is_err()
+        );
     }
 
     #[test]

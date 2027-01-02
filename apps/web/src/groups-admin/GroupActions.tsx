@@ -21,7 +21,6 @@ import {queryOptions, useMutation, useQuery, useQueryClient} from '@tanstack/rea
 import {type Key, useEffect, useState} from 'react';
 import {PRIVACY_DESCRIPTIONS, PRIVACY_LABELS} from '../groups/privacy';
 import {errorMessage} from '../lib/errors';
-import {formatDate} from '../lib/format';
 import {groupKeys, groupsApi} from '../lib/groups';
 import {
   ADMIN_GROUPS_KEY,
@@ -29,6 +28,7 @@ import {
   groupActions,
   groupLabel,
   groupsAdminApi,
+  hiddenCreated,
   PRIVACIES,
   refusal
 } from '../lib/groupsAdmin';
@@ -61,7 +61,7 @@ export function GroupActions({group, onSettled}: {group: AdminGroup; onSettled: 
   if (actions.length === 0) return null;
   const close = () => setOpen(null);
   const label = group.isHidden
-    ? `Actions for the secret group created ${formatDate(group.createdAt)}`
+    ? `Actions for the secret group created ${hiddenCreated(group)}`
     : `Actions for ${groupLabel(group)}`;
   return (
     <>
@@ -169,6 +169,13 @@ function AppointAdmin({
   // Before any search: nobody who isn't an admin already, and no more to look through.
   const isNobody =
     q === '' && candidates.isSuccess && options.length === 0 && !candidates.data.hasMore;
+  // A search, or the first page of a big group, found only admins: the field says so.
+  const foundOnlyAdmins = !isNobody && candidates.isSuccess && options.length === 0;
+  const description = foundOnlyAdmins
+    ? q
+      ? `No members who aren’t admins already match “${q}”.`
+      : 'The first members listed are all admins. Search for the member to appoint.'
+    : 'Someone in the group. Admins change its settings and manage its members.';
 
   const appoint = useMutation({
     mutationFn: (member: GroupMember) => groupsAdminApi.appointAdmin(group.id, member.user.id),
@@ -195,7 +202,7 @@ function AppointAdmin({
           ) : (
             <ComboBox
               label="Member"
-              description="Someone in the group. Admins change its settings and manage its members."
+              description={description}
               items={options}
               inputValue={text}
               onInputChange={next => {
@@ -250,7 +257,7 @@ function AppointInHidden({group, onSettled}: {group: AdminGroup; onSettled: () =
   const refresh = useRefresh(onSettled);
   const appoint = useMutation({
     mutationFn: () => groupsAdminApi.appointAdmin(group.id),
-    onSuccess: () => toast('positive', 'Admin appointed'),
+    onSuccess: () => toast('positive', 'An admin was appointed'),
     onError: error =>
       toast(
         'negative',

@@ -9769,7 +9769,7 @@
           },
           "isHidden": {
             "type": "boolean",
-            "description": "A secret group the caller isn't in: no name and no last post, and the only thing to do is\nhave an admin appointed while it has none."
+            "description": "A secret group the caller isn't in: no name, member count or last post, and the only thing\nto do is have an admin appointed while it has none."
           },
           "isSample": {
             "type": "boolean",
@@ -9784,9 +9784,12 @@
             "description": "When the latest post was written; `null` without posts, and for hidden groups."
           },
           "memberCount": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "Active members."
+            "description": "Active members; `null` for hidden groups (joining an open group and leaving aren't\naudited, so the count would say more than the audit log does)."
           },
           "name": {
             "type": [

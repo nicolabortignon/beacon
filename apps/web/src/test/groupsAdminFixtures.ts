@@ -45,7 +45,7 @@ export function hiddenGroup(number: number, fields: Partial<AdminGroup> = {}): A
     privacy: 'secret',
     isHidden: true,
     createdAt: '2027-01-03T09:00:00Z',
-    memberCount: 4,
+    memberCount: null,
     adminCount: 0,
     viewer: {canAppointAdmin: true, canArchive: false, privacyOptions: []},
     ...fields

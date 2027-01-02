@@ -23,12 +23,13 @@ import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {useRef} from 'react';
+import {VisuallyHidden} from 'react-aria-components';
 import {PageLayout} from '../app/PageLayout';
 import {PRIVACY_LABELS, PrivacyIcon} from '../groups/privacy';
 import {GroupActions} from '../groups-admin/GroupActions';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatRelativeTime, plural} from '../lib/format';
-import {adminGroupsQuery, groupLabel, STATE_LABELS} from '../lib/groupsAdmin';
+import {adminGroupsQuery, groupLabel, hiddenCreated, STATE_LABELS} from '../lib/groupsAdmin';
 import {groupHref} from '../lib/links';
 import {useCurrentUser} from '../lib/session';
 import {useAnnounceResults} from '../lib/useAnnounceResults';
@@ -235,7 +236,13 @@ export function AdminGroupsPage() {
                       <StatusLight variant="positive">{STATE_LABELS.active}</StatusLight>
                     )}
                   </Cell>
-                  <Cell>{group.memberCount.toLocaleString('en-GB')}</Cell>
+                  <Cell>
+                    {group.memberCount === null ? (
+                      <span className={mono}>Hidden</span>
+                    ) : (
+                      group.memberCount.toLocaleString('en-GB')
+                    )}
+                  </Cell>
                   <Cell>
                     {group.adminCount === 0 ? (
                       <StatusLight variant="notice">No admin</StatusLight>
@@ -288,15 +295,12 @@ export function AdminGroupsPage() {
 
 /**
  * The row header: a link to the group, with what kind of group it is. A secret group the reader
- * isn't in says so, quietly, in place of the name they can't see.
+ * isn't in says so, quietly, in place of the name they can't see, and screen readers also hear
+ * when it was created, so two such rows never sound the same.
  */
 function Name({group}: {group: AdminGroup}) {
-  if (group.isHidden) return <span className={quiet}>{groupLabel(group)}</span>;
-  return (
-    <span className={nameCell}>
-      <Link href={groupHref(group.id)} isQuiet>
-        {groupLabel(group)}
-      </Link>
+  const badges = (
+    <>
       {group.isCompany && (
         <Badge variant="neutral" size="S">
           Company
@@ -307,6 +311,25 @@ function Name({group}: {group: AdminGroup}) {
           Sample
         </Badge>
       )}
+    </>
+  );
+  if (group.isHidden) {
+    return (
+      <span className={nameCell}>
+        <span className={quiet}>
+          {groupLabel(group)}
+          <VisuallyHidden elementType="span">{`, created ${hiddenCreated(group)}`}</VisuallyHidden>
+        </span>
+        {badges}
+      </span>
+    );
+  }
+  return (
+    <span className={nameCell}>
+      <Link href={groupHref(group.id)} isQuiet>
+        {groupLabel(group)}
+      </Link>
+      {badges}
     </span>
   );
 }

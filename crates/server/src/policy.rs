@@ -310,8 +310,12 @@ fn privacy_move(group: &GroupFacts, to: GroupPrivacy, has_posts: bool) -> Decisi
 
 // Groups oversight (Fomalhaut's admin console). Owners and admins list every group and act on it
 // within the group rules. A secret group they aren't in stays hidden, as everywhere: the console
-// shows only what the audit log already shows them (that it exists, and its membership in
-// numbers), and the one thing they may do there is have an admin appointed when it has none.
+// shows that it exists, when it was created, whether it's archived, how many active admins it has
+// and whether anyone is left to appoint, never its name, content or member count. (The audit log
+// shows them its membership changes, but joining an open group and leaving aren't audited, so the
+// console's admin counts say a little more than the log.) The one thing they may do there is have
+// an admin appointed when it has none; the audit log then names the member Beacon picked, so it
+// reveals one member to owners and admins, on purpose: they must know who holds admin power.
 
 const OVERSEERS: &str = "Only the organisation's owners and admins can oversee groups.";
 

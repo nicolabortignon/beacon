@@ -1,6 +1,7 @@
 import type {AdminGroup, GroupMember, User} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {formatDateTime} from '../lib/format';
 import {admin, member, owner} from '../test/fixtures';
 import {
   adminGroup,
@@ -35,6 +36,9 @@ const orphaned = adminGroup(3, {
   archivedAt: '2027-01-01T09:00:00Z'
 });
 const secret = hiddenGroup(4);
+/** How a hidden group's row and menu tell it apart: by when it was created, to the minute. */
+const secretCreated = formatDateTime(secret.createdAt);
+const secretMenu = `Actions for the secret group created ${secretCreated}`;
 
 function renderGroups({
   user = owner,
@@ -114,16 +118,26 @@ describe('admin: groups', () => {
     expect(club.textContent).toContain('None');
   });
 
-  it('lists secret groups the reader is not in without their name', async () => {
-    renderGroups();
+  it('lists secret groups the reader is not in without their name or member count', async () => {
+    const sampleSecret = hiddenGroup(7, {isSample: true, createdAt: '2027-01-03T15:30:00Z'});
+    renderGroups({groups: [secret, sampleSecret]});
 
-    const row = await rowOf('Secret group you’re not in');
+    // Two made the same day: each row and its menu say when, to the minute.
+    const row = await rowOf(`created ${secretCreated}`);
+    expect(row.textContent).toContain('Secret group you’re not in');
     expect(within(row).queryByRole('link')).toBeNull();
     expect(row.textContent).toContain('Secret');
-    expect(row.textContent).toContain('Hidden');
+    expect(row.textContent).not.toContain('4');
+    expect(row.textContent?.match(/Hidden/g)).toHaveLength(2);
     expect(row.textContent).toContain('3 Jan 2027');
+    expect(row.textContent).not.toContain('Sample');
+    expect(within(row).getByRole('button', {name: secretMenu})).toBeDefined();
+    const other = await rowOf(`created ${formatDateTime(sampleSecret.createdAt)}`);
+    expect(other.textContent).toContain('Sample');
     expect(
-      within(row).getByRole('button', {name: 'Actions for the secret group created 3 Jan 2027'})
+      within(other).getByRole('button', {
+        name: `Actions for the secret group created ${formatDateTime(sampleSecret.createdAt)}`
+      })
     ).toBeDefined();
   });
 
@@ -215,6 +229,20 @@ describe('admin: groups', () => {
       expect(api.calls('POST /api/v1/admin/groups/:id/admins')).toHaveLength(0);
     });
 
+    it('says when a search finds nobody who isn’t an admin already', async () => {
+      const {user} = renderGroups({
+        members: {[design.id]: [memberOf(owner, 'admin'), memberOf(member)]}
+      });
+      await openAction(user, 'Design', 'Actions for Design', 'Appoint an admin…');
+
+      const dialog = await screen.findByRole('dialog');
+      await user.type(within(dialog).getByRole('combobox', {name: 'Member'}), 'maya');
+
+      expect(
+        await within(dialog).findByText('No members who aren’t admins already match “maya”.')
+      ).toBeDefined();
+    });
+
     it('says when nobody in the group can be appointed', async () => {
       const lonely = adminGroup(5, {name: 'Lonely', memberCount: 0, adminCount: 0});
       const {user} = renderGroups({groups: [lonely], members: {[lonely.id]: []}});
@@ -230,12 +258,7 @@ describe('admin: groups', () => {
 
     it('has Beacon pick the member in a secret group the reader is not in', async () => {
       const {user, api} = renderGroups();
-      await openAction(
-        user,
-        'Secret group you’re not in',
-        'Actions for the secret group created 3 Jan 2027',
-        'Appoint an admin…'
-      );
+      await openAction(user, 'Secret group you’re not in', secretMenu, 'Appoint an admin…');
 
       const dialog = await screen.findByRole('alertdialog');
       expect(
@@ -245,7 +268,7 @@ describe('admin: groups', () => {
       expect(dialog.textContent).toContain('The audit log records who.');
       await user.click(within(dialog).getByRole('button', {name: 'Appoint admin'}));
 
-      expect(await screen.findByText('Admin appointed')).toBeDefined();
+      expect(await screen.findByText('An admin was appointed')).toBeDefined();
       const [call] = api.calls('POST /api/v1/admin/groups/:id/admins');
       expect(call?.body).toEqual({});
     });

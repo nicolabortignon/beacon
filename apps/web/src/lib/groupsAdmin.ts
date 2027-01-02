@@ -9,6 +9,7 @@ import type {
 import {infiniteQueryOptions} from '@tanstack/react-query';
 import {api, contractData} from './api';
 import {errorMessage} from './errors';
+import {formatDateTime} from './format';
 import {problemOf} from './http';
 
 /** Groups the admin console asks for at a time. */
@@ -48,6 +49,14 @@ export function groupsFiltersFrom(search: Record<string, unknown>): AdminGroupsF
 /** What the console calls a group: its name, or, for a secret group the reader isn't in, that. */
 export function groupLabel(group: Pick<AdminGroup, 'name'>): string {
   return group.name ?? 'Secret group you’re not in';
+}
+
+/**
+ * When a hidden group was created, to the minute ("3 Jan 2027, 09:00"): what tells such groups
+ * apart, with no name to go by, in their row and their actions menu.
+ */
+export function hiddenCreated(group: Pick<AdminGroup, 'createdAt'>): string {
+  return formatDateTime(group.createdAt);
 }
 
 /** Something the reader may do to a group, from the actions menu. */

@@ -236,12 +236,12 @@ export interface AdminGroup {
   isCompany: boolean;
   /** Made-up groups from sample data. */
   isSample: boolean;
-  /** A secret group the reader isn't in: no name and no last post, and only an admin to appoint. */
+  /** A secret group the reader isn't in: no name, member count or last post, and only an admin to appoint. */
   isHidden: boolean;
   archivedAt: string | null;
   createdAt: string;
-  /** Active members. */
-  memberCount: number;
+  /** Active members; `null` for hidden groups (joining and leaving aren't all audited). */
+  memberCount: number | null;
   /** Active admins (in a real group, sample people don't count). 0: nobody runs the group. */
   adminCount: number;
   /** When the latest post was written; `null` without posts, and for hidden groups. */

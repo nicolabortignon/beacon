@@ -2211,8 +2211,8 @@ export interface components {
             id: string;
             isCompany: boolean;
             /**
-             * @description A secret group the caller isn't in: no name and no last post, and the only thing to do is
-             *     have an admin appointed while it has none.
+             * @description A secret group the caller isn't in: no name, member count or last post, and the only thing
+             *     to do is have an admin appointed while it has none.
              */
             isHidden: boolean;
             /** @description Made-up groups from sample data. */
@@ -2224,9 +2224,10 @@ export interface components {
             lastPostAt: string | null;
             /**
              * Format: int64
-             * @description Active members.
+             * @description Active members; `null` for hidden groups (joining an open group and leaving aren't
+             *     audited, so the count would say more than the audit log does).
              */
-            memberCount: number;
+            memberCount: number | null;
             /**
              * @description `null` for a secret group the caller isn't in: they see that it exists, not what it's
              *     called.
