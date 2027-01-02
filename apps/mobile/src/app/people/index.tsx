@@ -25,6 +25,7 @@ import {
 } from '@/lib/directory';
 import { apiErrorMessage } from '@/lib/messages';
 import { useApi } from '@/lib/session';
+import { useDeferredFocus } from '@/lib/useDeferredFocus';
 import { useDirectoryFacets, type DirectoryFacetsLoader } from '@/lib/useDirectoryFacets';
 
 /**
@@ -47,8 +48,7 @@ export default function PeopleScreen() {
   /** The query of the latest search started, so only typing waits before the next. */
   const lastSearch = useRef<DirectoryQuery>(initialDirectoryState.query);
   const searchField = useRef<ComponentRef<typeof TextInput>>(null);
-  // Counts the times the filters were cleared, so each one moves screen reader focus to the search field.
-  const [clears, setClears] = useState(0);
+  const focusSearchField = useDeferredFocus(searchField);
 
   /** One request at a time: a newer one cancels the older, and the reducer ignores stale answers. */
   const run = useCallback(
@@ -94,16 +94,12 @@ export default function PeopleScreen() {
   const choose = (kind: DirectoryFilterKind, key: string) =>
     setFilters((current) => withDirectoryFilter(current, kind, key === ALL_FILTER_KEY ? null : key));
 
-  // Clear filters goes with the filters, so screen reader focus moves back to the search field.
+  // Clear filters goes with the filters, so screen reader focus moves back to the search field: once
+  // the button has gone, so iOS doesn't move VoiceOver elsewhere after it (see useDeferredFocus).
   const clearFilters = () => {
     setFilters({});
-    setClears((count) => count + 1);
+    focusSearchField();
   };
-  useEffect(() => {
-    if (clears === 0) return;
-    const node = searchField.current;
-    if (node !== null) AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
-  }, [clears]);
 
   const loadMore = () => {
     if (canLoadMore(state)) run('load-more', state.query, state.nextCursor);
