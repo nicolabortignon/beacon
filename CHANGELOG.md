@@ -7,6 +7,12 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Admin › Organisation: owners and admins rename the organisation and give it a logo (Fomalhaut, part 3 of 3).
+
+### Added
+- Admin › Organisation, a new tab for owners and admins: change the organisation's name (checked as setup checks it), and give it a logo by dragging an image in or choosing one (PNG, JPEG, GIF or WebP, at least 96 pixels on its longest side; SVG isn't accepted). Beacon remakes the logo as two transparent squares, 96 and 192 pixels, in its sandboxed image worker, fitting a wide logo into the square with space above and below rather than squeezing or cropping it. The page previews both sizes on a light and a dark background, and Remove logo brings back Beacon's wordmark. Renaming, setting and removing the logo are recorded in the audit log ("Updated the organisation"), at most 20 changes a minute.
+- `GET /api/v1/setup` gains `orgLogo`, and the logo's squares are served without signing in, so the sign-in screen can show them, but only while they're the logo: a replaced or removed logo stops being served at once. Showing the logo and name in the header and on the sign-in screen comes next, in the app's shell. New API: `PATCH /admin/organisation`, `PUT` and `DELETE /admin/organisation/logo`, `GET /organisation/logo/{id}/{size}`.
+
 ## [0.0.43] - 2027-01-02
 
 Chat messages a moderator removes show as removed on the web and in the app, the moment it happens (Eltanin, in chat).

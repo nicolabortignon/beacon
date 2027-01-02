@@ -250,7 +250,7 @@ Requests took 16–38 ms end to end in the debug build (16 for a search matching
 1. **Who: owners and admins,** as the research's permission matrix has it (`workplace-features.md`, "Org settings, features, branding": owner ✓, admin ✓; comms admins get branding later, with granular roles). `policy::can_manage_organisation`. Members get `403`. Every change takes the `instance` row's lock, then reads the caller's role again (`users::current_role_held`), as the console's other changes do, so someone demoted while their change waited changes nothing.
 
 2. **The name** is `instance.name`, public in `GET /setup` as `orgName` (the sign-in screen's welcome, the composer's "Everyone at … can see this post", invite previews).
-   - `PATCH /admin/organisation {name}`, validated exactly as setup validates `orgName` (`validate::required_line` with `MAX_LINE`: trimmed, required, one line, no control characters, at most 200 characters).
+   - `PATCH /admin/organisation {name}`, validated exactly as setup validates `orgName` (`validate::required_line` with `MAX_LINE`: trimmed, required, one line, no control characters or invisible formatting, at most 100 characters).
    - The same name again changes nothing, writes no entry and isn't rate-limited.
    - Audited `instance.updated` with `{fields: ["name"], from, to}`.
    - People see it on their next load: no realtime event for it (Follow-ups).
