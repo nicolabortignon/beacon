@@ -67,6 +67,11 @@ export interface ChatThreadProps {
   headingLevel?: 2 | 3 | 4 | 5 | 6;
   /** The time day labels count from; by default the clock, updated every minute. */
   now?: number;
+  /**
+   * A line above the oldest message, once it's loaded (no `onLoadOlder`): where the reader's
+   * history starts, as `@beacon/core`'s `threadStartNote` says it.
+   */
+  startNote?: string;
 }
 
 // Fills the height its parent gives it. Progress loading older messages floats over its top, and
@@ -239,6 +244,14 @@ const typing = style({
   color: 'neutral-subdued'
 });
 
+// The thread's first line: metadata, so Geist Mono at a fixed 12px, subdued and centred.
+const startLine = style({
+  display: 'block',
+  textAlign: 'center',
+  ...metaFont(),
+  color: 'neutral-subdued'
+});
+
 const jumpPlacement = style({
   position: 'absolute',
   bottom: 16,
@@ -268,12 +281,14 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
  *   `lg` radius, a `ButtonBorder` outline in forced colours; a deleted message's bubble a dashed
  *   1px `gray-400` outline with no fill; names in `ui` bold; times, day separators, receipts, the
- *   unread line and a deleted message's words in Geist Mono 12/16, `neutral-subdued` (negative for
- *   "Not sent"); the unread line's rules in S2's medium Divider tokens.
+ *   unread line, the first line (`startNote`) and a deleted message's words in Geist Mono 12/16,
+ *   `neutral-subdued` (negative for "Not sent"); the unread line's rules in S2's medium Divider
+ *   tokens.
  * - Behaviour: a labelled region that keyboard users can focus and scroll; each message is a list
  *   item that reads "Ada Lovelace, 14:05: Lunch?"; a deleted one keeps its place, group and time
  *   and reads "Ada Lovelace, 14:05: Removed by a moderator" (or "This message was deleted" when
- *   its author deleted it), with no receipt; others' new messages are announced through the
+ *   its author deleted it), with no receipt; the first line is text before the lists, read before
+ *   the first message and never one of them; others' new messages are announced through the
  *   shared announcer, once; "New messages" takes focus back to the region.
  * - Exit: an S2 chat or message-list component.
  */
@@ -300,7 +315,8 @@ export function ChatThread({
   renderBody,
   lastReadMessageId,
   headingLevel = 2,
-  now
+  now,
+  startNote
 }: ChatThreadProps) {
   const clock = useNow();
   const today = now ?? clock;
@@ -422,6 +438,7 @@ export function ChatThread({
         onScroll={onScroll}
         className={scrollArea}>
         <div ref={inner} className={content}>
+          {startNote && !onLoadOlder && <Text styles={startLine}>{startNote}</Text>}
           {days.map(chatDay => (
             <div key={chatDay.key} className={day}>
               <Heading level={headingLevel} className={separator}>

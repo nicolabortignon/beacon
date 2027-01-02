@@ -311,6 +311,39 @@ describe('ChatThread', () => {
       progress.compareDocumentPosition(items()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
   });
+
+  it('opens with its first line above the oldest message, as text rather than a message', () => {
+    renderThread({startNote: 'You can read messages sent since you joined'});
+
+    const note = within(thread()).getByText('You can read messages sent since you joined');
+    // Screen readers reach it first, and it isn't one of the messages.
+    expect(
+      note.compareDocumentPosition(screen.getAllByRole('heading')[0]!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(note.closest('li, ol')).toBeNull();
+    expect(items()).toHaveLength(conversation.length);
+  });
+
+  it('keeps its first line until the oldest message is loaded', () => {
+    const {rerender} = renderThread({
+      startNote: 'You can read messages sent since you joined',
+      onLoadOlder: () => {},
+      isLoadingOlder: true
+    });
+
+    expect(screen.queryByText('You can read messages sent since you joined')).toBeNull();
+    rerender({onLoadOlder: undefined, isLoadingOlder: false});
+    expect(screen.getByText('You can read messages sent since you joined')).toBeDefined();
+  });
+
+  it('shows its first line with no messages yet', () => {
+    renderThread({messages: [], startNote: 'You can read messages sent since you joined'});
+
+    expect(
+      within(thread()).getByText('You can read messages sent since you joined')
+    ).toBeDefined();
+  });
 });
 
 describe('ChatThread announcements', () => {
