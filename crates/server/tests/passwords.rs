@@ -447,13 +447,143 @@ async fn cookie_changes_need_the_web_client_header(db: PgPool) {
     assert!(signs_in(&app, PASSWORD).await);
 }
 
+/// A failed change (a wrong current password) from `token`, from `ip`.
+async fn fail_a_change(app: &TestApp, token: &str, ip: &str) -> StatusCode {
+    app.send(
+        Call::post(CHANGE)
+            .bearer(token)
+            .with_ip(ip)
+            .json(change("a wrong guess here", NEW_PASSWORD)),
+    )
+    .await
+    .status()
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn failed_changes_are_limited_per_person(db: PgPool) {
+async fn failed_changes_are_limited_per_session(db: PgPool) {
     let app = TestApp::new(db);
-    let ada = ada(&app).await;
+    let stolen = ada(&app).await;
 
     // A successful change doesn't count.
+    let response = app
+        .send(
+            Call::post(CHANGE)
+                .bearer(&stolen.token)
+                .json(change(PASSWORD, NEW_PASSWORD)),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let stolen_token = common::body_json(response).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // The owner's own device, signed in with the new password.
+    let response = app
+        .send(Call::post("/api/v1/auth/login").json(json!({
+            "email": "ada.lovelace@example.com", "password": NEW_PASSWORD, "client": "mobile",
+        })))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let own_token = common::body_json(response).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Each failure comes from another address, so only the session's limit can stop them.
+    for attempt in 0..10 {
+        let status = fail_a_change(&app, &stolen_token, &format!("198.51.100.{attempt}")).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "attempt {attempt}"
+        );
+    }
+
+    // Even the right password is held back on that session now...
+    let response = app
+        .send(
+            Call::post(CHANGE)
+                .bearer(&stolen_token)
+                .with_ip("198.51.100.99")
+                .json(change(NEW_PASSWORD, "another long passphrase here")),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(response.headers().contains_key(header::RETRY_AFTER));
+    assert_eq!(common::body_json(response).await["code"], "rate_limited");
+    // ...but guessing there doesn't stop the owner changing it from their own device.
+    let response = app
+        .send(
+            Call::post(CHANGE)
+                .bearer(&own_token)
+                .json(change(NEW_PASSWORD, "another long passphrase here")),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_persons_cap_holds_back_only_sessions_that_failed(db: PgPool) {
+    let app = TestApp::new(db);
+    let own = ada(&app).await;
+    let mut stolen = Vec::new();
+    for _ in 0..6 {
+        stolen.push(app.sign_in("ada.lovelace@example.com").await);
+    }
+    // Fifty failures from five sessions, each from addresses of its own.
+    for (n, session) in stolen[..5].iter().enumerate() {
+        for attempt in 0..10 {
+            let ip = format!("198.51.{n}.{attempt}");
+            let status = fail_a_change(&app, &session.token, &ip).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{n}: {attempt}");
+        }
+    }
+
+    // A sixth session gets one guess, then the person's cap holds it back.
+    let sixth = &stolen[5].token;
+    assert_eq!(
+        fail_a_change(&app, sixth, "203.0.113.50").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        fail_a_change(&app, sixth, "203.0.113.51").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // A session that never failed isn't.
+    let response = app
+        .send(
+            Call::post(CHANGE)
+                .bearer(&own.token)
+                .json(change(PASSWORD, NEW_PASSWORD)),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_weak_new_password_with_the_right_current_one_is_not_a_guess(db: PgPool) {
+    let app = TestApp::new(db);
+    let ada = ada(&app).await;
+    for attempt in 0..12 {
+        let (status, body) = answer(
+            app.send(
+                Call::post(CHANGE)
+                    .bearer(&ada.token)
+                    .json(change(PASSWORD, "too short")),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "attempt {attempt}"
+        );
+        assert_eq!(body["code"], "weak_password", "attempt {attempt}");
+    }
+
     let response = app
         .send(
             Call::post(CHANGE)
@@ -462,39 +592,6 @@ async fn failed_changes_are_limited_per_person(db: PgPool) {
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let token = common::body_json(response).await["token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    // Each failure comes from another address, so only the per-person limit can stop them.
-    for attempt in 0..10 {
-        let response = app
-            .send(
-                Call::post(CHANGE)
-                    .bearer(&token)
-                    .with_ip(&format!("198.51.100.{attempt}"))
-                    .json(change("a wrong guess here", PASSWORD)),
-            )
-            .await;
-        assert_eq!(
-            response.status(),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "attempt {attempt}"
-        );
-    }
-
-    // Even the right password is held back now.
-    let response = app
-        .send(
-            Call::post(CHANGE)
-                .bearer(&token)
-                .with_ip("198.51.100.99")
-                .json(change(NEW_PASSWORD, "another long passphrase here")),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert!(response.headers().contains_key(header::RETRY_AFTER));
-    assert_eq!(common::body_json(response).await["code"], "rate_limited");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

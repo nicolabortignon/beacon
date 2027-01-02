@@ -1711,8 +1711,9 @@ export interface paths {
          *     new session cookie, mobile clients the new token in the answer.
          *
          *     The current password is checked on every attempt: a wrong one is `422 validation_failed` on
-         *     `currentPassword`, listed with anything wrong with the new one. Failed attempts are limited to
-         *     10 in 15 minutes per person and 10 a minute per address.
+         *     `currentPassword`, listed with anything wrong with the new one. Failed attempts (a wrong
+         *     current password) are limited to 10 in 15 minutes per session, 50 per person for sessions that
+         *     have failed, and 10 a minute per address.
          */
         post: operations["changeMyPassword"];
         delete?: never;

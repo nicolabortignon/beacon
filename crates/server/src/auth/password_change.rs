@@ -1,8 +1,8 @@
 //! Changing your own password (Hadar, F1 of the security baseline): `POST /me/password`.
 //!
 //! The current password is verified on every attempt, whatever else is wrong with the request, so
-//! each attempt is a guess at it: failures are limited per person and per address, as sign-ins
-//! are. A change ends every other session of the person's (closing their sockets), ends any reset
+//! each attempt is a guess at it: failures are limited per session, per person and per address,
+//! as sign-ins are per address and per account. A change ends every other session of the person's (closing their sockets), ends any reset
 //! link issued by or for them, and gives the session making it a new token: the same session row, so its
 //! lifetime cap still counts from the original sign-in.
 
@@ -18,7 +18,6 @@ use uuid::Uuid;
 
 use super::Secret;
 use super::password;
-use super::rate_limit::{self, Limit};
 use super::session::{self, AuthSession, ClientKind};
 use super::token::Token;
 use crate::audit::{self, Action};
@@ -61,8 +60,9 @@ pub struct ChangePasswordResponse {
 /// new session cookie, mobile clients the new token in the answer.
 ///
 /// The current password is checked on every attempt: a wrong one is `422 validation_failed` on
-/// `currentPassword`, listed with anything wrong with the new one. Failed attempts are limited to
-/// 10 in 15 minutes per person and 10 a minute per address.
+/// `currentPassword`, listed with anything wrong with the new one. Failed attempts (a wrong
+/// current password) are limited to 10 in 15 minutes per session, 50 per person for sessions that
+/// have failed, and 10 a minute per address.
 #[utoipa::path(
     post,
     path = "/v1/me/password",
@@ -83,12 +83,12 @@ pub(crate) async fn change(
     auth: AuthSession,
     ApiJson(request): ApiJson<ChangePasswordRequest>,
 ) -> Result<Response, ApiError> {
-    // Recorded now, so parallel guesses can't slip past together; forgiven if the change succeeds.
-    let mut attempt = vec![(Limit::PasswordChange, rate_limit::user_key(auth.user.id))];
-    if let Some(ip) = auth.meta.ip {
-        attempt.push((Limit::PasswordChangePerIp, rate_limit::ip_key(ip)));
-    }
-    state.rate_limiter().check(&attempt)?;
+    // Recorded now, so parallel guesses can't slip past together; forgiven if the change succeeds,
+    // or if the current password was right and only the new one is refused.
+    let attempt =
+        state
+            .rate_limiter()
+            .check_password_change(auth.session.id, auth.user.id, auth.meta.ip)?;
 
     let current_hash: Option<String> =
         sqlx::query_scalar("select password_hash from password_credentials where user_id = $1")
@@ -127,6 +127,8 @@ pub(crate) async fn change(
         return Err(ApiError::Validation(errors));
     };
     if let Some(problem) = ApiError::form(Vec::new(), new_error) {
+        // The current password was right: not a guess.
+        state.rate_limiter().forgive(&attempt);
         return Err(problem);
     }
     let new_hash = state

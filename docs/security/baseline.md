@@ -129,7 +129,8 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | `Setup` | 5 / min | address, email | `POST /setup` |
 | `InviteAccept` | 10 / min | address, invite | `POST /invites/{token}/accept` |
 | `InvitePreview` (new) | 30 / min | address | `GET /invites/{token}/preview` |
-| `PasswordChange` (Hadar passwords) | 10 failures / 15 min | person | `POST /me/password` (every attempt verifies the current password; a success is forgiven) |
+| `PasswordChange` (Hadar passwords) | 10 failures / 15 min | session | `POST /me/password` (every attempt verifies the current password; a success, or a right current password with a refused new one, is forgiven) |
+| `PasswordChangePerPerson` (Hadar passwords) | 50 failures / 15 min | person, for sessions that failed on it | `POST /me/password` (as `LoginPerAccount`: guessing from a stolen session can't stop the owner changing their password from their own device) |
 | `PasswordChangePerIp` (Hadar passwords) | 10 failures / min | address | `POST /me/password` |
 | `PasswordResetPreview` (Hadar passwords) | 30 / min | address | `GET /password-resets/{token}/preview` |
 | `PasswordReset` (Hadar passwords) | 10 / min | address, link | `POST /password-resets/{token}/complete` |
