@@ -699,11 +699,17 @@ describe('directory filters', () => {
   it('keeps the list while the choices load, and when they can’t be loaded', async () => {
     let answer = () => {};
     const answered = new Promise<void>(resolve => (answer = resolve));
+    let answerAgain = () => {};
+    const answeredAgain = new Promise<void>(resolve => (answerAgain = resolve));
     let attempts = 0;
     const {user} = renderFiltered('/people?department=Engines', {
       'GET /api/v1/users/facets': async () => {
-        await answered;
-        return ++attempts === 1 ? new Response('Bad gateway', {status: 502}) : json(FACETS);
+        if (++attempts === 1) {
+          await answered;
+          return new Response('Bad gateway', {status: 502});
+        }
+        await answeredAgain;
+        return json(FACETS);
       }
     });
 
@@ -725,12 +731,54 @@ describe('directory filters', () => {
     expect(within(grid).getByRole('row', {name: /Theo Mensah/})).toBeDefined();
     expect(tags()).toEqual(['Department: Engines']);
 
-    await user.click(within(alert).getByRole('button', {name: 'Try again'}));
+    const tryAgain = within(alert).getByRole('button', {name: 'Try again'});
+    await user.click(tryAgain);
+
+    // Until the answer comes, the alert stays, and focus with its button.
+    await waitFor(() => expect(attempts).toBe(2));
+    await settle();
+    expect(screen.getByRole('alert')).toBe(alert);
+    expect(document.activeElement).toBe(tryAgain);
+
+    answerAgain();
 
     await waitFor(() => expect((picker('Department') as HTMLButtonElement).disabled).toBe(false));
     expect(screen.queryByRole('alert')).toBeNull();
     // The alert took the button that had focus: focus moves to the first filter.
     await waitFor(() => expect(document.activeElement).toBe(picker('Department')));
+  });
+
+  it('moves focus to the filters only when Try again brings them, not after it fails', async () => {
+    const {user, api} = renderFiltered('/people?department=Engines', {
+      'GET /api/v1/users/facets': ({url}) =>
+        url.searchParams.has('department')
+          ? new Response('Bad gateway', {status: 502})
+          : json(FACETS)
+    });
+    const alert = await screen.findByRole('alert');
+
+    await user.click(within(alert).getByRole('button', {name: 'Try again'}));
+
+    await waitFor(() => expect(api.calls('GET /api/v1/users/facets')).toHaveLength(2));
+    await settle();
+    // The alert stays through the second try, so focus stays on its button, and says it again.
+    expect(screen.getByRole('alert')).toBe(alert);
+    expect(document.activeElement).toBe(within(alert).getByRole('button', {name: 'Try again'}));
+    await waitFor(() =>
+      expect(lastAnnouncement()).toBe(
+        'Filters couldn’t be loaded. Beacon ran into a problem. Try again in a moment.'
+      )
+    );
+    expect((picker('Department') as HTMLButtonElement).disabled).toBe(true);
+
+    // Clearing the filters asks for everyone's choices, which load: focus stays on the search.
+    await user.click(screen.getByRole('button', {name: 'Clear filters'}));
+
+    expect(await screen.findByRole('grid', {name: 'People'})).toBeDefined();
+    await waitFor(() => expect(api.calls('GET /api/v1/users/facets')).toHaveLength(3));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    await settle();
+    expect(document.activeElement).toBe(searchField());
   });
 
   it('filters the cards from 1024px too', async () => {

@@ -49,6 +49,7 @@ import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useAnnounceResults} from '../lib/useAnnounceResults';
 import {useShowMore} from '../lib/useShowMore';
 import {OrgChart} from '../people/OrgChart';
+import {announce} from '../ui/announce';
 import {measure} from '../ui/layout' with {type: 'macro'};
 import {PersonAvatar} from '../ui/PersonAvatar';
 import {useMediaQuery} from '../ui/useMediaQuery';
@@ -169,19 +170,35 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
   const {showMore, controls} = useShowMore(directory, people, area);
   // The choices load beside the people, never before them: while they load, or if they fail, the
   // pickers say so and the list stays as it is.
-  const facets = useQuery(facetsQuery(filters));
-  const facetsFailed = facets.isError && facets.data === undefined;
+  const choices = facetsQuery(filters);
+  const choicesKey = JSON.stringify(choices.queryKey);
+  const facets = useQuery(choices);
   const pickersRef = useRef<HTMLDivElement>(null);
-  // After "Try again", once the choices arrive, the alert goes with the button that had focus:
-  // focus moves to the first picker, enabled again.
-  const [isRetrying, setIsRetrying] = useState(false);
+  // "Try again": the filters whose choices it asks for again, and why they failed. Asking again
+  // forgets the error (the query is pending once more), so the alert keeps it, its button pending
+  // and focused, until the answer. Other filters forget the retry.
+  const [retry, setRetry] = useState<{key: string; error: Error} | null>(null);
+  const retrying = retry?.key === choicesKey ? retry : null;
+  if (retry !== null && retrying === null) setRetry(null);
+  const facetsError =
+    facets.isError && facets.data === undefined
+      ? facets.error
+      : retrying !== null && facets.isFetching
+        ? retrying.error
+        : null;
+  const facetsFailed = facetsError !== null;
+  // Once it's answered: with the choices, the alert goes with the button that had focus, so focus
+  // moves to the first picker, enabled again; with another failure, focus stays on the button and
+  // screen readers hear it again. Nothing else moves focus here.
   useEffect(() => {
-    if (!isRetrying || facetsFailed) return;
-    setIsRetrying(false);
-    pickersRef.current?.querySelector<HTMLElement>('button')?.focus();
-  }, [isRetrying, facetsFailed]);
+    if (retrying === null || facets.isFetching) return;
+    setRetry(null);
+    if (facets.isSuccess) pickersRef.current?.querySelector<HTMLElement>('button')?.focus();
+    else if (facets.isError) announce(`Filters couldn’t be loaded. ${errorMessage(facets.error)}`);
+  }, [retrying, facets.isFetching, facets.isSuccess, facets.isError, facets.error]);
   function retryFacets() {
-    setIsRetrying(true);
+    if (facetsError === null) return;
+    setRetry({key: choicesKey, error: facetsError});
     void facets.refetch();
   }
 
@@ -231,7 +248,7 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
             <InlineAlert variant="negative">
               <Heading>Filters couldn’t be loaded</Heading>
               <Content>
-                {errorMessage(facets.error)}{' '}
+                {errorMessage(facetsError)}{' '}
                 <Button
                   variant="secondary"
                   isPending={facets.isFetching}
