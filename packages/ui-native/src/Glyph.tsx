@@ -4,7 +4,7 @@
 import type { ColorValue } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-export type GlyphName = 'chevronRight' | 'search' | 'clear' | 'alert' | 'info' | 'checkCircle' | 'check';
+export type GlyphName = 'chevronRight' | 'search' | 'clear' | 'alert' | 'notice' | 'info' | 'checkCircle' | 'check' | 'send';
 
 export interface GlyphProps {
   name: GlyphName;
@@ -41,6 +41,14 @@ export function Glyph({ name, color, size = 20 }: GlyphProps) {
           <Circle cx={10} cy={13.9} r={0.6} fill={color} />
         </>
       )}
+      {/* S2's notice icon (AlertDiamond): a diamond, so notice and negative differ by more than colour. */}
+      {name === 'notice' && (
+        <>
+          <Path d="M8.94 2.81a1.5 1.5 0 0 1 2.12 0l6.13 6.13a1.5 1.5 0 0 1 0 2.12l-6.13 6.13a1.5 1.5 0 0 1-2.12 0l-6.13-6.13a1.5 1.5 0 0 1 0-2.12Z" />
+          <Path d="M10 6.75v3.75" />
+          <Circle cx={10} cy={13.1} r={0.6} fill={color} />
+        </>
+      )}
       {name === 'info' && (
         <>
           <Circle cx={10} cy={10} r={7.25} />
@@ -55,6 +63,8 @@ export function Glyph({ name, color, size = 20 }: GlyphProps) {
         </>
       )}
       {name === 'check' && <Path d="m5 10.5 3.25 3.25 6.75-7.5" />}
+      {/* An arrow pointing up, as the app's send icon. */}
+      {name === 'send' && <Path d="M10 16.25V3.75M4.75 9 10 3.75 15.25 9" />}
     </Svg>
   );
 }

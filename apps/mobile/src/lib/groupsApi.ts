@@ -386,6 +386,10 @@ export function parsePostViewer(data: unknown): Schemas['PostViewer'] {
     canComment: flags.canComment === true,
     canReact: flags.canReact === true,
     canSeeSeenBy: flags.canSeeSeenBy === true,
+    // The person's own settings (Alpheratz); a server without them reads as none.
+    saved: flags.saved === true,
+    following: flags.following === true,
+    muted: flags.muted === true,
   };
 }
 

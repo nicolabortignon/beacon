@@ -1,3 +1,4 @@
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {formatDateTime} from '../lib/format';
@@ -8,6 +9,12 @@ import {renderComponent} from '../test/renderComponent';
 import {PostCard} from './PostCard';
 
 const article = () => screen.getByRole('article');
+
+/** The items for managing the post, after the reader's own settings. */
+const manageItems = (menu: HTMLElement) =>
+  within(within(menu).getByRole('group', {name: 'Manage the post'}))
+    .getAllByRole('menuitem')
+    .map(item => item.textContent);
 
 describe('PostCard', () => {
   it('says who wrote it, where and when, with the full time on focus', async () => {
@@ -35,6 +42,17 @@ describe('PostCard', () => {
     expect((await screen.findByRole('tooltip')).textContent).toBe(formatDateTime(post.createdAt));
   });
 
+  it('draws Spectrum’s focus ring on the post itself, the element a feed focuses', () => {
+    // The ring was on an inner box that never takes focus, so the browser's black outline showed.
+    const [focusRing] = style({outlineColor: 'focus-ring'})
+      .split(/\s+/)
+      .filter(name => name !== '' && !name.startsWith('-macro'));
+    renderComponent(<PostCard post={postFixture(1)} posInSet={1} setSize={1} />);
+
+    expect(article().tabIndex).toBe(0);
+    expect(article().className.split(/\s+/)).toContain(focusRing);
+  });
+
   it('is labelled by its byline and described by its body', () => {
     renderComponent(<PostCard post={postFixture(1, {body: 'Launch day!'})} />);
 
@@ -60,10 +78,15 @@ describe('PostCard', () => {
     expect(within(article()).getByText('Pinned')).toBeDefined();
   });
 
-  it('has no actions menu when the server allows none', () => {
-    renderComponent(<PostCard post={postFixture(1)} />);
+  it('has only the reader’s own settings in its menu when the server allows nothing else', async () => {
+    const {user} = renderComponent(<PostCard post={postFixture(1)} />);
 
-    expect(screen.queryByRole('button', {name: /Actions/})).toBeNull();
+    await user.click(screen.getByRole('button', {name: 'Actions for the post by Theo Mensah'}));
+
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(
+      ['Your settings for this post']
+    );
   });
 
   it('offers only the actions the server allows', async () => {
@@ -73,10 +96,7 @@ describe('PostCard', () => {
 
     await user.click(screen.getByRole('button', {name: 'Actions for the post by Theo Mensah'}));
 
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      'Delete…'
-    ]);
+    expect(manageItems(await screen.findByRole('menu'))).toEqual(['Delete…']);
   });
 
   it('offers Edit, Pin and Delete when the server allows them all', async () => {
@@ -86,12 +106,7 @@ describe('PostCard', () => {
 
     await user.click(screen.getByRole('button', {name: /Actions/}));
 
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      'Edit',
-      'Pin',
-      'Delete…'
-    ]);
+    expect(manageItems(await screen.findByRole('menu'))).toEqual(['Edit', 'Pin', 'Delete…']);
   });
 
   it('edits in place, then returns to the actions menu', async () => {

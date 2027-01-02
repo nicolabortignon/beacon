@@ -266,6 +266,7 @@ describe('notificationRow', () => {
     const row = notificationRow(notification(1, { excerpt: 'Launch on Friday?' }), now);
     expect(row).toEqual({
       actorName: 'Ana Silva',
+      actorId: 'u-1',
       action: 'mentioned you in',
       target: 'Marketing',
       excerpt: 'Launch on Friday?',
@@ -288,6 +289,11 @@ describe('notificationRow', () => {
 
   it('leaves the time out when the server sent none it can read', () => {
     expect(notificationRow(notification(1, { createdAt: 'soon' }), now).time).toBe('');
+  });
+
+  it('carries the actor’s account ID, so the row’s avatar has their own colour rather than grey', () => {
+    const maya = { id: '0190a5d2-0000-7000-8000-000000000001', displayName: 'Maya Lindqvist', jobTitle: null, department: null };
+    expect(notificationRow(notification(1, { actor: maya }), now)).toMatchObject({ actorName: 'Maya Lindqvist', actorId: maya.id });
   });
 });
 

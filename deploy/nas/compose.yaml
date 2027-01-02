@@ -20,7 +20,7 @@
 #   BEACON_UPLOAD_MAX_MB optional: the largest upload in MiB, 1 to 2048 (100 when empty)
 #   BEACON_MEDIA_WORKER_MEMORY_MB
 #                        optional: the most address space an image's worker gets, in MiB, 256 to
-#                        4096 (1024 when empty; read by the release after 0.0.27)
+#                        4096 (1024 when empty; read by the release after 0.0.34)
 #   BEACON_LINK_PREVIEWS optional: on (the default) or off
 #   BEACON_LINK_PREVIEW_DENY
 #                        optional: addresses or CIDR ranges link previews never fetch from

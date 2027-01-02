@@ -1,0 +1,222 @@
+// The chat outbox, without React: messages the reader sends, shown at once as "Sending…", sent one at
+// a time per conversation in the order written, each exactly once. Every message has its own
+// Idempotency-Key, which "Try again" sends again, so a send whose answer was lost comes back as the
+// message it created instead of a second one. One store for the whole app, so a message keeps going
+// (or stays "Not sent") when the reader leaves the conversation. Signing out clears it. It isn't kept
+// when the app is closed (see docs/plans/2027-01-01-avior-chat-mobile.md). Pure apart from the
+// injected send, so it can be unit-tested in Node.
+
+import type { ConversationMessage } from '@beacon/core';
+import type { ApiClient, ApiError, ApiResult } from '../api';
+import { isKeyRejected } from '../composer/submission';
+import { newIdempotencyKey } from '../idempotency';
+import { apiErrorMessage, retryAfterText, type ErrorMessage } from '../messages';
+import { sendMessage } from './chatApi';
+
+export interface OutboxEntry {
+  /** Its id in the thread until the server's message takes its place. */
+  readonly localId: string;
+  readonly conversationId: string;
+  readonly body: string;
+  /** Sent as `Idempotency-Key`, the same on every try. */
+  readonly key: string;
+  /** When it was written (ISO 8601). */
+  readonly createdAt: string;
+  /** `sending` covers waiting for the messages before it. */
+  readonly status: 'sending' | 'failed';
+  /** Why the last try failed; null while sending. */
+  readonly failure: ChatSendFailure | null;
+}
+
+export interface ChatSendFailure {
+  /** Why, in a sentence or two: "You’re sending messages quickly. Try again in 20 seconds." The web's words. */
+  readonly reason: string;
+  /**
+   * Trying again can help: the message didn't reach the server, or the server was busy. When false,
+   * the server turned it down for a reason ("Try again" then offers to delete it).
+   */
+  readonly retryable: boolean;
+  /** The reader may no longer send here (`403`): the conversation is worth fetching again. */
+  readonly forbidden: boolean;
+  readonly error: ApiError;
+}
+
+/** The heading for a message that wasn't sent, as the web's toast starts. */
+export const SEND_FAILED_TITLE = 'Your message wasn’t sent';
+
+/** What screen readers hear when a message isn't sent: "Your message wasn’t sent. " and why. */
+export function sendFailedAnnouncement(failure: ChatSendFailure): string {
+  return `${SEND_FAILED_TITLE}. ${failure.reason}`;
+}
+
+function sentence({ title, detail }: ErrorMessage): string {
+  return `${title}. ${detail}`;
+}
+
+/** Why a message wasn't sent, and whether trying again can help. The same words as the web app. */
+export function chatSendFailure(error: ApiError): ChatSendFailure {
+  const failure = (reason: string, retryable: boolean, forbidden = false): ChatSendFailure => ({ reason, retryable, forbidden, error });
+  if (error.kind !== 'http') return failure(sentence(apiErrorMessage(error)), true);
+  if (error.code === 'rate_limited' || error.status === 429) return failure(`You’re sending messages quickly. ${retryAfterText(error.retryAfterSeconds)}`, true);
+  if (error.status >= 500) return failure(sentence(apiErrorMessage(error)), true);
+  switch (error.code) {
+    case 'validation_failed': {
+      const problem = error.fieldErrors.find((entry) => entry.field === 'body');
+      return failure(problem?.message ?? sentence(apiErrorMessage(error)), false);
+    }
+    case 'forbidden':
+      return failure('You can’t send messages in this conversation.', false, true);
+    case 'not_found':
+      return failure('This conversation isn’t available any more.', false);
+    default:
+      return failure(sentence(apiErrorMessage(error)), false);
+  }
+}
+
+export interface SentMessage {
+  readonly localId: string;
+  readonly conversationId: string;
+  readonly message: ConversationMessage;
+}
+
+export interface FailedMessage {
+  readonly entry: OutboxEntry;
+  readonly failure: ChatSendFailure;
+}
+
+export interface Outbox {
+  /** Every message waiting or failed, in the order written. The same array until something changes. */
+  readonly snapshot: () => readonly OutboxEntry[];
+  /** Called whenever the snapshot changes. Returns the unsubscribe function. */
+  readonly subscribe: (listener: () => void) => () => void;
+  /** Adds the message and sends it when the ones before it in its conversation have gone. Returns its local id. */
+  readonly send: (api: ApiClient, conversationId: string, body: string) => string;
+  /** Sends a failed message again, with its key. */
+  readonly retry: (api: ApiClient, localId: string) => void;
+  /** Takes a failed message away. */
+  readonly discard: (localId: string) => void;
+  /** Called when the server has the message: it takes the pending one's place. */
+  readonly onSent: (listener: (sent: SentMessage) => void) => () => void;
+  /** Called when a try fails. */
+  readonly onFailed: (listener: (failed: FailedMessage) => void) => () => void;
+  /** Signed out: the messages were someone else's, and answers still on their way are ignored. */
+  readonly clear: () => void;
+}
+
+export interface OutboxOptions {
+  readonly send?: (api: ApiClient, conversationId: string, body: string, key: string) => Promise<ApiResult<ConversationMessage>>;
+  readonly newKey?: () => string;
+  readonly now?: () => number;
+}
+
+export function createOutbox(options: OutboxOptions = {}): Outbox {
+  const sendRequest = options.send ?? sendMessage;
+  const newKey = options.newKey ?? (() => newIdempotencyKey());
+  const now = options.now ?? Date.now;
+
+  let entries: readonly OutboxEntry[] = [];
+  // Bumped by clear(), so answers to requests made before it are ignored.
+  let generation = 0;
+  // Conversations with a message on its way to the server.
+  const inFlight = new Set<string>();
+  const listeners = new Set<() => void>();
+  const sentListeners = new Set<(sent: SentMessage) => void>();
+  const failedListeners = new Set<(failed: FailedMessage) => void>();
+
+  const write = (next: readonly OutboxEntry[]) => {
+    entries = next;
+    for (const listener of [...listeners]) listener();
+  };
+  const update = (localId: string, change: (entry: OutboxEntry) => OutboxEntry) =>
+    write(entries.map((entry) => (entry.localId === localId ? change(entry) : entry)));
+
+  /** Sends the next message waiting in the conversation, unless one is on its way. */
+  function drain(api: ApiClient, conversationId: string) {
+    if (inFlight.has(conversationId)) return;
+    const next = entries.find((entry) => entry.conversationId === conversationId && entry.status === 'sending');
+    if (next === undefined) return;
+    inFlight.add(conversationId);
+    const started = generation;
+    void attempt(api, next).then(() => {
+      if (started !== generation) return;
+      inFlight.delete(conversationId);
+      drain(api, conversationId);
+    });
+  }
+
+  async function attempt(api: ApiClient, entry: OutboxEntry) {
+    const started = generation;
+    let key = entry.key;
+    let result = await sendRequest(api, entry.conversationId, entry.body, key);
+    if (started !== generation) return;
+    if (!result.ok && isKeyRejected(result.error)) {
+      // Used before for another message (it can't be this one's: the body is the same): a new key.
+      key = newKey();
+      update(entry.localId, (current) => ({ ...current, key }));
+      result = await sendRequest(api, entry.conversationId, entry.body, key);
+      if (started !== generation) return;
+    }
+    if (result.ok) {
+      const { data: message } = result;
+      write(entries.filter((current) => current.localId !== entry.localId));
+      for (const listener of [...sentListeners]) listener({ localId: entry.localId, conversationId: entry.conversationId, message });
+      return;
+    }
+    const failure = chatSendFailure(result.error);
+    update(entry.localId, (current) => ({ ...current, status: 'failed', failure }));
+    const failed = entries.find((current) => current.localId === entry.localId);
+    if (failed !== undefined) for (const listener of [...failedListeners]) listener({ entry: failed, failure });
+  }
+
+  return {
+    snapshot: () => entries,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    send: (api, conversationId, body) => {
+      const key = newKey();
+      const localId = `local-${key}`;
+      write([...entries, { localId, conversationId, body, key, createdAt: new Date(now()).toISOString(), status: 'sending', failure: null }]);
+      drain(api, conversationId);
+      return localId;
+    },
+    retry: (api, localId) => {
+      const entry = entries.find((current) => current.localId === localId);
+      if (entry === undefined || entry.status !== 'failed') return;
+      // It goes after any still waiting, as if written again now; its key stays.
+      write([...entries.filter((current) => current.localId !== localId), { ...entry, status: 'sending', failure: null }]);
+      drain(api, entry.conversationId);
+    },
+    discard: (localId) => {
+      if (entries.some((entry) => entry.localId === localId && entry.status === 'failed')) write(entries.filter((entry) => entry.localId !== localId));
+    },
+    onSent: (listener) => {
+      sentListeners.add(listener);
+      return () => {
+        sentListeners.delete(listener);
+      };
+    },
+    onFailed: (listener) => {
+      failedListeners.add(listener);
+      return () => {
+        failedListeners.delete(listener);
+      };
+    },
+    clear: () => {
+      generation += 1;
+      inFlight.clear();
+      if (entries.length > 0) write([]);
+    },
+  };
+}
+
+/** The app's one outbox. */
+export const chatOutbox: Outbox = createOutbox();
+
+/** A conversation's messages in the outbox, in the order written. */
+export function pendingIn(entries: readonly OutboxEntry[], conversationId: string): readonly OutboxEntry[] {
+  return entries.filter((entry) => entry.conversationId === conversationId);
+}

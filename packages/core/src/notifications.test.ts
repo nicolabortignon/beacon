@@ -41,6 +41,7 @@ describe('notifications', () => {
       post_comment: true,
       comment_reply: true,
       poll_closed: true,
+      followed_post_comment: true,
     };
     expect([...NOTIFICATION_KINDS].sort()).toEqual(
       (Object.keys(everyKind) as NotificationKind[]).sort(),
@@ -56,6 +57,9 @@ describe('notificationSummary', () => {
     expect(sentence('post_comment')).toBe('Ana Silva commented on your post in Marketing');
     expect(sentence('comment_reply')).toBe('Ana Silva replied to your comment in Marketing');
     expect(sentence('poll_closed')).toBe('Ana Silva closed a poll you voted in, in Marketing');
+    expect(sentence('followed_post_comment')).toBe(
+      'Ana Silva commented on a post you follow in Marketing',
+    );
   });
 
   it('has words for every kind', () => {

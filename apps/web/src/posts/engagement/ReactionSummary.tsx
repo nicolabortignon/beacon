@@ -12,6 +12,7 @@ import {
 import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {Button} from 'react-aria-components';
 import {engagementApi, type ReactionTarget} from '../../lib/engagementApi';
+import {metaFont} from '../../ui/meta' with {type: 'macro'};
 import {PeopleList} from './PeopleList';
 import {describeReactions, REACTION_LABELS, topReactions} from './reactions';
 import {emojiText, metadataText} from './styles';
@@ -30,9 +31,7 @@ const summaryButton = style({
 });
 
 const count = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: {default: 'gray-700', forcedColors: 'ButtonText'}
 });
 

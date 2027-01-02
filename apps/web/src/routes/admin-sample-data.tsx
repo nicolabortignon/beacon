@@ -34,6 +34,7 @@ import {problemOf} from '../lib/http';
 import {sampleDataApi, sampleDataQuery} from '../lib/sampleData';
 import {setupStatusQuery, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** The section's heading says where sample data stands, and takes focus when that changes. */
 const HEADINGS: Record<SampleDataState, string> = {
@@ -67,7 +68,9 @@ const COUNTS: readonly {key: keyof SampleDataCounts; label: string}[] = [
   {key: 'comments', label: 'Comments'},
   {key: 'reactions', label: 'Reactions'},
   {key: 'votes', label: 'Votes'},
-  {key: 'views', label: 'Views'}
+  {key: 'views', label: 'Views'},
+  {key: 'conversations', label: 'Chats'},
+  {key: 'messages', label: 'Chat messages'}
 ];
 
 /** What the server's refusals mean on this page. */
@@ -82,9 +85,7 @@ const text = style({font: 'body', color: 'body', margin: 0});
 
 // Metadata and values: Geist Mono at a fixed 12px.
 const mono = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'neutral',
   margin: 0
 });
@@ -124,6 +125,7 @@ export function AdminSampleDataPage() {
           <li>People with job titles, departments, cities and reporting lines.</li>
           <li>Department, interest and secret groups.</li>
           <li>Posts from the last 30 days, with comments, reactions, polls and views.</li>
+          <li>Chats between sample people, and a few with you, some of them unread.</li>
         </ul>
         <p className={text}>
           Sample people can’t sign in, and their email addresses end in{' '}
@@ -352,8 +354,8 @@ function AddSampleData({
           primaryActionLabel="Add sample data"
           cancelLabel="Cancel"
           onPrimaryAction={onAdd}>
-          {`This adds ${people} to ${orgName}, with groups, posts, comments, reactions, polls and ` +
-            `views. Everyone in ${orgName} will see them until you remove them.`}
+          {`This adds ${people} to ${orgName}, with groups, posts, comments, reactions, polls, ` +
+            `views and chats. Everyone in ${orgName} will see them until you remove them.`}
         </AlertDialog>
       </DialogTrigger>
     </div>
@@ -375,8 +377,9 @@ function RemoveSampleData({isPending, onRemove}: {isPending: boolean; onRemove: 
         {'This deletes every sample person and sample group, and everything sample people ' +
           'posted. Nothing real is deleted, except what real people did in sample groups or on ' +
           'sample posts: posts, comments, replies, reactions, votes and views, and memberships ' +
-          'of and requests to join sample groups. Real posts and comments that mention a sample ' +
-          'person stay as they are.'}
+          'of and requests to join sample groups, and one-to-one chats with sample people, with ' +
+          'both sides’ messages. Sample people leave other group chats, with their messages. ' +
+          'Real posts and comments that mention a sample person stay as they are.'}
       </AlertDialog>
     </DialogTrigger>
   );

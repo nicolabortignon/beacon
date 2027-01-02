@@ -10,7 +10,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::accounts::TestApp;
+use common::accounts::{Call, TestApp};
 use common::engagement::{REACTIONS, counts};
 use common::groups::{Person, answer, group_uri, post_uri};
 use common::record_log_levels_with;
@@ -261,6 +261,7 @@ async fn a_feed_page_of_50_posts_loads_its_engagement_in_as_many_queries_as_5(db
             json!({
                 "canEdit": false, "canDelete": false, "canPin": false,
                 "canComment": true, "canReact": true, "canSeeSeenBy": false,
+                "saved": false, "following": false, "muted": false,
             }),
             "post {n}: a member of the company group"
         );
@@ -291,6 +292,11 @@ async fn every_post_answer_carries_its_engagement(db: PgPool) {
         .unwrap();
     let pin = app.send(ada.post(&post_uri(&post, "/pin"))).await;
     assert_eq!(pin.status(), StatusCode::OK);
+    // Ada saved it; written straight in the database, it has no subscriptions.
+    let save = app
+        .send(Call::put(&post_uri(&post, "/save")).bearer(&ada.token))
+        .await;
+    assert_eq!(save.status(), StatusCode::OK);
     let expected = seeded(14);
     assert!(expected.poll && expected.comments > 0 && expected.views > 0);
     let check = |what: &str, item: &Value| {
@@ -304,6 +310,7 @@ async fn every_post_answer_carries_its_engagement(db: PgPool) {
             json!({
                 "canEdit": true, "canDelete": true, "canPin": true,
                 "canComment": true, "canReact": true, "canSeeSeenBy": true,
+                "saved": true, "following": false, "muted": false,
             }),
             "{what}"
         );
@@ -335,6 +342,7 @@ async fn every_post_answer_carries_its_engagement(db: PgPool) {
         json!({
             "canEdit": false, "canDelete": false, "canPin": false,
             "canComment": false, "canReact": false, "canSeeSeenBy": false,
+            "saved": false, "following": false, "muted": false,
         }),
         "a non-member of an open group reads but may not take part"
     );

@@ -863,6 +863,16 @@ fn check_invariants(source: &str, extracted: &Extracted) {
     let plain = &extracted.plain_text;
     assert_eq!(plain.trim(), plain, "plain text of {source:?}");
     assert!(!plain.contains('\u{1}'), "plain text of {source:?}");
+    let blocks: Vec<&str> = extracted
+        .blocks
+        .iter()
+        .map(|block| block.text.as_str())
+        .collect();
+    assert!(
+        blocks.iter().all(|text| !text.is_empty()),
+        "blocks of {source:?}"
+    );
+    assert_eq!(blocks.join("\n").trim(), plain, "blocks of {source:?}");
 }
 
 fn report(timings: &mut [(String, Duration)]) {

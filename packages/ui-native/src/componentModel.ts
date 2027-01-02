@@ -2,6 +2,7 @@
 // be unit-tested in Node).
 
 import { initialsColors, initialsHueFor, type ColorPalette, type ColorScheme, type InitialsColor } from '@beacon/tokens';
+import type { GlyphName } from './Glyph';
 
 /** Spectrum's semantic variants. `neutral` stays grey, so it never competes with the accent. */
 export type StatusVariant = 'neutral' | 'informative' | 'positive' | 'notice' | 'negative';
@@ -28,6 +29,22 @@ export function statusColors(c: ColorPalette, variant: StatusVariant): StatusCol
     case 'negative':
       return { visual: c.negativeVisual, subtleBackground: c.negativeSubtleBackground, content: c.negativeContent };
   }
+}
+
+const STATUS_GLYPHS: Readonly<Record<StatusVariant, GlyphName | null>> = {
+  neutral: null,
+  informative: 'info',
+  positive: 'checkCircle',
+  notice: 'notice',
+  negative: 'alert',
+};
+
+/**
+ * The icon an inline alert shows, as in S2's InlineAlert: an info circle, a check circle, a diamond
+ * for notice and a triangle for negative, so no two variants differ by colour alone. None for neutral.
+ */
+export function statusGlyph(variant: StatusVariant): GlyphName | null {
+  return STATUS_GLYPHS[variant];
 }
 
 /** Up to two initials: the first letters of the first and last words ("Ada Lovelace" → "AL"). */
@@ -58,4 +75,20 @@ export function avatarFontSize(size: number): number {
 /** One accessible name for a row: its visible lines, in reading order. */
 export function combinedLabel(parts: readonly (string | null | undefined)[]): string {
   return parts.filter((part): part is string => part !== null && part !== undefined && part.trim() !== '').join(', ');
+}
+
+export interface ListItemAccessibility {
+  readonly role: 'button' | 'checkbox' | undefined;
+  readonly state: { readonly checked?: boolean; readonly disabled?: boolean } | undefined;
+}
+
+/**
+ * How a list row presents itself to screen readers: a checkbox with its state when it's selectable
+ * (Spectrum's list view with multiple selection), a button when pressing it opens something, and
+ * neither when it only shows information.
+ */
+export function listItemAccessibility({ selected, disabled = false, pressable }: { selected?: boolean; disabled?: boolean; pressable: boolean }): ListItemAccessibility {
+  if (selected !== undefined) return { role: 'checkbox', state: { checked: selected, disabled } };
+  if (pressable) return { role: 'button', state: disabled ? { disabled } : undefined };
+  return { role: undefined, state: undefined };
 }

@@ -20,16 +20,20 @@ const blocks = style({
 
 const paragraph = style({margin: 0});
 
-const heading = style<{level: 1 | 2 | 3}>({
+// `color` after `font`: each type style sets its own colour, and the later key wins.
+// The style macro matches a variant's value against its keys as strings, so levels go by name.
+const HEADING_SIZES = {1: 'xl', 2: 'lg', 3: 'md'} as const;
+
+const heading = style<{size: 'xl' | 'lg' | 'md'}>({
   margin: 0,
-  color: 'heading',
   font: {
-    level: {
-      1: 'title-xl',
-      2: 'title-lg',
-      3: 'title'
+    size: {
+      xl: 'title-xl',
+      lg: 'title-lg',
+      md: 'title'
     }
-  }
+  },
+  color: 'heading'
 });
 
 const quote = style({
@@ -47,21 +51,21 @@ const quote = style({
   color: 'gray-800'
 });
 
-const list = style({
+const list = style<{isOrdered: boolean}>({
   display: 'flex',
   flexDirection: 'column',
   gap: 4,
   margin: 0,
-  paddingStart: 24
+  paddingStart: 24,
+  listStyleType: {default: 'disc', isOrdered: 'decimal'},
+  listStylePosition: 'outside'
 });
 
-const listItem = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 8,
-  // Keeps the marker: display: flex alone would drop it.
-  listStyleType: 'inherit'
-});
+// A list item stays a list item, or it loses its bullet or number; the blocks inside it are spaced
+// by a column inside it.
+const listItem = style({display: 'list-item'});
+
+const listItemBlocks = style({display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0});
 
 const codeBlock = style({
   margin: 0,
@@ -113,7 +117,7 @@ function renderBlock(block: Block, index: number): ReactNode {
     case 'heading': {
       const Tag = (['h3', 'h4', 'h5'] as const)[block.level - 1] ?? 'h5';
       return (
-        <Tag key={index} dir="auto" className={heading({level: block.level})}>
+        <Tag key={index} dir="auto" className={heading({size: HEADING_SIZES[block.level]})}>
           {block.children.map(renderInline)}
         </Tag>
       );
@@ -127,15 +131,15 @@ function renderBlock(block: Block, index: number): ReactNode {
     case 'list': {
       const items = block.items.map((item, itemIndex) => (
         <li key={itemIndex} dir="auto" className={listItem}>
-          {item.map(renderBlock)}
+          <div className={listItemBlocks}>{item.map(renderBlock)}</div>
         </li>
       ));
       return block.ordered ? (
-        <ol key={index} dir="auto" start={block.start ?? undefined} className={list}>
+        <ol key={index} dir="auto" start={block.start ?? undefined} className={list({isOrdered: true})}>
           {items}
         </ol>
       ) : (
-        <ul key={index} dir="auto" className={list}>
+        <ul key={index} dir="auto" className={list({isOrdered: false})}>
           {items}
         </ul>
       );

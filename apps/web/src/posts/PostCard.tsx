@@ -5,15 +5,19 @@ import {
   DialogContainer,
   Link,
   MenuItem,
+  MenuSection,
   Text
 } from '@react-spectrum/s2';
+import BookmarkSingleFilledIcon from '@react-spectrum/s2/icons/BookmarkSingleFilled';
 import DeleteIcon from '@react-spectrum/s2/icons/Delete';
 import EditIcon from '@react-spectrum/s2/icons/Edit';
 import PinOffIcon from '@react-spectrum/s2/icons/PinOff';
 import PinOnIcon from '@react-spectrum/s2/icons/PinOn';
+import VolumeOffIcon from '@react-spectrum/s2/icons/VolumeOff';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {memo, type Ref, useId, useMemo, useRef, useState} from 'react';
+import {VisuallyHidden} from 'react-aria-components';
 import {useAnnouncementMenu} from '../announcements/useAnnouncementMenu';
 import {Initials} from '../app/Initials';
 import {PostEditor} from '../composer';
@@ -21,6 +25,7 @@ import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast} from '../lib/toast';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {BeaconMarkdown} from './BeaconMarkdown';
 import type {CommentTarget} from './engagement/comments/Comments';
 import {PostEngagement} from './engagement/PostEngagement';
@@ -28,6 +33,7 @@ import {usePollMenu} from './engagement/poll/usePollMenu';
 import {useViewReport} from './engagement/useViewReport';
 import {PostMedia} from './media/PostMedia';
 import {metadata, RelativeTime} from './RelativeTime';
+import {usePostSettingsMenu} from './usePostSettingsMenu';
 
 export const card = style({
   display: 'flex',
@@ -38,7 +44,16 @@ export const card = style({
   borderWidth: 1,
   borderStyle: 'solid',
   borderColor: 'gray-200',
-  backgroundColor: 'layer-2',
+  backgroundColor: 'layer-2'
+});
+
+// The post is the article, which a feed moves focus to (Page Down, Page Up), so Spectrum's focus
+// ring goes on it; without one the browser drew its own black outline.
+const article = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 8,
+  borderRadius: 'lg',
   outlineStyle: {default: 'none', ':focus-visible': 'solid'},
   outlineWidth: 2,
   outlineOffset: 2,
@@ -67,9 +82,7 @@ const unreadDivider = style({
   gap: 8,
   marginTop: 8,
   color: 'accent',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   '--line': {type: 'backgroundColor', value: 'accent'}
 });
 
@@ -133,7 +146,7 @@ export const PostCard = memo(function PostCard({
       aria-posinset={posInSet}
       aria-setsize={setSize}
       data-post-id={post.id}
-      className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
+      className={article}>
       {isFirstNew && (
         <div id={dividerId} className={unreadDivider}>
           <span className={dividerLine} />
@@ -167,6 +180,39 @@ export const PostCard = memo(function PostCard({
                       aria-hidden="true"
                     />
                     Pinned
+                  </span>
+                </>
+              )}
+              {post.viewer.saved && (
+                <>
+                  <span aria-hidden="true" className={metadata}>
+                    ·
+                  </span>
+                  {/* Only the reader sees it: their Saved list has the post. */}
+                  <span className={`${metadata} ${pinnedLabel}`}>
+                    <BookmarkSingleFilledIcon
+                      styles={iconStyle({size: 'XS', color: 'neutral'})}
+                      aria-hidden="true"
+                    />
+                    Saved
+                  </span>
+                </>
+              )}
+              {post.viewer.muted && (
+                <>
+                  <span aria-hidden="true" className={metadata}>
+                    ·
+                  </span>
+                  {/* Only the reader sees it: why the post's comments and mentions don't reach them. */}
+                  <span className={`${metadata} ${pinnedLabel}`}>
+                    <VolumeOffIcon
+                      styles={iconStyle({size: 'XS', color: 'neutral'})}
+                      aria-hidden="true"
+                    />
+                    <span>Muted</span>
+                    <VisuallyHidden elementType="span">
+                      : you won’t be notified about this post. Unmute it from the post’s actions.
+                    </VisuallyHidden>
                   </span>
                 </>
               )}
@@ -236,7 +282,10 @@ export function Byline({
   );
 }
 
-/** The post's overflow menu, with only what `post.viewer` allows. Deleting asks first. */
+/**
+ * The post's overflow menu: the reader's own settings (save, follow, mute), which every reader
+ * has, then what `post.viewer` allows. Deleting asks first.
+ */
 function PostActions({
   post,
   onDeleted,
@@ -250,6 +299,7 @@ function PostActions({
 }) {
   const queryClient = useQueryClient();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const settingsMenu = usePostSettingsMenu(post);
   const pollMenu = usePollMenu(post);
   const announcementMenu = useAnnouncementMenu(post);
 
@@ -286,8 +336,34 @@ function PostActions({
   });
 
   const {canEdit, canPin, canDelete} = post.viewer;
-  const extraItems = [...pollMenu.items, ...announcementMenu.items];
-  if (!canEdit && !canPin && !canDelete && extraItems.length === 0) return null;
+  const managing = [
+    canEdit && (
+      <MenuItem key="edit" id="edit" textValue="Edit">
+        <EditIcon />
+        <Text slot="label">Edit</Text>
+      </MenuItem>
+    ),
+    canPin &&
+      (post.pinned ? (
+        <MenuItem key="unpin" id="unpin" textValue="Unpin">
+          <PinOffIcon />
+          <Text slot="label">Unpin</Text>
+        </MenuItem>
+      ) : (
+        <MenuItem key="pin" id="pin" textValue="Pin">
+          <PinOnIcon />
+          <Text slot="label">Pin</Text>
+        </MenuItem>
+      )),
+    ...pollMenu.items,
+    ...announcementMenu.items,
+    canDelete && (
+      <MenuItem key="delete" id="delete" textValue="Delete">
+        <DeleteIcon />
+        <Text slot="label">Delete…</Text>
+      </MenuItem>
+    )
+  ].filter(item => item !== false);
   return (
     <>
       <ActionMenu
@@ -295,38 +371,25 @@ function PostActions({
         isQuiet
         aria-label={`Actions for the post by ${post.author.displayName}`}
         onAction={key => {
-          if (pollMenu.onAction(key) || announcementMenu.onAction(key)) return;
+          if (
+            settingsMenu.onAction(key) ||
+            pollMenu.onAction(key) ||
+            announcementMenu.onAction(key)
+          ) {
+            return;
+          }
           if (key === 'edit') onEdit();
           else if (key === 'pin' || key === 'unpin') pin.mutate(key === 'pin');
           else if (key === 'delete') setConfirmingDelete(true);
         }}>
-        {[
-          canEdit && (
-            <MenuItem key="edit" id="edit" textValue="Edit">
-              <EditIcon />
-              <Text slot="label">Edit</Text>
-            </MenuItem>
-          ),
-          canPin &&
-            (post.pinned ? (
-              <MenuItem key="unpin" id="unpin" textValue="Unpin">
-                <PinOffIcon />
-                <Text slot="label">Unpin</Text>
-              </MenuItem>
-            ) : (
-              <MenuItem key="pin" id="pin" textValue="Pin">
-                <PinOnIcon />
-                <Text slot="label">Pin</Text>
-              </MenuItem>
-            )),
-          ...extraItems,
-          canDelete && (
-            <MenuItem key="delete" id="delete" textValue="Delete">
-              <DeleteIcon />
-              <Text slot="label">Delete…</Text>
-            </MenuItem>
-          )
-        ].filter(Boolean)}
+        <MenuSection key="yours" aria-label="Your settings for this post">
+          {settingsMenu.items}
+        </MenuSection>
+        {managing.length > 0 && (
+          <MenuSection key="manage" aria-label="Manage the post">
+            {managing}
+          </MenuSection>
+        )}
       </ActionMenu>
       <DialogContainer onDismiss={() => setConfirmingDelete(false)}>
         {confirmingDelete && (
