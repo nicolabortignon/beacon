@@ -199,15 +199,16 @@ export default function ConversationScreen() {
   );
   const onCopy = useCallback(
     (messageId: string) => {
-      const message = messageById.get(messageId);
-      if (message === undefined) return;
-      Clipboard.setStringAsync(messageText(message.body)).then(
+      // Messages still on their way have bodies too.
+      const body = bodies.current.get(messageId);
+      if (body === undefined) return;
+      Clipboard.setStringAsync(messageText(body)).then(
         // Android 13 and later show what was copied themselves.
         () => (systemConfirmsCopy(Platform.OS, Platform.Version) ? announce(ACTION_ANNOUNCEMENTS.copied) : showToast('positive', ACTION_ANNOUNCEMENTS.copied)),
         () => showToast('negative', 'Couldn’t copy the text'),
       );
     },
-    [messageById, showToast],
+    [showToast],
   );
   const onReport = useCallback((messageId: string) => openReport({ kind: 'message', conversationId: id, id: messageId }), [openReport, id]);
   const onOpenQuote = useCallback(

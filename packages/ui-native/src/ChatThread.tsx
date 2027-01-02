@@ -852,6 +852,9 @@ function Quote({ quote, onPress, onLongPress }: { quote: ChatMessageQuote; onPre
   const unavailable = quote.state === 'unavailable';
   return (
     <Pressable
+      // Part of the message's element: its label reads the quote, and its action goes to the original.
+      accessible={false}
+      importantForAccessibility="no"
       onPress={onPress}
       onLongPress={onLongPress}
       disabled={onPress === undefined && onLongPress === undefined}
