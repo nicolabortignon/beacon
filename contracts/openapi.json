@@ -4579,7 +4579,7 @@
           "chat"
         ],
         "summary": "Send a message",
-        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request\n(same conversation, same body) returns the message already sent with `200` instead of sending\nit again; reusing the key in the same conversation for a different message is\n`validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per\nperson.",
+        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). A message can carry up to 10 images and files:\nupload each with `POST /uploads`, then list them in `attachments`; with attachments the body\nmay be empty. They're the members' whose history includes the message, and can't be changed\nafterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body\nand attachments) returns the message already sent with `200` instead of sending it again (a\nmessage deleted since comes back as its tombstone); reusing the key in the same conversation\nfor a different message is `validation_failed` on `Idempotency-Key`. Keys are per\nconversation. 60 messages a minute per person.",
         "operationId": "sendMessage",
         "parameters": [
           {
@@ -4667,7 +4667,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message.",
+            "description": "`validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); or an `Idempotency-Key` that's malformed or was used for a different message.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7682,7 +7682,7 @@
           "media"
         ],
         "summary": "An image or file",
-        "description": "The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,\n`large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments\nare for anyone who can read their post, unattached uploads for their uploader, and link-preview\nimages for anyone signed in; everything else is `not_found`. Files are always downloads, and\n`?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.",
+        "description": "The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,\n`large` and `thumb` (link-preview images only `large`); files have `full` only. A post's\nattachments are for anyone who can read the post; a chat message's for the members of its\nconversation whose history includes it, while it isn't deleted; unattached uploads for their\nuploader; and link-preview images for anyone signed in. Everything else is `not_found`. Chat\nattachments are served `Cache-Control: private, no-cache`, so every display revalidates (a\n`304` while the reader still may) and they stop loading the moment their message is deleted\nor the reader leaves; everything else is `private, immutable`. Files are always downloads,\nand `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.",
         "operationId": "getMedia",
         "parameters": [
           {
@@ -12180,7 +12180,7 @@
       },
       "Attachment": {
         "type": "object",
-        "description": "A photo or file on a post, or an upload not attached yet.",
+        "description": "A photo or file on a post or chat message, or an upload not attached yet.",
         "required": [
           "id",
           "kind",
@@ -12251,7 +12251,7 @@
       },
       "AttachmentInput": {
         "type": "object",
-        "description": "One entry of a post's attachments: display order is array order.",
+        "description": "One entry of a post's or chat message's attachments: display order is array order.",
         "required": [
           "id"
         ],
@@ -12263,7 +12263,7 @@
           "id": {
             "type": "string",
             "format": "uuid",
-            "description": "An upload of the caller's that isn't attached yet, or one of the post's attachments."
+            "description": "An upload of the caller's that isn't attached yet, or (editing a post) one of the post's\nattachments."
           }
         },
         "additionalProperties": false
@@ -13082,11 +13082,19 @@
           "conversationId",
           "author",
           "body",
+          "attachments",
           "createdAt",
           "deletedAt",
           "removedByModerator"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "description": "Its images and files, in display order: `[]` when it has none, and once it's deleted.\nOnly members whose history includes the message can fetch them, while it isn't deleted."
+          },
           "author": {
             "$ref": "#/components/schemas/UserSummary"
           },
@@ -13109,7 +13117,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its\nauthor and time, with `body` empty."
+            "description": "When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its\nauthor and time, with `body` empty and no attachments."
           },
           "id": {
             "type": "string",
@@ -13128,11 +13136,19 @@
           "id",
           "author",
           "excerpt",
+          "attachmentCount",
           "createdAt",
           "deletedAt",
           "removedByModerator"
         ],
         "properties": {
+          "attachmentCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many images and files it has (so a message with only a photo can say so); 0 once it's\ndeleted.",
+            "maximum": 10,
+            "minimum": 0
+          },
           "author": {
             "$ref": "#/components/schemas/UserSummary"
           },
@@ -17277,9 +17293,17 @@
           "body"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "description": "Up to 10 of the caller's unattached uploads (`POST /uploads`), in display order, with\ndescriptions for images. They can't be changed once sent.",
+            "maxItems": 10
+          },
           "body": {
             "type": "string",
-            "description": "Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags.",
+            "description": "Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. With attachments it may be\nempty (`''`).",
             "example": "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
           }
         },

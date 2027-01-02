@@ -43,10 +43,14 @@ struct ServedRow {
 /// An image or file
 ///
 /// The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,
-/// `large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments
-/// are for anyone who can read their post, unattached uploads for their uploader, and link-preview
-/// images for anyone signed in; everything else is `not_found`. Files are always downloads, and
-/// `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
+/// `large` and `thumb` (link-preview images only `large`); files have `full` only. A post's
+/// attachments are for anyone who can read the post; a chat message's for the members of its
+/// conversation whose history includes it, while it isn't deleted; unattached uploads for their
+/// uploader; and link-preview images for anyone signed in. Everything else is `not_found`. Chat
+/// attachments are served `Cache-Control: private, no-cache`, so every display revalidates (a
+/// `304` while the reader still may) and they stop loading the moment their message is deleted
+/// or the reader leaves; everything else is `private, immutable`. Files are always downloads,
+/// and `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
 #[utoipa::path(
     get,
     path = "/v1/media/{id}/{variant}",

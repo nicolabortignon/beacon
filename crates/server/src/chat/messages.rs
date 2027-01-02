@@ -23,6 +23,7 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content::Extracted;
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
+use crate::media::{Attachment, AttachmentInput};
 use crate::notifications::{self, UnreadCounts};
 use crate::page::{self, Cursor};
 use crate::policy;
@@ -50,11 +51,17 @@ pub struct ConversationMessagesPage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SendMessageRequest {
     /// Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,
-    /// mentioning at most 50 people and using at most 30 hashtags.
+    /// mentioning at most 50 people and using at most 30 hashtags. With attachments it may be
+    /// empty (`''`).
     #[schema(
         example = "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
     )]
     pub body: String,
+    /// Up to 10 of the caller's unattached uploads (`POST /uploads`), in display order, with
+    /// descriptions for images. They can't be changed once sent.
+    #[serde(default, deserialize_with = "crate::groups::not_null")]
+    #[schema(nullable = false, max_items = 10)]
+    pub attachments: Option<Vec<AttachmentInput>>,
 }
 
 /// Mark a conversation read.
@@ -106,7 +113,13 @@ struct MessageRow {
 }
 
 impl MessageRow {
-    fn into_message(self) -> ConversationMessage {
+    /// The message with `attachments`, which a tombstone never shows.
+    fn into_message(self, attachments: Vec<Attachment>) -> ConversationMessage {
+        let attachments = if self.deleted_at.is_none() {
+            attachments
+        } else {
+            Vec::new()
+        };
         ConversationMessage {
             id: self.id,
             conversation_id: self.conversation_id,
@@ -117,6 +130,7 @@ impl MessageRow {
                 department: self.author_department,
             },
             body: self.body,
+            attachments,
             created_at: self.created_at,
             deleted_at: self.deleted_at,
             removed_by_moderator: self.removed_by_moderator,
@@ -153,7 +167,7 @@ pub(crate) async fn for_delivery<'e>(
             .await?;
     Ok(rows
         .into_iter()
-        .map(|row| (row.id, (row.seq, row.into_message())))
+        .map(|row| (row.id, (row.seq, row.into_message(Vec::new()))))
         .collect())
 }
 
@@ -217,9 +231,11 @@ async fn sent_with<'e>(
         None => Earlier::Nothing,
         // Deleted since: its body can't be compared, and sending again would bring back what a
         // moderator removed, so the retry gets the tombstone.
-        Some(row) if row.deleted_at.is_some() => Earlier::Same(Box::new(row.into_message())),
+        Some(row) if row.deleted_at.is_some() => {
+            Earlier::Same(Box::new(row.into_message(Vec::new())))
+        }
         Some(row) if row.body == posts::normalise_body(body) => {
-            Earlier::Same(Box::new(row.into_message()))
+            Earlier::Same(Box::new(row.into_message(Vec::new())))
         }
         Some(_) => Earlier::Different,
     })
@@ -289,7 +305,10 @@ pub(crate) async fn list(
     });
     rows.reverse();
     Ok(Json(ConversationMessagesPage {
-        items: rows.into_iter().map(MessageRow::into_message).collect(),
+        items: rows
+            .into_iter()
+            .map(|row| row.into_message(Vec::new()))
+            .collect(),
         older_cursor,
     }))
 }
@@ -298,11 +317,14 @@ pub(crate) async fn list(
 ///
 /// Sends a message to one of the caller's conversations, and marks the conversation read up to
 /// it. Its members get `message.created`, with the message. Not to a one-to-one with someone
-/// whose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request
-/// (same conversation, same body) returns the message already sent with `200` instead of sending
-/// it again; reusing the key in the same conversation for a different message is
-/// `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
-/// person.
+/// whose account is deactivated (`forbidden`). A message can carry up to 10 images and files:
+/// upload each with `POST /uploads`, then list them in `attachments`; with attachments the body
+/// may be empty. They're the members' whose history includes the message, and can't be changed
+/// afterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body
+/// and attachments) returns the message already sent with `200` instead of sending it again (a
+/// message deleted since comes back as its tombstone); reusing the key in the same conversation
+/// for a different message is `validation_failed` on `Idempotency-Key`. Keys are per
+/// conversation. 60 messages a minute per person.
 #[utoipa::path(
     post,
     path = "/v1/conversations/{id}/messages",
@@ -320,7 +342,7 @@ pub(crate) async fn list(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: a one-to-one with someone whose account is deactivated.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such conversation the caller is in.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); or an `Idempotency-Key` that's malformed or was used for a different message.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -470,7 +492,7 @@ async fn load(conn: &mut PgConnection, id: Uuid) -> Result<ConversationMessage, 
         .fetch_optional(conn)
         .await?
         .ok_or_else(|| anyhow::anyhow!("a message vanished"))?;
-    Ok(row.into_message())
+    Ok(row.into_message(Vec::new()))
 }
 
 /// Mark a conversation read

@@ -32,6 +32,7 @@ use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
+use crate::media::Attachment;
 use crate::page::{self, Cursor};
 use crate::policy;
 use crate::realtime::{self, Change, Scope};
@@ -137,10 +138,13 @@ pub struct ConversationMessage {
         example = "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
     )]
     pub body: String,
+    /// Its images and files, in display order: `[]` when it has none, and once it's deleted.
+    /// Only members whose history includes the message can fetch them, while it isn't deleted.
+    pub attachments: Vec<Attachment>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     /// When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its
-    /// author and time, with `body` empty.
+    /// author and time, with `body` empty and no attachments.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
     pub deleted_at: Option<OffsetDateTime>,
@@ -158,6 +162,10 @@ pub struct ConversationMessagePreview {
     /// excerpts); `null` when there's no text, or it was deleted.
     #[schema(required = true, example = "Lunch at 12:30, @Ada Lovelace?")]
     pub excerpt: Option<String>,
+    /// How many images and files it has (so a message with only a photo can say so); 0 once it's
+    /// deleted.
+    #[schema(minimum = 0, maximum = 10)]
+    pub attachment_count: i64,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     /// When it was deleted, or `null`: as on [`ConversationMessage`], it's still the last message,
@@ -419,6 +427,7 @@ struct ConversationRow {
     last_author_department: Option<String>,
     last_deleted_at: Option<OffsetDateTime>,
     last_removed_by_moderator: Option<bool>,
+    last_attachment_count: Option<i64>,
 }
 
 /// Selects [`ConversationRow`]s for the caller `$1`, with unread counts up to `$2` and previews
@@ -456,7 +465,8 @@ macro_rules! select_conversations {
                     lm.job_title as last_author_job_title, \
                     lm.department as last_author_department, \
                     lm.deleted_at as last_deleted_at, \
-                    lm.removed_by_moderator as last_removed_by_moderator \
+                    lm.removed_by_moderator as last_removed_by_moderator, \
+                    lm.attachment_count as last_attachment_count \
              from conversation_members m \
              join conversations c on c.id = m.conversation_id \
              left join lateral ( \
@@ -464,7 +474,10 @@ macro_rules! select_conversations {
                         left(case when msg.deleted_at is null then msg.body else '' end, $3) \
                             as body_start, \
                         msg.created_at, msg.author_id, msg.deleted_at, \
-                        msg.removed_by_moderator, a.display_name, a.job_title, a.department \
+                        msg.removed_by_moderator, a.display_name, a.job_title, a.department, \
+                        case when msg.deleted_at is null then ( \
+                            select count(*) from chat_message_attachments x \
+                            where x.message_id = msg.id) else 0 end as attachment_count \
                  from chat_messages msg join users a on a.id = msg.author_id \
                  where msg.conversation_id = c.id and ",
             $crate::policy::sql_sees_message!(),
@@ -496,6 +509,7 @@ impl ConversationRow {
                         .last_body_start
                         .as_deref()
                         .and_then(crate::notifications::excerpt),
+                    attachment_count: self.last_attachment_count.unwrap_or(0),
                     created_at,
                     deleted_at: self.last_deleted_at,
                     removed_by_moderator: self.last_removed_by_moderator.unwrap_or(false),

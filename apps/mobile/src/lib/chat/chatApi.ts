@@ -23,7 +23,8 @@ import { parseUserSummary } from '../accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from '../api';
 import { contractPath, type QueryParams, type RequestJson } from '../contract';
 import { parseUnreadCounts } from '../notificationsApi';
-import { nullableText, parseList, wholeNumber } from '../parsing';
+import { parseAttachment } from '../mediaApi';
+import { nullableText, parseEvery, parseList, wholeNumber } from '../parsing';
 
 /** Conversations asked for at a time (the server's default; it allows up to 50). */
 export const CONVERSATIONS_PAGE_SIZE = 20;
@@ -145,8 +146,10 @@ export function parseConversationMessage(data: unknown): ConversationMessage | u
   // A tombstone's fields (Eltanin); a message without them is one that's there.
   const deletedAt = nullableText(data.deletedAt);
   const removedByModerator = data.removedByModerator ?? false;
-  if (author === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
-  return { id: data.id, conversationId: data.conversationId, author, body: data.body, createdAt: data.createdAt, deletedAt, removedByModerator };
+  // Attachments (Bellatrix): a message without them has none.
+  const attachments = data.attachments === undefined ? [] : parseEvery(data.attachments, parseAttachment);
+  if (author === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean' || attachments === undefined) return undefined;
+  return { id: data.id, conversationId: data.conversationId, author, body: data.body, attachments, createdAt: data.createdAt, deletedAt, removedByModerator };
 }
 
 function parsePreview(data: unknown): ConversationMessagePreview | null | undefined {
@@ -157,8 +160,12 @@ function parsePreview(data: unknown): ConversationMessagePreview | null | undefi
   // As on messages (Eltanin): a preview without them is of a message that's there.
   const deletedAt = nullableText(data.deletedAt);
   const removedByModerator = data.removedByModerator ?? false;
-  if (author === undefined || excerpt === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
-  return { id: data.id, author, excerpt, createdAt: data.createdAt, deletedAt, removedByModerator };
+  // As on messages (Bellatrix): a preview without a count is of a message without attachments.
+  const attachmentCount = data.attachmentCount === undefined ? 0 : wholeNumber(data.attachmentCount);
+  if (author === undefined || excerpt === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean' || attachmentCount === undefined) {
+    return undefined;
+  }
+  return { id: data.id, author, excerpt, attachmentCount, createdAt: data.createdAt, deletedAt, removedByModerator };
 }
 
 function parseViewer(data: unknown): ConversationViewer | undefined {
