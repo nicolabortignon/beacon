@@ -23,8 +23,9 @@ import {errorMessage} from '../lib/errors';
 import {formatDate, formatLocalTime} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {profileQuery, roleLine} from '../lib/people';
-import {useCurrentUser} from '../lib/session';
+import {isAdminRole, useCurrentUser} from '../lib/session';
 import {PersonLink} from '../people/PersonLink';
+import {RemovePersonPhoto} from '../people/RemovePersonPhoto';
 import {ReportingLine} from '../people/ReportingLine';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {ProfilePageSkeleton} from '../ui/PageSkeletons';
@@ -121,7 +122,10 @@ export function PersonPage() {
 }
 
 function Profile({person}: {person: UserProfile}) {
-  const isMe = useCurrentUser()?.id === person.id;
+  const me = useCurrentUser();
+  const isMe = me?.id === person.id;
+  // Owners and admins remove someone else's photo here; their own goes from Edit profile.
+  const canRemovePhoto = !isMe && isAdminRole(me?.orgRole) && person.photo !== null;
   const localTime = person.timeZone ? formatLocalTime(person.timeZone) : null;
   const role = person.orgRole === 'member' ? null : ROLE_LABELS[person.orgRole];
   return (
@@ -156,7 +160,12 @@ function Profile({person}: {person: UserProfile}) {
             </LinkButton>
           </div>
         )}
-        {!isMe && person.status === 'active' && <MessageButton person={person} />}
+        {!isMe && (person.status === 'active' || canRemovePhoto) && (
+          <div className={style({display: 'flex', flexWrap: 'wrap', gap: 8})}>
+            {person.status === 'active' && <MessageButton person={person} />}
+            {canRemovePhoto && <RemovePersonPhoto person={person} />}
+          </div>
+        )}
       </div>
 
       {person.bio && (
