@@ -2,6 +2,7 @@ import type {AdminPerson, User} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {giveElementsASize, removeElementSizes} from '../test/elementSize';
+import {besideFields, filterBar} from '../ui/filterBar';
 import {admin, member, owner} from '../test/fixtures';
 import {type MockRoutes, problem} from '../test/mockApi';
 import {INVITE_URL, invitedPerson, listed, peopleRoutes} from '../test/peopleAdminFixtures';
@@ -143,6 +144,24 @@ describe('admin: people', () => {
     await waitFor(() => expect(router.state.location.search).toEqual({}));
     expect(await rowOf('Theo Mensah')).toBeDefined();
     expect(document.activeElement).toBe(screen.getByRole('searchbox', {name: 'Search people'}));
+  });
+
+  it('lines the filters up by their tops, whatever the search field’s help text does', async () => {
+    const {user} = renderPeople();
+    await rowOf('Theo Mensah');
+    const filters = screen.getByRole('searchbox', {name: 'Search people'}).closest('search');
+    // Labels on one line, fields on the next: lined up by their bottoms, the pickers sat level
+    // with the foot of the search field's help text, 24px below the field (39px where it wraps).
+    expect(filters?.className).toBe(filterBar);
+    expect(screen.getByText('Name, email, job title or department.')).toBeDefined();
+
+    await user.click(screen.getByRole('button', {name: /Role/}));
+    await user.click(await screen.findByRole('option', {name: 'Member'}));
+
+    // Clear filters has no label: it sits a label's height down, level with the fields.
+    const clear = await screen.findByRole('button', {name: 'Clear filters'});
+    expect(clear.parentElement?.className).toBe(besideFields);
+    expect(clear.parentElement?.parentElement).toBe(filters);
   });
 
   it('searches once typing stops', async () => {

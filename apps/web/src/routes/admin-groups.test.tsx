@@ -14,6 +14,7 @@ import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 import {giveElementsASize, removeElementSizes} from '../test/elementSize';
 import {setScreenWidth} from '../test/screenWidth';
+import {besideFields, filterBar} from '../ui/filterBar';
 
 const company = adminGroup(1, {
   name: 'Everyone',
@@ -191,6 +192,25 @@ describe('admin: groups', () => {
     await waitFor(() => expect(router.state.location.search).toEqual({}));
     expect(await rowOf('Design')).toBeDefined();
     expect(document.activeElement).toBe(screen.getByRole('searchbox', {name: 'Search groups'}));
+  });
+
+  it('lines the filters up by their tops, whatever the search field’s help text does', async () => {
+    renderGroups({path: '/admin/groups?state=archived'});
+    await rowOf('Book club');
+    const filters = screen.getByRole('searchbox', {name: 'Search groups'}).closest('search');
+    // Labels on one line, fields on the next: lined up by their bottoms, the pickers sat level
+    // with the foot of the search field's help text, below the field.
+    expect(filters?.className).toBe(filterBar);
+    expect(screen.getByText('Group names.')).toBeDefined();
+
+    // The checkboxes and Clear filters have no label above them: they sit a label's height down,
+    // level with the fields.
+    const beside = screen.getByRole('button', {name: 'Clear filters'}).parentElement;
+    expect(beside?.className).toBe(besideFields);
+    expect(beside?.parentElement).toBe(filters);
+    for (const name of ['Without an admin', 'Required']) {
+      expect(beside?.contains(screen.getByRole('checkbox', {name}))).toBe(true);
+    }
   });
 
   it('says when no group matches the filters', async () => {

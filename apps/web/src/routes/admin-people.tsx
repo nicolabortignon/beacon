@@ -41,6 +41,7 @@ import {useAnnounceResults} from '../lib/useAnnounceResults';
 import {useShowMore} from '../lib/useShowMore';
 import {InviteButton} from '../people-admin/InviteDialog';
 import {PersonActions} from '../people-admin/PersonActions';
+import {besideFields, filterBar} from '../ui/filterBar';
 import {measure, pageInset} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
@@ -178,14 +179,6 @@ const nameCell = style({display: 'flex', alignItems: 'center', gap: 8, minWidth:
 const nameText = style({truncate: true, minWidth: 0, padding: 4, margin: -4});
 const badge = style({flexShrink: 0});
 
-// Filters sit side by side while they fit, then wrap.
-const filterBar = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'end',
-  gap: 16
-});
-
 const pageActions = style({display: 'flex', flexWrap: 'wrap', gap: 12});
 
 // Alerts and the "Show more" controls hold sentences: they keep a readable length on the page's
@@ -297,9 +290,11 @@ export function AdminPeoplePage() {
           <PickerItem id="member">Member</PickerItem>
         </Picker>
         {isFiltered && (
-          <Button variant="secondary" onPress={clearFilters}>
-            Clear filters
-          </Button>
+          <div className={besideFields}>
+            <Button variant="secondary" onPress={clearFilters}>
+              Clear filters
+            </Button>
+          </div>
         )}
       </search>
       {people.isError && items.length === 0 ? (
