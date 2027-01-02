@@ -45,6 +45,9 @@ pub(crate) struct Presence {
     watchers: HashMap<Uuid, HashSet<u64>>,
     /// People who don't share their presence (part 1's `sharePresence: false`).
     hidden: HashSet<Uuid>,
+    /// The version of the last change to each person's sharing applied here (see
+    /// [`Presence::set_shared`]): one per person who changed it, at most one per account.
+    shared_versions: HashMap<Uuid, i64>,
 }
 
 #[derive(Debug)]
@@ -232,9 +235,17 @@ impl Presence {
         told
     }
 
-    /// Whether `user` shares their presence. Turning it off reads them as inactive to everyone at
-    /// once; turning it on shows them again if they're active.
-    pub(crate) fn set_shared(&mut self, user: Uuid, shares: bool) -> Vec<Told> {
+    /// Whether `user` shares their presence, as of their change number `version` (bumped by each
+    /// write, in commit order). Turning it off reads them as inactive to everyone at once; turning
+    /// it on shows them again if they're active. A change no newer than the last one applied
+    /// here changes nothing, so two quick changes apply in the order they were committed,
+    /// whatever order they arrive in.
+    pub(crate) fn set_shared(&mut self, user: Uuid, shares: bool, version: i64) -> Vec<Told> {
+        let last = self.shared_versions.entry(user).or_insert(i64::MIN);
+        if version <= *last {
+            return Vec::new();
+        }
+        *last = version;
         let changed = if shares {
             self.hidden.remove(&user)
         } else {
@@ -468,19 +479,19 @@ mod tests {
         presence.set_in_use(1, true, now);
 
         assert_eq!(
-            presence.set_shared(person(1), false),
+            presence.set_shared(person(1), false, 1),
             [told(1, false, &[3, 4])]
         );
         assert!(!presence.reads_active(OrgRole::Owner, person(1)));
         assert_eq!(presence.watch(3, &[person(1)], 50), [(person(1), false)]);
         // Saying so again changes nothing; going idle and back tells nobody while hidden.
-        assert_eq!(presence.set_shared(person(1), false), []);
+        assert_eq!(presence.set_shared(person(1), false, 2), []);
         presence.set_in_use(1, false, now);
         assert_eq!(presence.sweep(now + GRACE, GRACE), []);
         assert_eq!(presence.set_in_use(1, true, now + GRACE), []);
 
         assert_eq!(
-            presence.set_shared(person(1), true),
+            presence.set_shared(person(1), true, 3),
             [told(1, true, &[3, 4])]
         );
         assert!(presence.reads_active(OrgRole::Member, person(1)));
@@ -490,9 +501,9 @@ mod tests {
     fn hiding_someone_inactive_or_unknown_tells_nobody() {
         let (mut presence, _) = watched_ada();
 
-        assert_eq!(presence.set_shared(person(1), false), []);
-        assert_eq!(presence.set_shared(person(1), true), []);
-        assert_eq!(presence.set_shared(person(42), false), []);
+        assert_eq!(presence.set_shared(person(1), false, 1), []);
+        assert_eq!(presence.set_shared(person(1), true, 2), []);
+        assert_eq!(presence.set_shared(person(42), false, 1), []);
         assert!(!presence.reads_active(OrgRole::Member, person(42)));
     }
 
@@ -538,10 +549,38 @@ mod tests {
     fn the_organisation_role_gives_nobody_more_presence() {
         let (mut presence, now) = watched_ada();
         presence.set_in_use(1, true, now);
-        presence.set_shared(person(1), false);
+        presence.set_shared(person(1), false, 1);
 
         for viewer in [OrgRole::Owner, OrgRole::Admin, OrgRole::Member] {
             assert!(!presence.reads_active(viewer, person(1)), "{viewer:?}");
         }
+    }
+
+    /// Two quick changes may reach the hub in either order: each carries its version (bumped in
+    /// commit order by the write), and one older than the last applied changes nothing.
+    #[test]
+    fn changes_to_sharing_apply_in_the_order_they_were_committed() {
+        let (mut presence, now) = watched_ada();
+        presence.set_in_use(1, true, now);
+
+        // Off (version 5) and back on (version 6), arriving the other way round.
+        assert_eq!(presence.set_shared(person(1), true, 6), []);
+        assert_eq!(presence.set_shared(person(1), false, 5), []);
+        assert!(presence.reads_active(OrgRole::Member, person(1)));
+        // The same version again, or an older one, changes nothing either.
+        assert_eq!(presence.set_shared(person(1), false, 6), []);
+        assert_eq!(presence.set_shared(person(1), false, 1), []);
+        assert!(presence.reads_active(OrgRole::Member, person(1)));
+
+        // A newer one applies.
+        assert_eq!(
+            presence.set_shared(person(1), false, 7),
+            [told(1, false, &[3, 4])]
+        );
+        assert!(!presence.reads_active(OrgRole::Member, person(1)));
+        // Start-up's load (an old version) can't bring back what a later change undid.
+        assert_eq!(presence.set_shared(person(2), true, 3), []);
+        assert_eq!(presence.set_shared(person(2), false, 2), []);
+        assert!(!presence.hidden.contains(&person(2)));
     }
 }

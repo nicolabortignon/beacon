@@ -238,6 +238,17 @@ describe('parseConversation', () => {
     expect(parseConversation({ ...shown, lastMessage: { ...older, removedByModerator: 'yes' } })).toBeUndefined();
   });
 
+  it('reads the receipt and the mention marker, leniently: an older server’s answer shows neither', () => {
+    const receipt = { messageId: 'm4', seenCount: 2, audienceCount: 3 };
+    const conversation = groupConversation({ receipt, mentioned: true });
+    expect(parseConversation(JSON.parse(JSON.stringify(conversation)))).toEqual(conversation);
+    const { receipt: _receipt, mentioned: _mentioned, ...older } = groupConversation();
+    expect(parseConversation(older)).toEqual(groupConversation());
+    expect(parseConversation({ ...conversation, receipt: { ...receipt, seenCount: -1 }, mentioned: 'yes' })).toEqual(
+      groupConversation(),
+    );
+  });
+
   it('reads who added each person and what they can read, leniently', () => {
     const added = groupConversation({
       members: [member(ada), member(bo, { history: 'shared', addedBy: ada })],

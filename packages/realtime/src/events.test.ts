@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { backoffDelay } from './backoff';
 import { realtimeUrl } from './client';
-import { isKnownType, parseEnvelope, REALTIME_EVENT_TYPES } from './events';
+import { EPHEMERAL_EVENT_TYPES, isKnownType, parseEnvelope, REALTIME_EVENT_TYPES } from './events';
 
 describe('parseEnvelope', () => {
   const frame = (value: unknown) => JSON.stringify(value);
@@ -50,6 +50,20 @@ describe('parseEnvelope', () => {
       at: '2027-01-01T00:00:00Z',
     });
     expect(parseEnvelope(frame)?.data.conversationId).toBe('k');
+  });
+
+  it('knows the read marker and receipt events, which are stored and move the cursor', () => {
+    for (const type of ['conversation.read', 'receipt.changed']) {
+      expect(isKnownType(type), type).toBe(true);
+      expect((EPHEMERAL_EVENT_TYPES as readonly string[]).includes(type), type).toBe(false);
+    }
+    const frame = JSON.stringify({
+      id: 'c2',
+      type: 'receipt.changed',
+      data: { conversationId: 'k', receipt: { messageId: 'm', seenCount: 2, audienceCount: 3 } },
+      at: '2027-01-01T00:00:00Z',
+    });
+    expect(parseEnvelope(frame)?.data.receipt).toEqual({ messageId: 'm', seenCount: 2, audienceCount: 3 });
   });
 });
 

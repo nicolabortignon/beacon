@@ -1196,6 +1196,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversations/{id}/messages/{messageId}/seen-by": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who has seen a message
+         * @description The people who have read one of the caller's own messages, by name, with how many people it
+         *     counts among (`audienceCount`): the others in the conversation, with active accounts, who were
+         *     there when it was sent. Only its author sees this, and only while they share read receipts
+         *     themselves; people who don't share them never show as having seen it, and nothing says who
+         *     they are. For any of the caller's messages in their history that isn't deleted.
+         */
+        get: operations["listMessageSeenBy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/conversations/{id}/read": {
         parameters: {
             query?: never;
@@ -1209,7 +1233,9 @@ export interface paths {
          * Mark a conversation read
          * @description Moves the caller's "last read" marker in one of their conversations up to the newest message,
          *     or up to `upTo`, and answers with their unread counts. The marker never moves back, so marking
-         *     an older message read changes nothing. 300 a minute per person.
+         *     an older message read changes nothing. When it moves, the caller's devices get
+         *     `conversation.read`, and, if the caller shares read receipts, the people whose newest message
+         *     it passed get `receipt.changed`. 300 a minute per person.
          */
         post: operations["markConversationRead"];
         delete?: never;
@@ -1829,7 +1855,8 @@ export interface paths {
         };
         /**
          * My preferences
-         * @description The caller's own preferences. A theme that was never chosen is `system`.
+         * @description The caller's own preferences. A theme that was never chosen is `system`; both switches start
+         *     on.
          */
         get: operations["getMyPreferences"];
         put?: never;
@@ -1839,8 +1866,10 @@ export interface paths {
         head?: never;
         /**
          * Update my preferences
-         * @description Changes the caller's own preferences and returns them all. Not audited: they change only
-         *     how the apps look to the caller.
+         * @description Changes the caller's own preferences and returns them all. Turning `sharePresence` off or on
+         *     takes effect on every socket as the request commits (watchers are told at once); turning
+         *     `shareReadReceipts` off or on, in the next count (receipts are read when asked for or
+         *     delivered). Others aren't told. Not audited: they're the caller's own.
          */
         patch: operations["updateMyPreferences"];
         trace?: never;
@@ -3659,11 +3688,17 @@ export interface components {
              */
             members: components["schemas"]["ConversationMember"][];
             /**
+             * @description An unread message (after `lastReadMessageId`, from someone else) mentions the caller, or
+             *     replies to one of their messages: show "@".
+             */
+            mentioned: boolean;
+            /**
              * @description A group's name, or `null` when it has none (clients name it after its members); always
              *     `null` for a one-to-one.
              * @example Launch crew
              */
             name: string | null;
+            receipt: components["schemas"]["MessageReceipt"] | null;
             /**
              * Format: int64
              * @description Messages from others after the caller's last read one, up to 100: 100 stands for "99+".
@@ -3808,6 +3843,36 @@ export interface components {
              *     can see.
              */
             olderCursor: string | null;
+        };
+        /**
+         * @description `conversation.read`: where the person now stands in the conversation, read when it's
+         *     delivered, as `Conversation` says it.
+         */
+        ConversationReadData: {
+            /** Format: uuid */
+            conversationId: string;
+            /**
+             * Format: uuid
+             * @description The newest message they've read, or `null` when none (in their history).
+             */
+            lastReadMessageId: string | null;
+            /** @description An unread message mentions them, or replies to one of their messages. */
+            mentioned: boolean;
+            /**
+             * Format: int64
+             * @description Messages from others after it, up to 100: 100 stands for "99+".
+             */
+            unreadCount: number;
+        };
+        /** @description Who has seen one of the caller's messages. */
+        ConversationSeenBy: {
+            /**
+             * Format: int64
+             * @description Everyone it counts among, as `MessageReceipt.audienceCount`.
+             */
+            audienceCount: number;
+            /** @description Those who have read it and share read receipts, by name. */
+            items: components["schemas"]["UserSummary"][];
         };
         /** @description `conversation.updated`. */
         ConversationUpdatedData: {
@@ -4758,6 +4823,25 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        /** @description How many of the people who can see the caller's newest message have read it. */
+        MessageReceipt: {
+            /**
+             * Format: int64
+             * @description The other people in the conversation, with active accounts, who were there when it was
+             *     sent: newcomers never count for what came before them.
+             */
+            audienceCount: number;
+            /**
+             * Format: uuid
+             * @description The caller's newest message they can see that isn't deleted.
+             */
+            messageId: string;
+            /**
+             * Format: int64
+             * @description Of `audienceCount`, those who have read it and share read receipts.
+             */
+            seenCount: number;
+        };
         /**
          * @description `message.updated`: what an edit changes, read when it's delivered (several edits in a batch
          *     send the last): the body, its excerpt and when it was edited. Nothing in it differs by reader.
@@ -5298,10 +5382,23 @@ export interface components {
         };
         /** @description The caller's preferences. */
         Preferences: {
+            /**
+             * @description Whether others see when the caller is active in Beacon ("Show when I'm active"). Off, they
+             *     read as not active to everyone, at once; they still see others. On to begin with.
+             */
+            sharePresence: boolean;
+            /**
+             * @description Whether the caller sends read receipts ("Send read receipts"). Off, nobody sees when
+             *     they've read their messages, and they don't see when others have read theirs. On to begin
+             *     with.
+             */
+            shareReadReceipts: boolean;
             theme: components["schemas"]["Theme"];
         };
         /** @description Changes to the caller's preferences. Fields left out stay as they are. */
         PreferencesUpdate: {
+            sharePresence?: boolean;
+            shareReadReceipts?: boolean;
             theme?: components["schemas"]["Theme"];
         };
         /**
@@ -5494,8 +5591,10 @@ export interface components {
          *     `message.updated`, `message.deleted`, `message.reactions.changed` and `conversation.updated`
          *     reach whoever is in the conversation then (the message events only those whose history
          *     includes the message); `membership.changed`, `announcement.acknowledged`,
-         *     `notification.created`, `conversation.membership.changed` and `message.own_reaction.changed`
-         *     reach only the person they're about; `resync`, `ready` and `heartbeat` belong to the socket.
+         *     `notification.created`, `conversation.membership.changed`, `message.own_reaction.changed`,
+         *     `conversation.read` and `receipt.changed` reach only the person they're about (the chat ones
+         *     only while they're in the conversation, and only if it happened since they joined); `resync`,
+         *     `ready` and `heartbeat` belong to the socket.
          *
          *     `typing.started`, `typing.stopped`, `presence` and `presence.changed` are ephemeral: never
          *     stored or replayed, dropped rather than queued when a socket is behind, and their `id` repeats
@@ -5633,6 +5732,23 @@ export interface components {
             type: "conversation.membership.changed";
         } | {
             /**
+             * @description The person's "last read" marker moved on one device (they marked the conversation read):
+             *     show the same row on the others, and fetch the unread counts again (gathered, after up to
+             *     a second). Sending moves it too, but says nothing: `message.created` does.
+             */
+            data: components["schemas"]["ConversationReadData"];
+            /** @enum {string} */
+            type: "conversation.read";
+        } | {
+            /**
+             * @description Someone read past the person's newest message, or it changed (they deleted it): the
+             *     conversation's `receipt` now. Only while the person shares read receipts.
+             */
+            data: components["schemas"]["ReceiptChangedData"];
+            /** @enum {string} */
+            type: "receipt.changed";
+        } | {
+            /**
              * @description Someone started or kept typing in a conversation (at most once every 2 seconds each): show
              *     them as typing for 6 seconds, until `typing.stopped`, or until a `message.created` from
              *     them. Reaches the conversation's other members, never the typist's own devices. Ephemeral.
@@ -5697,6 +5813,12 @@ export interface components {
             /** Format: int64 */
             count: number;
             reason: components["schemas"]["ReportReason"];
+        };
+        /** @description `receipt.changed`: the conversation's `receipt` for the person now, read when it's delivered. */
+        ReceiptChangedData: {
+            /** Format: uuid */
+            conversationId: string;
+            receipt: components["schemas"]["MessageReceipt"];
         };
         /** @description A page of a comment's replies. */
         RepliesPage: {
@@ -10197,6 +10319,58 @@ export interface operations {
             };
             /** @description `rate_limited`. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listMessageSeenBy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+                /** @description The message's ID. */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Who has seen it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSeenBy"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: someone else's message, a deleted one, or the caller doesn't share read receipts. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in, or no such message in their history. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

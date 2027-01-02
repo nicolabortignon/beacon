@@ -44,4 +44,6 @@ export type ChatMatchesTheContract = [
   Expect<Same<Chat.EditMessageRequest, Schemas['EditMessageRequest']>>,
   Expect<Same<(typeof Chat.QUOTE_STATES)[number], Schemas['QuoteState']>>,
   Expect<Same<Chat.MarkConversationReadRequest, Schemas['MarkConversationReadRequest']>>,
+  Expect<Same<Chat.MessageReceipt, Schemas['MessageReceipt']>>,
+  Expect<Same<Chat.ConversationSeenBy, Schemas['ConversationSeenBy']>>,
 ];

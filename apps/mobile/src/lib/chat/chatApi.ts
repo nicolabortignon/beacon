@@ -23,6 +23,7 @@ import {
   type ConversationMessagesPage,
   type ConversationViewer,
   type ConversationsPage,
+  type MessageReceipt,
   type QuoteState,
   type UnreadCounts,
 } from '@beacon/core';
@@ -256,6 +257,15 @@ function parseViewer(data: unknown): ConversationViewer | undefined {
   return { canSend, canRename, canManageMembers, canLeave, history: parseHistory(data.history) };
 }
 
+/** A receipt (`Conversation.receipt`, `receipt.changed`), or `undefined` when malformed. */
+export function parseReceipt(data: unknown): MessageReceipt | undefined {
+  if (!isRecord(data) || typeof data.messageId !== 'string') return undefined;
+  const seenCount = wholeNumber(data.seenCount);
+  const audienceCount = wholeNumber(data.audienceCount);
+  if (seenCount === undefined || audienceCount === undefined) return undefined;
+  return { messageId: data.messageId, seenCount, audienceCount };
+}
+
 /** A conversation. Malformed members are dropped; anything else malformed drops the conversation. */
 export function parseConversation(data: unknown): Conversation | undefined {
   if (
@@ -273,6 +283,9 @@ export function parseConversation(data: unknown): Conversation | undefined {
   const lastMessage = parsePreview(data.lastMessage);
   const unreadCount = wholeNumber(data.unreadCount);
   const lastReadMessageId = nullableText(data.lastReadMessageId);
+  // Betelgeuse: a missing or malformed receipt or mention marker (an older server) shows none.
+  const receipt = parseReceipt(data.receipt) ?? null;
+  const mentioned = data.mentioned === true;
   const viewer = parseViewer(data.viewer);
   if (
     name === undefined ||
@@ -294,6 +307,8 @@ export function parseConversation(data: unknown): Conversation | undefined {
     lastMessage,
     unreadCount,
     lastReadMessageId,
+    receipt,
+    mentioned,
     createdAt: data.createdAt,
     lastActivityAt: data.lastActivityAt,
     viewer,

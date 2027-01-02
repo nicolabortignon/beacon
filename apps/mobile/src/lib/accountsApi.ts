@@ -289,11 +289,17 @@ function parseFacet(data: unknown): Schemas['DirectoryFacet'] | undefined {
 /**
  * The person's preferences. A theme this app doesn't know (from a newer server) makes the answer
  * malformed, rather than guessing at one: the device's cached choice stays until a known one arrives.
+ * A switch an older server doesn't send reads as on, its default.
  */
 export function parsePreferences(data: unknown): Schemas['Preferences'] | undefined {
   if (!isRecord(data)) return undefined;
   const theme = parseThemePreference(data.theme);
-  return theme === undefined ? undefined : { theme };
+  if (theme === undefined) return undefined;
+  return {
+    theme,
+    sharePresence: data.sharePresence !== false,
+    shareReadReceipts: data.shareReadReceipts !== false,
+  };
 }
 
 /**

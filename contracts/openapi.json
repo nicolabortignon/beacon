@@ -5614,13 +5614,95 @@
         ]
       }
     },
+    "/api/v1/conversations/{id}/messages/{messageId}/seen-by": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Who has seen a message",
+        "description": "The people who have read one of the caller's own messages, by name, with how many people it\ncounts among (`audienceCount`): the others in the conversation, with active accounts, who were\nthere when it was sent. Only its author sees this, and only while they share read receipts\nthemselves; people who don't share them never show as having seen it, and nothing says who\nthey are. For any of the caller's messages in their history that isn't deleted.",
+        "operationId": "listMessageSeenBy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "description": "The message's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Who has seen it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSeenBy"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: someone else's message, a deleted one, or the caller doesn't share read receipts.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in, or no such message in their history.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/conversations/{id}/read": {
       "post": {
         "tags": [
           "chat"
         ],
         "summary": "Mark a conversation read",
-        "description": "Moves the caller's \"last read\" marker in one of their conversations up to the newest message,\nor up to `upTo`, and answers with their unread counts. The marker never moves back, so marking\nan older message read changes nothing. 300 a minute per person.",
+        "description": "Moves the caller's \"last read\" marker in one of their conversations up to the newest message,\nor up to `upTo`, and answers with their unread counts. The marker never moves back, so marking\nan older message read changes nothing. When it moves, the caller's devices get\n`conversation.read`, and, if the caller shares read receipts, the people whose newest message\nit passed get `receipt.changed`. 300 a minute per person.",
         "operationId": "markConversationRead",
         "parameters": [
           {
@@ -8331,7 +8413,7 @@
           "preferences"
         ],
         "summary": "My preferences",
-        "description": "The caller's own preferences. A theme that was never chosen is `system`.",
+        "description": "The caller's own preferences. A theme that was never chosen is `system`; both switches start\non.",
         "operationId": "getMyPreferences",
         "responses": {
           "200": {
@@ -8369,7 +8451,7 @@
           "preferences"
         ],
         "summary": "Update my preferences",
-        "description": "Changes the caller's own preferences and returns them all. Not audited: they change only\nhow the apps look to the caller.",
+        "description": "Changes the caller's own preferences and returns them all. Turning `sharePresence` off or on\ntakes effect on every socket as the request commits (watchers are told at once); turning\n`shareReadReceipts` off or on, in the next count (receipts are read when asked for or\ndelivered). Others aren't told. Not audited: they're the caller's own.",
         "operationId": "updateMyPreferences",
         "requestBody": {
           "content": {
@@ -14546,6 +14628,8 @@
           "lastMessage",
           "unreadCount",
           "lastReadMessageId",
+          "receipt",
+          "mentioned",
           "createdAt",
           "lastActivityAt",
           "viewer"
@@ -14598,6 +14682,10 @@
             },
             "description": "Up to 5 of the other people (never the caller), those there longest first: for a\none-to-one, the other person."
           },
+          "mentioned": {
+            "type": "boolean",
+            "description": "An unread message (after `lastReadMessageId`, from someone else) mentions the caller, or\nreplies to one of their messages: show \"@\"."
+          },
           "name": {
             "type": [
               "string",
@@ -14605,6 +14693,17 @@
             ],
             "description": "A group's name, or `null` when it has none (clients name it after its members); always\n`null` for a one-to-one.",
             "example": "Launch crew"
+          },
+          "receipt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageReceipt",
+                "description": "How many have seen the caller's newest message they can see that isn't deleted; `null`\nwhen they have none, or don't share read receipts themselves. Only the caller sees this."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "unreadCount": {
             "type": "integer",
@@ -14915,6 +15014,65 @@
               "null"
             ],
             "description": "Pass as `before` for the page of older messages; `null` on the oldest page the caller\ncan see."
+          }
+        }
+      },
+      "ConversationReadData": {
+        "type": "object",
+        "description": "`conversation.read`: where the person now stands in the conversation, read when it's\ndelivered, as `Conversation` says it.",
+        "required": [
+          "conversationId",
+          "lastReadMessageId",
+          "unreadCount",
+          "mentioned"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lastReadMessageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The newest message they've read, or `null` when none (in their history)."
+          },
+          "mentioned": {
+            "type": "boolean",
+            "description": "An unread message mentions them, or replies to one of their messages."
+          },
+          "unreadCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages from others after it, up to 100: 100 stands for \"99+\".",
+            "maximum": 100
+          }
+        }
+      },
+      "ConversationSeenBy": {
+        "type": "object",
+        "description": "Who has seen one of the caller's messages.",
+        "required": [
+          "items",
+          "audienceCount"
+        ],
+        "properties": {
+          "audienceCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everyone it counts among, as `MessageReceipt.audienceCount`.",
+            "maximum": 249,
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            },
+            "description": "Those who have read it and share read receipts, by name.",
+            "maxItems": 249
           }
         }
       },
@@ -17055,6 +17213,36 @@
           }
         }
       },
+      "MessageReceipt": {
+        "type": "object",
+        "description": "How many of the people who can see the caller's newest message have read it.",
+        "required": [
+          "messageId",
+          "seenCount",
+          "audienceCount"
+        ],
+        "properties": {
+          "audienceCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The other people in the conversation, with active accounts, who were there when it was\nsent: newcomers never count for what came before them.",
+            "maximum": 249,
+            "minimum": 0
+          },
+          "messageId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The caller's newest message they can see that isn't deleted."
+          },
+          "seenCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of `audienceCount`, those who have read it and share read receipts.",
+            "maximum": 249,
+            "minimum": 0
+          }
+        }
+      },
       "MessageUpdatedData": {
         "type": "object",
         "description": "`message.updated`: what an edit changes, read when it's delivered (several edits in a batch\nsend the last): the body, its excerpt and when it was edited. Nothing in it differs by reader.",
@@ -18341,9 +18529,19 @@
         "type": "object",
         "description": "The caller's preferences.",
         "required": [
-          "theme"
+          "theme",
+          "sharePresence",
+          "shareReadReceipts"
         ],
         "properties": {
+          "sharePresence": {
+            "type": "boolean",
+            "description": "Whether others see when the caller is active in Beacon (\"Show when I'm active\"). Off, they\nread as not active to everyone, at once; they still see others. On to begin with."
+          },
+          "shareReadReceipts": {
+            "type": "boolean",
+            "description": "Whether the caller sends read receipts (\"Send read receipts\"). Off, nobody sees when\nthey've read their messages, and they don't see when others have read theirs. On to begin\nwith."
+          },
           "theme": {
             "$ref": "#/components/schemas/Theme"
           }
@@ -18353,6 +18551,12 @@
         "type": "object",
         "description": "Changes to the caller's preferences. Fields left out stay as they are.",
         "properties": {
+          "sharePresence": {
+            "type": "boolean"
+          },
+          "shareReadReceipts": {
+            "type": "boolean"
+          },
           "theme": {
             "$ref": "#/components/schemas/Theme"
           }
@@ -19210,6 +19414,46 @@
           },
           {
             "type": "object",
+            "description": "The person's \"last read\" marker moved on one device (they marked the conversation read):\nshow the same row on the others, and fetch the unread counts again (gathered, after up to\na second). Sending moves it too, but says nothing: `message.created` does.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ConversationReadData",
+                "description": "The person's \"last read\" marker moved on one device (they marked the conversation read):\nshow the same row on the others, and fetch the unread counts again (gathered, after up to\na second). Sending moves it too, but says nothing: `message.created` does."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "conversation.read"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Someone read past the person's newest message, or it changed (they deleted it): the\nconversation's `receipt` now. Only while the person shares read receipts.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ReceiptChangedData",
+                "description": "Someone read past the person's newest message, or it changed (they deleted it): the\nconversation's `receipt` now. Only while the person shares read receipts."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "receipt.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Someone started or kept typing in a conversation (at most once every 2 seconds each): show\nthem as typing for 6 seconds, until `typing.stopped`, or until a `message.created` from\nthem. Reaches the conversation's other members, never the typist's own devices. Ephemeral.",
             "required": [
               "data",
@@ -19349,7 +19593,7 @@
             }
           }
         ],
-        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created`,\n`message.updated`, `message.deleted`, `message.reactions.changed` and `conversation.updated`\nreach whoever is in the conversation then (the message events only those whose history\nincludes the message); `membership.changed`, `announcement.acknowledged`,\n`notification.created`, `conversation.membership.changed` and `message.own_reaction.changed`\nreach only the person they're about; `resync`, `ready` and `heartbeat` belong to the socket.\n\n`typing.started`, `typing.stopped`, `presence` and `presence.changed` are ephemeral: never\nstored or replayed, dropped rather than queued when a socket is behind, and their `id` repeats\nthe socket's current cursor, so they never move it."
+        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created`,\n`message.updated`, `message.deleted`, `message.reactions.changed` and `conversation.updated`\nreach whoever is in the conversation then (the message events only those whose history\nincludes the message); `membership.changed`, `announcement.acknowledged`,\n`notification.created`, `conversation.membership.changed`, `message.own_reaction.changed`,\n`conversation.read` and `receipt.changed` reach only the person they're about (the chat ones\nonly while they're in the conversation, and only if it happened since they joined); `resync`,\n`ready` and `heartbeat` belong to the socket.\n\n`typing.started`, `typing.stopped`, `presence` and `presence.changed` are ephemeral: never\nstored or replayed, dropped rather than queued when a socket is behind, and their `id` repeats\nthe socket's current cursor, so they never move it."
       },
       "RealtimeMessage": {
         "allOf": [
@@ -19392,6 +19636,23 @@
           },
           "reason": {
             "$ref": "#/components/schemas/ReportReason"
+          }
+        }
+      },
+      "ReceiptChangedData": {
+        "type": "object",
+        "description": "`receipt.changed`: the conversation's `receipt` for the person now, read when it's delivered.",
+        "required": [
+          "conversationId",
+          "receipt"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/MessageReceipt"
           }
         }
       },
@@ -20832,7 +21093,7 @@
     },
     {
       "name": "preferences",
-      "description": "The caller's own settings, such as the colour theme."
+      "description": "The caller's own settings: the colour theme, and whether others see when they're active and when they've read their messages."
     },
     {
       "name": "people",
@@ -20892,7 +21153,7 @@
     },
     {
       "name": "chat",
-      "description": "One-to-one and group conversations, their people and messages, and the caller's last-read marker. Only members can read a conversation or learn that it exists."
+      "description": "One-to-one and group conversations, their people and messages, the caller's last-read marker, read receipts for the caller's own messages, and the mention marker. Only members can read a conversation or learn that it exists."
     },
     {
       "name": "realtime",

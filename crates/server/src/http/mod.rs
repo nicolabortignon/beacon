@@ -22,6 +22,7 @@ use utoipa_axum::routes;
 use crate::auth::{csrf, handlers as auth, password_change, session};
 use crate::chat::{
     self, actions as chat_actions, members as chat_members, messages as chat_messages,
+    receipts as chat_receipts,
 };
 use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
@@ -209,6 +210,7 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
             chat_actions::remove_reaction
         ))
         .routes(routes!(chat_actions::list_reactions))
+        .routes(routes!(chat_receipts::seen_by))
         .routes(routes!(reports::report_post))
         .routes(routes!(reports::report_comment))
         .routes(routes!(reports::report_message))

@@ -9,7 +9,8 @@
 //!   [`crate::policy::receive_group_events`] (and, for chat,
 //!   [`crate::policy::receive_conversation_events`] with [`crate::policy::see_message`] for
 //!   events about a message, [`crate::policy::deliver_new_message`] for `message.created`, and
-//!   [`crate::policy::receive_own_conversation_event`] for a person's own reactions).
+//!   [`crate::policy::receive_own_conversation_event`] for a person's own reactions, read markers
+//!   and receipts).
 //! - **Sockets** ([`socket`]) replay what a client missed from its cursor, then forward live
 //!   events; [`hub`] keeps them, their limits and their queues.
 //! - **Cursors** are sealed ([`cursor`]), so positions in the stream never show how much
@@ -36,11 +37,12 @@ pub use dispatch::{POLL_INTERVAL, RETENTION, prune};
 pub use events::{
     AnnouncementAcknowledgedData, AnnouncementEndReason, AnnouncementEndedData,
     AnnouncementPublishedData, CommentChangedData, CommentCreatedData, CommentDeletedData,
-    ConversationMembershipChangedData, ConversationUpdatedData, EmptyData, MembershipChangedData,
-    MessageCreatedData, MessageDeletedData, NotificationCreatedData, PersonPresence,
-    PollChangedData, PollOptionCount, PostChangedData, PostCreatedData, PresenceData,
-    PresenceSetData, PresenceWatchData, ReactionsChangedData, ReadyData, RealtimeClientMessage,
-    RealtimeEvent, RealtimeMessage, SeenChangedData, TypingData, TypingSignalData,
+    ConversationMembershipChangedData, ConversationReadData, ConversationUpdatedData, EmptyData,
+    MembershipChangedData, MessageCreatedData, MessageDeletedData, NotificationCreatedData,
+    PersonPresence, PollChangedData, PollOptionCount, PostChangedData, PostCreatedData,
+    PresenceData, PresenceSetData, PresenceWatchData, ReactionsChangedData, ReadyData,
+    RealtimeClientMessage, RealtimeEvent, RealtimeMessage, ReceiptChangedData, SeenChangedData,
+    TypingData, TypingSignalData,
 };
 pub(crate) use events::{Change, Scope};
 pub use hub::{Limits, Realtime};

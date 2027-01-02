@@ -1404,6 +1404,91 @@ pub fn receive_own_conversation_event(
     read_conversation(member).is_ok() && occurred_at >= joined_at
 }
 
+// Read receipts and the mention marker (Betelgeuse). Only a message's author learns who has read
+// it, and only while they share their own reading (receipts are reciprocal). A member counts for
+// a message only while their account is active, and only for messages sent after they joined
+// (so in their history too): someone added later, even with the chat's history shared, never
+// shows as having seen what came before them, though their marker starts past it. A member who
+// doesn't share receipts never counts as having seen anything, and nothing tells anyone whether
+// someone has them off. None of it is audited; the organisation role is never asked.
+
+/// What the receipt rules need to know about one member of a conversation, as a possible reader
+/// of a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReaderFacts {
+    /// They wrote the message.
+    pub is_author: bool,
+    /// Their account is active.
+    pub active: bool,
+    /// They share read receipts (`shareReadReceipts`).
+    pub shares: bool,
+    /// They see messages numbered above this ([`see_message`]).
+    pub history_from: i64,
+    /// The conversation's last message when they joined.
+    pub joined_seq: i64,
+    /// Their "last read" marker.
+    pub last_read_seq: i64,
+}
+
+/// Whether `reader` counts for message number `seq` (its receipt's `audienceCount`): someone else,
+/// active, to whom the message was new when it was sent ([`deliver_new_message`]: in their history
+/// and after they joined). [`sql_in_receipt_audience!`] is its SQL.
+pub fn in_receipt_audience(reader: &ReaderFacts, seq: i64) -> bool {
+    !reader.is_author
+        && reader.active
+        && deliver_new_message(reader.history_from, reader.joined_seq, seq)
+}
+
+/// Whether `reader` has seen message number `seq` (its receipt's `seenCount`): in its audience,
+/// sharing read receipts, with their marker at or past it. [`sql_has_seen!`] is its SQL.
+pub fn has_seen(reader: &ReaderFacts, seq: i64) -> bool {
+    in_receipt_audience(reader, seq) && reader.shares && reader.last_read_seq >= seq
+}
+
+/// Why only a message's author sees who has seen it.
+const ONLY_THE_AUTHOR_SEES_RECEIPTS: &str = "Only its author can see who has seen a message.";
+/// Why someone who doesn't share receipts gets none.
+const TURN_ON_RECEIPTS: &str = "Turn on read receipts to see who has seen your messages.";
+
+/// Seeing who has read a message (the conversation's `receipt`, `receipt.changed`, seen-by): a
+/// member (`member`) who wrote it (`is_author`), while they share read receipts themselves
+/// (`shares`). Someone who turns them off gets no receipts.
+pub fn see_receipts(member: Option<ChatRole>, is_author: bool, shares: bool) -> Decision {
+    read_conversation(member)?;
+    allow_if(is_author, ONLY_THE_AUTHOR_SEES_RECEIPTS)?;
+    allow_if(shares, TURN_ON_RECEIPTS)
+}
+
+/// Listing who has seen one message: [`see_receipts`] for a message in the caller's history
+/// ([`read_message`], so `NotFound` outside it) that isn't deleted.
+pub fn see_who_has_seen(member: Option<ChatRole>, facts: MessageFacts, shares: bool) -> Decision {
+    read_message(member, facts.sees)?;
+    see_receipts(member, facts.is_author, shares)?;
+    allow_if(!facts.deleted, MESSAGE_DELETED)
+}
+
+/// Whether sending (or editing) a message that mentions someone records it for the mention
+/// marker: they're in the conversation (`is_member`) and didn't send it (`is_sender`). Mentioning
+/// someone outside the conversation records nothing and tells them nothing.
+pub fn record_mention(is_member: bool, is_sender: bool) -> bool {
+    is_member && !is_sender
+}
+
+/// Whether a reply records a mention of the quoted message's author: [`record_mention`], if the
+/// quoted message is in their history (`sees_quoted`, [`see_message`]). Someone who left and was
+/// added back doesn't see their older messages, so a reply quoting one mustn't mark the
+/// conversation for them, or the marker would tell them whose message it quotes.
+pub fn record_reply_mention(is_member: bool, is_sender: bool, sees_quoted: bool) -> bool {
+    record_mention(is_member, is_sender) && sees_quoted
+}
+
+/// Whether a member whose history starts after `history_from` and whose marker is at
+/// `last_read_seq` is told that message `seq`, which mentions them, is unread (the conversation's
+/// `mentioned`): it's in their history and after their marker. [`sql_mentioned!`] is its SQL.
+pub fn shows_mention(history_from: i64, last_read_seq: i64, seq: i64) -> bool {
+    see_message(history_from, seq) && seq > last_read_seq
+}
+
 // Reporting and moderation (Eltanin).
 //
 // Reporting follows reading: someone who can't read an item gets `NotFound`, whatever it is, so a
@@ -1708,6 +1793,62 @@ macro_rules! sql_can_read_chat_attachment {
     };
 }
 pub(crate) use sql_can_read_chat_attachment;
+
+/// SQL for [`in_receipt_audience`], so every receipt count agrees with the rule: whether member
+/// `$r` (a `conversation_members` row), whose person is `$u` (their `users` row), counts for
+/// message number `$seq` by `$author` (each an SQL expression, as literals for `concat!`).
+macro_rules! sql_in_receipt_audience {
+    ($r:literal, $u:literal, $author:literal, $seq:literal) => {
+        concat!(
+            "(",
+            $r,
+            ".user_id <> ",
+            $author,
+            " and ",
+            $u,
+            ".status = 'active' and ",
+            $seq,
+            " > ",
+            $r,
+            ".history_from and ",
+            $seq,
+            " > ",
+            $r,
+            ".joined_seq)"
+        )
+    };
+}
+pub(crate) use sql_in_receipt_audience;
+
+/// SQL for [`has_seen`], with the arguments of [`sql_in_receipt_audience!`].
+macro_rules! sql_has_seen {
+    ($r:literal, $u:literal, $author:literal, $seq:literal) => {
+        concat!(
+            "(",
+            $crate::policy::sql_in_receipt_audience!($r, $u, $author, $seq),
+            " and ",
+            $u,
+            ".share_read_receipts and ",
+            $r,
+            ".last_read_seq >= ",
+            $seq,
+            ")"
+        )
+    };
+}
+pub(crate) use sql_has_seen;
+
+/// SQL for [`shows_mention`]: whether an unread message in the caller's history mentions them,
+/// where `m` is their membership row. One probe of `chat_mentions_user_idx`. A literal for
+/// `concat!`.
+macro_rules! sql_mentioned {
+    () => {
+        "exists (select 1 from chat_mentions mn \
+                 where mn.user_id = m.user_id and mn.conversation_id = m.conversation_id \
+                   and mn.seq > m.history_from and mn.seq > m.last_read_seq)"
+    };
+}
+pub(crate) use sql_mentioned;
 
 #[cfg(test)]
 mod tests {

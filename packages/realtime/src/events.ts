@@ -316,6 +316,37 @@ export interface ConversationMembershipChangedData {
 }
 
 /**
+ * `conversation.read`: you marked the conversation read on another device. Show the same row
+ * (marker, unread count, "@") here, and fetch `GET /me/unread-counts` again (gathered, after up to
+ * a second). Sending says nothing: your other devices get `message.created`.
+ */
+export interface ConversationReadData {
+  conversationId: string;
+  /** The newest message you've read, or `null` when none. */
+  lastReadMessageId: string | null;
+  /** Messages from others after it, up to 100, which stands for "99+". */
+  unreadCount: number;
+  /** An unread message mentions you, or replies to one of yours. */
+  mentioned: boolean;
+}
+
+/** How many of the people who can see your newest message have read it (as `Conversation.receipt`). */
+export interface MessageReceipt {
+  messageId: string;
+  seenCount: number;
+  audienceCount: number;
+}
+
+/**
+ * `receipt.changed`: someone read past your newest message, or it changed (you deleted it): the
+ * conversation's `receipt` now. Only while you share read receipts.
+ */
+export interface ReceiptChangedData {
+  conversationId: string;
+  receipt: MessageReceipt;
+}
+
+/**
  * `typing.started`: someone started or kept typing in a conversation (at most once every 2 s each).
  * Show them as typing for `TYPING_TIMEOUT_MS`, until `typing.stopped`, or until a `message.created`
  * from them, whichever comes first. Never sent about you, and carries nothing of what they type.
@@ -380,6 +411,8 @@ export interface RealtimeEventMap {
   'message.own_reaction.changed': MessageOwnReactionChangedData;
   'conversation.updated': ConversationUpdatedData;
   'conversation.membership.changed': ConversationMembershipChangedData;
+  'conversation.read': ConversationReadData;
+  'receipt.changed': ReceiptChangedData;
   'typing.started': TypingData;
   'typing.stopped': TypingData;
   presence: PresenceData;
@@ -430,6 +463,8 @@ export const REALTIME_EVENT_TYPES = [
   'message.own_reaction.changed',
   'conversation.updated',
   'conversation.membership.changed',
+  'conversation.read',
+  'receipt.changed',
   'typing.started',
   'typing.stopped',
   'presence',

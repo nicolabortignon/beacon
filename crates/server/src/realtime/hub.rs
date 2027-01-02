@@ -600,13 +600,15 @@ impl Realtime {
         }
     }
 
-    /// Whether `user` shares their presence (part 1's `sharePresence`, on until said otherwise).
-    /// Turning it off reads them as inactive to everyone at once, and tells their watchers;
-    /// turning it on shows them again if they're active. Call it once the change has committed,
-    /// and at start-up for everyone who has it off.
-    pub fn set_presence_shared(&self, user: Uuid, shares: bool) {
+    /// Whether `user` shares their presence (`sharePresence`, on until said otherwise), as of
+    /// their change number `version` (`users.presence_version`, bumped by each write in commit
+    /// order). Turning it off reads them as inactive to everyone at once, and tells their
+    /// watchers; turning it on shows them again if they're active. A call no newer than the last
+    /// one applied changes nothing, so changes apply in commit order whatever order they arrive
+    /// in. Call it once the change has committed, and at start-up for everyone who has it off.
+    pub fn set_presence_shared(&self, user: Uuid, shares: bool, version: i64) {
         let mut registry = self.registry();
-        let told = registry.presence.set_shared(user, shares);
+        let told = registry.presence.set_shared(user, shares, version);
         self.tell(&mut registry, told);
     }
 
@@ -987,10 +989,10 @@ mod tests {
             next_ephemeral(&mut cy).unwrap()["data"]["people"][0]["active"],
             true
         );
-        realtime.set_presence_shared(person(1), false);
+        realtime.set_presence_shared(person(1), false, 1);
         assert_eq!(next_ephemeral(&mut bo).unwrap()["data"]["active"], false);
         assert_eq!(next_ephemeral(&mut cy).unwrap()["data"]["active"], false);
-        realtime.set_presence_shared(person(1), true);
+        realtime.set_presence_shared(person(1), true, 2);
         assert_eq!(next_ephemeral(&mut bo).unwrap()["data"]["active"], true);
         assert_eq!(next_ephemeral(&mut cy).unwrap()["data"]["active"], true);
         realtime.close_user(person(1));
@@ -1023,7 +1025,7 @@ mod tests {
         realtime.send_ephemeral(&[person(2)], typing(9, 4));
         realtime.send_ephemeral(&[person(2)], typing(9, 5));
 
-        realtime.set_presence_shared(person(1), false);
+        realtime.set_presence_shared(person(1), false, 1);
         drain(&mut bo);
         // Nothing to repair yet while it's still behind.
         realtime.send_ephemeral(&[person(2)], typing(9, 4));

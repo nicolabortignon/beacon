@@ -257,15 +257,21 @@ describe('profile photo', () => {
 
 describe('preferences', () => {
   it('reads the signed-in person’s preferences', async () => {
-    const { fetch, api } = clientAnswering(200, { theme: 'dark' });
-    expect(await getPreferences(api)).toEqual({ ok: true, data: { theme: 'dark' } });
+    const { fetch, api } = clientAnswering(200, { theme: 'dark', sharePresence: false, shareReadReceipts: true });
+    expect(await getPreferences(api)).toEqual({
+      ok: true,
+      data: { theme: 'dark', sharePresence: false, shareReadReceipts: true },
+    });
     expect(fetch.mock.calls[0]![0]).toBe('https://beacon.example.com/api/v1/me/preferences');
     expect(fetch.mock.calls[0]![1].method).toBe('GET');
   });
 
   it('saves a change as a PATCH with only what changed, and returns the preferences as saved', async () => {
-    const { fetch, api } = clientAnswering(200, { theme: 'light' });
-    expect(await updatePreferences(api, { theme: 'light' })).toEqual({ ok: true, data: { theme: 'light' } });
+    const { fetch, api } = clientAnswering(200, { theme: 'light', sharePresence: true, shareReadReceipts: false });
+    expect(await updatePreferences(api, { theme: 'light' })).toEqual({
+      ok: true,
+      data: { theme: 'light', sharePresence: true, shareReadReceipts: false },
+    });
     expect(fetch.mock.calls[0]![0]).toBe('https://beacon.example.com/api/v1/me/preferences');
     expect(fetch.mock.calls[0]![1]).toMatchObject({ method: 'PATCH', body: '{"theme":"light"}' });
   });
@@ -288,9 +294,12 @@ describe('preferences', () => {
     }
   });
 
-  it('keeps only the preferences the app knows', async () => {
+  it('keeps only the preferences the app knows, reading a switch an older server leaves out as on', async () => {
     const { api } = clientAnswering(200, { theme: 'system', density: 'compact' });
-    expect(await getPreferences(api)).toEqual({ ok: true, data: { theme: 'system' } });
+    expect(await getPreferences(api)).toEqual({
+      ok: true,
+      data: { theme: 'system', sharePresence: true, shareReadReceipts: true },
+    });
   });
 });
 

@@ -24,14 +24,15 @@ use super::cursor::{CursorKey, Position};
 use super::events::{
     AnnouncementAcknowledgedData, AnnouncementEndedData, AnnouncementPublishedData, Change,
     CommentChangedData, CommentCreatedData, CommentDeletedData, ConversationMembershipChangedData,
-    ConversationUpdatedData, MembershipChangedData, MergeKey, MessageCreatedData,
-    MessageDeletedData, MessageOwnReactionChangedData, MessageReactionsChangedData,
-    MessageUpdatedData, NotificationCreatedData, PollChangedData, PollOptionCount, PostChangedData,
-    PostCreatedData, ReactionsChangedData, RealtimeEvent, RealtimeMessage, Scope, SeenChangedData,
-    merge,
+    ConversationReadData, ConversationUpdatedData, MembershipChangedData, MergeKey,
+    MessageCreatedData, MessageDeletedData, MessageOwnReactionChangedData,
+    MessageReactionsChangedData, MessageUpdatedData, NotificationCreatedData, PollChangedData,
+    PollOptionCount, PostChangedData, PostCreatedData, ReactionsChangedData, RealtimeEvent,
+    RealtimeMessage, ReceiptChangedData, Scope, SeenChangedData, merge,
 };
 use super::hub::{Audience, Outgoing, Prepared, Realtime};
 use crate::chat::messages::Delivered;
+use crate::chat::receipts::{self, MessageReceipt, ReadState};
 use crate::chat::{self, ChatRole};
 use crate::engagement::ReactionType;
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
@@ -295,6 +296,10 @@ struct Facts {
     /// People's own reactions to messages, by message and person, for
     /// `message.own_reaction.changed`.
     own_reactions: HashMap<(Uuid, Uuid), ReactionType>,
+    /// Where people stand in conversations, by person and conversation, for `conversation.read`.
+    read_states: HashMap<(Uuid, Uuid), ReadState>,
+    /// People's receipts in conversations, by person and conversation, for `receipt.changed`.
+    receipts: HashMap<(Uuid, Uuid), MessageReceipt>,
 }
 
 impl Facts {
@@ -315,6 +320,8 @@ impl Facts {
         let mut conversations = HashSet::new();
         let mut messages = HashSet::new();
         let mut own_reactions = Vec::new();
+        let receiving: HashSet<&Uuid> = recipients.iter().collect();
+        let (mut read_pairs, mut receipt_pairs) = (HashSet::new(), HashSet::new());
         for event in events {
             match event.scope {
                 Scope::Group(group) => {
@@ -394,6 +401,20 @@ impl Facts {
                     conversations.insert(conversation_id);
                     if let Scope::Person(person) = event.scope {
                         own_reactions.push((message_id, person));
+                    }
+                }
+                Change::ConversationRead { conversation_id }
+                | Change::ReceiptChanged { conversation_id } => {
+                    // About a conversation: its membership is read with the others'.
+                    conversations.insert(conversation_id);
+                    if let Scope::Person(person) = event.scope
+                        && receiving.contains(&person)
+                    {
+                        let pairs = match event.change {
+                            Change::ConversationRead { .. } => &mut read_pairs,
+                            _ => &mut receipt_pairs,
+                        };
+                        pairs.insert((person, conversation_id));
                     }
                 }
                 Change::MessageDeleted { .. }
@@ -514,6 +535,9 @@ impl Facts {
         }
         facts.messages = chat::messages::for_delivery(&mut *conn, &list(messages)).await?;
         facts.own_reactions = reactions::own_on_messages(&mut *conn, &own_reactions).await?;
+        let pairs = |set: HashSet<(Uuid, Uuid)>| set.into_iter().collect::<Vec<_>>();
+        facts.read_states = receipts::read_states(&mut *conn, &pairs(read_pairs)).await?;
+        facts.receipts = receipts::receipts(&mut *conn, &pairs(receipt_pairs)).await?;
         snapshot.commit().await?;
         Ok(facts)
     }
@@ -684,6 +708,19 @@ fn audience(facts: &Facts, event: &StoredEvent) -> Option<Audience> {
                     .is_some_and(|member| policy::see_message(member.history_from, seq));
                 receives.then_some(())?;
             }
+            if let Change::ConversationRead { conversation_id }
+            | Change::ReceiptChanged { conversation_id } = event.change
+            {
+                // About a conversation: only while they're a member, and only if it happened
+                // since they joined. What it says names only messages in their history.
+                let member = facts.chat_members.get(&(conversation_id, user));
+                policy::receive_own_conversation_event(
+                    member.map(|member| member.role),
+                    member.map_or(OffsetDateTime::UNIX_EPOCH, |member| member.joined_at),
+                    event.occurred_at,
+                )
+                .then_some(())?;
+            }
             Some(Audience::Person(user))
         }
         Scope::Group(group) => {
@@ -788,6 +825,29 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
                 reaction: facts.own_reactions.get(&(message_id, person)).copied(),
             })
         }
+        (Change::ConversationRead { conversation_id }, None) => {
+            let Scope::Person(person) = event.scope else {
+                return None;
+            };
+            let state = facts.read_states.get(&(person, conversation_id))?;
+            RealtimeEvent::ConversationRead(ConversationReadData {
+                conversation_id,
+                last_read_message_id: state.last_read_message_id,
+                unread_count: state.unread_count,
+                mentioned: state.mentioned,
+            })
+        }
+        (Change::ReceiptChanged { conversation_id }, None) => {
+            // None when they don't share receipts, or have no message left to have seen.
+            let Scope::Person(person) = event.scope else {
+                return None;
+            };
+            let receipt = *facts.receipts.get(&(person, conversation_id))?;
+            RealtimeEvent::ReceiptChanged(ReceiptChangedData {
+                conversation_id,
+                receipt,
+            })
+        }
         (_, None)
         | (
             Change::MembershipChanged { .. }
@@ -799,6 +859,8 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
             | Change::MessageDeleted { .. }
             | Change::MessageReactionsChanged { .. }
             | Change::MessageOwnReactionChanged { .. }
+            | Change::ConversationRead { .. }
+            | Change::ReceiptChanged { .. }
             | Change::ConversationUpdated {},
             Some(_),
         ) => {
@@ -1084,8 +1146,18 @@ pub async fn run(state: AppState, db: PgPool) {
     let realtime = state.realtime().clone();
     let mut delay = POLL_INTERVAL;
     let mut delivered = loop {
-        match load_state(&db).await {
-            Ok((key, head)) => {
+        // Who doesn't share their presence is known before any socket is taken. A change racing
+        // this read carries a newer version, so the hub keeps whichever was committed last.
+        let loaded = async {
+            let (key, head) = load_state(&db).await?;
+            let hidden = crate::preferences::hidden_presence(&db).await?;
+            Ok::<_, sqlx::Error>((key, head, hidden))
+        };
+        match loaded.await {
+            Ok((key, head, hidden)) => {
+                for (user, version) in hidden {
+                    realtime.set_presence_shared(user, false, version);
+                }
                 realtime.start(key, head);
                 break head;
             }

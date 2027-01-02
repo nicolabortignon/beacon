@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::chat::receipts::MessageReceipt;
 use crate::chat::{ChatRole, ConversationMessage};
 use crate::engagement::{ReactionCounts, ReactionType};
 use crate::groups::GroupRole;
@@ -34,8 +35,10 @@ pub struct RealtimeMessage {
 /// `message.updated`, `message.deleted`, `message.reactions.changed` and `conversation.updated`
 /// reach whoever is in the conversation then (the message events only those whose history
 /// includes the message); `membership.changed`, `announcement.acknowledged`,
-/// `notification.created`, `conversation.membership.changed` and `message.own_reaction.changed`
-/// reach only the person they're about; `resync`, `ready` and `heartbeat` belong to the socket.
+/// `notification.created`, `conversation.membership.changed`, `message.own_reaction.changed`,
+/// `conversation.read` and `receipt.changed` reach only the person they're about (the chat ones
+/// only while they're in the conversation, and only if it happened since they joined); `resync`,
+/// `ready` and `heartbeat` belong to the socket.
 ///
 /// `typing.started`, `typing.stopped`, `presence` and `presence.changed` are ephemeral: never
 /// stored or replayed, dropped rather than queued when a socket is behind, and their `id` repeats
@@ -115,6 +118,15 @@ pub enum RealtimeEvent {
     /// was removed: add, refetch or drop it.
     #[serde(rename = "conversation.membership.changed")]
     ConversationMembershipChanged(ConversationMembershipChangedData),
+    /// The person's "last read" marker moved on one device (they marked the conversation read):
+    /// show the same row on the others, and fetch the unread counts again (gathered, after up to
+    /// a second). Sending moves it too, but says nothing: `message.created` does.
+    #[serde(rename = "conversation.read")]
+    ConversationRead(ConversationReadData),
+    /// Someone read past the person's newest message, or it changed (they deleted it): the
+    /// conversation's `receipt` now. Only while the person shares read receipts.
+    #[serde(rename = "receipt.changed")]
+    ReceiptChanged(ReceiptChangedData),
     /// Someone started or kept typing in a conversation (at most once every 2 seconds each): show
     /// them as typing for 6 seconds, until `typing.stopped`, or until a `message.created` from
     /// them. Reaches the conversation's other members, never the typist's own devices. Ephemeral.
@@ -382,6 +394,30 @@ pub struct ConversationMembershipChangedData {
     pub role: Option<ChatRole>,
 }
 
+/// `conversation.read`: where the person now stands in the conversation, read when it's
+/// delivered, as `Conversation` says it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationReadData {
+    pub conversation_id: Uuid,
+    /// The newest message they've read, or `null` when none (in their history).
+    #[schema(required = true)]
+    pub last_read_message_id: Option<Uuid>,
+    /// Messages from others after it, up to 100: 100 stands for "99+".
+    #[schema(maximum = 100)]
+    pub unread_count: i64,
+    /// An unread message mentions them, or replies to one of their messages.
+    pub mentioned: bool,
+}
+
+/// `receipt.changed`: the conversation's `receipt` for the person now, read when it's delivered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiptChangedData {
+    pub conversation_id: Uuid,
+    pub receipt: MessageReceipt,
+}
+
 /// `typing.started` and `typing.stopped`: who, in which conversation. Nothing of what they type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -593,6 +629,13 @@ pub(crate) enum Change {
         conversation_id: Uuid,
         role: Option<ChatRole>,
     },
+    /// Under the reader's person scope: their marker, counts and mention marker are read at
+    /// delivery.
+    #[serde(rename = "conversation.read")]
+    ConversationRead { conversation_id: Uuid },
+    /// Under the author's person scope: their receipt is read at delivery.
+    #[serde(rename = "receipt.changed")]
+    ReceiptChanged { conversation_id: Uuid },
 }
 
 /// What two changes that may be merged have in common: only the last of them in a batch is
@@ -608,6 +651,10 @@ pub(crate) enum MergeKey {
     MessageReactions(Uuid),
     /// One person's own reaction to a chat message: the person, then the message.
     OwnReaction(Uuid, Uuid),
+    /// One person's marker in a conversation: the person, then the conversation.
+    ConversationRead(Uuid, Uuid),
+    /// One person's receipt in a conversation: the person, then the conversation.
+    Receipt(Uuid, Uuid),
 }
 
 impl Change {
@@ -648,15 +695,23 @@ impl Change {
                 Scope::Person(person) => Some(MergeKey::OwnReaction(person, message_id)),
                 Scope::Group(_) | Scope::Conversation(_) => None,
             },
+            Self::ConversationRead { conversation_id } => match scope {
+                Scope::Person(person) => Some(MergeKey::ConversationRead(person, conversation_id)),
+                Scope::Group(_) | Scope::Conversation(_) => None,
+            },
+            Self::ReceiptChanged { conversation_id } => match scope {
+                Scope::Person(person) => Some(MergeKey::Receipt(person, conversation_id)),
+                Scope::Group(_) | Scope::Conversation(_) => None,
+            },
             _ => None,
         }
     }
 }
 
 /// Keeps, of the changes that may be merged (`reactions.changed`, `poll.changed`,
-/// `seen.changed`, `message.updated`, `message.reactions.changed` and
-/// `message.own_reaction.changed` about the same thing), only the last; everything else stays, in
-/// order. `key` gives each item's [`MergeKey`].
+/// `seen.changed`, `message.updated`, `message.reactions.changed`,
+/// `message.own_reaction.changed`, `conversation.read` and `receipt.changed` about the same thing),
+/// only the last; everything else stays, in order. `key` gives each item's [`MergeKey`].
 pub(crate) fn merge<T>(items: Vec<T>, key: impl Fn(&T) -> Option<MergeKey>) -> Vec<T> {
     let mut seen = HashSet::new();
     let keep: Vec<bool> = items

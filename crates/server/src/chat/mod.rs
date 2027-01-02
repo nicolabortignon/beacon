@@ -17,6 +17,7 @@
 pub mod actions;
 pub mod members;
 pub mod messages;
+pub mod receipts;
 
 use std::collections::HashMap;
 
@@ -42,6 +43,7 @@ use crate::policy;
 use crate::realtime::{self, Change, Scope};
 use crate::users::UserSummary;
 use crate::validate;
+use receipts::MessageReceipt;
 
 /// Most people in a group conversation, its creator included.
 pub const MAX_MEMBERS: usize = 250;
@@ -323,6 +325,13 @@ pub struct Conversation {
     /// The newest message the caller has read, or `null` when none: "New messages" come after it.
     #[schema(required = true)]
     pub last_read_message_id: Option<Uuid>,
+    /// How many have seen the caller's newest message they can see that isn't deleted; `null`
+    /// when they have none, or don't share read receipts themselves. Only the caller sees this.
+    #[schema(required = true)]
+    pub receipt: Option<MessageReceipt>,
+    /// An unread message (after `lastReadMessageId`, from someone else) mentions the caller, or
+    /// replies to one of their messages: show "@".
+    pub mentioned: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     /// The later of when the last message the caller can see was sent and when they joined: the
@@ -546,6 +555,37 @@ macro_rules! sql_activity_at {
     };
 }
 
+/// The caller's unread count, up to `$limit` (an SQL expression: 100 stands for "99+"): messages
+/// from others after their marker, deleted ones left out, where `m` is their membership row. As
+/// `unread_count`, a literal for `concat!`.
+macro_rules! sql_unread_count {
+    ($limit:literal) => {
+        concat!(
+            "(select count(*) from (select 1 from chat_messages u \
+              where u.conversation_id = m.conversation_id and u.seq > m.last_read_seq \
+                and u.author_id <> m.user_id and u.deleted_at is null \
+              limit ",
+            $limit,
+            ") as unread) as unread_count"
+        )
+    };
+}
+pub(crate) use sql_unread_count;
+
+/// The newest message the caller has read, if it's in their history, where `m` is their
+/// membership row. As `last_read_message_id`, a literal for `concat!`.
+macro_rules! sql_last_read_message_id {
+    () => {
+        concat!(
+            "(select msg.id from chat_messages msg \
+              where msg.conversation_id = m.conversation_id and msg.seq = m.last_read_seq and ",
+            $crate::policy::sql_sees_message!(),
+            ") as last_read_message_id"
+        )
+    };
+}
+pub(crate) use sql_last_read_message_id;
+
 /// A conversation as the list reads it, from the caller's side.
 #[derive(sqlx::FromRow)]
 struct ConversationRow {
@@ -562,6 +602,10 @@ struct ConversationRow {
     member_count: i64,
     unread_count: i64,
     last_read_message_id: Option<Uuid>,
+    receipt_message_id: Option<Uuid>,
+    receipt_seen: Option<i64>,
+    receipt_audience: Option<i64>,
+    mentioned: bool,
     others_active: bool,
     last_id: Option<Uuid>,
     last_body_start: Option<String>,
@@ -594,14 +638,13 @@ macro_rules! select_conversations {
                     m.role, m.history, \
                     (select count(*) from conversation_members x \
                      where x.conversation_id = c.id) as member_count, \
-                    (select count(*) from (select 1 from chat_messages u \
-                     where u.conversation_id = c.id and u.seq > m.last_read_seq \
-                       and u.author_id <> m.user_id and u.deleted_at is null \
-                     limit $2) as unread) as unread_count, \
-                    (select msg.id from chat_messages msg \
-                     where msg.conversation_id = c.id and msg.seq = m.last_read_seq and ",
-            $crate::policy::sql_sees_message!(),
-            ") as last_read_message_id, \
+                    ",
+            sql_unread_count!("$2"),
+            ", ",
+            sql_last_read_message_id!(),
+            ", rc.receipt_message_id, rc.receipt_seen, rc.receipt_audience, ",
+            $crate::policy::sql_mentioned!(),
+            " as mentioned, \
                     case when c.kind = 'direct' then coalesce( \
                         (select bool_and(o_u.status = 'active') from conversation_members o \
                          join users o_u on o_u.id = o.user_id \
@@ -618,7 +661,9 @@ macro_rules! select_conversations {
                     lm.attachment_count as last_attachment_count \
              from conversation_members m \
              join conversations c on c.id = m.conversation_id \
-             left join lateral ( \
+             join users me on me.id = m.user_id ",
+            $crate::chat::receipts::sql_receipt!(),
+            "left join lateral ( \
                  select msg.id, \
                         left(case when msg.deleted_at is null then msg.body else '' end, $3) \
                             as body_start, \
@@ -677,6 +722,12 @@ impl ConversationRow {
             last_message,
             unread_count: self.unread_count,
             last_read_message_id: self.last_read_message_id,
+            receipt: receipts::receipt_of(
+                self.receipt_message_id,
+                self.receipt_seen,
+                self.receipt_audience,
+            ),
+            mentioned: self.mentioned,
             created_at: self.created_at,
             last_activity_at: self.activity_at,
             viewer: ConversationViewer {

@@ -1,6 +1,7 @@
 /**
  * Beacon chat (Arcturus): one-to-one and group conversations, messages in Beacon Markdown, and
- * each member's "last read" marker, with unread counts.
+ * each member's "last read" marker, with unread counts; read receipts and the mention marker
+ * (Betelgeuse).
  *
  * Mirrors the contract in docs/plans/2027-01-01-arcturus-chat-server.md. chat.contract.ts checks
  * that these are exactly the types generated from the server's OpenAPI contract (@beacon/api).
@@ -144,6 +145,31 @@ export interface ConversationViewer {
   history: ChatHistory;
 }
 
+/**
+ * How many of the people who can see the caller's newest message have read it (Betelgeuse): only
+ * the caller sees this about their own messages. Say it with `receiptWords`.
+ */
+export interface MessageReceipt {
+  /** The caller's newest message they can see that isn't deleted: the receipt sits under it. */
+  messageId: string;
+  /** Of `audienceCount`, those who have read it and share read receipts. */
+  seenCount: number;
+  /**
+   * The other people in the conversation, with active accounts, who were there when it was sent
+   * (newcomers never count for what came before them).
+   */
+  audienceCount: number;
+}
+
+/**
+ * `GET /conversations/{id}/messages/{messageId}/seen-by`: who has read one of your own messages,
+ * by name, and how many it counts among. People who don't share read receipts never show.
+ */
+export interface ConversationSeenBy {
+  items: UserSummary[];
+  audienceCount: number;
+}
+
 /** A conversation the caller is in. */
 export interface Conversation {
   id: string;
@@ -159,6 +185,14 @@ export interface Conversation {
   unreadCount: number;
   /** The newest message the caller has read; "New messages" come after it. `null` when none. */
   lastReadMessageId: string | null;
+  /**
+   * The receipt of the caller's newest message (`receiptWords`); `null` when they have none, or
+   * don't share read receipts themselves. Update it from `receipt.changed`; sending resets it to
+   * the new message, seen by nobody yet.
+   */
+  receipt: MessageReceipt | null;
+  /** An unread message mentions the caller, or replies to one of their messages: show "@". */
+  mentioned: boolean;
   createdAt: string;
   /**
    * The later of when the last message the caller can see was sent and when they joined: the
@@ -317,6 +351,26 @@ export function messageActions(
     canEdit: own && canSend && withinWindow,
     canDelete: own,
   };
+}
+
+/** What a receipt says under the caller's newest message (`receiptWords`). */
+export type ReceiptWords = 'Sent' | 'Seen' | 'Seen by everyone' | `Seen by ${number}`;
+
+/**
+ * What a receipt says, so web and mobile agree: once everyone it counts among has read it, "Seen"
+ * in a one-to-one and "Seen by everyone" in a group; "Seen by 3" when some have; "Sent" while
+ * nobody has (or it counts among nobody).
+ */
+export function receiptWords(
+  receipt: Pick<MessageReceipt, 'seenCount' | 'audienceCount'>,
+  kind: ConversationKind,
+): ReceiptWords {
+  const { seenCount, audienceCount } = receipt;
+  if (audienceCount > 0 && seenCount >= audienceCount) {
+    return kind === 'direct' ? 'Seen' : 'Seen by everyone';
+  }
+  if (seenCount > 0) return `Seen by ${seenCount}`;
+  return 'Sent';
 }
 
 /**

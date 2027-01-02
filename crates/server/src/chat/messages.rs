@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::{
     ConversationKind, ConversationMessage, ConversationMessageQuote, Membership, QuoteState, lock,
-    membership,
+    membership, receipts,
 };
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
@@ -611,7 +611,7 @@ pub(crate) async fn send(
         Some(quoted) => quotable(&mut tx, &member, quoted).await?.map(Some),
     };
     // What's wrong with the body, the attachments and the quote, in one answer.
-    let ((body, _), wanted, reply_to) = match (checked, wanted, reply_to) {
+    let ((body, extracted), wanted, reply_to) = match (checked, wanted, reply_to) {
         (Ok(checked), Ok(wanted), Ok(reply_to)) => (checked, wanted, reply_to),
         (checked, wanted, reply_to) => {
             return Err(posts::one_answer(
@@ -678,15 +678,33 @@ pub(crate) async fn send(
             .execute(&mut *tx)
             .await?;
     }
-    // Sending a message means having read what came before it.
-    sqlx::query(
-        "update conversation_members set last_read_seq = $3 \
-         where conversation_id = $1 and user_id = $2",
+    // Sending a message means having read what came before it, and it's the sender's newest.
+    let (read_before, shares): (i64, bool) = sqlx::query_as(
+        "update conversation_members m set last_read_seq = $3, last_sent_seq = $3 from users u \
+         where m.conversation_id = $1 and m.user_id = $2 and u.id = m.user_id \
+         returning old.last_read_seq, u.share_read_receipts",
     )
     .bind(member.conversation)
     .bind(auth.user.id)
     .bind(seq)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
+    .await?;
+    receipts::record_mentions(
+        &mut tx,
+        member.conversation,
+        (message_id, seq),
+        auth.user.id,
+        &extracted.mentions,
+    )
+    .await?;
+    receipts::marker_moved(
+        &mut tx,
+        member.conversation,
+        auth.user.id,
+        (read_before, seq),
+        shares,
+        false,
+    )
     .await?;
     realtime::emit(
         &mut tx,
@@ -737,19 +755,20 @@ pub(crate) async fn remove_by_moderator(
     conversation: Uuid,
     by: Uuid,
 ) -> Result<(), sqlx::Error> {
-    let removed: Option<(i64, OffsetDateTime)> = sqlx::query_as(
+    let removed: Option<(i64, OffsetDateTime, Uuid)> = sqlx::query_as(
         "update chat_messages \
          set deleted_at = now(), deleted_by = $2, removed_by_moderator = true \
          where id = $1 and deleted_at is null \
-         returning seq, deleted_at",
+         returning seq, deleted_at, author_id",
     )
     .bind(id)
     .bind(by)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((seq, deleted_at)) = removed else {
+    let Some((seq, deleted_at, author)) = removed else {
         return Ok(());
     };
+    receipts::forget_message(conn, conversation, (id, seq), author).await?;
     realtime::emit(
         conn,
         [(
@@ -784,7 +803,9 @@ pub(super) async fn load(
 ///
 /// Moves the caller's "last read" marker in one of their conversations up to the newest message,
 /// or up to `upTo`, and answers with their unread counts. The marker never moves back, so marking
-/// an older message read changes nothing. 300 a minute per person.
+/// an older message read changes nothing. When it moves, the caller's devices get
+/// `conversation.read`, and, if the caller shares read receipts, the people whose newest message
+/// it passed get `receipt.changed`. 300 a minute per person.
 #[utoipa::path(
     post,
     path = "/v1/conversations/{id}/read",
@@ -817,15 +838,38 @@ pub(crate) async fn mark_read(
     state
         .rate_limiter()
         .check(&[(Limit::ChatRead, rate_limit::user_key(auth.user.id))])?;
-    sqlx::query(
-        "update conversation_members set last_read_seq = greatest(last_read_seq, $3) \
-         where conversation_id = $1 and user_id = $2",
+    // Only the reader's membership row is locked: no conversation lock, as before.
+    let mut tx = auth.db.begin().await?;
+    let moved: Option<(i64, i64, bool)> = sqlx::query_as(
+        "update conversation_members m set last_read_seq = greatest(m.last_read_seq, $3) \
+         from users u \
+         where m.conversation_id = $1 and m.user_id = $2 and u.id = m.user_id \
+         returning old.last_read_seq, new.last_read_seq, u.share_read_receipts",
     )
     .bind(member.conversation)
     .bind(auth.user.id)
     .bind(up_to)
-    .execute(&auth.db)
+    .fetch_optional(&mut *tx)
     .await?;
+    let told = match moved {
+        Some((old, new, shares)) if new > old => {
+            receipts::marker_moved(
+                &mut tx,
+                member.conversation,
+                auth.user.id,
+                (old, new),
+                shares,
+                true,
+            )
+            .await?;
+            true
+        }
+        _ => false,
+    };
+    tx.commit().await?;
+    if told {
+        state.realtime().wake();
+    }
     Ok(Json(
         notifications::unread_counts(&auth.db, auth.user.id).await?,
     ))

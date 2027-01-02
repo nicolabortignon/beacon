@@ -51,6 +51,7 @@ export type RealtimeMatchesTheContract = [
   Expect<Same<Schemas['AttachmentKind'], Events.AttachmentKind>>,
   Expect<Same<Schemas['MediaUrls'], Events.MediaUrls>>,
   Expect<Same<Schemas['PersonPresence'], Events.PersonPresence>>,
+  Expect<Same<Schemas['MessageReceipt'], Events.MessageReceipt>>,
   // Every event type is listed in REALTIME_EVENT_TYPES.
   Expect<Same<(typeof Events.REALTIME_EVENT_TYPES)[number], Events.RealtimeEventType>>,
   // What clients send: the same types, each with the same data.

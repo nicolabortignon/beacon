@@ -26,7 +26,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::messages::{self, Reader, check_body_in_background, load};
-use super::{ConversationMessage, Membership, lock, membership, share_lock};
+use super::{ConversationMessage, Membership, lock, membership, receipts, share_lock};
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
@@ -49,7 +49,7 @@ pub struct EditMessageRequest {
 
 /// How an action holds the message it's about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Hold {
+pub(super) enum Hold {
     /// Editing and deleting: until the transaction ends, after the conversation's lock.
     Update,
     /// Reacting: until the transaction ends, so it can't be deleted meanwhile.
@@ -73,9 +73,11 @@ struct TargetRow {
 }
 
 /// A message an action is about, with what the rules need to know about it.
-struct Target {
-    id: Uuid,
-    facts: MessageFacts,
+pub(super) struct Target {
+    pub id: Uuid,
+    /// Its number in the conversation (0 for one the caller doesn't see).
+    pub seq: i64,
+    pub facts: MessageFacts,
     /// A moderator removed it (Eltanin): deleted, with its content kept until its author
     /// deletes it too.
     removed_by_moderator: bool,
@@ -88,7 +90,7 @@ struct Target {
 /// says. A path that isn't a message ID, or names a message of another conversation, comes back
 /// as one the caller doesn't see, so the rules answer `not_found` for it as for any outside their
 /// history.
-async fn target(
+pub(super) async fn target(
     conn: &mut PgConnection,
     member: &Membership,
     message: &str,
@@ -97,6 +99,7 @@ async fn target(
 ) -> Result<Target, ApiError> {
     let unseen = || Target {
         id: Uuid::nil(),
+        seq: 0,
         facts: MessageFacts {
             sees: false,
             is_author: false,
@@ -137,6 +140,7 @@ async fn target(
     };
     Ok(Target {
         id: row.id,
+        seq: row.seq,
         facts: MessageFacts {
             sees: policy::see_message(member.history_from, row.seq),
             is_author: row.author_id == user,
@@ -201,10 +205,16 @@ pub(crate) async fn edit(
         member.others_active,
         target.facts,
     )?;
-    let body = match checked {
-        Some(checked) => checked?.0,
-        None if target.attachment_count > 0 => String::new(),
-        None => posts::check_markdown("", messages::MAX_BODY, "message")?.0,
+    let (body, mentioned) = match checked {
+        Some(checked) => {
+            let (body, extracted) = checked?;
+            (body, extracted.mentions)
+        }
+        None if target.attachment_count > 0 => (String::new(), Vec::new()),
+        None => (
+            posts::check_markdown("", messages::MAX_BODY, "message")?.0,
+            Vec::new(),
+        ),
     };
     state
         .rate_limiter()
@@ -216,6 +226,14 @@ pub(crate) async fn edit(
             .bind(&body)
             .execute(&mut *tx)
             .await?;
+        receipts::replace_mentions(
+            &mut tx,
+            member.conversation,
+            (target.id, target.seq),
+            auth.user.id,
+            &mentioned,
+        )
+        .await?;
         realtime::emit(
             &mut tx,
             [(
@@ -326,8 +344,10 @@ async fn erase(
         .execute(&mut *conn)
         .await?;
     if removed {
+        // A moderator's removal already forgot what it counted for.
         return Ok(());
     }
+    receipts::forget_message(conn, conversation, (id, seq), by).await?;
     realtime::emit(
         conn,
         [(

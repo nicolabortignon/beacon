@@ -101,6 +101,8 @@ export function directFixture(n = 1, fields: Partial<Conversation> = {}): Conver
     },
     unreadCount: 0,
     lastReadMessageId: messageId(1),
+    receipt: null,
+    mentioned: false,
     createdAt: '2026-12-31T09:00:00Z',
     lastActivityAt: messageTime(1),
     viewer: {
@@ -133,6 +135,8 @@ export function groupChatFixture(n = 2, fields: Partial<Conversation> = {}): Con
     },
     unreadCount: 0,
     lastReadMessageId: messageId(2),
+    receipt: null,
+    mentioned: false,
     createdAt: '2026-12-31T09:00:00Z',
     lastActivityAt: messageTime(2),
     viewer: {

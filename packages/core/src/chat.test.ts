@@ -13,6 +13,7 @@ import {
   memberHistoryLine,
   messageActions,
   peopleAdded,
+  receiptWords,
   threadStartNote,
   type ChatHistory,
   type Conversation,
@@ -38,6 +39,8 @@ const conversation = (overrides: Partial<Conversation> = {}): Conversation => ({
   lastMessage: null,
   unreadCount: 0,
   lastReadMessageId: null,
+  receipt: null,
+  mentioned: false,
   createdAt: '2027-01-01T09:00:00Z',
   lastActivityAt: '2027-01-01T09:00:00Z',
   viewer: { canSend: true, canRename: true, canManageMembers: true, canLeave: true, history: 'from_start' },
@@ -279,6 +282,37 @@ describe('chat', () => {
 
     it('never counts people who weren’t asked for', () => {
       expect(peopleAdded(everyone, { userIds: ['u-Di'] }, { adderId: me.id })).toEqual([]);
+    });
+  });
+
+  describe('receiptWords', () => {
+    const words = (seenCount: number, audienceCount: number, kind: 'direct' | 'group') =>
+      receiptWords({ seenCount, audienceCount }, kind);
+
+    it('says Seen in a one-to-one once the other person has read it', () => {
+      expect(words(1, 1, 'direct')).toBe('Seen');
+      expect(words(0, 1, 'direct')).toBe('Sent');
+    });
+
+    it('says who has seen it in a group, and when everyone has', () => {
+      expect(words(0, 4, 'group')).toBe('Sent');
+      expect(words(1, 4, 'group')).toBe('Seen by 1');
+      expect(words(3, 4, 'group')).toBe('Seen by 3');
+      expect(words(4, 4, 'group')).toBe('Seen by everyone');
+    });
+
+    it('says Sent when it counts among nobody', () => {
+      // Everyone else left, was deactivated, or joined after it.
+      expect(words(0, 0, 'group')).toBe('Sent');
+      expect(words(0, 0, 'direct')).toBe('Sent');
+    });
+
+    it('counts at most the people a group can hold, as the contract states', () => {
+      const schemas = JSON.parse(contract).components.schemas;
+      expect(schemas.MessageReceipt.properties.audienceCount.maximum).toBe(CHAT_LIMITS.maxMembers - 1);
+      expect(schemas.MessageReceipt.properties.seenCount.maximum).toBe(CHAT_LIMITS.maxMembers - 1);
+      expect(schemas.ConversationSeenBy.properties.items.maxItems).toBe(CHAT_LIMITS.maxMembers - 1);
+      expect(words(249, 249, 'group')).toBe('Seen by everyone');
     });
   });
 

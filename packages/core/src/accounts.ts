@@ -229,6 +229,16 @@ export type Theme = 'system' | 'light' | 'dark';
 /** `GET /me/preferences`, and the answer to `PATCH /me/preferences`. Only ever your own. */
 export interface Preferences {
   theme: Theme;
+  /**
+   * "Show when I'm active": off, you read as not active to everyone, at once; you still see
+   * others. On to begin with.
+   */
+  sharePresence: boolean;
+  /**
+   * "Send read receipts": off, people can't see when you've read their messages, and you can't see
+   * when they've read yours. On to begin with.
+   */
+  shareReadReceipts: boolean;
 }
 
 /** `PATCH /me/preferences`: fields left out stay as they are. */

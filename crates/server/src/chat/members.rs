@@ -214,15 +214,22 @@ pub(crate) async fn add(
         }
         // They join now, and have read everything so far: the conversation's row is locked, so
         // no message is numbered meanwhile. Their history starts there too, or, shared, where
-        // the caller's does.
+        // the caller's does. Someone coming back to a history shared with them has their newest
+        // message in it (among the last 1,000) for their receipt.
         let (history_from, history) =
             policy::newcomer_history(request.share_history, member.history_from, member.last_seq);
         sqlx::query(
-            "insert into conversation_members \
+            "with recent as ( \
+                 select author_id, max(seq) as seq from ( \
+                     select seq, author_id, deleted_at from chat_messages \
+                     where conversation_id = $1 order by seq desc limit $7) r \
+                 where deleted_at is null and seq > $2 group by author_id) \
+             insert into conversation_members \
                  (conversation_id, user_id, role, history_from, joined_seq, last_read_seq, \
-                  history, added_by) \
-             select $1, person, 'member', $2, $3, $3, $4, $5 \
-             from unnest($6::uuid[]) as person order by person",
+                  history, added_by, last_sent_seq) \
+             select $1, person, 'member', $2, $3, $3, $4, $5, coalesce(recent.seq, 0) \
+             from unnest($6::uuid[]) as person left join recent on recent.author_id = person \
+             order by person",
         )
         .bind(member.conversation)
         .bind(history_from)
@@ -230,6 +237,7 @@ pub(crate) async fn add(
         .bind(history.as_str())
         .bind(auth.user.id)
         .bind(&newcomers)
+        .bind(super::receipts::RECENT_MESSAGES)
         .execute(&mut *tx)
         .await?;
         membership_changed(

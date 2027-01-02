@@ -75,6 +75,17 @@ fn leave(person: &Person, conversation: &Value) -> common::accounts::Call {
     ))
 }
 
+/// Turns `person`'s `sharePresence` on or off, as the apps' switch does.
+async fn share_presence(app: &common::accounts::TestApp, person: &Person, shares: bool) {
+    let (status, body) = answer(
+        app.send(person.patch("/api/v1/me/preferences", json!({"sharePresence": shares})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sharePresence"], shares);
+}
+
 /// Limits with a presence grace short enough to wait for: 300 ms, checked every 100 ms.
 fn quick_presence() -> Limits {
     Limits {
@@ -459,14 +470,14 @@ async fn unknown_and_hidden_people_read_inactive_and_deactivation_tells_watchers
         people,
         json!([{"userId": nobody, "active": false}, presence(&ada, true)])
     );
-    // Not sharing presence (part 1's switch calls this) reads as inactive at once.
-    app.state.realtime().set_presence_shared(ada.id, false);
+    // Not sharing presence reads as inactive at once.
+    share_presence(&app, &ada, false).await;
     assert_eq!(bos.event("presence.changed").await, presence(&ada, false));
     assert_eq!(
         watch(&mut bos, &[ada.id]).await,
         json!([presence(&ada, false)])
     );
-    app.state.realtime().set_presence_shared(ada.id, true);
+    share_presence(&app, &ada, true).await;
     assert_eq!(bos.event("presence.changed").await, presence(&ada, true));
 
     // Deactivating someone closes their sockets and reads them as inactive at once.

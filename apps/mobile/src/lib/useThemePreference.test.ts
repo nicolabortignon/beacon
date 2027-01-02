@@ -36,7 +36,10 @@ vi.mock('./secureStore', () => ({
 
 const networkError: ApiError = { kind: 'network' };
 const serverError: ApiError = { kind: 'http', status: 503, code: null, title: null, detail: null, fieldErrors: [], retryAfterSeconds: 30 };
-const preferences = (theme: ThemePreference): ApiResult<Preferences> => ({ ok: true, data: { theme } });
+const preferences = (theme: ThemePreference): ApiResult<Preferences> => ({
+  ok: true,
+  data: { theme, sharePresence: true, shareReadReceipts: true },
+});
 
 /** A cache in memory; `cached()` is what it holds once pending writes have landed. */
 function memoryStore(initial: string | null = null) {
