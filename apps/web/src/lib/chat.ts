@@ -4,7 +4,8 @@ import {
   type ConversationMessage,
   type ConversationMessagesPage,
   type ConversationsPage,
-  IDEMPOTENCY_KEY_HEADER
+  IDEMPOTENCY_KEY_HEADER,
+  type SendMessageRequest
 } from '@beacon/core';
 import {type InfiniteData, infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 import {api, contractData} from './api';
@@ -55,12 +56,15 @@ export const chatApi = {
         signal
       })
     ),
-  /** Sending the same key and body again returns the message already sent. */
-  send: (id: string, body: string, idempotencyKey: string) =>
+  /**
+   * Sending the same key and message again returns the message already sent. `attachments`: the
+   * caller's uploads, in order; with them `body` may be `''`.
+   */
+  send: (id: string, request: SendMessageRequest, idempotencyKey: string) =>
     contractData(
       api.POST('/api/v1/conversations/{id}/messages', {
         params: {path: {id}, header: {[IDEMPOTENCY_KEY_HEADER]: idempotencyKey}},
-        body: {body}
+        body: request
       })
     ),
   /** Read up to and including `upTo` (the newest shown). Answers the caller's unread counts. */

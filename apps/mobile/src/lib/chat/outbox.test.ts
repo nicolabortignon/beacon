@@ -1,6 +1,6 @@
-import type { ConversationMessage } from '@beacon/core';
+import type { AttachmentInput, ConversationMessage } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
-import { me, message } from '../../test/chatFixtures';
+import { file, me, message, photo } from '../../test/chatFixtures';
 import { createApiClient, type ApiError, type ApiResult } from '../api';
 import { apiErrorMessage } from '../messages';
 import { chatSendFailure, createOutbox, pendingIn, sendFailedAnnouncement, type FailedMessage, type SentMessage } from './outbox';
@@ -11,6 +11,7 @@ interface Call {
   readonly conversationId: string;
   readonly body: string;
   readonly key: string;
+  readonly attachments: readonly AttachmentInput[];
   answer(result: ApiResult<ConversationMessage>): Promise<void>;
 }
 
@@ -20,12 +21,13 @@ function setup() {
   const calls: Call[] = [];
   let keys = 0;
   const outbox = createOutbox({
-    send: (_api, conversationId, body, key) =>
+    send: (_api, conversationId, body, key, attachments) =>
       new Promise((resolve) => {
         calls.push({
           conversationId,
           body,
           key,
+          attachments,
           answer: async (result) => {
             resolve(result);
             await flush();
@@ -52,9 +54,9 @@ describe('the chat outbox', () => {
     const { outbox, calls, sent } = setup();
     const localId = outbox.send(api, 'k-1', 'Hello');
     expect(outbox.snapshot()).toEqual([
-      { localId, conversationId: 'k-1', body: 'Hello', key: 'key-1', createdAt: '2027-01-01T12:00:00.000Z', status: 'sending', failure: null },
+      { localId, conversationId: 'k-1', body: 'Hello', attachments: [], key: 'key-1', createdAt: '2027-01-01T12:00:00.000Z', status: 'sending', failure: null },
     ]);
-    expect(calls.map((call) => [call.conversationId, call.body, call.key])).toEqual([['k-1', 'Hello', 'key-1']]);
+    expect(calls.map((call) => [call.conversationId, call.body, call.key, call.attachments])).toEqual([['k-1', 'Hello', 'key-1', []]]);
 
     await calls[0]!.answer(ok(message(7, me)));
     expect(outbox.snapshot()).toEqual([]);
@@ -110,14 +112,45 @@ describe('the chat outbox', () => {
     expect(sent).toHaveLength(1);
   });
 
+  it('carries a message’s attachments, shows them while it goes, and sends them again with its key', async () => {
+    const { outbox, calls, sent } = setup();
+    const attachments = [photo('m-1', 'A cat'), file('m-2')];
+    const localId = outbox.send(api, 'k-1', '', attachments);
+    expect(outbox.snapshot()[0]).toMatchObject({ localId, body: '', attachments, status: 'sending' });
+    expect(calls[0]).toMatchObject({ body: '', key: 'key-1', attachments: [{ id: 'm-1', altText: 'A cat' }, { id: 'm-2' }] });
+
+    await calls[0]!.answer(fail({ kind: 'network' }));
+    expect(outbox.snapshot()[0]).toMatchObject({ status: 'failed', attachments });
+    outbox.retry(api, localId);
+    expect(calls[1]).toMatchObject({ body: '', key: 'key-1', attachments: [{ id: 'm-1', altText: 'A cat' }, { id: 'm-2' }] });
+    const delivered = message(6, me, { body: '', attachments });
+    await calls[1]!.answer(ok(delivered));
+    expect(sent).toEqual([{ localId, conversationId: 'k-1', message: delivered }]);
+  });
+
+  it('sends the same attachments with a new key when the server turns the key down', async () => {
+    const { outbox, calls } = setup();
+    outbox.send(api, 'k-1', 'Look', [photo('m-1')]);
+    await calls[0]!.answer(fail(http(422, 'validation_failed', [{ field: 'Idempotency-Key', message: 'Used for another message.' }])));
+    expect(calls[1]).toMatchObject({ key: 'key-2', attachments: [{ id: 'm-1', altText: '' }] });
+  });
+
   it('deletes a failed message, but not one on its way', async () => {
     const { outbox, calls } = setup();
     const localId = outbox.send(api, 'k-1', 'Hello');
-    outbox.discard(localId);
+    expect(outbox.discard(localId)).toBeNull();
     expect(outbox.snapshot()).toHaveLength(1);
     await calls[0]!.answer(fail({ kind: 'network' }));
     outbox.discard(localId);
     expect(outbox.snapshot()).toEqual([]);
+  });
+
+  it('gives back the message it deletes, so its uploads can go too', async () => {
+    const { outbox, calls } = setup();
+    const localId = outbox.send(api, 'k-1', '', [photo('m-1')]);
+    await calls[0]!.answer(fail(http(404, 'not_found')));
+    expect(outbox.discard(localId)).toMatchObject({ localId, attachments: [photo('m-1')] });
+    expect(outbox.discard(localId)).toBeNull();
   });
 
   it('forgets everything on signing out, and ignores answers that come after', async () => {
@@ -153,6 +186,16 @@ describe('chatSendFailure', () => {
       retryable: false,
       reason: 'A message can have at most 50 mentions.',
     });
+  });
+
+  it('gives the server’s reason for attachments it turned down', () => {
+    const unavailable = 'This upload isn\'t available: it may be on another post or deleted. Upload the file again.';
+    expect(chatSendFailure(http(422, 'validation_failed', [{ field: 'attachments[1].id', message: unavailable }]))).toMatchObject({ retryable: false, reason: unavailable });
+    expect(chatSendFailure(http(422, 'validation_failed', [{ field: 'attachments', message: 'At most 10 attachments.' }]))).toMatchObject({ reason: 'At most 10 attachments.' });
+    // The body's problem comes first.
+    expect(
+      chatSendFailure(http(422, 'validation_failed', [{ field: 'attachments[0].altText', message: 'Too long.' }, { field: 'body', message: 'Too many mentions.' }])).reason,
+    ).toBe('Too many mentions.');
   });
 
   it('says when the reader may no longer send, or isn’t in the conversation', () => {
