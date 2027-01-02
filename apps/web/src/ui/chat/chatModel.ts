@@ -19,7 +19,7 @@ export interface ChatMessage {
   text: string;
   /**
    * What its images and files come to in words, `@beacon/core`'s `attachmentSummary` ("Photo",
-   * "2 files", "3 attachments"): said after its text, or instead of it. Left out when it has
+   * "2 files", "3 attachments"): announced after its text, or instead of it. Left out when it has
    * none. The thread shows them through `renderAttachments`.
    */
   attachmentSummary?: string;
@@ -236,14 +236,11 @@ export function receiptFor(message: ChatMessage, lastOwnId: string | null): Chat
   return RECEIPTS[message.status];
 }
 
-/** Whether the reader's own `message` failed to send. */
-export function hasFailed(message: ChatMessage): boolean {
-  return message.isOwn && message.status === 'failed';
-}
-
 /**
- * What a message says, for screen readers: its text, then what its attachments come to ("Sounds
- * good. 2 photos"), or those alone ("Photo"), as the native thread says it.
+ * What a message says, for announcing it: its text, then what its attachments come to ("Sounds
+ * good. 2 photos"), or those alone ("Photo"), as the native thread says it. (The web thread's
+ * messages read from what they show: "Ada Lovelace, 14:05:", then the images by their
+ * descriptions and the files by name.)
  */
 export function spokenContent(message: Pick<ChatMessage, 'text' | 'attachmentSummary'>): string {
   const summary = message.attachmentSummary?.trim() ?? '';
@@ -251,19 +248,6 @@ export function spokenContent(message: Pick<ChatMessage, 'text' | 'attachmentSum
   if (summary === '') return message.text;
   if (text.trim() === '') return summary;
   return /[.!?…]$/u.test(text) ? `${text} ${summary}` : `${text}. ${summary}`;
-}
-
-/**
- * What a screen reader says for a message: "Ada Lovelace, 14:05: Lunch?", or for the reader's
- * own "You, 14:05: Yes", with ", Not sent" when it failed. Its attachments come after its text:
- * "Ada Lovelace, 14:05: Sounds good. 2 photos". A deleted one says what its tombstone does: "Ada
- * Lovelace, 14:05: Removed by a moderator".
- */
-export function messageLabel(message: ChatMessage): string {
-  const who = message.isOwn ? 'You' : message.authorName;
-  const text = tombstoneText(message) ?? spokenContent(message);
-  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${text}`;
-  return hasFailed(message) ? `${label}, Not sent` : label;
 }
 
 /** How the thread's messages changed between two renders. */
