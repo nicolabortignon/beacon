@@ -23,6 +23,7 @@ import {
   metadata,
   rowTime
 } from '../announcements/shared';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PAGE_HEADING_ID, PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {
@@ -65,9 +66,7 @@ export function AnnouncementPage() {
     const notFound = problemOf(announcement.error)?.status === 404;
     return (
       <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-        <title>
-          {`${notFound ? 'Announcement not found' : 'Announcement unavailable'} · Beacon`}
-        </title>
+        <DocumentTitle page={notFound ? 'Announcement not found' : 'Announcement unavailable'} />
         <IllustratedMessage>
           <PageHeading>
             {notFound

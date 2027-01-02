@@ -3,6 +3,7 @@ import {
   type ApiProblem,
   CLIENT_HEADER,
   type CreateReportRequest,
+  type OrgLogo,
   type PreferencesUpdate,
   type Report,
   type ReportedContentKind,
@@ -36,6 +37,10 @@ export interface MockApiOptions {
   user?: User | null;
   /** Whether the instance still needs first-run setup. */
   needsSetup?: boolean;
+  /** The organisation's name once set up. Defaults to Northwind (`ORG_NAME`). */
+  orgName?: string;
+  /** The organisation's logo once set up (see `orgLogo` in @beacon/core). Defaults to none. */
+  orgLogo?: OrgLogo | null;
   /** The theme saved on the signed-in person's account. Defaults to System, as on the server. */
   theme?: Theme;
   /** Extra or replacement handlers. */
@@ -71,10 +76,17 @@ interface MockState {
   theme: Theme;
 }
 
-function defaultRoutes(state: MockState, {needsSetup = false}: MockApiOptions): MockRoutes {
+function defaultRoutes(
+  state: MockState,
+  {needsSetup = false, orgName = ORG_NAME, orgLogo = null}: MockApiOptions
+): MockRoutes {
   return {
     'GET /api/health': () => json(health),
-    'GET /api/v1/setup': () => json({needsSetup, orgName: needsSetup ? null : ORG_NAME}),
+    // Before setup there's no organisation, so neither a name nor a logo.
+    'GET /api/v1/setup': () =>
+      json(
+        needsSetup ? {needsSetup, orgName: null, orgLogo: null} : {needsSetup, orgName, orgLogo}
+      ),
     'GET /api/v1/auth/session': () =>
       state.user ? json(sessionFor(state.user)) : problem(401, 'unauthorized'),
     'GET /api/v1/me/preferences': () =>

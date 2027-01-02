@@ -92,12 +92,15 @@ pub enum Action {
     /// An owner or admin imported people from a file (with how many were created, updated and
     /// left unchanged, and how many invite links were sent).
     PeopleImported,
+    /// An owner or admin changed how the organisation appears: its name or its logo (the
+    /// details name the field, with what it was and what it became; a logo by its media ID).
+    InstanceUpdated,
 }
 
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -137,6 +140,7 @@ impl Action {
         Self::ModerationDismissed,
         Self::ModerationMessageViewed,
         Self::PeopleImported,
+        Self::InstanceUpdated,
     ];
 
     /// The action named `name` (`group.member_added`), if there is one.
@@ -145,14 +149,15 @@ impl Action {
     }
 
     /// What the action's entries are about, their `target_type`: `instance` (the organisation
-    /// itself, for setup and sample data), `invite`, `session`, `user`, `group`, `post`,
+    /// itself, for setup, sample data, imports and its name and logo), `invite`, `session`, `user`, `group`, `post`,
     /// `comment`, `announcement` or `moderation_case`.
     pub fn target_type(self) -> &'static str {
         match self {
             Self::SetupCompleted
             | Self::SampleDataAdded
             | Self::SampleDataRemoved
-            | Self::PeopleImported => "instance",
+            | Self::PeopleImported
+            | Self::InstanceUpdated => "instance",
             Self::InviteCreated | Self::InviteRevoked | Self::InviteAccepted => "invite",
             Self::SessionRevoked => "session",
             Self::UserUpdated
@@ -227,6 +232,7 @@ impl Action {
             Self::ModerationDismissed => "moderation.dismissed",
             Self::ModerationMessageViewed => "moderation.message_viewed",
             Self::PeopleImported => "people.imported",
+            Self::InstanceUpdated => "instance.updated",
         }
     }
 }

@@ -65,6 +65,8 @@ beacon-linkpreview = { path = "../linkpreview", features = ["test-util"] }
 gif.workspace = true
 jpeg-encoder.workspace = true
 futures-util.workspace = true
+# Reading the organisation's logo back: it's stored as lossless WebP.
+image-webp.workspace = true
 png.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 # A WebSocket client for the realtime tests.

@@ -396,7 +396,8 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         | Action::ModerationRemoved
         | Action::ModerationDismissed
         | Action::ModerationMessageViewed
-        | Action::PeopleImported => &[],
+        | Action::PeopleImported
+        | Action::InstanceUpdated => &[],
     }
 }
 

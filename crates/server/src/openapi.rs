@@ -22,7 +22,7 @@ use crate::realtime::RealtimeMessage;
     ),
     tags(
         (name = "system", description = "Liveness, readiness and build identity."),
-        (name = "setup", description = "First-run setup: the organisation and its owner."),
+        (name = "setup", description = "First-run setup, and what anyone may see of the organisation before signing in: its name and its logo."),
         (name = "auth", description = "Signing in and out."),
         (name = "sessions", description = "The caller's signed-in devices."),
         (name = "preferences", description = "The caller's own settings, such as the colour theme."),
@@ -43,7 +43,7 @@ use crate::realtime::RealtimeMessage;
         (name = "chat", description = "One-to-one and group conversations, their people and messages, and the caller's last-read marker. Only members can read a conversation or learn that it exists."),
         (name = "realtime", description = "The realtime event stream: a WebSocket telling clients what changed, with resume."),
         (name = "moderation", description = "The moderation queue: reports about posts, comments and chat messages, gathered by what they're about, and the decisions on them. For organisation owners and admins, and a group's admins and moderators for its posts and comments."),
-        (name = "admin", description = "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy, deleting and restoring, and required groups) and the audit log, for owners and admins, and sample data, for owners."),
+        (name = "admin", description = "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy, deleting and restoring, and required groups), the organisation's name and logo, and the audit log, for owners and admins, and sample data, for owners."),
     ),
     // Schemas only query parameters refer to, which utoipa doesn't collect by itself, and the
     // messages of the realtime stream, which a WebSocket carries outside any response.

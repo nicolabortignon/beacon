@@ -28,6 +28,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {Outlet, useLocation, useNavigate, useSearch} from '@tanstack/react-router';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
@@ -50,6 +51,7 @@ const ADMIN_PAGES = [
   {href: '/admin/groups', label: 'Groups', isOwnerOnly: false},
   {href: '/admin/announcements', label: 'Announcements', isOwnerOnly: false},
   {href: '/moderation', label: 'Reports', isOwnerOnly: false},
+  {href: '/admin/organisation', label: 'Organisation', isOwnerOnly: false},
   {href: '/admin/audit', label: 'Audit log', isOwnerOnly: false},
   {href: '/admin/sample-data', label: 'Sample data', isOwnerOnly: true}
 ] as const;
@@ -84,7 +86,7 @@ export function AdminLayout() {
           justifyContent: 'center',
           padding: 32
         })}>
-        <title>Admin · Beacon</title>
+        <DocumentTitle page="Admin" />
         <IllustratedMessage>
           <PageHeading>You don’t have access to Admin</PageHeading>
           <Content>
