@@ -138,6 +138,12 @@ const mono = style({
 
 const quiet = style({font: 'body', color: 'gray-700'});
 
+// Email addresses break anywhere rather than being cut short: they have no spaces to wrap at.
+const email = style({overflowWrap: 'anywhere'});
+
+// The columns' least widths add up to the page's width at 1280px and over (960 less its padding),
+// so every column, actions included, shows without scrolling sideways there.
+
 // Filters sit side by side while they fit, then wrap.
 const filterBar = style({
   display: 'flex',
@@ -255,16 +261,16 @@ export function AdminPeoplePage() {
             overflowMode="wrap"
             loadingState={people.isPending ? 'loading' : 'idle'}>
             <TableHeader>
-              <Column isRowHeader minWidth={150}>
+              <Column isRowHeader minWidth={140}>
                 Name
               </Column>
-              <Column minWidth={180}>Email</Column>
-              <Column minWidth={120}>Job title</Column>
-              <Column minWidth={110}>Department</Column>
-              <Column minWidth={90}>Role</Column>
-              <Column minWidth={130}>Status</Column>
-              <Column minWidth={110}>Last active</Column>
-              <Column width={72} align="end">
+              <Column minWidth={160}>Email</Column>
+              <Column minWidth={104}>Job title</Column>
+              <Column minWidth={116}>Department</Column>
+              <Column minWidth={76}>Role</Column>
+              <Column minWidth={100}>Status</Column>
+              <Column minWidth={104}>Last active</Column>
+              <Column width={84} align="end">
                 Actions
               </Column>
             </TableHeader>
@@ -288,7 +294,9 @@ export function AdminPeoplePage() {
                   <Cell>
                     <Name person={person} isYou={person.id === user.id} />
                   </Cell>
-                  <Cell>{person.email}</Cell>
+                  <Cell>
+                    <span className={email}>{person.email}</span>
+                  </Cell>
                   <Cell>{person.jobTitle ?? ''}</Cell>
                   <Cell>{person.department ?? ''}</Cell>
                   <Cell>{ROLE_LABELS[person.orgRole]}</Cell>
@@ -420,7 +428,11 @@ function Name({person, isYou}: {person: AdminPerson; isYou: boolean}): ReactNode
       <Link href={personHref(person.id)} isQuiet>
         {label}
       </Link>
-      {person.isSample && <Badge variant="neutral">Sample</Badge>}
+      {person.isSample && (
+        <Badge variant="neutral" size="S">
+          Sample
+        </Badge>
+      )}
     </span>
   );
 }
