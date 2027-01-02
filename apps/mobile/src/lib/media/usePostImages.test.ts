@@ -93,4 +93,17 @@ describe('usePostImages for a post that places images', () => {
     expect(result.current.openPlaced).toBe(openPlaced);
     expect(result.current.viewerImages).toBe(viewerImages);
   });
+
+  it('places an image once, at its first block, as the web does', () => {
+    const blocks = parseBeaconMarkdown(`![First](attachment:${A})\n\n![Again](attachment:${A})`);
+    const { result } = renderHook(() => usePostImages(blocks, attachments));
+    const [first, again] = blocks;
+    expect(first?.type === 'image' && result.current.isFirstPlacement(first)).toBe(true);
+    expect(again?.type === 'image' && result.current.isFirstPlacement(again)).toBe(false);
+  });
+
+  it('names a placed image in the viewer by its block’s alt text, as the body does', () => {
+    const { result } = setUp(body);
+    expect(result.current.viewerImages.map((image) => image.altText)).toEqual(['Reception', 'Kitchen', '']);
+  });
 });

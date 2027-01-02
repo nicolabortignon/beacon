@@ -118,6 +118,14 @@ describe('PostCard with images placed in its text', () => {
     expect(container.querySelectorAll('img')).toHaveLength(0);
     expect(gridImages()).toEqual([A, B, C]);
   });
+
+  it('places an image once, at its first block: a second shows its alt text', () => {
+    const { container } = show(`![First](attachment:${A})\n\n![Again](attachment:${A})`);
+    expect(screen.getByLabelText('First').dataset['role']).toBe('imagebutton');
+    expect(screen.queryByLabelText('Again')).toBeNull();
+    expect(container.textContent).toContain('Again');
+    expect(container.querySelectorAll('img')).toHaveLength(1);
+  });
 });
 
 describe('PostCard without image blocks', () => {

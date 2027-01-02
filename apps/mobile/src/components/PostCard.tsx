@@ -190,15 +190,15 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
 
   // An image block shows the post's image it places, or its alt text when it isn't one of them.
   const images = usePostImages(blocks, post.attachments);
-  const { placedImage, openPlaced } = images;
+  const { placedImage, isFirstPlacement, openPlaced } = images;
   const viewerCount = images.viewerImages.length;
   const renderImage = useCallback(
     (block: ImageBlock, key: number) => {
       const image = placedImage(block.attachmentId);
-      if (image === undefined) return <ImageAltText key={key} block={block} />;
+      if (image === undefined || !isFirstPlacement(block)) return <ImageAltText key={key} block={block} />;
       return <PlacedImage key={key} image={image} alt={block.alt} viewerCount={viewerCount} onPress={() => openPlaced(block.attachmentId)} />;
     },
-    [placedImage, openPlaced, viewerCount],
+    [placedImage, isFirstPlacement, openPlaced, viewerCount],
   );
 
   // The author's link says who wrote it, and when: screen readers start there.
