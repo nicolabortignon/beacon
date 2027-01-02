@@ -767,11 +767,17 @@ pub(crate) async fn delete(
             )?)
         })
         .await?;
-    sqlx::query("update comments set deleted_at = now(), deleted_by = $2 where id = $1")
-        .bind(comment.id)
-        .bind(auth.user.id)
-        .execute(&mut *tx)
-        .await?;
+    delete_for_everyone(
+        &mut tx,
+        Deletion {
+            comment: comment.id,
+            post: comment.post.id,
+            group: comment.post.group_id,
+            by: auth.user.id,
+            removed_by_moderator: false,
+        },
+    )
+    .await?;
     if !comment.by(&auth.user) {
         audit::record(
             &mut tx,
@@ -789,12 +795,41 @@ pub(crate) async fn delete(
         )
         .await?;
     }
-    let deleted = Change::CommentDeleted {
-        comment_id: comment.id,
-        post_id: comment.post.id,
-    };
-    realtime::emit(&mut tx, [(Scope::Group(comment.post.group_id), deleted)]).await?;
     tx.commit().await?;
     state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A comment being deleted for everyone.
+pub(crate) struct Deletion {
+    pub comment: Uuid,
+    pub post: Uuid,
+    pub group: Uuid,
+    /// Who deletes it: its author, a group's admin or moderator, or a moderator deciding reports.
+    pub by: Uuid,
+    /// A moderator removed it after reports (Eltanin).
+    pub removed_by_moderator: bool,
+}
+
+/// Deletes a comment for everyone (a top-level comment's replies go with it), the one way
+/// comments are deleted: whoever can read its group hears `comment.deleted`. Call it holding the
+/// comment's row. Auditing someone else's deletion is the caller's.
+pub(crate) async fn delete_for_everyone(
+    conn: &mut PgConnection,
+    deletion: Deletion,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update comments set deleted_at = now(), deleted_by = $2, removed_by_moderator = $3 \
+         where id = $1",
+    )
+    .bind(deletion.comment)
+    .bind(deletion.by)
+    .bind(deletion.removed_by_moderator)
+    .execute(&mut *conn)
+    .await?;
+    let deleted = Change::CommentDeleted {
+        comment_id: deletion.comment,
+        post_id: deletion.post,
+    };
+    realtime::emit(conn, [(Scope::Group(deletion.group), deleted)]).await
 }

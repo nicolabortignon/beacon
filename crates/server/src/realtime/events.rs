@@ -28,9 +28,9 @@ pub struct RealtimeMessage {
 }
 
 /// What a message says, by `type`, with its `data`. Events about a group's content reach
-/// whoever can read that group's posts when the event is delivered; `message.created` and
-/// `conversation.updated` reach whoever is in the conversation then (a message only those who
-/// were there when it was sent); `membership.changed`, `announcement.acknowledged`,
+/// whoever can read that group's posts when the event is delivered; `message.created`,
+/// `message.deleted` and `conversation.updated` reach whoever is in the conversation then (a
+/// message only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,
 /// `notification.created` and `conversation.membership.changed` reach only the person they're
 /// about; `resync`, `ready` and `heartbeat` belong to the socket.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -84,6 +84,10 @@ pub enum RealtimeEvent {
     /// A chat message was sent: here it is, as `GET /conversations/{id}/messages` lists it.
     #[serde(rename = "message.created")]
     MessageCreated(MessageCreatedData),
+    /// A chat message was deleted for everyone: show a tombstone in its place ("Removed by a
+    /// moderator" when `removedByModerator`). The same for every reader.
+    #[serde(rename = "message.deleted")]
+    MessageDeleted(MessageDeletedData),
     /// A group conversation was renamed, or its people or their roles changed: refetch it.
     #[serde(rename = "conversation.updated")]
     ConversationUpdated(ConversationUpdatedData),
@@ -265,6 +269,18 @@ pub struct MessageCreatedData {
     pub message: ConversationMessage,
 }
 
+/// `message.deleted`: which message, when, and whether a moderator removed it. It stays in its
+/// place as a tombstone, as `GET /conversations/{id}/messages` now shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageDeletedData {
+    pub conversation_id: Uuid,
+    pub message_id: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    pub deleted_at: OffsetDateTime,
+    pub removed_by_moderator: bool,
+}
+
 /// `conversation.updated`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -360,6 +376,16 @@ pub(crate) enum Change {
     },
     #[serde(rename = "message.created")]
     MessageCreated { message_id: Uuid },
+    /// Carries what it says: every reader hears the same, and the audience (those whose history
+    /// includes message number `seq`) is worked out without reading the message.
+    #[serde(rename = "message.deleted")]
+    MessageDeleted {
+        message_id: Uuid,
+        seq: i64,
+        #[serde(with = "time::serde::rfc3339")]
+        deleted_at: OffsetDateTime,
+        removed_by_moderator: bool,
+    },
     #[serde(rename = "conversation.updated")]
     ConversationUpdated {},
     #[serde(rename = "conversation.membership.changed")]
@@ -524,6 +550,12 @@ mod tests {
                 kind: NotificationKind::CommentReply,
             },
             Change::MessageCreated { message_id: id(6) },
+            Change::MessageDeleted {
+                message_id: id(6),
+                seq: 12,
+                deleted_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+                removed_by_moderator: true,
+            },
             Change::ConversationUpdated {},
             Change::ConversationMembershipChanged {
                 conversation_id: id(7),

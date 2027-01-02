@@ -152,6 +152,8 @@ pub(crate) struct PostRow {
     edited_at: Option<OffsetDateTime>,
     pinned_at: Option<OffsetDateTime>,
     deleted: bool,
+    /// A moderator removed it (Eltanin): deleted, and its address says so.
+    removed_by_moderator: bool,
     author_id: Uuid,
     author_display_name: String,
     author_job_title: Option<String>,
@@ -178,7 +180,7 @@ pub(crate) struct PostRow {
 macro_rules! select_posts {
     () => {
         "select p.id, p.body, p.created_at, p.edited_at, p.pinned_at, \
-                p.deleted_at is not null as deleted, p.author_id, \
+                p.deleted_at is not null as deleted, p.removed_by_moderator, p.author_id, \
                 a.display_name as author_display_name, a.job_title as author_job_title, \
                 a.department as author_department, g.id as group_id, g.name as group_name, \
                 g.privacy as group_privacy, g.posting as group_posting, \
@@ -970,7 +972,8 @@ pub(crate) async fn create(
 /// A post
 ///
 /// A post the caller may read: any in open groups, and in closed and secret groups they're a
-/// member of.
+/// member of. One a moderator removed answers `410 content_removed` to those who could read it,
+/// so they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
 #[utoipa::path(
     get,
     path = "/v1/posts/{id}",
@@ -983,6 +986,7 @@ pub(crate) async fn create(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: a closed group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such post, deleted, or in a secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`content_removed`: a moderator removed it.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn get(
@@ -995,6 +999,14 @@ pub(crate) async fn get(
     let post = load(&mut *conn, id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    if post.removed_by_moderator {
+        let readable = policy::read_posts(&post.facts(), &post.actor(&auth.user)?).is_ok();
+        return Err(if readable {
+            ApiError::ContentRemoved("post")
+        } else {
+            ApiError::NotFound
+        });
+    }
     post.readable_by(&auth.user)?;
     Ok(Json(into_post(&mut conn, &state, post, &auth.user).await?))
 }
@@ -1229,21 +1241,17 @@ pub(crate) async fn delete(
     })
     .await?;
     let is_author = post.author_id == auth.user.id;
-    // A live announcement of the post ends with it, on the record.
-    announcements::end_with_post(&mut tx, post.id, auth.user.id, auth.meta.ip).await?;
-    sqlx::query("update posts set deleted_at = now(), deleted_by = $2 where id = $1")
-        .bind(post.id)
-        .bind(auth.user.id)
-        .execute(&mut *tx)
-        .await?;
-    // Its hashtags stay with it, for moderation, but no longer count.
-    let tags: Vec<String> = sqlx::query_scalar("select tag from post_hashtags where post_id = $1")
-        .bind(post.id)
-        .fetch_all(&mut *tx)
-        .await?;
-    count_hashtags(&mut tx, post.group_id, &[], &tags).await?;
-    // Everyone's saves of it and subscriptions to it go: it can't come back.
-    post_settings::forget_post(&mut tx, post.id).await?;
+    delete_for_everyone(
+        &mut tx,
+        Deletion {
+            post: post.id,
+            group: post.group_id,
+            by: auth.user.id,
+            ip: auth.meta.ip,
+            removed_by_moderator: false,
+        },
+    )
+    .await?;
     if !is_author {
         audit::record(
             &mut tx,
@@ -1257,11 +1265,59 @@ pub(crate) async fn delete(
         )
         .await?;
     }
-    let deleted = Change::PostDeleted { post_id: post.id };
-    realtime::emit(&mut tx, [(Scope::Group(post.group_id), deleted)]).await?;
     tx.commit().await?;
     state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A post being deleted for everyone.
+pub(crate) struct Deletion {
+    pub post: Uuid,
+    pub group: Uuid,
+    /// Who deletes it: its author, a group's admin or moderator, or a moderator deciding reports.
+    pub by: Uuid,
+    pub ip: Option<std::net::IpAddr>,
+    /// A moderator removed it after reports (Eltanin): its address then says so.
+    pub removed_by_moderator: bool,
+}
+
+/// Deletes a post for everyone, the one way posts are deleted: a live announcement of it ends
+/// (on the record), its hashtags stop counting, and whoever can read its group hears
+/// `post.deleted`. Call it holding the post's row. Auditing someone else's deletion is the
+/// caller's.
+pub(crate) async fn delete_for_everyone(
+    conn: &mut PgConnection,
+    deletion: Deletion,
+) -> Result<(), ApiError> {
+    let Deletion {
+        post,
+        group,
+        by,
+        ip,
+        removed_by_moderator,
+    } = deletion;
+    // A live announcement of the post ends with it, on the record.
+    announcements::end_with_post(&mut *conn, post, by, ip).await?;
+    sqlx::query(
+        "update posts set deleted_at = now(), deleted_by = $2, removed_by_moderator = $3 \
+         where id = $1",
+    )
+    .bind(post)
+    .bind(by)
+    .bind(removed_by_moderator)
+    .execute(&mut *conn)
+    .await?;
+    // Its hashtags stay with it, for moderation, but no longer count.
+    let tags: Vec<String> = sqlx::query_scalar("select tag from post_hashtags where post_id = $1")
+        .bind(post)
+        .fetch_all(&mut *conn)
+        .await?;
+    count_hashtags(&mut *conn, group, &[], &tags).await?;
+    // Everyone's saves of it and subscriptions to it go: it can't come back.
+    post_settings::forget_post(&mut *conn, post).await?;
+    let deleted = Change::PostDeleted { post_id: post };
+    realtime::emit(&mut *conn, [(Scope::Group(group), deleted)]).await?;
+    Ok(())
 }
 
 /// Pin a post

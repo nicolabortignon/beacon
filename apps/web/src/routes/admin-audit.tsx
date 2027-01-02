@@ -430,6 +430,8 @@ function Target({entry}: {entry: AuditEntry}): ReactNode {
       return targetLabel ? `Announcement: ${targetLabel}` : 'An announcement';
     case 'comment':
       return 'A comment';
+    case 'moderation_case':
+      return 'A report';
     case 'session':
       return 'A signed-in device';
     case 'instance':

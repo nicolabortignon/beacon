@@ -40,6 +40,9 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'announcement.published': 'Published an announcement',
   'announcement.ended': 'Ended an announcement',
   'announcement.unpublished': 'Unpublished an announcement',
+  'moderation.removed': 'Removed reported content',
+  'moderation.dismissed': 'Dismissed a report',
+  'moderation.message_viewed': 'Viewed a reported chat message',
   'people.imported': 'Imported people'
 };
 
@@ -62,6 +65,7 @@ export const ACTION_KINDS = [
   {id: 'announcement.', label: 'Announcements'},
   {id: 'invite.', label: 'Invites'},
   {id: 'user.,session.,people.', label: 'People and devices'},
+  {id: 'moderation.', label: 'Moderation'},
   {id: 'setup.,sample_data.', label: 'The organisation'}
 ] as const;
 
