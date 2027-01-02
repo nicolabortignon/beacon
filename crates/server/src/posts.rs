@@ -1262,6 +1262,13 @@ pub(crate) async fn update(
         check_placed_kept(&extracted.images, &before, &attachment_ids)?;
     }
 
+    let images_say = image_text(
+        &extracted.images,
+        attachments
+            .iter()
+            .map(|attachment| attachment.alt_text.as_str()),
+    );
+
     let mut edited = false;
     if body_sent && body != current.body {
         sqlx::query(
@@ -1273,10 +1280,11 @@ pub(crate) async fn update(
         .bind(auth.user.id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("update posts set body = $2, plain_text = $3 where id = $1")
+        sqlx::query("update posts set body = $2, plain_text = $3, image_text = $4 where id = $1")
             .bind(current.id)
             .bind(&body)
             .bind(search::stored_text(&extracted.plain_text))
+            .bind(&images_say)
             .execute(&mut *tx)
             .await?;
         save_extracted(
@@ -1293,15 +1301,11 @@ pub(crate) async fn update(
         edited |= attach::replace(&mut tx, current.id, wanted).await?;
     }
     if body_sent || wanted.is_some() {
-        // What the images say may have changed with either.
+        // What the images say changes with their descriptions too. Written with the body when it
+        // changed, so then this matches nothing.
         sqlx::query("update posts set image_text = $2 where id = $1 and image_text <> $2")
             .bind(current.id)
-            .bind(image_text(
-                &extracted.images,
-                attachments
-                    .iter()
-                    .map(|attachment| attachment.alt_text.as_str()),
-            ))
+            .bind(&images_say)
             .execute(&mut *tx)
             .await?;
     }
