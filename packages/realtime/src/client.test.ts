@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backoffDelay } from './backoff';
 import { createRealtimeClient, type RealtimeClientOptions, type RealtimeStatus, type WebSocketLike } from './client';
+import { PRESENCE_WATCH_MAX } from './events';
 
 /** A socket the tests drive by hand. */
 class FakeSocket implements WebSocketLike {
@@ -26,7 +27,17 @@ class FakeSocket implements WebSocketLike {
     this.onopen?.({});
   }
 
-  send(type: string, data: unknown = {}, id = `cursor-${type}`): void {
+  /** What the client sent, parsed, oldest first. */
+  readonly sent: unknown[] = [];
+
+  /** The client sends a message (`WebSocket.send`). */
+  send(data: string): void {
+    if (this.readyState !== 1) throw new Error('InvalidStateError: the socket is not open');
+    this.sent.push(JSON.parse(data));
+  }
+
+  /** The server says a message of `type`. */
+  say(type: string, data: unknown = {}, id = `cursor-${type}`): void {
     this.onmessage?.({ data: JSON.stringify({ id, type, data, at: '2027-01-01T00:00:00Z' }) });
   }
 
@@ -68,7 +79,7 @@ async function latest(): Promise<FakeSocket> {
 async function ready(heartbeatSeconds = 25, id = 'cursor-ready'): Promise<FakeSocket> {
   const socket = await latest();
   socket.open();
-  socket.send('ready', { heartbeatSeconds }, id);
+  socket.say('ready', { heartbeatSeconds }, id);
   return socket;
 }
 
@@ -150,9 +161,9 @@ describe('events', () => {
     realtime.start();
     const socket = await ready();
 
-    socket.send('post.created', { postId: 'p1', groupId: 'g1', authorId: 'u1' }, 'c1');
+    socket.say('post.created', { postId: 'p1', groupId: 'g1', authorId: 'u1' }, 'c1');
     unsubscribe();
-    socket.send('post.created', { postId: 'p2', groupId: 'g1', authorId: 'u1' }, 'c2');
+    socket.say('post.created', { postId: 'p2', groupId: 'g1', authorId: 'u1' }, 'c2');
 
     expect(created).toHaveBeenCalledTimes(1);
     expect(created.mock.calls[0]?.[0]).toEqual({ postId: 'p1', groupId: 'g1', authorId: 'u1' });
@@ -168,8 +179,8 @@ describe('events', () => {
     const socket = await latest();
     socket.open();
 
-    socket.send('resync');
-    socket.send('ready', { heartbeatSeconds: 25 });
+    socket.say('resync');
+    socket.say('ready', { heartbeatSeconds: 25 });
 
     expect(resync).toHaveBeenCalledTimes(1);
   });
@@ -184,7 +195,7 @@ describe('events', () => {
     socket.raw('not json');
     socket.raw(JSON.stringify({ type: 'seen.changed', data: {} }));
     socket.raw(new Uint8Array([1, 2]));
-    socket.send('chat.message', { text: 'from a newer server' }, 'c-newer');
+    socket.say('chat.message', { text: 'from a newer server' }, 'c-newer');
 
     expect(seen).not.toHaveBeenCalled();
     expect(realtime.cursor).toBe('c-newer');
@@ -200,7 +211,7 @@ describe('events', () => {
     realtime.on('post.updated', after);
     realtime.start();
 
-    (await ready()).send('post.updated', { postId: 'p', groupId: 'g' });
+    (await ready()).say('post.updated', { postId: 'p', groupId: 'g' });
 
     expect(after).toHaveBeenCalledTimes(1);
     expect(errors).toHaveLength(1);
@@ -214,9 +225,9 @@ describe('resuming', () => {
     realtime.start();
     const first = await latest();
     first.open();
-    first.send('ready', { heartbeatSeconds: 25 }, 'c0');
-    first.send('heartbeat', {}, 'c1');
-    first.send('post.deleted', { postId: 'p', groupId: 'g' }, 'c/2+');
+    first.say('ready', { heartbeatSeconds: 25 }, 'c0');
+    first.say('heartbeat', {}, 'c1');
+    first.say('post.deleted', { postId: 'p', groupId: 'g' }, 'c/2+');
 
     first.serverCloses(1006);
     await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
@@ -274,7 +285,7 @@ describe('reconnecting', () => {
     const socket = await ready(25);
 
     await vi.advanceTimersByTimeAsync(50_000);
-    socket.send('heartbeat');
+    socket.say('heartbeat');
     await vi.advanceTimersByTimeAsync(59_000);
     expect(sockets).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1_000 + backoffDelay(0, {}, () => 0.5));
@@ -328,10 +339,107 @@ describe('reconnecting', () => {
     await vi.advanceTimersByTimeAsync(60_000 + backoffDelay(0, {}, () => 0.5));
     await ready(25);
 
-    old.send('post.created', { postId: 'p', groupId: 'g', authorId: 'u' });
+    old.say('post.created', { postId: 'p', groupId: 'g', authorId: 'u' });
     old.serverCloses(1006);
 
     expect(created).not.toHaveBeenCalled();
     expect(realtime.status).toBe('open');
+  });
+});
+
+describe('client messages', () => {
+  const typing = { type: 'typing.start', data: { conversationId: 'k' } } as const;
+
+  it('sends while open, and drops messages before ready or once closed', async () => {
+    const realtime = client();
+    expect(realtime.send(typing)).toBe(false);
+    realtime.start();
+    const socket = await latest();
+    socket.open();
+    expect(realtime.send(typing)).toBe(false);
+    socket.say('ready', { heartbeatSeconds: 25 });
+
+    expect(realtime.send(typing)).toBe(true);
+    expect(realtime.send({ type: 'typing.stop', data: { conversationId: 'k' } })).toBe(true);
+    expect(socket.sent).toEqual([typing, { type: 'typing.stop', data: { conversationId: 'k' } }]);
+
+    socket.serverCloses(1006);
+    expect(realtime.send(typing)).toBe(false);
+    expect(socket.sent).toHaveLength(2);
+  });
+
+  it('reports a socket that fails to send, and says it was not sent', async () => {
+    const onError = vi.fn();
+    const realtime = client({ onError });
+    realtime.start();
+    const socket = await ready();
+    socket.readyState = 2;
+
+    expect(realtime.send(typing)).toBe(false);
+    expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it('remembers presence and says it again after every ready, only when it changes', async () => {
+    const realtime = client();
+    realtime.setPresence(true);
+    realtime.start();
+    const first = await ready();
+    expect(first.sent).toEqual([{ type: 'presence.set', data: { active: true } }]);
+
+    realtime.setPresence(true);
+    realtime.setPresence(false);
+    realtime.setPresence(false);
+    expect(first.sent).toHaveLength(2);
+    expect(first.sent[1]).toEqual({ type: 'presence.set', data: { active: false } });
+
+    // Not in use is where every socket starts: a new connection hears nothing of it.
+    first.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
+    const second = await ready();
+    expect(second.sent).toEqual([]);
+    realtime.setPresence(true);
+    second.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
+    const third = await ready();
+    expect(third.sent).toEqual([{ type: 'presence.set', data: { active: true } }]);
+  });
+
+  it('watches at most fifty people, each once, and watches them again after every ready', async () => {
+    const realtime = client();
+    const many = Array.from({ length: 60 }, (_, n) => `u${n}`);
+    realtime.watchPresence(['u0', ...many]);
+    realtime.start();
+    const first = await ready();
+
+    expect(PRESENCE_WATCH_MAX).toBe(50);
+    expect(first.sent).toEqual([{ type: 'presence.watch', data: { userIds: many.slice(0, 50) } }]);
+    realtime.watchPresence(many.slice(0, 50));
+    expect(first.sent).toHaveLength(1);
+    realtime.watchPresence(['u7']);
+    expect(first.sent[1]).toEqual({ type: 'presence.watch', data: { userIds: ['u7'] } });
+
+    first.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
+    const second = await ready();
+    expect(second.sent).toEqual([{ type: 'presence.watch', data: { userIds: ['u7'] } }]);
+
+    // Watching nobody is sent only to undo a watch on this connection.
+    realtime.watchPresence([]);
+    expect(second.sent[1]).toEqual({ type: 'presence.watch', data: { userIds: [] } });
+    second.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
+    const third = await ready();
+    expect(third.sent).toEqual([]);
+  });
+
+  it('says presence before watching after a reconnect', async () => {
+    const realtime = client();
+    realtime.watchPresence(['u1']);
+    realtime.setPresence(true);
+    realtime.start();
+
+    const socket = await ready();
+
+    expect(socket.sent.map(message => (message as { type: string }).type)).toEqual(['presence.set', 'presence.watch']);
   });
 });

@@ -1,8 +1,10 @@
 /**
  * A client for Beacon's realtime stream, for the web and mobile apps: it connects, resumes from
  * the last message's `id` after a disconnect, backs off with jitter, watches for a silent server,
- * and delivers typed events. It never renders anything and knows nothing of the apps' caches:
- * subscribers decide what to refetch.
+ * and delivers typed events. It also sends the client's few messages (typing and presence,
+ * Betelgeuse), remembering presence and the watch set to say again after every reconnect. It
+ * never renders anything and knows nothing of the apps' caches: subscribers decide what to
+ * refetch.
  */
 
 import { backoffDelay, type BackoffOptions } from './backoff';
@@ -10,7 +12,9 @@ import {
   CLOSE_CODES,
   isKnownType,
   parseEnvelope,
+  PRESENCE_WATCH_MAX,
   type Envelope,
+  type RealtimeClientMessage,
   type RealtimeEventMap,
   type RealtimeEventType,
   type RealtimeMessage,
@@ -46,6 +50,7 @@ export interface WebSocketLike {
   onclose: ((event: { code: number; reason?: string }) => void) | null;
   onerror: ((event: unknown) => void) | null;
   close(code?: number, reason?: string): void;
+  send(data: string): void;
 }
 
 /** Makes a socket for `url`, with `headers` (bearer auth) when there are any. */
@@ -90,6 +95,23 @@ export interface RealtimeClient {
   onResync(handler: () => void): () => void;
   /** Calls `handler` whenever the status changes. */
   onStatus(handler: (status: RealtimeStatus) => void): () => void;
+  /**
+   * Sends a client message (typing) while the stream is open, after `ready`; otherwise drops it.
+   * Returns whether it was sent.
+   */
+  send(message: RealtimeClientMessage): boolean;
+  /**
+   * Says whether this app is in use: in front and being used (`true`), or hidden, in the
+   * background or idle (`false`). Remembered, and said again after every reconnect; sent only
+   * when it changes.
+   */
+  setPresence(active: boolean): void;
+  /**
+   * Watches these people's presence (those on screen), each once and at most `PRESENCE_WATCH_MAX`;
+   * `presence` answers, then `presence.changed` follows. Remembered, and sent again after every
+   * reconnect; sent only when the set changes.
+   */
+  watchPresence(userIds: readonly string[]): void;
 }
 
 /** The stream's WebSocket URL on the server at `baseUrl`, resuming after `cursor`. */
@@ -134,6 +156,12 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
   let heartbeatSeconds = DEFAULT_HEARTBEAT_SECONDS;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
+  /** What the app last asked for, said again after every `ready`. */
+  let presence = false;
+  let watching: readonly string[] = [];
+  /** What this connection's server has heard: every socket starts not in use, watching nobody. */
+  let saidPresence = false;
+  let saidWatching: readonly string[] = [];
 
   const setStatus = (next: RealtimeStatus): void => {
     if (next === status) return;
@@ -238,6 +266,31 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
     next.onerror = () => {};
   };
 
+  /** Sends `message` on the open stream; `false` when it isn't open, or the socket refused it. */
+  const transmit = (message: RealtimeClientMessage): boolean => {
+    if (status !== 'open' || socket === null) return false;
+    try {
+      socket.send(JSON.stringify(message));
+      return true;
+    } catch (error) {
+      onError(error);
+      return false;
+    }
+  };
+
+  const sayPresence = (): void => {
+    if (saidPresence !== presence && transmit({ type: 'presence.set', data: { active: presence } })) {
+      saidPresence = presence;
+    }
+  };
+
+  const sayWatching = (): void => {
+    const same = saidWatching.length === watching.length && saidWatching.every((id, n) => id === watching[n]);
+    if (!same && transmit({ type: 'presence.watch', data: { userIds: [...watching] } })) {
+      saidWatching = watching;
+    }
+  };
+
   const receive = (data: unknown): void => {
     const envelope = parseEnvelope(data);
     if (!envelope) return;
@@ -259,6 +312,11 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
         armWatchdog();
         attempt = 0;
         setStatus('open');
+        // A new connection: its server has heard nothing yet.
+        saidPresence = false;
+        saidWatching = [];
+        sayPresence();
+        sayWatching();
         return;
       }
       case 'heartbeat':
@@ -321,6 +379,17 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
       return () => {
         statusHandlers.delete(handler);
       };
+    },
+    send(message) {
+      return transmit(message);
+    },
+    setPresence(active) {
+      presence = active;
+      sayPresence();
+    },
+    watchPresence(userIds) {
+      watching = [...new Set(userIds)].slice(0, PRESENCE_WATCH_MAX);
+      sayWatching();
     },
   };
 }
