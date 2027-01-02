@@ -449,16 +449,26 @@ fn parse_id(id: &str) -> Result<Uuid, ApiError> {
     id.parse().map_err(|_| ApiError::NotFound)
 }
 
-/// Takes the console's lock, then reads who the caller is now: their role as it is once every
-/// change ahead of theirs has committed, not as their session saw it when the request arrived
-/// (they may have been demoted or deactivated while it waited). `403` unless they may still
-/// manage people. Every rule is checked against the role this returns.
-async fn lock_console(conn: &mut PgConnection, auth: &AuthSession) -> Result<OrgRole, ApiError> {
+/// Takes the console's lock until the transaction ends. Every change to people takes it first:
+/// the console's actions, imports, and sending and revoking invites.
+pub(crate) async fn take_console_lock(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query("select pg_advisory_xact_lock($1, $2)")
         .bind(LOCK_CLASS)
         .bind(LOCK_KEY)
         .execute(&mut *conn)
         .await?;
+    Ok(())
+}
+
+/// Takes the console's lock, then reads who the caller is now: their role as it is once every
+/// change ahead of theirs has committed, not as their session saw it when the request arrived
+/// (they may have been demoted or deactivated while it waited). `403` unless they may still
+/// manage people. Every rule is checked against the role this returns.
+pub(crate) async fn lock_console(
+    conn: &mut PgConnection,
+    auth: &AuthSession,
+) -> Result<OrgRole, ApiError> {
+    take_console_lock(conn).await?;
     let role = users::current_role(conn, auth.user.id)
         .await?
         .filter(|role| policy::can_manage_people(*role));

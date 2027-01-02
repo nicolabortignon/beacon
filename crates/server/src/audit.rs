@@ -67,12 +67,15 @@ pub enum Action {
     AnnouncementEnded,
     /// An announcement was un-published, taken back (with its report at that moment).
     AnnouncementUnpublished,
+    /// An owner or admin imported people from a file (with how many were created, updated and
+    /// left unchanged, and how many invite links were sent).
+    PeopleImported,
 }
 
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -103,6 +106,7 @@ impl Action {
         Self::AnnouncementPublished,
         Self::AnnouncementEnded,
         Self::AnnouncementUnpublished,
+        Self::PeopleImported,
     ];
 
     /// The action named `name` (`group.member_added`), if there is one.
@@ -115,7 +119,10 @@ impl Action {
     /// `comment` or `announcement`.
     pub fn target_type(self) -> &'static str {
         match self {
-            Self::SetupCompleted | Self::SampleDataAdded | Self::SampleDataRemoved => "instance",
+            Self::SetupCompleted
+            | Self::SampleDataAdded
+            | Self::SampleDataRemoved
+            | Self::PeopleImported => "instance",
             Self::InviteCreated | Self::InviteRevoked | Self::InviteAccepted => "invite",
             Self::SessionRevoked => "session",
             Self::UserUpdated
@@ -173,6 +180,7 @@ impl Action {
             Self::AnnouncementPublished => "announcement.published",
             Self::AnnouncementEnded => "announcement.ended",
             Self::AnnouncementUnpublished => "announcement.unpublished",
+            Self::PeopleImported => "people.imported",
         }
     }
 }
@@ -241,6 +249,52 @@ pub struct Entry {
     pub ip: Option<IpAddr>,
 }
 
+/// Appends `entries`, in order, in one statement (imports write thousands).
+pub async fn record_all(conn: &mut PgConnection, entries: &[Entry]) -> Result<(), sqlx::Error> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut ids = Vec::with_capacity(entries.len());
+    let mut actors = Vec::with_capacity(entries.len());
+    let mut actions = Vec::with_capacity(entries.len());
+    let mut types = Vec::with_capacity(entries.len());
+    let mut targets = Vec::with_capacity(entries.len());
+    let mut details = Vec::with_capacity(entries.len());
+    let mut ips = Vec::with_capacity(entries.len());
+    for entry in entries {
+        debug_assert!(
+            Action::ALL.contains(&entry.action),
+            "add {:?} to audit::Action::ALL",
+            entry.action
+        );
+        ids.push(Uuid::now_v7());
+        actors.push(entry.actor);
+        actions.push(entry.action.as_str());
+        types.push(entry.action.target_type());
+        targets.push(entry.target_id);
+        details.push(entry.details.to_string());
+        ips.push(entry.ip.map(|ip| ip.to_string()));
+    }
+    sqlx::query(
+        "insert into audit_log (id, actor_user_id, action, target_type, target_id, details, ip) \
+         select e.id, e.actor, e.action, e.target_type, e.target, e.details::jsonb, e.ip::inet \
+         from unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::uuid[], $6::text[], \
+                     $7::text[]) with ordinality as e(id, actor, action, target_type, target, \
+                     details, ip, n) \
+         order by e.n",
+    )
+    .bind(ids)
+    .bind(actors)
+    .bind(actions)
+    .bind(types)
+    .bind(targets)
+    .bind(details)
+    .bind(ips)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Appends an entry.
 pub async fn record(conn: &mut PgConnection, entry: Entry) -> Result<(), sqlx::Error> {
     debug_assert!(
@@ -286,7 +340,8 @@ mod tests {
         for action in Action::ALL {
             let (kind, _) = action.as_str().split_once('.').unwrap();
             let expected = match kind {
-                "setup" | "sample_data" => "instance",
+                // About the organisation as a whole.
+                "setup" | "sample_data" | "people" => "instance",
                 "poll" => "post",
                 other => other,
             };
