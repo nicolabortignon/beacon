@@ -22,6 +22,12 @@ if [ -z "$snapshot" ] || [ ! -e "$F/pin-held" ] || [ "$snapshot" != "$(cat "$F/p
   echo "pg_dump: error: query failed: ERROR:  invalid snapshot identifier: \"$snapshot\"" >&2
   exit 1
 fi
+if [ -e "$F/pg_dump-hold" ]; then
+  # Stays "dumping" (and the run with it) until the test removes the trigger.
+  : > "$F/pg_dump-waiting"
+  for _ in $(seq 1 600); do [ -e "$F/pg_dump-hold" ] || break; sleep 0.1; done
+  rm -f "$F/pg_dump-waiting"
+fi
 content="$(db_get "$dbname")"
 case "$content" in "<missing>" | "<invalid>") echo "pg_dump: error: connection failed: database \"$dbname\"" >&2; exit 1 ;; esac
 { echo PGDMP-fake; echo "DB:$content"; [ -e "$F/truncate-pgdump" ] || echo END; } > "$file"

@@ -19,6 +19,7 @@
 #                     unlock finds no lock (false)
 #   pin-disconnect    the connection broke meanwhile: psql fails at the unlock
 #   truncate-pgdump   the next pg_dump's file is cut short
+#   pg_dump-hold      pg_dump waits (with pg_dump-waiting there) until the trigger is removed
 #   restore-loses-rows
 #                     pg_restore loads one row less than the dump has
 #   dbsize            what pg_database_size says, in bytes (100000 when it's missing)

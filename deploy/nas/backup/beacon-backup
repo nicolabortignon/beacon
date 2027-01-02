@@ -431,8 +431,8 @@ cmd_run() {
   [ -e "$ROOT/.lock" ] || { : > "$ROOT/.lock"; give_away "$ROOT/.lock"; }
   exec 9< "$ROOT/.lock"
   if ! flock -n 9; then
-    log "A deploy or restore is running: waiting up to ${LOCK_WAIT}s for it to finish"
-    flock -w "$LOCK_WAIT" 9 || fail "A deploy or restore held the backup lock for ${LOCK_WAIT}s"
+    log "A deploy, a restore or another backup is running: waiting up to ${LOCK_WAIT}s for it to finish"
+    flock -w "$LOCK_WAIT" 9 || fail "A deploy, a restore or another backup held the backup lock for ${LOCK_WAIT}s"
   fi
   # beaconctl writes this with RESTORING, which this container can't see.
   if [ -e "$ROOT/.hold" ]; then

@@ -1,21 +1,91 @@
 #!/usr/bin/env bash
 #
-# A fake `flock` for the NAS tooling tests (macOS has none). It doesn't lock anything: the tests
-# run one command at a time. The lock counts as held by someone else while $FAKE/lock-busy exists,
-# and the one on file descriptor <fd> while $FAKE/lock-busy-<fd> does (beaconctl: 9 the deploy
-# lock, 8 the backup lock; beacon-backup: 9 the backup lock).
-#   flock [-n | -w <seconds>] <fd>                  succeed, unless the lock is "busy"
-#   flock [-w <seconds>] <file> <command> [args]    run the command
+# A fake `flock` for the NAS tooling tests (macOS has none). It really locks, between the
+# processes of a test: a lock is a folder (made with mkdir, which is atomic) named after the
+# locked file's device and inode, in $FAKE/locks, holding who holds it. As with flock(2), a lock
+# belongs to a process: the one that called flock (whose file descriptor it is), or flock itself
+# in the command form. It's released when that process is gone (its PID and start time no longer
+# match a running process) or with -u, and a process that holds a lock already gets it again.
+#
+# The lock also counts as held by someone else while $FAKE/lock-busy exists, and the one on file
+# descriptor <fd> while $FAKE/lock-busy-<fd> does (beaconctl: 9 the deploy lock, 8 the backup
+# lock; beacon-backup: 9 the backup lock); then it fails at once, as if the wait had run out.
+#
+#   flock [-n | -w <seconds>] <fd>                     lock the file open on <fd>
+#   flock -u <fd>                                      unlock it
+#   flock [-n | -w <seconds>] <file> <command> [args]  run the command holding the lock on <file>
+#
+# Without -n or -w it gives up after 60 seconds (a real one waits for ever), so a test that
+# deadlocks fails instead of hanging.
 set -u
+wait_s=60 unlock=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    -w | --timeout) shift 2 ;;
+    -n | --nonblock) wait_s=0; shift ;;
+    -w | --timeout) wait_s="${2%.*}"; shift 2 ;;
+    -u | --unlock) unlock=1; shift ;;
     -*) shift ;;
     *) break ;;
   esac
 done
 [ $# -gt 0 ] || exit 64
-fd="$1"
+target="$1"
 shift
-if [ $# -gt 0 ]; then exec "$@"; fi
-[ ! -e "${FAKE:-/nonexistent}/lock-busy" ] && [ ! -e "${FAKE:-/nonexistent}/lock-busy-$fd" ]
+busy=0
+[ ! -e "${FAKE:-/nonexistent}/lock-busy" ] || busy=1
+if [ $# -gt 0 ]; then
+  [ -e "$target" ] || : > "$target" || exit 1
+  path="$target" holder=$$
+else
+  [ ! -e "${FAKE:-/nonexistent}/lock-busy-$target" ] || busy=1
+  path="/dev/fd/$target" holder=$PPID
+fi
+case "$(uname)" in
+  Darwin | *BSD) id="$(stat -L -f '%d-%i' "$path" 2> /dev/null)" ;;
+  *) id="$(stat -L -c '%d-%i' "$path" 2> /dev/null)" ;;
+esac
+[ -n "$id" ] || { echo "flock: $target: Bad file descriptor" >&2; exit 1; }
+dir="${FAKE:-${TMPDIR:-/tmp}}/locks"
+mkdir -p "$dir"
+lock="$dir/$id"
+# who <pid>: a process's PID and start time, which together don't get reused (in the C locale,
+# as callers differ).
+who() { printf '%s %s' "$1" "$(LC_ALL=C ps -o lstart= -p "$1" 2> /dev/null)"; }
+me="$(who "$holder")"
+
+if [ "$unlock" = 1 ]; then
+  if [ "$(cat "$lock/holder" 2> /dev/null)" = "$me" ]; then rm -rf "$lock"; fi
+  exit 0
+fi
+[ "$busy" = 0 ] || exit 1
+
+take() {
+  local held pid
+  if mkdir "$lock" 2> /dev/null; then
+    printf '%s' "$me" > "$lock/holder"
+    return 0
+  fi
+  held="$(cat "$lock/holder" 2> /dev/null)"
+  [ "$held" != "$me" ] || return 0
+  pid="${held%% *}"
+  if [ -n "$held" ] && [ "$(who "$pid")" != "$held" ]; then
+    # Its holder is gone, and with it (for a real flock) the lock.
+    rm -rf "$lock"
+    take
+    return
+  fi
+  return 1
+}
+
+deadline=$(($(date +%s) + wait_s))
+until take; do
+  [ "$(date +%s)" -lt "$deadline" ] || exit 1
+  sleep 0.1
+done
+if [ $# -gt 0 ]; then
+  rc=0
+  "$@" || rc=$?
+  rm -rf "$lock"
+  exit "$rc"
+fi
+exit 0

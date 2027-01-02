@@ -1944,8 +1944,45 @@ assert_ok "...Beacon answering afterwards, as it checks from the Mac" grep -q "R
 assert_ok "...after the restore's own steps" in_order "run restore restore-prepare" "stop beacon" "run restore restore-switch" "start beacon" "health" "health"
 ctl discard-restore-leftovers --yes > /dev/null 2>&1
 
-# ---------------------------------------------------------------- summary
+section "full backups, deploys and other backups take turns (the fake flock really locks)"
+# bg_run [environment...]: a backup run in the background, its output in $TMP/bg-run.out.
+bg_run() {
+  (env BEACON_BACKUP_DIR="$STACK/backups" BEACON_MEDIA_DIR="$FAKE/media" PATH="$PGFAKE:$FAKEBIN:$PATH" "$@" \
+    bash "$STACK/backup/beacon-backup" run > "$TMP/bg-run.out" 2>&1) &
+  BG=$!
+}
+new_stack
+image 0.0.1-1111111 "$R1"
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy succeeds"; show_output; fi
+media_file 5b/item-1/full "photo one"
+touch "$FAKE/pg_dump-hold"
+bg_run
+for _ in $(seq 1 100); do [ -e "$FAKE/pg_dump-waiting" ] && break; sleep 0.1; done
+assert_ok "a backup is dumping, in the background" test -e "$FAKE/pg_dump-waiting"
+assert_eq 75 "$(rc deploy beacon-staging:0.0.1-1111111)" "a deploy meanwhile gives up waiting for the backup lock (75)"
+assert_ok "...saying why" grep -q "Gave up waiting for the backup lock" "$OUT"
+assert_eq "sha256:$R1" "$(running)" "...with Beacon still running"
+assert_eq 1 "$(BEACON_BACKUP_LOCK_WAIT=0 tool run; echo $?)" "another backup meanwhile doesn't start"
+assert_ok "...saying why" grep -q "held the backup lock" "$OUT"
+rm -f "$FAKE/pg_dump-hold"
+if wait "$BG"; then pass; else fail "the backup in the background finishes"; sed 's/^/      | /' "$TMP/bg-run.out"; fi
+assert_eq 1 "$(fulls | wc -l | tr -d ' ')" "...as a backup"
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "then the deploy goes through"; show_output; fi
+# A deploy (here: this shell) holds the backup lock: a backup waits for it.
+exec 8< "$STACK/backups/full/.lock"
+"$FAKEBIN/flock" -n 8
+assert_eq 1 "$(BEACON_BACKUP_LOCK_WAIT=1 tool run; echo $?)" "a backup waits while a deploy holds the backup lock, then gives up"
+assert_ok "...saying why" grep -q "held the backup lock for 1s" "$OUT"
+sleep 1
+bg_run BEACON_BACKUP_LOCK_WAIT=30
+sleep 1
+"$FAKEBIN/flock" -u 8
+exec 8<&-
+if wait "$BG"; then pass; else fail "once the lock is free, a waiting backup goes ahead"; sed 's/^/      | /' "$TMP/bg-run.out"; fi
+assert_ok "...having said it waited" grep -q "waiting up to 30s" "$TMP/bg-run.out"
 
+
+# ---------------------------------------------------------------- summary
 echo
 if [ "$FAIL" = 0 ]; then
   echo "nas_test: all $PASS checks passed"
