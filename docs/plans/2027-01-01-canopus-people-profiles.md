@@ -45,6 +45,14 @@ Client only: Markab's `GET /org-chart/{id}/chain` already answers "from the top 
 
 ## Slice 2: directory filters (`feature/canopus-directory-filters`, server, web, mobile)
 
+**Server as built** (`feature/canopus-filters-server`, Martin's agent, 2027-01-02; where it differs from the sections below, this wins; the web and mobile clients are Aston's):
+- **Cursors:** a filtered list's cursor carries `f`, the FNV-1a of the lower-cased department, a NUL, then the lower-cased location. The plain directory's cursors carry no `f` and are unchanged (still version 1), so cursors clients hold keep working. Another case or spaces around a filter are the same list.
+- **Facets:** a tie between spellings goes to the first in code-point order (`mode() within group (order by … collate "C")`, the same in every database), so "London" beats "london". Ties for the 500th place go in name order. Empty values (`''`) are left out as well as missing ones.
+- **Rate limit:** filtered pages and `GET /users/facets` count against `Limit::Typeahead` (300 a minute, as directory searches since Hadar's baseline): each may read every active person. The plain directory stays unlimited.
+- **Validation:** `validate::optional_line` with `MAX_LINE`, as the profile fields: line and paragraph separators are refused with control characters; both parameters are reported when both are wrong. A repeated parameter is `422` on it, as `q` is.
+- **Policy:** `can_see_directory` guards `GET /users` and `GET /users/facets` (not yet the profile, `GET /users/{id}`, which has no check of its own today).
+- **Measured** (below): no index, no migration.
+
 ### API (`/api/v1`, tag `people`, any signed-in person)
 
 | Method and path | Request | Response |
@@ -85,6 +93,7 @@ Pickers and trays are labelled ("Department", "Location"); the chosen value is r
 - The filtered directory walks `users_directory_idx` (`lower(display_name), id`, active only) and checks the filters on each row. Worst case, a rare value scans all 3,000 active rows through the index: about a millisecond. No new index: one on `(lower(department), lower(display_name), id)` would save under a millisecond at this size, and cost a write on every profile edit.
 - Facets: one scan of active people with a hash aggregate per list, about 1 ms each.
 - Measured with `EXPLAIN (ANALYZE, BUFFERS)` by an ignored test in `crates/server/tests/users.rs` (`directory_filter_query_plans`, run with `--ignored --nocapture`), like Markab's; the numbers go in this plan when measured. If either exceeds 5 ms, an index migration takes the next free number.
+- **Measured** (2027-01-02, the Mac, Postgres 19, 3,001 active people from sample data: 11 departments, 7 locations; the whole `users` table is 123 pages). With a filter the planner prefers one sequential scan of those pages and a top-N sort to walking the index: **0.8 to 2.1 ms** (Engineering, 896 people: 2.1 ms; Legal in Dublin, 10 people: 1.2 ms, 0.8 ms as a generic plan with `$2 IS NULL OR …`). Unfiltered, the directory still walks `users_directory_idx`: 0.14 ms. **Facets:** a sequential scan, a sort and a group aggregate per list: **1.3 to 1.6 ms** each (the generic plan included), so about 3 ms for the two. All under 5 ms: no index, no migration. Over HTTP in the test harness (debug build) every directory request took 18 to 20 ms, filtered or not, and facets 22 ms.
 
 ### Tests
 **Server** (`crates/server/tests/users.rs`, `#[sqlx::test]` over HTTP): each filter alone, both, with `q`; case-insensitive matching; deactivated people never listed or counted; pages without repeats or gaps under filters; a cursor from another filter refused; 101 characters and control characters refused; facets cross-filtered, case variants merged under the most common spelling, empty values left out, name order, the 500 cap; 401 without a session; `policy::can_see_directory` unit test; OpenAPI drift.
