@@ -10,9 +10,12 @@
 //!   [`policy::send_typing`], and sends one text to the other members' sockets
 //!   ([`policy::receive_typing`]), never the typist's own.
 //! - **Throttle.** At most one `typing.started` per typist per conversation every
-//!   [`Limits::typing_interval`]; and a `typing.stopped` only while the typist shows as typing (a
-//!   `typing.started` went out within [`Limits::typing_timeout`]), so closing a conversation you
-//!   never typed in tells nobody you had it open.
+//!   [`Limits::typing_interval`], whatever stops come between, and one per typist across all
+//!   conversations every [`Limits::typing_per_person`]; and a `typing.stopped` only while the
+//!   typist shows as typing (a `typing.started` went out within [`Limits::typing_timeout`] and no
+//!   stop since), so closing a conversation you never typed in tells nobody you had it open. So
+//!   one person causes at most one start and one stop a second, however they alternate or
+//!   spread them.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -134,6 +137,7 @@ async fn forward(
     if !policy::send_typing(
         typist.kind,
         Some(typist.role),
+        policy::live_person(typist.active, typist.is_sample),
         others_active,
         typist.last_seq > 0,
     ) {
@@ -141,7 +145,10 @@ async fn forward(
     }
     let recipients: Vec<Uuid> = others()
         .filter(|member| {
-            member.active && !member.is_sample && policy::receive_typing(Some(member.role))
+            policy::receive_typing(
+                Some(member.role),
+                policy::live_person(member.active, member.is_sample),
+            )
         })
         .map(|member| member.user_id)
         .collect();
@@ -160,38 +167,65 @@ async fn forward(
     Ok(())
 }
 
-/// When each typist's last `typing.started` went out, per conversation: only for as long as
-/// receivers show it.
+/// When each typist's last `typing.started` went out, per conversation and in all, and whether
+/// they still show as typing: only for as long as receivers show it.
 #[derive(Debug, Default)]
 struct Typists {
-    started: HashMap<(Uuid, Uuid), Instant>,
+    typing: HashMap<(Uuid, Uuid), Typing>,
+    people: HashMap<Uuid, Instant>,
     forgotten: Option<Instant>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Typing {
+    started: Instant,
+    /// No `typing.stopped` has gone out since.
+    showing: bool,
+}
+
 impl Typists {
-    /// Whether a `typing.start` may go: none went out for them there within the interval.
+    /// Whether a `typing.start` may go: none went out for them there within the interval (a stop
+    /// in between changes nothing), nor anywhere within the per-person interval.
     fn may_start(&self, key: (Uuid, Uuid), now: Instant, limits: &Limits) -> bool {
-        self.started
+        let since = |at: &Instant| now.saturating_duration_since(*at);
+        self.typing
             .get(&key)
-            .is_none_or(|at| now.saturating_duration_since(*at) >= limits.typing_interval)
+            .is_none_or(|typing| since(&typing.started) >= limits.typing_interval)
+            && self
+                .people
+                .get(&key.0)
+                .is_none_or(|at| since(at) >= limits.typing_per_person)
     }
 
-    /// Whether they show as typing there: a `typing.started` went out within the timeout.
+    /// Whether they show as typing there: a `typing.started` went out within the timeout, and no
+    /// `typing.stopped` since.
     fn is_typing(&self, key: (Uuid, Uuid), now: Instant, limits: &Limits) -> bool {
-        self.started
-            .get(&key)
-            .is_some_and(|at| now.saturating_duration_since(*at) < limits.typing_timeout)
+        self.typing.get(&key).is_some_and(|typing| {
+            typing.showing && now.saturating_duration_since(typing.started) < limits.typing_timeout
+        })
     }
 
     fn started(&mut self, key: (Uuid, Uuid), now: Instant) {
-        self.started.insert(key, now);
+        self.typing.insert(
+            key,
+            Typing {
+                started: now,
+                showing: true,
+            },
+        );
+        self.people.insert(key.0, now);
     }
 
+    /// A `typing.stopped` went out: they no longer show as typing, but the interval since their
+    /// last start still holds.
     fn stopped(&mut self, key: (Uuid, Uuid)) {
-        self.started.remove(&key);
+        if let Some(typing) = self.typing.get_mut(&key) {
+            typing.showing = false;
+        }
     }
 
-    /// Forgets typists nobody shows as typing any more, at most once per timeout.
+    /// Forgets typists nobody shows as typing and nothing holds back any more, at most once per
+    /// timeout.
     fn forget_older_than(&mut self, now: Instant, limits: &Limits) {
         if self
             .forgotten
@@ -200,8 +234,9 @@ impl Typists {
             return;
         }
         self.forgotten = Some(now);
-        self.started
-            .retain(|_, at| now.saturating_duration_since(*at) < limits.typing_timeout);
+        let keep = |at: &Instant| now.saturating_duration_since(*at) < limits.typing_timeout;
+        self.typing.retain(|_, typing| keep(&typing.started));
+        self.people.retain(|_, at| keep(at));
     }
 }
 
@@ -211,8 +246,13 @@ mod tests {
 
     use super::*;
 
-    fn key(n: u128) -> (Uuid, Uuid) {
-        (Uuid::from_u128(n), Uuid::from_u128(100))
+    /// Typist `typist` in conversation `conversation`.
+    fn key(typist: u128, conversation: u128) -> (Uuid, Uuid) {
+        (Uuid::from_u128(typist), Uuid::from_u128(100 + conversation))
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
     }
 
     #[test]
@@ -221,19 +261,66 @@ mod tests {
         let now = Instant::now();
         let mut typists = Typists::default();
 
-        assert!(typists.may_start(key(1), now, &limits));
-        assert!(!typists.is_typing(key(1), now, &limits));
-        typists.started(key(1), now);
-        assert!(!typists.may_start(key(1), now + Duration::from_millis(1999), &limits));
-        assert!(typists.may_start(key(1), now + Duration::from_secs(2), &limits));
-        assert!(typists.may_start(key(2), now, &limits));
-        assert!(typists.is_typing(key(1), now + Duration::from_millis(5999), &limits));
-        assert!(!typists.is_typing(key(1), now + Duration::from_secs(6), &limits));
+        assert!(typists.may_start(key(1, 1), now, &limits));
+        assert!(!typists.is_typing(key(1, 1), now, &limits));
+        typists.started(key(1, 1), now);
+        assert!(!typists.may_start(key(1, 1), now + ms(1999), &limits));
+        assert!(typists.may_start(key(1, 1), now + ms(2000), &limits));
+        assert!(typists.may_start(key(2, 1), now, &limits));
+        assert!(typists.is_typing(key(1, 1), now + ms(5999), &limits));
+        assert!(!typists.is_typing(key(1, 1), now + ms(6000), &limits));
 
-        // Stopping lets the next start go at once.
-        typists.stopped(key(1));
-        assert!(typists.may_start(key(1), now + Duration::from_millis(1), &limits));
-        assert!(!typists.is_typing(key(1), now + Duration::from_millis(1), &limits));
+        // Stopping ends the typing, but not the interval since the last start.
+        typists.stopped(key(1, 1));
+        assert!(!typists.is_typing(key(1, 1), now + ms(1), &limits));
+        assert!(!typists.may_start(key(1, 1), now + ms(1), &limits));
+        assert!(typists.may_start(key(1, 1), now + ms(2000), &limits));
+    }
+
+    #[test]
+    fn alternating_start_and_stop_sends_one_of_each_per_interval() {
+        let limits = Limits::default();
+        let now = Instant::now();
+        let mut typists = Typists::default();
+        let (mut starts, mut stops) = (0, 0);
+
+        // Forty messages in two seconds, as fast as a burst allows.
+        for n in 0..40 {
+            let at = now + ms(n * 50);
+            if n % 2 == 0 {
+                if typists.may_start(key(1, 1), at, &limits) {
+                    typists.started(key(1, 1), at);
+                    starts += 1;
+                }
+            } else if typists.is_typing(key(1, 1), at, &limits) {
+                typists.stopped(key(1, 1));
+                stops += 1;
+            }
+        }
+
+        assert_eq!((starts, stops), (1, 1));
+    }
+
+    #[test]
+    fn starts_across_many_conversations_go_out_once_a_second_per_person() {
+        let limits = Limits::default();
+        let now = Instant::now();
+        let mut typists = Typists::default();
+        let mut starts = Vec::new();
+
+        // A start in a different conversation every 100 ms, for three seconds.
+        for n in 0..30 {
+            let at = now + ms(n * 100);
+            let here = key(1, u128::from(n % 15));
+            if typists.may_start(here, at, &limits) {
+                typists.started(here, at);
+                starts.push(n);
+            }
+        }
+
+        assert_eq!(starts, [0, 10, 20]);
+        // Someone else isn't held back.
+        assert!(typists.may_start(key(2, 1), now + ms(50), &limits));
     }
 
     #[test]
@@ -241,15 +328,17 @@ mod tests {
         let limits = Limits::default();
         let now = Instant::now();
         let mut typists = Typists::default();
-        typists.started(key(1), now);
+        typists.started(key(1, 1), now);
         typists.forget_older_than(now, &limits);
-        typists.started(key(2), now + Duration::from_secs(5));
+        typists.started(key(2, 1), now + Duration::from_secs(5));
 
         // Within the timeout of the last clear-out nothing is looked at.
         typists.forget_older_than(now + Duration::from_secs(5), &limits);
-        assert_eq!(typists.started.len(), 2);
+        assert_eq!(typists.typing.len(), 2);
+        assert_eq!(typists.people.len(), 2);
         typists.forget_older_than(now + Duration::from_secs(7), &limits);
-        assert_eq!(typists.started.len(), 1);
-        assert!(typists.started.contains_key(&key(2)));
+        assert_eq!(typists.typing.len(), 1);
+        assert!(typists.typing.contains_key(&key(2, 1)));
+        assert_eq!(typists.people.len(), 1);
     }
 }

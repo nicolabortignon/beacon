@@ -195,6 +195,7 @@ async fn typing_goes_out_at_most_once_per_interval_and_a_stop_only_after_a_start
         db,
         Limits {
             typing_interval: Duration::from_millis(600),
+            typing_per_person: Duration::from_millis(300),
             ..test_limits()
         },
     );
@@ -220,11 +221,62 @@ async fn typing_goes_out_at_most_once_per_interval_and_a_stop_only_after_a_start
     typing_start(&mut adas, &direct).await;
     bos.event("typing.started").await;
 
-    // Stopping lets the next start through at once.
+    // A stop ends the typing, once, but doesn't reset the interval since the last start.
     typing_stop(&mut adas, &direct).await;
     bos.event("typing.stopped").await;
     typing_start(&mut adas, &direct).await;
+    typing_stop(&mut adas, &direct).await;
+    bos.assert_quiet(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    typing_start(&mut adas, &direct).await;
     bos.event("typing.started").await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn alternating_or_spreading_typing_signals_cannot_flood_anyone(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let cy = app.person("Cy Twombly", "member").await;
+    let mut chats = Vec::new();
+    for name in ["One", "Two", "Three"] {
+        let chat = app.group_chat(&ada, &[&bo, &cy], Some(name)).await;
+        app.say(&ada, &chat, "Morning").await;
+        chats.push(chat);
+    }
+    let server = TestServer::start(&app).await;
+    let mut adas = server.ready(&ada).await;
+    let mut bos = server.ready(&bo).await;
+    let mut cys = server.ready(&cy).await;
+
+    // Start, stop, start, stop... as fast as the socket takes them: one of each goes out.
+    for _ in 0..10 {
+        typing_start(&mut adas, &chats[0]).await;
+        typing_stop(&mut adas, &chats[0]).await;
+    }
+    assert_eq!(
+        bos.event("typing.started").await,
+        typing_data(&chats[0], &ada)
+    );
+    assert_eq!(
+        bos.event("typing.stopped").await,
+        typing_data(&chats[0], &ada)
+    );
+    bos.assert_quiet(QUIET).await;
+
+    // Starts spread across conversations: one a second per person, wherever.
+    for _ in 0..2 {
+        for chat in &chats {
+            typing_start(&mut cys, chat).await;
+        }
+    }
+    assert_eq!(
+        adas.event("typing.started").await,
+        typing_data(&chats[0], &cy)
+    );
+    adas.assert_quiet(QUIET).await;
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

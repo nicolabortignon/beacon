@@ -64,8 +64,11 @@ pub struct Limits {
     pub client_flood_window: Duration,
     /// Typing signals waiting for the ephemeral worker; more are dropped.
     pub typing_queue: usize,
-    /// At most one `typing.started` per typist per conversation this often.
+    /// At most one `typing.started` per typist per conversation this often, whatever stops
+    /// come between.
     pub typing_interval: Duration,
+    /// At most one `typing.started` per typist, across all their conversations, this often.
+    pub typing_per_person: Duration,
     /// How long receivers show someone as typing after their last `typing.started`; a
     /// `typing.stop` later than this is for nobody.
     pub typing_timeout: Duration,
@@ -102,6 +105,7 @@ impl Default for Limits {
             client_flood_window: Duration::from_secs(60),
             typing_queue: 1024,
             typing_interval: Duration::from_secs(2),
+            typing_per_person: Duration::from_secs(1),
             typing_timeout: Duration::from_secs(6),
             presence_grace: Duration::from_secs(30),
             presence_check: Duration::from_secs(5),
