@@ -1,9 +1,12 @@
 import type {ReactionSummary, Reactor} from '@beacon/core';
+// The style macro's functions, called as plain functions, name the classes a macro call would make.
+import {css, style} from '@react-spectrum/s2/style';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {admin, colleagues, member, owner, summaryOf} from '../../test/fixtures';
 import {json, problem} from '../../test/mockApi';
 import {renderComponent} from '../../test/renderComponent';
+import {hitArea} from '../../ui/hitArea';
 import {ReactionSummaryButton} from './ReactionSummary';
 import {noReactions} from './reactions';
 
@@ -15,6 +18,11 @@ const mixed: ReactionSummary = {
   total: 7,
   viewerReaction: null
 };
+
+// The classes a style sets, without the marker each style() call adds for itself.
+function classesOf(styles: string): string[] {
+  return styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+}
 
 function reactor(user: typeof owner, type: Reactor['type']): Reactor {
   return {user: summaryOf(user), type, reactedAt: '2026-12-30T10:00:00Z'};
@@ -34,6 +42,25 @@ describe('ReactionSummaryButton', () => {
 
     const button = screen.getByRole('button', {name: '7 reactions: Like, Love and Celebrate'});
     expect(button.textContent).toBe('👍❤️🎉7');
+  });
+
+  it('can be pressed over at least 24px square: 44px on touch screens, 40px beside a comment’s buttons', () => {
+    renderComponent(
+      <>
+        <ReactionSummaryButton target={{kind: 'post', id: POST}} summary={mixed} />
+        <ReactionSummaryButton size="S" target={{kind: 'comment', id: POST}} summary={mixed} />
+      </>
+    );
+
+    const [onPost, onComment] = screen
+      .getAllByRole('button', {name: /7 reactions/})
+      .map(button => button.className.split(' '));
+    // ui/hitArea.test.ts: the area is a pseudo-element centred on the pill, which is its box.
+    expect(onPost).toContain(css(hitArea(24, 44)));
+    expect(onComment).toContain(css(hitArea(24, 40)));
+    for (const classes of [onPost, onComment]) {
+      expect(classes).toEqual(expect.arrayContaining(classesOf(style({position: 'relative'}))));
+    }
   });
 
   it('opens “Who reacted”, with everyone first and a tab for each reaction used', async () => {
