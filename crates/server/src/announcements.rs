@@ -372,6 +372,7 @@ struct AnnouncementRow {
     group_posting: GroupPosting,
     group_is_company: bool,
     group_archived: bool,
+    group_deleted: bool,
     viewer_role: Option<String>,
     acknowledged_at: Option<OffsetDateTime>,
 }
@@ -387,7 +388,8 @@ macro_rules! select_announcements {
                 au.job_title as author_job_title, au.department as author_department, \
                 g.id as group_id, g.name as group_name, g.privacy as group_privacy, \
                 g.posting as group_posting, g.is_company as group_is_company, \
-                g.archived_at is not null as group_archived, vm.role as viewer_role, \
+                g.archived_at is not null as group_archived, \
+                g.deleted_at is not null as group_deleted, vm.role as viewer_role, \
                 k.acknowledged_at \
          from announcements a join posts p on p.id = a.post_id \
          join groups g on g.id = p.group_id join users au on au.id = p.author_id \
@@ -415,6 +417,7 @@ impl AnnouncementRow {
             posting: self.group_posting,
             is_company: self.group_is_company,
             archived: self.group_archived,
+            deleted: self.group_deleted,
         }
     }
 
@@ -496,31 +499,13 @@ impl AnnouncementRow {
     }
 }
 
-/// What joins two lines of an excerpt when the first doesn't end in a [`PAUSES`] character.
-const SEPARATOR: &str = " · ";
-
-/// Punctuation that ends a line of an excerpt with a pause already, so a plain space is enough
-/// before the next: sentence punctuation, the ellipsis and the comma, in their ASCII,
-/// full-width, ideographic, Arabic and Devanagari forms.
-const PAUSES: &[char] = &[
-    '.', '!', '?', ':', ';', ',', '…', '。', '｡', '．', '！', '？', '：', '；', '，', '、', '؟',
-    '،', '؛', '۔', '।', '॥',
-];
-
-/// Closing quotes and brackets, which may follow the punctuation that ends a line: `"Yes."`,
-/// `(See below.)`.
-const CLOSERS: &[char] = &[
-    '"', '\'', ')', ']', '}', '”', '’', '»', '›', '）', '］', '｝', '」', '』', '〉', '》', '】',
-];
-
 /// The start of a post body as plain text on one line, for an announcement titled `title`.
 ///
 /// - Markdown is left out and mentions read `@Name`, as in [`content::Extracted::plain_text`].
-/// - Each line a reader sees (a heading, paragraph, list item or code block, or a line of one
-///   after a line break, which Beacon Markdown shows) has its whitespace collapsed to single
-///   spaces. Lines are joined with " · " so they don't run together, or with a plain space after
-///   a line that ends in [`PAUSES`] punctuation, closing quotes and brackets aside. That includes
-///   the comma: "Dear all," reads on into the next line, and ", ·" would look cluttered.
+/// - Its lines are kept apart as [`content::excerpt_lines`] keeps them: each line a reader sees
+///   (a heading, paragraph, list item or code block, or a line of one after a line break, which
+///   Beacon Markdown shows) has its whitespace collapsed to single spaces, and lines are joined
+///   with " · ", or with a plain space after one that ends in sentence punctuation or a comma.
 /// - A first block that is a heading repeating the title (ignoring case and whitespace) is left
 ///   out: the banner shows the title right above. Later headings stay.
 /// - It's cut at a word to at most [`MAX_EXCERPT`] characters, "…" included, never right after a
@@ -533,36 +518,8 @@ pub(crate) fn excerpt(body: &str, title: &str) -> String {
         .filter(|block| block.text.chars().any(|c| !c.is_whitespace()))
         .peekable();
     blocks.next_if(|block| block.kind == BlockKind::Heading && same_words(&block.text, title));
-    let mut text = String::new();
-    let mut length = 0;
-    for line in blocks.flat_map(|block| block.text.split('\n')) {
-        let mut words = line.split_whitespace().peekable();
-        if words.peek().is_none() {
-            continue;
-        }
-        if !text.is_empty() {
-            let join = if text.trim_end_matches(CLOSERS).ends_with(PAUSES) {
-                " "
-            } else {
-                SEPARATOR
-            };
-            text.push_str(join);
-            length += join.chars().count();
-        }
-        for (index, word) in words.enumerate() {
-            if index > 0 {
-                text.push(' ');
-                length += 1;
-            }
-            text.push_str(word);
-            length += word.chars().count();
-        }
-        // Enough to cut: the rest of a long body needn't be read.
-        if length > MAX_EXCERPT {
-            break;
-        }
-    }
-    if length <= MAX_EXCERPT {
+    let text = content::excerpt_lines(blocks.map(|block| block.text.as_str()), MAX_EXCERPT);
+    if text.chars().count() <= MAX_EXCERPT {
         return text;
     }
     // Room for the ellipsis, then back to the end of the last whole word, if there is one.
@@ -576,9 +533,7 @@ pub(crate) fn excerpt(body: &str, title: &str) -> String {
             _ => cut.as_str(),
         }
     };
-    let kept = kept.trim_end();
-    let kept = kept.strip_suffix(SEPARATOR.trim_end()).unwrap_or(kept);
-    format!("{}…", kept.trim_end())
+    format!("{}…", content::trim_dangling_separator(kept))
 }
 
 /// Whether `a` and `b` have the same words, ignoring case.

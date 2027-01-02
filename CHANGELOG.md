@@ -11,7 +11,23 @@ Admin › Organisation: owners and admins rename the organisation and give it a 
 
 ### Added
 - Admin › Organisation, a new tab for owners and admins: change the organisation's name (checked as setup checks it), and give it a logo by dragging an image in or choosing one (PNG, JPEG, GIF or WebP, at least 96 pixels on its longest side; SVG isn't accepted). Beacon remakes the logo as two transparent squares, 96 and 192 pixels, in its sandboxed image worker, fitting a wide logo into the square with space above and below rather than squeezing or cropping it. The page previews both sizes on a light and a dark background, and Remove logo brings back Beacon's wordmark. Renaming, setting and removing the logo are recorded in the audit log ("Updated the organisation"), at most 20 changes a minute.
-- `GET /api/v1/setup` gains `orgLogo`, and the logo's squares are served without signing in, so the sign-in screen can show them, but only while they're the logo: a replaced or removed logo stops being served at once. Showing the logo and name in the header and on the sign-in screen comes next, in the app's shell. New API: `PATCH /admin/organisation`, `PUT` and `DELETE /admin/organisation/logo`, `GET /organisation/logo/{id}/{size}`.
+- `GET /setup` gains `orgLogo`, and the logo's squares are served without signing in, so the sign-in screen can show them, but only while they're the logo: a replaced or removed logo stops being served at once. Showing the logo and name in the header and on the sign-in screen comes next, in the app's shell. New API: `PATCH /admin/organisation`, `PUT` and `DELETE /admin/organisation/logo`, `GET /organisation/logo/{id}/{size}`.
+
+## [0.0.45] - 2027-01-02
+
+Admin › Groups: owners and admins delete groups nobody needs, after typing the group's name, and restore them if they change their mind; and someone made a group's admin is now told (Fomalhaut, part 2 of 3).
+
+### Added
+- Owners and admins delete a group from Admin › Groups, after typing its name to confirm (spaces around it and capital letters don't matter), whatever the group holds. Deleting hides the group from everyone, everywhere in Beacon, its own admins and members included: its page, posts, comments and attachments, search results, hashtags, saved posts and notifications about it all go, and its members' apps drop it at once. Nothing in it is removed, so it can be restored: the State filter's new "Deleted" choice lists deleted groups with when and by whom, and Restore brings a group back exactly as it was (its members and their roles, posts, saves, requests to join, and archived if it was archived). For now deleted groups stay restorable until someone restores them; removing them for good after 30 days comes with retention, later. Secret groups you aren't in and the company group can't be deleted. Any owner or admin can restore any deleted group, a secret group they aren't in included (it stays hidden from them), so a secret group can't be stranded when whoever deleted it is demoted or leaves. Deleting and restoring are recorded in the audit log ("Deleted a group", "Restored a group"), which keeps a deleted group's entries, names it as "(deleted group)" and doesn't link to it, and they share the limit of 60 changes a minute with the page's other actions. New API: `POST /admin/groups/{id}/delete` and `POST /admin/groups/{id}/restore`.
+- Moderation and deleted groups: owners and admins keep the cases about a deleted group's posts and comments, which say the group was deleted (and which one, if they could see it), and can still decide them. The group's own admins and moderators lose those cases while it's deleted and get them back when it's restored, with anything decided meanwhile: content removed while the group was deleted stays removed. The group's posts can't be reported while it's deleted, and a removed post there answers like any other post that doesn't exist.
+- Someone appointed as a group's admin from Admin › Groups is told: "Ana Lima made you an admin of Design", which opens the group, on the web and in the mobile app. Nobody is told about appointing themselves.
+
+## [0.0.44] - 2027-01-02
+
+Notification and chat previews keep their lines apart.
+
+### Fixed
+- The preview text of notifications and of conversations in the chat list is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line, as in announcement banners. A conversation's preview looks like this as soon as a new message arrives, on the web and in the mobile app, not only after the list reloads.
 
 ## [0.0.43] - 2027-01-02
 

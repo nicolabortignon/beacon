@@ -28,7 +28,7 @@ import {PageLayout} from '../app/PageLayout';
 import {PRIVACY_LABELS, PrivacyIcon} from '../groups/privacy';
 import {GroupActions} from '../groups-admin/GroupActions';
 import {errorMessage} from '../lib/errors';
-import {formatDate, formatRelativeTime, plural} from '../lib/format';
+import {formatDate, formatDateTime, formatRelativeTime, plural} from '../lib/format';
 import {adminGroupsQuery, groupLabel, hiddenCreated, STATE_LABELS} from '../lib/groupsAdmin';
 import {groupHref} from '../lib/links';
 import {useCurrentUser} from '../lib/session';
@@ -48,6 +48,8 @@ const mono = style({
 const quiet = style({color: 'gray-700'});
 
 const nameCell = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8});
+// A deleted group's state, with when and by whom under it.
+const stateCell = style({display: 'flex', flexDirection: 'column', alignItems: 'start', gap: 2});
 const privacyCell = style({display: 'inline-flex', alignItems: 'center', gap: 4});
 
 // Filters sit side by side while they fit, then wrap.
@@ -71,7 +73,8 @@ function announcedGroups(count: number): string {
 /**
  * Admin › Groups (Fomalhaut): every group in the organisation, filtered by what the address says
  * (see groupsFiltersFrom), with the groups nobody runs flagged, and each group's actions. Secret
- * groups the reader isn't in are listed without their name.
+ * groups the reader isn't in are listed without their name. Deleted groups are listed only under
+ * the Deleted state, to be restored.
  */
 export function AdminGroupsPage() {
   const user = useCurrentUser();
@@ -84,6 +87,9 @@ export function AdminGroupsPage() {
   const searchArea = useRef<HTMLElement>(null);
   const {showMore, controls} = useShowMore(groups, items, area);
   const isFiltered = Object.values(filters).some(value => value !== undefined);
+  // The Deleted state, and no other filter: the empty list says what it's for.
+  const onlyDeleted =
+    filters.state === 'deleted' && !filters.q && !filters.privacy && !filters.needsAdmin;
 
   function filter(changes: Partial<AdminGroupsFilters>) {
     void navigate({
@@ -113,7 +119,10 @@ export function AdminGroupsPage() {
   return (
     <PageLayout
       title="Groups"
-      description="Every group in your organisation: find groups nobody runs, appoint admins, and archive groups that are done.">
+      description={
+        'Every group in your organisation: find groups nobody runs, appoint admins, archive ' +
+        'groups that are done, and delete or restore groups.'
+      }>
       {withoutAdmin > 0 && !filters.needsAdmin && (
         <InlineAlert variant="notice">
           <Heading>{`${plural(withoutAdmin, 'group has', 'groups have')} no admin`}</Heading>
@@ -157,6 +166,7 @@ export function AdminGroupsPage() {
           <PickerItem id="any">Any state</PickerItem>
           <PickerItem id="active">{STATE_LABELS.active}</PickerItem>
           <PickerItem id="archived">{STATE_LABELS.archived}</PickerItem>
+          <PickerItem id="deleted">{STATE_LABELS.deleted}</PickerItem>
         </Picker>
         <Checkbox
           isSelected={filters.needsAdmin === true}
@@ -203,7 +213,12 @@ export function AdminGroupsPage() {
             <TableBody
               items={items}
               renderEmptyState={() =>
-                isFiltered ? (
+                onlyDeleted ? (
+                  <IllustratedMessage>
+                    <Heading>No deleted groups</Heading>
+                    <Content>Groups you delete appear here, and can be restored.</Content>
+                  </IllustratedMessage>
+                ) : isFiltered ? (
                   <IllustratedMessage>
                     <Heading>No groups match these filters</Heading>
                     <Content>Try other filters, or clear them to see every group.</Content>
@@ -230,11 +245,7 @@ export function AdminGroupsPage() {
                     </span>
                   </Cell>
                   <Cell>
-                    {group.archivedAt ? (
-                      <StatusLight variant="neutral">{STATE_LABELS.archived}</StatusLight>
-                    ) : (
-                      <StatusLight variant="positive">{STATE_LABELS.active}</StatusLight>
-                    )}
+                    <State group={group} />
                   </Cell>
                   <Cell>
                     {group.memberCount === null ? (
@@ -326,11 +337,38 @@ function Name({group}: {group: AdminGroup}) {
   }
   return (
     <span className={nameCell}>
-      <Link href={groupHref(group.id)} isQuiet>
-        {groupLabel(group)}
-      </Link>
+      {/* A deleted group's page is gone until it's restored. */}
+      {group.deletedAt ? (
+        groupLabel(group)
+      ) : (
+        <Link href={groupHref(group.id)} isQuiet>
+          {groupLabel(group)}
+        </Link>
+      )}
       {badges}
     </span>
+  );
+}
+
+/** Active, archived, or deleted with when and by whom. */
+function State({group}: {group: AdminGroup}) {
+  if (group.deletedAt) {
+    return (
+      <span className={stateCell}>
+        <StatusLight variant="negative">{STATE_LABELS.deleted}</StatusLight>
+        <time dateTime={group.deletedAt} className={mono}>
+          {formatDateTime(group.deletedAt)}
+        </time>
+        {group.deletedBy && (
+          <span className={mono}>{`by ${group.deletedBy.displayName}`}</span>
+        )}
+      </span>
+    );
+  }
+  return group.archivedAt ? (
+    <StatusLight variant="neutral">{STATE_LABELS.archived}</StatusLight>
+  ) : (
+    <StatusLight variant="positive">{STATE_LABELS.active}</StatusLight>
   );
 }
 

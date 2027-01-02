@@ -3,7 +3,15 @@
 // list, a page at a time, with background checks that bring new notifications in on top. Pure, so it
 // can be unit-tested in Node.
 
-import { NOTIFICATION_LIMITS, notificationDestination, notificationSummary, type ListedNotification, type Page, type UnreadCounts } from '@beacon/core';
+import {
+  NOTIFICATION_LIMITS,
+  notificationDestination,
+  notificationSummary,
+  type ListedNotification,
+  type NotificationDestination,
+  type Page,
+  type UnreadCounts,
+} from '@beacon/core';
 import { createListReducer, type ListAction, type ListState } from './pagedList';
 import { formatTimeAgo, parseTime } from './time';
 
@@ -232,18 +240,31 @@ export function notificationRow(notification: ListedNotification, now: number): 
     excerpt: notification.excerpt,
     time: created === null ? '' : formatTimeAgo(created, now),
     isUnread: notification.readAt === null,
-    accessibilityHint: notificationDestination(notification).commentId === null ? 'Opens the post' : 'Opens the comment',
+    accessibilityHint: hintFor(notificationDestination(notification)),
   };
 }
 
-/** The post's screen, showing the comment (and the reply in its thread) a notification is about. */
-export interface NotificationRoute {
-  readonly pathname: '/posts/[id]';
-  readonly params: { readonly id: string; readonly commentId?: string; readonly replyId?: string };
+/** What opening a notification does, for screen readers. */
+function hintFor(destination: NotificationDestination): string {
+  if (destination.kind === 'group') return 'Opens the group';
+  return destination.commentId === null ? 'Opens the post' : 'Opens the comment';
 }
 
+/**
+ * The post's screen, showing the comment (and the reply in its thread) a notification is about; or
+ * the group's, for a notification about the group itself.
+ */
+export type NotificationRoute =
+  | {
+      readonly pathname: '/posts/[id]';
+      readonly params: { readonly id: string; readonly commentId?: string; readonly replyId?: string };
+    }
+  | { readonly pathname: '/groups/[id]'; readonly params: { readonly id: string } };
+
 export function notificationRoute(notification: ListedNotification): NotificationRoute {
-  const { postId, commentId, replyId } = notificationDestination(notification);
+  const destination = notificationDestination(notification);
+  if (destination.kind === 'group') return { pathname: '/groups/[id]', params: { id: destination.groupId } };
+  const { postId, commentId, replyId } = destination;
   const params: { id: string; commentId?: string; replyId?: string } = { id: postId };
   if (commentId !== null) params.commentId = commentId;
   if (replyId !== null) params.replyId = replyId;

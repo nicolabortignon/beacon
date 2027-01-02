@@ -66,11 +66,13 @@ export function markAllNotificationsRead(
 
 /**
  * A notification. A kind the app doesn't know (from a newer server) reads as `unknown`, shown in
- * general words (see `notificationSummary`); one without who did it, where, or the post it leads to
- * is dropped.
+ * general words (see `notificationSummary`); one without who did it or where is dropped. Without a
+ * post (`group_admin_appointed`) it's about the group, and opens the group.
  */
 export function parseNotification(data: unknown): ListedNotification | undefined {
-  if (!isRecord(data) || typeof data.id !== 'string' || typeof data.postId !== 'string' || typeof data.createdAt !== 'string') return undefined;
+  if (!isRecord(data) || typeof data.id !== 'string' || typeof data.createdAt !== 'string') return undefined;
+  const postId = nullableText(data.postId);
+  if (postId === undefined) return undefined;
   const actor = parseUserSummary(data.actor);
   const group = parseGroupRef(data.group);
   const commentId = nullableText(data.commentId);
@@ -87,7 +89,7 @@ export function parseNotification(data: unknown): ListedNotification | undefined
   ) {
     return undefined;
   }
-  const fields = { id: data.id, actor, group, postId: data.postId, commentId, commentParentId, excerpt, createdAt: data.createdAt, readAt };
+  const fields = { id: data.id, actor, group, postId, commentId, commentParentId, excerpt, createdAt: data.createdAt, readAt };
   if (isNotificationKind(data.kind)) return { ...fields, kind: data.kind };
   return typeof data.kind === 'string' ? { ...fields, kind: 'unknown', rawKind: data.kind } : { ...fields, kind: 'unknown' };
 }
