@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Chat messages on the server can carry images and files, which only the people in the conversation who can see the message can open (Bellatrix, part 1: chat attachments, server).
+
+### Added
+- Chat attachments on the server (not yet in the apps): a message can carry up to 10 images and files, uploaded as for posts (images are cleaned in the sandboxed image worker, with their location removed), with a description on each image, and no text at all if you like. They can't be changed once sent. Only the people in the conversation whose history includes the message can open them: not someone added afterwards, not the organisation's owners and admins, not moderators, and not even the person who sent them once they've left. They stop loading the moment their message is removed or you leave the conversation, even from the browser's cache, and the files of messages that go (a conversation everyone has left, say) are deleted within the hour.
+- A reported chat message's snapshot lists what its attachments were (names, types, sizes and descriptions), never the files, as for posts.
+- The API: `SendMessageRequest.attachments`, `ConversationMessage.attachments` (in `message.created` too) and `ConversationMessagePreview.attachmentCount`; `GET /media/{id}/{variant}` serves chat attachments `Cache-Control: private, no-cache`, so every display checks they may still be read.
+
 ## [0.0.50] - 2027-01-02
 
 People who report something hear what came of it, authors hear when a moderator removes their post, comment or message, and a removed comment stays in its thread as "Removed by a moderator" with its replies (Eltanin, part 3 of 3).
