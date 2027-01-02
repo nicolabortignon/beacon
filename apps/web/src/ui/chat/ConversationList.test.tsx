@@ -39,11 +39,11 @@ const allHands: ConversationItem = {
   id: 'c4',
   name: 'All hands',
   members: [
-    {id: 'priya', name: 'Priya Raman'},
-    {id: 'theo', name: 'Theo Mensah'},
-    {id: 'ada', name: 'Ada Lovelace'},
-    {id: 'ben', name: 'Ben Okafor'},
-    {id: 'cy', name: 'Cy Twombly'}
+    {id: 'priya', name: 'Priya Raman', photo: null},
+    {id: 'theo', name: 'Theo Mensah', photo: null},
+    {id: 'ada', name: 'Ada Lovelace', photo: null},
+    {id: 'ben', name: 'Ben Okafor', photo: null},
+    {id: 'cy', name: 'Cy Twombly', photo: null}
   ],
   memberCount: 20,
   excerpt: 'Priya Raman: slides are up',
@@ -57,8 +57,8 @@ const trio: ConversationItem = {
   id: 'c5',
   name: 'Priya Raman and Theo Mensah',
   members: [
-    {id: 'priya', name: 'Priya Raman'},
-    {id: 'theo', name: 'Theo Mensah'}
+    {id: 'priya', name: 'Priya Raman', photo: null},
+    {id: 'theo', name: 'Theo Mensah', photo: null}
   ],
   memberCount: 3,
   lastActivityAt: minutesAgo(30),
@@ -203,6 +203,34 @@ describe('ConversationList', () => {
     expect(within(person!).getByText('AL').dataset.hue).toBeDefined();
     expect(within(person!).queryByText(/^\+\d+$/)).toBeNull();
     expect(within(group!).getByText('OT').dataset.hue).toBeUndefined();
+  });
+
+  it('shows a one-to-one’s photo and group members’ photos, with initials for those without', () => {
+    const photo = (id: string) => ({
+      thumb: `/api/v1/media/${id}/thumb`,
+      large: `/api/v1/media/${id}/large`
+    });
+    const withPhotos: ConversationItem[] = [
+      {...direct, avatarPhoto: photo('ada-photo')},
+      {
+        ...allHands,
+        members: [
+          {id: 'priya', name: 'Priya Raman', photo: photo('priya-photo')},
+          {id: 'theo', name: 'Theo Mensah', photo: null}
+        ]
+      }
+    ];
+    renderList(withPhotos);
+    const [person, group] = rows();
+
+    expect(person!.querySelector('img')?.getAttribute('src')).toBe(photo('ada-photo').thumb);
+    const groupAvatars = within(group!).getByText('+17').parentElement!;
+    expect(groupAvatars.getAttribute('aria-hidden')).toBe('true');
+    expect(
+      Array.from(groupAvatars.querySelectorAll('img')).map(image => image.getAttribute('src'))
+    ).toEqual([photo('priya-photo').thumb]);
+    // Theo has no photo: his one initial, in his colour, in the same row.
+    expect(within(groupAvatars).getByText('T').dataset.hue).toBeDefined();
   });
 
   it('opens a conversation by click or keyboard, and tells the page which', async () => {

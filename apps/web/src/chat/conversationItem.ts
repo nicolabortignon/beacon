@@ -38,9 +38,9 @@ export function otherPerson(conversation: Conversation) {
 }
 
 /**
- * A conversation as `ConversationList` shows it: a one-to-one with the other person's colour, a
- * group with its listed members (up to 5, those there longest first) and its size, for the
- * overlapping initials and their "+N".
+ * A conversation as `ConversationList` shows it: a one-to-one with the other person's colour and
+ * photo, a group with its listed members (up to 5, those there longest first) and its size, for the
+ * overlapping avatars and their "+N".
  */
 export function conversationItem(conversation: Conversation, readerId: string): ConversationItem {
   const deletion = lastMessageDeletion(conversation);
@@ -48,8 +48,13 @@ export function conversationItem(conversation: Conversation, readerId: string): 
     id: conversation.id,
     name: conversationTitle(conversation),
     avatarId: otherPerson(conversation)?.user.id,
+    avatarPhoto: otherPerson(conversation)?.user.photo,
     ...(conversation.kind === 'group' && {
-      members: conversation.members.map(({user}) => ({id: user.id, name: user.displayName})),
+      members: conversation.members.map(({user}) => ({
+        id: user.id,
+        name: user.displayName,
+        photo: user.photo
+      })),
       memberCount: conversation.memberCount
     }),
     excerpt: excerptLine(conversation, readerId),

@@ -10,6 +10,7 @@ import {
   owner
 } from '../test/chatFixtures';
 import {summaryOf} from '../test/fixtures';
+import {personPhoto, withPhoto} from '../test/mockApi';
 import {excerptOf, parsedBody} from './body';
 import {
   conversationItem,
@@ -34,6 +35,7 @@ describe('conversationItem', () => {
       id: directFixture().id,
       name: 'Theo Mensah',
       avatarId: member.id,
+      avatarPhoto: null,
       excerpt: 'Message number 1',
       lastActivityAt: messageTime(1),
       unreadCount: 3,
@@ -54,10 +56,23 @@ describe('conversationItem', () => {
   it('gives a group’s members, in the server’s order, and its size, the reader included', () => {
     const item = conversationItem(groupChatFixture(2, {memberCount: 20}), owner.id);
     expect(item.members).toEqual([
-      {id: admin.id, name: 'Priya Raman'},
-      {id: member.id, name: 'Theo Mensah'}
+      {id: admin.id, name: 'Priya Raman', photo: null},
+      {id: member.id, name: 'Theo Mensah', photo: null}
     ]);
     expect(item.memberCount).toBe(20);
+  });
+
+  it('carries the other person’s photo, and each member’s, for their avatars', () => {
+    const direct = directFixture(1, {members: [memberOf(withPhoto(member, 3))]});
+    const group = groupChatFixture(2, {
+      members: [memberOf(withPhoto(admin, 2)), memberOf(member)]
+    });
+
+    expect(conversationItem(direct, owner.id).avatarPhoto).toEqual(personPhoto(3));
+    expect(conversationItem(group, owner.id).members?.map(person => person.photo)).toEqual([
+      personPhoto(2),
+      null
+    ]);
   });
 });
 
