@@ -204,6 +204,350 @@
         ]
       }
     },
+    "/api/v1/admin/groups": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Groups",
+        "description": "Every group in the organisation, for owners and admins: by name, a page at a time, filtered\nby privacy, state, whether it has an active admin and a search of names. Secret groups the\ncaller isn't in are listed without their name or last post, after the others, and never match\na search.",
+        "operationId": "listAdminGroups",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches group names anywhere, ignoring case. Secret groups the caller isn't in never\nmatch.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "design"
+          },
+          {
+            "name": "privacy",
+            "in": "query",
+            "description": "Only groups with this privacy.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/GroupPrivacy"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only active groups, or only archived ones.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/GroupState"
+            }
+          },
+          {
+            "name": "needsAdmin",
+            "in": "query",
+            "description": "`true`: only groups without an active admin; `false`: only groups with one.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 100 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of groups.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGroupsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `q`, `privacy`, `state`, `needsAdmin`, `cursor` or `limit`, each named.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{id}/admins": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Appoint a group admin",
+        "description": "Makes a member of a group its admin. In a group the caller can see, they name an active\nmember (`userId`); in a group without an active admin they may leave it out, and the member\nthere longest (a moderator first) is appointed. In a secret group the caller isn't in, only\nthe latter, and only while it has no active admin. Never the company group. Appointing\nsomeone already an admin changes nothing.",
+        "operationId": "appointGroupAdmin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppointGroupAdminRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The group, with its new admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGroup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin; in a secret group the caller isn't in, a member named, or an admin there already; or nobody left who could be appointed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `userId` isn't an active member, or is needed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{id}/privacy": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change a group's privacy",
+        "description": "Moves a group the caller can see to another privacy, by the group admins' own rule: it can\nalways become more private, and less private only while it has no posts\n(`privacy_widening`). The company group stays open (`company_group`). Making it secret\ncancels its pending requests to join; a caller who isn't a member then sees it as hidden.\nSetting the privacy it has changes nothing.",
+        "operationId": "changeGroupPrivacy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeGroupPrivacyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The group, as the caller now sees it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGroup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`privacy_widening` or `company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/people": {
       "get": {
         "tags": [
@@ -9381,6 +9725,154 @@
         },
         "additionalProperties": false
       },
+      "AdminGroup": {
+        "type": "object",
+        "description": "A group as the admin console lists it.",
+        "required": [
+          "id",
+          "name",
+          "privacy",
+          "isCompany",
+          "isSample",
+          "isHidden",
+          "archivedAt",
+          "createdAt",
+          "memberCount",
+          "adminCount",
+          "lastPostAt",
+          "viewerRole",
+          "viewer"
+        ],
+        "properties": {
+          "adminCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active admins (in a real group, sample people don't count). 0: nobody runs the group."
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isCompany": {
+            "type": "boolean"
+          },
+          "isHidden": {
+            "type": "boolean",
+            "description": "A secret group the caller isn't in: no name, member count or last post, and the only thing\nto do is have an admin appointed while it has none."
+          },
+          "isSample": {
+            "type": "boolean",
+            "description": "Made-up groups from sample data."
+          },
+          "lastPostAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the latest post was written; `null` without posts, and for hidden groups."
+          },
+          "memberCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Active members; `null` for hidden groups (joining an open group and leaving aren't\naudited, so the count would say more than the audit log does)."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a secret group the caller isn't in: they see that it exists, not what it's\ncalled.",
+            "example": "Design"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/AdminGroupViewer"
+          },
+          "viewerRole": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupRole",
+                "description": "The caller's role in the group, or `null` when they aren't a member."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AdminGroupViewer": {
+        "type": "object",
+        "description": "What the caller may do to a group from the console. The server decides; the console offers\nonly these, and the server still has the final say.",
+        "required": [
+          "canAppointAdmin",
+          "canArchive",
+          "privacyOptions"
+        ],
+        "properties": {
+          "canAppointAdmin": {
+            "type": "boolean"
+          },
+          "canArchive": {
+            "type": "boolean",
+            "description": "Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`)."
+          },
+          "privacyOptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupPrivacy"
+            },
+            "description": "The privacies it may move to, most open first; empty when none."
+          }
+        }
+      },
+      "AdminGroupsPage": {
+        "type": "object",
+        "description": "A page of the admin console's groups.",
+        "required": [
+          "items",
+          "nextCursor",
+          "withoutAdmin"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminGroup"
+            },
+            "description": "By name; secret groups the caller isn't in come last, by creation."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "withoutAdmin": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many groups have no active admin, across the organisation, whatever the filters."
+          }
+        }
+      },
       "AdminPeoplePage": {
         "type": "object",
         "description": "A page of the admin console's people.",
@@ -9812,6 +10304,18 @@
           }
         }
       },
+      "AppointGroupAdminRequest": {
+        "type": "object",
+        "description": "Appoint a group admin.",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "An active member of the group. Leave it out, in a group without an active admin, to\nappoint the member there longest (a moderator first); in a secret group you aren't in,\nthat's the only way."
+          }
+        },
+        "additionalProperties": false
+      },
       "Attachment": {
         "type": "object",
         "description": "A photo or file on a post, or an upload not attached yet.",
@@ -9933,6 +10437,7 @@
           "group.role_changed",
           "group.request_approved",
           "group.request_declined",
+          "group.admin_appointed",
           "post.removed",
           "post.pinned",
           "post.unpinned",
@@ -10082,6 +10587,20 @@
         "properties": {
           "role": {
             "$ref": "#/components/schemas/ChatRole"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangeGroupPrivacyRequest": {
+        "type": "object",
+        "description": "A group's new privacy.",
+        "required": [
+          "privacy"
+        ],
+        "properties": {
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy",
+            "description": "A group can always become more private; it becomes less private only while it has no\nposts."
           }
         },
         "additionalProperties": false
@@ -11113,6 +11632,14 @@
           "admin",
           "moderator",
           "member"
+        ]
+      },
+      "GroupState": {
+        "type": "string",
+        "description": "Whether a group is archived, as a filter.",
+        "enum": [
+          "active",
+          "archived"
         ]
       },
       "GroupSummary": {
@@ -14447,7 +14974,7 @@
     },
     {
       "name": "admin",
-      "description": "Running the organisation: people (their roles, deactivating and reactivating them, and invited people's invites) and the audit log, for owners and admins, and sample data, for owners."
+      "description": "Running the organisation: people (their roles, deactivating and reactivating them, and invited people's invites), groups (every group, appointing admins, privacy) and the audit log, for owners and admins, and sample data, for owners."
     }
   ]
 }

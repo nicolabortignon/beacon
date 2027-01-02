@@ -28,7 +28,7 @@ use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
 use crate::policy::{self, Actor, GroupFacts, sql_can_see_group};
 use crate::realtime::{self, Change, Scope};
-use crate::users::{OrgRole, User};
+use crate::users::{self, OrgRole, User};
 use crate::{AppState, validate};
 
 /// Longest group name, in characters.
@@ -937,12 +937,7 @@ pub(crate) async fn update(
     let privacy = update.privacy.unwrap_or(current.privacy);
     let posting = update.posting.unwrap_or(current.posting);
     if privacy.audience() > current.privacy.audience() {
-        let has_posts: bool = sqlx::query_scalar(
-            "select exists (select 1 from posts where group_id = $1 and deleted_at is null)",
-        )
-        .bind(current.id)
-        .fetch_one(&mut *tx)
-        .await?;
+        let has_posts = has_posts(&mut tx, current.id).await?;
         policy::change_privacy(&facts, &actor, privacy, has_posts)?;
     } else {
         policy::change_privacy(&facts, &actor, privacy, false)?;
@@ -984,16 +979,7 @@ pub(crate) async fn update(
         .execute(&mut *tx)
         .await?;
         if privacy == GroupPrivacy::Secret && current.privacy != GroupPrivacy::Secret {
-            // People who asked to join can no longer see the group, so their requests end.
-            sqlx::query(
-                "update group_join_requests \
-                 set status = 'cancelled', decided_at = now(), decided_by = $2 \
-                 where group_id = $1 and status = 'pending'",
-            )
-            .bind(current.id)
-            .bind(auth.user.id)
-            .execute(&mut *tx)
-            .await?;
+            cancel_join_requests(&mut tx, current.id, auth.user.id).await?;
         }
         audit::record(
             &mut tx,
@@ -1070,7 +1056,16 @@ pub(crate) async fn unarchive(
 
 async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json<Group>, ApiError> {
     let mut tx = auth.db.begin().await?;
-    let (current, facts, actor) = lock_visible(&mut tx, &auth, id).await?;
+    let (current, facts, _) = lock_visible(&mut tx, &auth, id).await?;
+    // Organisation owners and admins archive as oversight, so their role counts as it is now,
+    // once the group's lock is theirs, not as their session saw it: demoting or deactivating
+    // them waits until this commits, and a demotion that came first is seen.
+    let org_role = users::current_role_held(&mut tx, auth.user.id)
+        .await?
+        .ok_or(ApiError::Forbidden(
+            "Only active people can archive or unarchive groups.",
+        ))?;
+    let actor = current.actor(org_role)?;
     if archive {
         policy::archive(&facts, &actor)?;
     } else {
@@ -1104,9 +1099,38 @@ async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json
     let group = load(&mut tx, current.id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?
-        .into_group(auth.user.org_role)?;
+        .into_group(org_role)?;
     tx.commit().await?;
     Ok(Json(group))
+}
+
+/// Whether `group` has posts that aren't deleted: a group with posts can't become less private.
+pub(crate) async fn has_posts(conn: &mut PgConnection, group: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from posts where group_id = $1 and deleted_at is null)",
+    )
+    .bind(group)
+    .fetch_one(conn)
+    .await
+}
+
+/// Cancels `group`'s pending requests to join, as decided `by` whoever made it secret: the
+/// people who asked can no longer see it.
+pub(crate) async fn cancel_join_requests(
+    conn: &mut PgConnection,
+    group: Uuid,
+    by: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update group_join_requests \
+         set status = 'cancelled', decided_at = now(), decided_by = $2 \
+         where group_id = $1 and status = 'pending'",
+    )
+    .bind(group)
+    .bind(by)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]
