@@ -19,6 +19,37 @@ export interface ChatMessage {
   isOwn: boolean;
   /** Own messages only. */
   status?: ChatMessageStatus;
+  /**
+   * When it was deleted (ISO 8601): it stays in its place as a tombstone, with its author and time
+   * but no text (see `tombstoneText`). Null or left out while it's there.
+   */
+  deletedAt?: string | null;
+  /** A moderator removed it: its tombstone says "Removed by a moderator". */
+  removedByModerator?: boolean;
+}
+
+/** Whether, and how, a message was deleted. */
+export type ChatMessageDeletion = Pick<ChatMessage, 'deletedAt' | 'removedByModerator'>;
+
+/** What a moderator's removal leaves in the message's place. */
+export const REMOVED_BY_MODERATOR_TEXT = 'Removed by a moderator';
+/** What an author's own deletion leaves in the message's place (Bellatrix). */
+export const DELETED_TEXT = 'This message was deleted';
+
+/**
+ * What a deleted message says in its place: "Removed by a moderator" when a moderator removed it,
+ * otherwise "This message was deleted" (its author deleted it). Null for a message that's there. The
+ * web thread says the same.
+ */
+export function tombstoneText(message: ChatMessageDeletion): string | null {
+  if (message.removedByModerator === true) return REMOVED_BY_MODERATOR_TEXT;
+  if (typeof message.deletedAt === 'string' && message.deletedAt !== '') return DELETED_TEXT;
+  return null;
+}
+
+/** Whether a message was deleted, and shows as a tombstone. */
+export function isTombstone(message: ChatMessageDeletion): boolean {
+  return tombstoneText(message) !== null;
 }
 
 /** Messages from one author in a row, each at most this long after the one before it. */
@@ -157,10 +188,14 @@ export function messageAvatar(message: Pick<ChatMessage, 'authorId' | 'authorNam
   return { name: message.authorName, id: message.authorId };
 }
 
-/** A message's accessible label: "Ada Lovelace, 14:05: text"; own ones are "You, …", plus ", Not sent" when sending failed. */
+/**
+ * A message's accessible label: "Ada Lovelace, 14:05: text"; own ones are "You, …", plus ", Not sent"
+ * when sending failed. A deleted one reads what its tombstone says: "Ada Lovelace, 14:05: Removed by a
+ * moderator".
+ */
 export function messageLabel(message: ChatMessage): string {
   const who = message.isOwn ? 'You' : message.authorName;
-  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${message.text}`;
+  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${tombstoneText(message) ?? message.text}`;
   return message.isOwn && message.status === 'failed' ? combinedLabel([label, receiptText('failed')]) : label;
 }
 
@@ -190,6 +225,8 @@ export interface ChatMessageRow {
   /** The accessible label of the message. */
   readonly label: string;
   readonly receipt: ChatReceipt | null;
+  /** What a deleted message says in place of its bubble (see `tombstoneText`); null for one that's there. */
+  readonly tombstone: string | null;
 }
 
 /** The line before the first message that was unread when the conversation opened. */
@@ -208,15 +245,15 @@ export const UNREAD_LINE_LABEL = 'Unread messages';
 
 /**
  * The first unread message: the first one after `lastReadMessageId` (in `messages`, oldest first)
- * that someone else sent. Undefined without a last read message, when it isn't among the loaded
- * messages (it may be older than what's loaded, or deleted: guessing would draw the line in the wrong
- * place), or when nobody else has written since.
+ * that someone else sent, passing over deleted ones (there's nothing left to read). Undefined without
+ * a last read message, when it isn't among the loaded messages (it may be older than what's loaded,
+ * or deleted: guessing would draw the line in the wrong place), or when nobody else has written since.
  */
 export function firstUnreadMessageId(messages: readonly ChatMessage[], lastReadMessageId: string | undefined): string | undefined {
   if (lastReadMessageId === undefined) return undefined;
   let afterLastRead = false;
   for (const message of messages) {
-    if (afterLastRead && !message.isOwn) return message.id;
+    if (afterLastRead && !message.isOwn && !isTombstone(message)) return message.id;
     if (message.id === lastReadMessageId) afterLastRead = true;
   }
   return undefined;
@@ -226,7 +263,7 @@ export function firstUnreadMessageId(messages: readonly ChatMessage[], lastReadM
  * The rows of a thread, oldest first: a day separator before the first message of each local day
  * (labelled against `now`), then the messages with where their group starts and ends. The receipt
  * shows only under the last own message in the thread, except that every failed message keeps its
- * "Not sent". With `firstUnreadId` (see `firstUnreadMessageId`), the "Unread messages" line comes
+ * "Not sent"; a deleted message, which keeps its place, group and time, has none. With `firstUnreadId` (see `firstUnreadMessageId`), the "Unread messages" line comes
  * just before that message, after its day's separator, and the message starts a new group, so its
  * author's name and initials show again below the line.
  */
@@ -254,9 +291,10 @@ export function threadRows(messages: readonly ChatMessage[], now: Date | number,
     // The first unread message always starts a group, so it's the group's first.
     if (first.id === firstUnreadId) rows.push({ kind: 'unread', key: `unread:${first.id}`, label: UNREAD_LINE_LABEL });
     group.messages.forEach((message, index) => {
+      const tombstone = tombstoneText(message);
       let receipt: ChatReceipt | null = null;
-      if (message.isOwn && message.status === 'failed') receipt = { text: receiptText('failed') ?? '', failed: true };
-      else if (message.isOwn && message.id === lastOwnId) {
+      if (tombstone === null && message.isOwn && message.status === 'failed') receipt = { text: receiptText('failed') ?? '', failed: true };
+      else if (tombstone === null && message.isOwn && message.id === lastOwnId) {
         const text = receiptText(message.status);
         receipt = text === null ? null : { text, failed: false };
       }
@@ -269,6 +307,7 @@ export function threadRows(messages: readonly ChatMessage[], now: Date | number,
         time: formatMessageTime(message.sentAt),
         label: messageLabel(message),
         receipt,
+        tombstone,
       });
     });
   }
@@ -339,11 +378,12 @@ export function cutText(text: string, max: number, segmenter: Intl.Segmenter | n
  * What to announce when the thread's messages change while it's mounted: the newest message from
  * someone else appended at the end, as "Ada Lovelace: text", with its text on one line and cut at
  * 100 characters. When several arrive at once, only the newest is read. Nothing on the first render
- * (`previous` is null), for own messages, or for older messages loaded at the top. Announce it queued.
+ * (`previous` is null), for own messages, deleted ones, or older messages loaded at the top. Announce
+ * it queued.
  */
 export function newMessageAnnouncement(previous: readonly ChatMessage[] | null, next: readonly ChatMessage[]): string | null {
   if (previous === null) return null;
-  const fromOthers = appendedMessages(previous, next).filter((message) => !message.isOwn);
+  const fromOthers = appendedMessages(previous, next).filter((message) => !message.isOwn && !isTombstone(message));
   const newest = fromOthers[fromOthers.length - 1];
   if (newest === undefined) return null;
   return `${newest.authorName}: ${cutText(newest.text.replace(/\s+/g, ' ').trim(), ANNOUNCEMENT_MAX_LENGTH)}`;
@@ -387,6 +427,22 @@ export interface ChatBubbleColors {
  */
 export function bubbleColors(c: ColorPalette, isOwn: boolean): ChatBubbleColors {
   return { background: isOwn ? c.informativeSubtleBackground : c.gray[100], text: c.bodyText };
+}
+
+export interface ChatTombstoneColors {
+  /** The dashed outline where the bubble was. */
+  readonly border: string;
+  /** "Removed by a moderator". */
+  readonly text: string;
+}
+
+/**
+ * A deleted message's tombstone: no fill, only a dashed gray-400 outline in the bubble's shape, and
+ * its words in neutral-subdued (Geist Mono `meta`), as on the web. Quiet, and never a colour of its
+ * own: it says what happened in words.
+ */
+export function tombstoneColors(c: ColorPalette): ChatTombstoneColors {
+  return { border: c.gray[400], text: c.neutralSubduedContent };
 }
 
 export interface ChatThreadColors {
