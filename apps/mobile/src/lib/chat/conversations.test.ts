@@ -2,7 +2,7 @@ import type { Conversation } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import { ada, directConversation, groupConversation, me, message, messageId, withLastMessage } from '../../test/chatFixtures';
 import { initialListState } from '../pagedList';
-import { conversationsReducer, createConversationsStore, excerptOf, isListLoaded, type ConversationsState } from './conversations';
+import { conversationsReducer, createConversationsStore, isListLoaded, type ConversationsState } from './conversations';
 
 function at(conversation: Conversation, minute: number, id = conversation.id): Conversation {
   return { ...conversation, id, lastActivityAt: `2027-01-01T09:${String(minute).padStart(2, '0')}:00Z` };
@@ -26,11 +26,12 @@ describe('conversationsReducer', () => {
   describe('a message', () => {
     const list = () => loaded([at(groupConversation(), 9), at(directConversation(), 5)]);
 
-    it('moves its conversation to the top with the new preview', () => {
-      const state = conversationsReducer(list(), { type: 'message', message: message(20, ada, { conversationId: 'k-1', body: '**See** you' }), own: false, counts: false });
+    it('moves its conversation to the top with the new preview, as the server makes it', () => {
+      const body = '**See** you\nat ten';
+      const state = conversationsReducer(list(), { type: 'message', message: message(20, ada, { conversationId: 'k-1', body }), own: false, counts: false });
       expect(ids(state)).toEqual(['k-1', 'k-2']);
       expect(state.items[0]).toMatchObject({
-        lastMessage: { id: messageId(20), author: ada, excerpt: 'See you' },
+        lastMessage: { id: messageId(20), author: ada, excerpt: 'See you · at ten' },
         lastActivityAt: message(20).createdAt,
         unreadCount: 0,
       });
@@ -115,17 +116,6 @@ describe('conversationsReducer', () => {
       expect(ids(conversationsReducer(state, { type: 'checked', page }))).toEqual(['k-1', 'k-3']);
       expect(ids(conversationsReducer(state, { type: 'checked', page: { items: [at(directConversation(), 12)], nextCursor: null } }))).toEqual(['k-1']);
     });
-  });
-});
-
-describe('excerptOf', () => {
-  it('is the plain text on one line, without control characters, cut to 140 characters with "…"', () => {
-    expect(excerptOf('Hello\n\n*there*')).toBe('Hello there');
-    const long = excerptOf('a'.repeat(200))!;
-    expect(Array.from(long)).toHaveLength(140);
-    expect(long.endsWith('…')).toBe(true);
-    expect(excerptOf('   ')).toBeNull();
-    expect(excerptOf('a\u202Eb\u0007c')).toBe('abc');
   });
 });
 

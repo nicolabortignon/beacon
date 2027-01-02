@@ -10,7 +10,7 @@ Each release opens with a one-line summary: a sentence under its heading, before
 Notification and chat previews keep their lines apart.
 
 ### Fixed
-- The preview text of notifications and of conversations in the chat list is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line, as in announcement banners.
+- The preview text of notifications and of conversations in the chat list is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line, as in announcement banners. A conversation's preview looks like this as soon as a new message arrives, on the web and in the mobile app, not only after the list reloads.
 
 ## [0.0.34] - 2027-01-02
 

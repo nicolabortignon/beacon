@@ -4,9 +4,9 @@
 // conversation moves to the top with its new preview and unread count), marking read, a conversation
 // fetched again, and one the reader left. Pure, so it can be unit-tested in Node.
 
-import { CHAT_LIMITS, type Conversation, type ConversationMessage, type Page } from '@beacon/core';
+import { CHAT_LIMITS, chatExcerpt, type Conversation, type ConversationMessage, type Page } from '@beacon/core';
 import { createListReducer, initialListState, type ListAction, type ListState } from '../pagedList';
-import { isNewerId, messageText } from './model';
+import { isNewerId } from './model';
 
 /** How often the Chat tab checks its first page while it's in view and the stream isn't live. */
 export const CONVERSATIONS_REFRESH_MS = 60_000;
@@ -42,36 +42,6 @@ function comesBefore(a: Conversation, b: Conversation): boolean {
   const timeB = Date.parse(b.lastActivityAt);
   if (timeA !== timeB) return timeA > timeB;
   return a.id > b.id;
-}
-
-const CONTROL = /\p{Cc}/u;
-const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/u;
-
-/**
- * A message's excerpt as the server makes it for the list (the web app's rules too): its plain text
- * on one line, without control characters or bidi embeddings, overrides and isolates, at most 140
- * characters, the last being "…". Null when no text is left.
- */
-export function excerptOf(body: string): string | null {
-  const kept: string[] = [];
-  let space = false;
-  for (const character of messageText(body)) {
-    if (/\s/u.test(character)) {
-      space = true;
-      continue;
-    }
-    if (CONTROL.test(character) || BIDI_CONTROLS.test(character)) continue;
-    if (space && kept.length > 0) kept.push(' ');
-    space = false;
-    kept.push(character);
-    if (kept.length > CHAT_LIMITS.excerptMaxLength) break;
-  }
-  if (kept.length === 0) return null;
-  if (kept.length <= CHAT_LIMITS.excerptMaxLength) return kept.join('');
-  kept.length = CHAT_LIMITS.excerptMaxLength - 1;
-  // A space or zero-width joiner would be left dangling before the ellipsis.
-  while (kept.at(-1) === ' ' || kept.at(-1) === '\u200D') kept.pop();
-  return `${kept.join('')}…`;
 }
 
 /** The unread count once one more message has come: it stops at 100, which stands for "99+". */
@@ -123,7 +93,7 @@ export function conversationsReducer(state: ConversationsState, action: Conversa
       if (current === undefined || !isNewerId(message.id, current.lastMessage?.id)) return state;
       let next: Conversation = {
         ...current,
-        lastMessage: { id: message.id, author: message.author, excerpt: excerptOf(message.body), createdAt: message.createdAt },
+        lastMessage: { id: message.id, author: message.author, excerpt: chatExcerpt(message.body), createdAt: message.createdAt },
         lastActivityAt: message.createdAt,
       };
       if (own) next = { ...next, unreadCount: 0, lastReadMessageId: message.id };
