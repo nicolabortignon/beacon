@@ -520,6 +520,9 @@ const MAX_PAGE: i64 = 100;
 const MAX_QUERY: usize = 100;
 /// How close a fuzzy match must be (pg_trgm word similarity, 0 to 1).
 const FUZZY_THRESHOLD: &str = "0.4";
+/// The shortest people search matched by substring and trigram similarity; shorter ones match
+/// names as typeahead does ([`SHORT_SEARCH_SQL`]).
+const MIN_FUZZY_QUERY: usize = 4;
 
 /// The directory's filters: one department and one location, each trimmed, `None` for no filter.
 /// Each matches the person's field whatever its case (Postgres's `lower` on both sides).
@@ -836,6 +839,26 @@ macro_rules! search_sql {
     };
 }
 
+/// A people search under [`MIN_FUZZY_QUERY`] characters, matched as typeahead matches
+/// ([`suggest_people`]): active people whose names have a word starting with the query, `$1`
+/// being the names' LIKE pattern (`q%`) and `$2` their words' (`% q%`), those whose names start
+/// with it first (score 1, then 0), then by name; otherwise as [`search_sql!`]. Trigram
+/// similarity over a few letters matches much of the organisation and scores every match (B7 of
+/// the load test: three letters matched 1,085 of 3,000 people, 29.7 ms); this reads each name
+/// once. Public so the query-plan test can `EXPLAIN` it.
+pub const SHORT_SEARCH_SQL: &str = concat!(
+    "select * from ( \
+         select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
+                lower(u.display_name) as sort_name, \
+                case when lower(u.display_name) like $1 then 1 else 0 end::real as score \
+         from users u where u.status = 'active' \
+           and (lower(u.display_name) like $1 or lower(u.display_name) like $2)",
+    directory_filters!("$7", "$8"),
+    ") matches \
+     where $4::real is null or score < $4 or (score = $4 and (sort_name, id) > ($5, $6)) \
+     order by score desc, sort_name, id limit $3"
+);
+
 /// Active people matching `q` (lowercase) and `filters`, best first, after `cursor`.
 async fn search_page(
     db: &PgPool,
@@ -1059,8 +1082,9 @@ pub(crate) fn like_escape(q: &str) -> String {
 /// `limit`: substring matches on name, email, job title and department, plus trigram matches that
 /// forgive typos (as close as [`prepare_people_search`] asks, in the transaction on `conn`). A
 /// query with `@` is an email address and must match exactly: everyone shares the domain, which
-/// would make every address a close match. Deactivated people are never found. The directory and
-/// search share it (search without filters).
+/// would make every address a close match. One under [`MIN_FUZZY_QUERY`] characters matches the
+/// start of a word in names, as typeahead does ([`SHORT_SEARCH_SQL`]). Deactivated people are
+/// never found. The directory and search share it (search without filters).
 pub(crate) async fn search_people(
     conn: &mut PgConnection,
     q: &str,
@@ -1068,15 +1092,29 @@ pub(crate) async fn search_people(
     after: Option<PersonAfter<'_>>,
     limit: i64,
 ) -> Result<Vec<PersonMatch>, sqlx::Error> {
-    let pattern = format!("%{}%", like_escape(q));
-    let sql = if q.contains('@') {
-        search_sql!("u.search_text like $2")
+    let escaped = like_escape(q);
+    let (sql, first, second) = if q.contains('@') {
+        (
+            search_sql!("u.search_text like $2"),
+            q.to_owned(),
+            format!("%{escaped}%"),
+        )
+    } else if q.chars().count() < MIN_FUZZY_QUERY {
+        (
+            SHORT_SEARCH_SQL,
+            format!("{escaped}%"),
+            format!("% {escaped}%"),
+        )
     } else {
-        search_sql!("u.search_text like $2 or $1 <% u.search_text")
+        (
+            search_sql!("u.search_text like $2 or $1 <% u.search_text"),
+            q.to_owned(),
+            format!("%{escaped}%"),
+        )
     };
     sqlx::query_as(sql)
-        .bind(q)
-        .bind(pattern)
+        .bind(first)
+        .bind(second)
         .bind(limit)
         .bind(after.map(|after| after.score))
         .bind(after.map(|after| after.name))

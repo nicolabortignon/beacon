@@ -306,6 +306,46 @@ async fn searching_matches_names_emails_titles_and_departments(db: PgPool) {
     assert_eq!(search("zzzzqqq").await, Vec::<String>::new(), "no match");
 }
 
+/// Under four characters, a search matches names as typeahead does: a word of the name starting
+/// with the letters, those whose names start with them first, then by name, paged without
+/// repeats. Titles, departments and addresses wait for a fourth letter.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn short_searches_match_the_start_of_a_word_in_names(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = organisation(&app).await;
+    app.create_user("zoe@example.com", "Zoe Adams", "member")
+        .await;
+    let search = async |q: &str| {
+        names(&app, &owner.token, &format!("/api/v1/users?q={q}"))
+            .await
+            .0
+    };
+
+    assert_eq!(search("ad").await, ["Ada Lovelace", "Zoe Adams"]);
+    assert_eq!(
+        search("A").await,
+        ["Ada Lovelace", "Alan Turing", "Zoe Adams"]
+    );
+    assert_eq!(search("hop").await, ["grace Hopper"]);
+    assert_eq!(search("ow").await, ["Olive Owner"]);
+    assert_eq!(search("ch").await, Vec::<String>::new(), "deactivated");
+    assert_eq!(search("eng").await, Vec::<String>::new(), "a department");
+    assert_eq!(search("_").await, Vec::<String>::new(), "_ is literal");
+    assert_eq!(search("%25").await, Vec::<String>::new(), "% is literal");
+    let mut paged = Vec::new();
+    let mut uri = "/api/v1/users?q=a&limit=1".to_owned();
+    loop {
+        let (page, cursor) = names(&app, &owner.token, &uri).await;
+        paged.extend(page);
+        match cursor {
+            Some(cursor) => uri = format!("/api/v1/users?q=a&limit=1&cursor={cursor}"),
+            None => break,
+        }
+    }
+    assert_eq!(paged, ["Ada Lovelace", "Alan Turing", "Zoe Adams"]);
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn search_results_page_without_repeats(db: PgPool) {
@@ -1125,6 +1165,53 @@ async fn the_plain_directory_walks_its_index_even_as_a_generic_plan(db: PgPool) 
             plan.contains("Index Scan using users_directory_idx") && !plan.contains("Seq Scan"),
             "{label}, as a generic plan:\n{plan}"
         );
+    }
+}
+
+/// A search under four characters (B7 of the load test: three letters matched a third of 3,000
+/// people by trigram, each scored, 29.7 ms) never touches the trigram index or computes a
+/// similarity, as the server runs it (sequential scans off, as for every people search).
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn short_searches_never_score_trigrams(db: PgPool) {
+    sqlx::query(
+        "insert into users (email, display_name, job_title, org_role) \
+         select 'person' || n || '@example.com', 'Person ' || md5(n::text), \
+                'Marine ' || n % 13, 'member' \
+         from generate_series(1, 3000) n",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("analyze users").execute(&db).await.unwrap();
+    let mut tx = db.begin().await.unwrap();
+    sqlx::query(
+        "select set_config('pg_trgm.word_similarity_threshold', '0.4', true), \
+                set_config('enable_seqscan', 'off', true)",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "explain (verbose, costs off) {}",
+        users::SHORT_SEARCH_SQL
+    )))
+    .bind("mar%")
+    .bind("% mar%")
+    .bind(26_i64)
+    .bind(None::<f32>)
+    .bind(None::<String>)
+    .bind(None::<Uuid>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+
+    let plan = plan.join("\n");
+    for trigram in ["users_search_idx", "word_similarity", "<%", "search_text"] {
+        assert!(!plan.contains(trigram), "{trigram}:\n{plan}");
     }
 }
 
