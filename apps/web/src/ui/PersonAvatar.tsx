@@ -4,6 +4,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useState} from 'react';
 import {useSlottedContext} from 'react-aria-components';
 import {Initials, type InitialsSize} from '../app/Initials';
+import {PresenceDot} from './PresenceDot';
 import {useMediaQuery} from './useMediaQuery';
 
 /*
@@ -31,7 +32,9 @@ import {useMediaQuery} from './useMediaQuery';
  *   and the initials at it: the card's slot styles only S2's own `Avatar`. A card's avatar isn't
  *   overlapped or ringed.
  * - Behaviour: decorative. `alt=""` and `aria-hidden`: the person's name is always next to it, or
- *   the group's label says who's in it. No focus or keyboard model of its own.
+ *   the group's label says who's in it. No focus or keyboard model of its own. `isActive` puts
+ *   Betelgeuse's presence dot (`PresenceDot`, its own S2 gap) at its bottom end corner, inside the
+ *   same `aria-hidden`: whoever shows it says "active now" in words.
  * - Its exit: an S2 `Avatar` with a fallback (initials, or a `renderError`), and sizes that follow
  *   the scale.
  */
@@ -47,6 +50,8 @@ export interface PersonAvatarProps {
   /** Their photo, or null for their initials. */
   photo: PersonPhoto | null;
   size?: PersonAvatarSize;
+  /** They're active in Beacon now (Betelgeuse): a dot at the bottom end corner. Say so in words too. */
+  isActive?: boolean;
 }
 
 /** S2's own switch to its large (touch) scale, as its `useScale` and `--s2-scale` have it. */
@@ -124,7 +129,7 @@ type PhotoState = 'loading' | 'shown' | 'failed';
  * A person's photo, or their initials in their colour: the initials show while the photo loads,
  * and instead of it when it fails. Decorative: the name is always next to it.
  */
-export function PersonAvatar({name, id, photo, size = 'M'}: PersonAvatarProps) {
+export function PersonAvatar({name, id, photo, size = 'M', isActive = false}: PersonAvatarProps) {
   // S2's AvatarGroup tells its avatars their size, and that they sit over a background; its
   // UserCard tells its avatar a size too, without overlapping it; other S2 containers with avatar
   // slots (tags, menus) are left alone.
@@ -139,11 +144,13 @@ export function PersonAvatar({name, id, photo, size = 'M'}: PersonAvatarProps) {
   const state: PhotoState = settled !== null && settled.src === src ? settled.state : 'loading';
 
   const initials = <Initials name={name} id={id} size={initialsSize} />;
+  const dot = isActive && <PresenceDot size={initialsSize === 'L' ? 'L' : 'M'} />;
   if (src === null || state === 'failed') {
-    if (!isInGroup) return initials;
+    if (!isInGroup && !isActive) return initials;
     return (
       <span aria-hidden="true" className={frame({isInGroup})}>
         {initials}
+        {dot}
       </span>
     );
   }
@@ -165,6 +172,7 @@ export function PersonAvatar({name, id, photo, size = 'M'}: PersonAvatarProps) {
           UNSAFE_style={NO_PLACEHOLDER}
         />
       </AvatarContext.Provider>
+      {dot}
     </span>
   );
 }

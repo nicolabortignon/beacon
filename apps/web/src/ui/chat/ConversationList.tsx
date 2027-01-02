@@ -48,6 +48,16 @@ export interface ConversationItem {
   lastActivityAt: string;
   /** Messages the reader hasn't read; the server stops counting at 100 ("99+"). */
   unreadCount: number;
+  /**
+   * A one-to-one's other person is active in Beacon now (Betelgeuse): a dot on their avatar, and
+   * "active now" in the row's name. Left out for groups.
+   */
+  isActive?: boolean;
+  /**
+   * Who is typing there now, as `typingText` says it ("Ada Lovelace is typing…"): shown in place
+   * of the last message, and said in the row's name in its place.
+   */
+  typingText?: string;
   /** The conversation's page; app paths are typed through AppShell's RouterConfig. */
   href: NonNullable<LinkProps['href']>;
 }
@@ -76,21 +86,23 @@ const GROUP_AVATARS_SHOWN = 3;
 
 export type ConversationAvatarProps = Pick<
   ConversationItem,
-  'name' | 'avatarId' | 'avatarPhoto' | 'members' | 'memberCount'
+  'name' | 'avatarId' | 'avatarPhoto' | 'members' | 'memberCount' | 'isActive'
 >;
 
 /**
  * Who a conversation is with, as the list row and the thread's header show it: a one-to-one's
  * other person (their photo or initials), or a group's first three members overlapping, as photos
  * or initials, with "+N" under them for the others, counted from `memberCount`. A group with no
- * one else listed shows its name's initials in grey. Decorative: the name next to it says who.
+ * one else listed shows its name's initials in grey. A one-to-one's other person who is active
+ * has the presence dot (`isActive`). Decorative: the name next to it says who, and whether active.
  */
 export function ConversationAvatar({
   name,
   avatarId,
   avatarPhoto,
   members,
-  memberCount
+  memberCount,
+  isActive
 }: ConversationAvatarProps) {
   if (members && members.length > 0) {
     return (
@@ -102,7 +114,9 @@ export function ConversationAvatar({
       />
     );
   }
-  return <PersonAvatar name={name} id={avatarId} photo={avatarPhoto ?? null} />;
+  return (
+    <PersonAvatar name={name} id={avatarId} photo={avatarPhoto ?? null} isActive={isActive} />
+  );
 }
 
 const body = style({
@@ -171,8 +185,12 @@ const currentMark = style({
   backgroundColor: {default: 'gray-800', forcedColors: 'Highlight'}
 });
 
-/** The last message as the row shows it: what its tombstone says when it was deleted. */
+/**
+ * The last message as the row shows it: who is typing while someone is, otherwise what its
+ * tombstone says when it was deleted.
+ */
 function previewOf(conversation: ConversationItem): {text?: string; isTombstone: boolean} {
+  if (conversation.typingText) return {text: conversation.typingText, isTombstone: false};
   const tombstone =
     conversation.lastMessageDeletion && tombstoneText(conversation.lastMessageDeletion);
   return tombstone
@@ -181,9 +199,10 @@ function previewOf(conversation: ConversationItem): {text?: string; isTombstone:
 }
 
 /**
- * The row's accessible name, which is also what typeahead matches: the conversation, whether it's
- * the one open, its unread count as the badge shows it, when, then the last message (or what its
- * tombstone says).
+ * The row's accessible name, which is also what typeahead matches: the conversation, whether its
+ * other person is active ("Ada Lovelace, active now", the dot's words), whether it's the one open,
+ * its unread count as the badge shows it, when, then the last message (or who is typing, or what
+ * its tombstone says).
  */
 function labelOf(conversation: ConversationItem, when: string, isCurrent = false): string {
   // A group's size follows its name ("All hands, 20 people, 2 unread"), as the app reads it: the
@@ -192,7 +211,8 @@ function labelOf(conversation: ConversationItem, when: string, isCurrent = false
     conversation.memberCount === undefined
       ? conversation.name
       : `${conversation.name}, ${plural(conversation.memberCount, 'person', 'people')}`;
-  const name = isCurrent ? `${sized}, current conversation` : sized;
+  const present = conversation.isActive ? `${sized}, active now` : sized;
+  const name = isCurrent ? `${present}, current conversation` : present;
   const summary = `${unreadLabel(name, conversation.unreadCount)}, ${when}`;
   const {text} = previewOf(conversation);
   return text ? `${summary}. ${text}` : summary;
@@ -206,9 +226,10 @@ export type ConversationListItemProps = ConversationItem & {
 };
 
 /**
- * One conversation: a person's photo or initials, or a group's first three members' overlapping
- * with "+N" under them; the name (bold while unread), the last message on one line (or, deleted,
- * what its tombstone says, in Geist Mono), the time, and the unread count. The whole row is a
+ * One conversation: a person's photo or initials (with the presence dot while they're active), or
+ * a group's first three members' overlapping with "+N" under them; the name (bold while unread),
+ * the last message on one line (or who is typing; or, deleted, what its tombstone says, in Geist
+ * Mono), the time, and the unread count. The whole row is a
  * link, named by the conversation, so the avatars are hidden from screen readers. It renders
  * a ListViewItem, so it goes inside a ConversationList (or another S2 ListView).
  */
@@ -223,6 +244,7 @@ export function ConversationListItem(props: ConversationListItemProps) {
     lastActivityAt,
     unreadCount: count,
     href,
+    isActive,
     isCurrent = false
   } = props;
   const when = formatRelativeTime(lastActivityAt, props.now);
@@ -238,6 +260,7 @@ export function ConversationListItem(props: ConversationListItemProps) {
           avatarPhoto={avatarPhoto}
           members={members}
           memberCount={memberCount}
+          isActive={isActive}
         />
       </span>
       <span className={body}>

@@ -118,6 +118,32 @@ describe('PersonAvatar', () => {
     expect(initials(container)?.dataset.hue).toBe(initials(plain.container)?.dataset.hue);
   });
 
+  describe('presence (Betelgeuse)', () => {
+    const dot = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-presence]');
+
+    it('marks someone active with a dot over their initials or photo, hidden like the avatar', () => {
+      const plain = render(<PersonAvatar name="Maya Lindqvist" id={MAYA} photo={null} isActive />);
+      const photo = render(<PersonAvatar name="Maya Lindqvist" id={MAYA} photo={PHOTO} isActive />);
+
+      for (const {container} of [plain, photo]) {
+        expect(dot(container)).not.toBeNull();
+        // Decorative: whoever shows it says "active now" in words (a label or a status light).
+        expect(dot(container)?.closest('[aria-hidden="true"]')).toBe(root(container));
+      }
+      expect(initials(plain.container)?.dataset.hue).toBeDefined();
+      expect(image(photo.container)).not.toBeNull();
+    });
+
+    it('draws no dot for someone who isn’t active, exactly as before', () => {
+      const {container} = render(
+        <PersonAvatar name="Maya Lindqvist" id={MAYA} photo={null} isActive={false} />
+      );
+
+      expect(dot(container)).toBeNull();
+      expect(container.innerHTML).toBe(initialsMarkup({name: 'Maya Lindqvist', id: MAYA}));
+    });
+  });
+
   describe('in an S2 UserCard', () => {
     function card(size: 'S' | 'M' | 'L' | 'XL', photo: PersonPhoto | null) {
       return render(

@@ -105,6 +105,30 @@ describe('ConversationList', () => {
     ]);
   });
 
+  it('marks a one-to-one’s other person active with a dot, and says so in the row’s name', () => {
+    renderList([{...direct, isActive: true}, team]);
+    const [active, group] = rows();
+
+    expect(active!.getAttribute('aria-label')).toBe(
+      'Ada Lovelace, active now, 3 unread, 5 minutes ago. See you at 3'
+    );
+    const dot = active!.querySelector('[data-presence]');
+    expect(dot).not.toBeNull();
+    expect(dot!.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(group!.querySelector('[data-presence]')).toBeNull();
+  });
+
+  it('says who is typing in place of the last message, in the row’s name too', () => {
+    renderList([{...direct, typingText: 'Ada Lovelace is typing…'}]);
+    const [row] = rows();
+
+    expect(row!.getAttribute('aria-label')).toBe(
+      'Ada Lovelace, 3 unread, 5 minutes ago. Ada Lovelace is typing…'
+    );
+    expect(within(row!).getByText('Ada Lovelace is typing…')).toBeDefined();
+    expect(within(row!).queryByText('See you at 3')).toBeNull();
+  });
+
   it('shows the name in bold while unread, the last message and the time', () => {
     renderList([direct, team]);
     const [unread, read] = rows();
