@@ -6,10 +6,13 @@ import { createPhotoSource } from '../media/urls';
 import {
   appendMessage,
   conversationAvatar,
+  conversationMenuItems,
   conversationRow,
+  emptyThreadText,
   headerTitleMaxWidth,
   isNewerId,
   lastReadAtOpen,
+  memberDescription,
   mergeNewest,
   messagesWithRemoval,
   messageText,
@@ -288,5 +291,56 @@ describe('lastReadAtOpen', () => {
     expect(lastReadAtOpen({ unreadCount: 3, lastReadMessageId: messageId(4) })).toBe(messageId(4));
     expect(lastReadAtOpen({ unreadCount: 0, lastReadMessageId: messageId(4) })).toBeUndefined();
     expect(lastReadAtOpen({ unreadCount: 3, lastReadMessageId: null })).toBeUndefined();
+  });
+});
+
+describe('conversationMenuItems', () => {
+  const admin = { ...groupConversation().viewer, canManageMembers: true };
+
+  it('offers a group’s admins Add people, after People', () => {
+    expect(conversationMenuItems(groupConversation({ viewer: admin }), false)).toEqual(['people', 'add-people', 'leave']);
+  });
+
+  it('doesn’t offer it to members who aren’t admins', () => {
+    expect(conversationMenuItems(groupConversation(), false)).toEqual(['people', 'leave']);
+  });
+
+  it('doesn’t offer it, or leaving, once the reader is no longer in it', () => {
+    expect(conversationMenuItems(groupConversation({ viewer: admin }), true)).toEqual(['people']);
+  });
+
+  it('offers the other person’s profile in a one-to-one, and never Add people', () => {
+    expect(conversationMenuItems(directConversation({ viewer: { ...directConversation().viewer, canManageMembers: true } }), false)).toEqual(['profile']);
+  });
+});
+
+describe('memberDescription', () => {
+  it('says who added someone and what they chose, after the job', () => {
+    expect(memberDescription(member(ada, { history: 'shared', addedBy: bo }), me.id)).toBe('Engineer · R&D · Added by Bo Diddley · Chat history shared');
+    expect(memberDescription(member(bo, { history: 'since_joining', addedBy: me }), me.id)).toBe('Added by you · New messages only');
+  });
+
+  it('says only the choice when who added them isn’t known', () => {
+    expect(memberDescription(member(bo, { history: 'since_joining', addedBy: null }), me.id)).toBe('New messages only');
+  });
+
+  it('is the job alone, or nothing, for people there from the start', () => {
+    expect(memberDescription(member(ada), me.id)).toBe('Engineer · R&D');
+    expect(memberDescription(member(bo), me.id)).toBeNull();
+    expect(memberDescription(member(bo, { history: 'shared', addedBy: ada }), null)).toBe('Added by Ada Lovelace · Chat history shared');
+  });
+});
+
+describe('emptyThreadText', () => {
+  it('asks for the first message', () => {
+    expect(emptyThreadText(groupConversation())).toEqual({ title: 'No messages yet', description: 'Write the first one below.' });
+  });
+
+  it('tells someone added with only new messages what they can read', () => {
+    const joined = groupConversation({ viewer: { ...groupConversation().viewer, history: 'since_joining' } });
+    expect(emptyThreadText(joined)).toEqual({
+      title: 'No messages yet',
+      description: 'You can read messages sent since you joined. Write one below.',
+    });
   });
 });
