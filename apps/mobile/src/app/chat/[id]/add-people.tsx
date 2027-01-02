@@ -1,18 +1,17 @@
 import { CHAT_LIMITS, type UserSummary } from '@beacon/core';
 import { Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, RadioGroup, SearchField, Tag, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { HeaderButton } from '@/components/HeaderButton';
 import { PersonAvatar } from '@/components/PersonAvatar';
-import { listUsers } from '@/lib/accountsApi';
 import { isProblem } from '@/lib/api';
-import { HISTORY_HELP, HISTORY_LABEL, HISTORY_OPTIONS, addLabel, chosenText } from '@/lib/chat/addPeople';
+import { HISTORY_HELP, HISTORY_LABEL, HISTORY_OPTIONS, addLabel, chosenText, noOneShown } from '@/lib/chat/addPeople';
 import { useAddPeople } from '@/lib/chat/useAddPeople';
-import { SEARCH_DEBOUNCE_MS, canLoadMore, directoryReducer, initialDirectoryState, normalizeQuery, type DirectoryRequest } from '@/lib/directory';
+import { useAddPeopleMatches } from '@/lib/chat/useAddPeopleMatches';
 import { jobLine } from '@/lib/profile';
 import { useApi, useSession } from '@/lib/session';
 
@@ -20,7 +19,8 @@ import { useApi, useSession } from '@/lib/session';
  * "Add people" to a group chat, for its admins (Bellatrix): find people in the directory and choose
  * them (people already in it aren't offered, and no more than the chat has room for), then answer
  * "Chat history" (only new messages, chosen to start with, or the chat's history shared), asked only
- * when there's a history to share. The header's Add sends it; the toast says who was added and goes
+ * when there's a history to share. When everyone on a page of matches is in the chat already, the
+ * next page loads by itself, and the list says when everyone who matches is in it. The header's Add sends it; the toast says who was added and goes
  * back to the conversation. A refusal shows at the top and keeps everything chosen; a reader who is
  * no longer an admin, or a chat with no room left, is told so instead of a picker. Nothing custom:
  * the kit's SearchField, Tags, ListItems, RadioGroup and InlineAlert, as New chat and a group's Add
@@ -38,32 +38,8 @@ export default function AddPeopleScreen() {
   const adding = useAddPeople(api, id, user?.id ?? '');
   const { chosen, saving, isInIt, room } = adding;
   const [text, setText] = useState('');
-  const [state, dispatch] = useReducer(directoryReducer, initialDirectoryState);
-  const requestCount = useRef(0);
-  const inFlight = useRef<AbortController | null>(null);
-
-  const run = useCallback(
-    async (request: DirectoryRequest, query: string, cursor: string | null) => {
-      inFlight.current?.abort();
-      const controller = new AbortController();
-      inFlight.current = controller;
-      const requestId = ++requestCount.current;
-      dispatch({ type: 'start', request, query, requestId });
-      const result = await listUsers(api, { q: query, cursor }, controller.signal);
-      if (result.ok) dispatch({ type: 'page', requestId, page: result.data });
-      else if (result.error.kind !== 'aborted') dispatch({ type: 'failed', requestId, error: result.error });
-    },
-    [api],
-  );
-  useEffect(() => () => inFlight.current?.abort(), []);
-
-  const query = normalizeQuery(text);
-  useEffect(() => {
-    const timer = setTimeout(() => run('search', query, null), query === '' ? 0 : SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [query, run]);
-
-  const people = useMemo(() => state.items.filter((person) => !isInIt(person.id)), [state.items, isInIt]);
+  const matches = useAddPeopleMatches(api, text, isInIt);
+  const { people } = matches;
   const full = chosen.size >= room;
   // What the rows show besides the person: whether they're chosen, and whether they can be.
   const rowsDependOn = useMemo(() => ({ chosen, saving, full }), [chosen, saving, full]);
@@ -151,18 +127,20 @@ export default function AddPeopleScreen() {
     );
   }
 
-  const searching = state.request === 'search' && state.status === 'loading';
-  const empty = searching ? (
-    <View style={{ paddingVertical: spacing[600], alignItems: 'center' }}>
-      <ProgressCircle label="Searching people" />
-    </View>
-  ) : state.status === 'error' && state.items.length === 0 && state.error !== null ? (
-    <ErrorNotice error={state.error} onRetry={() => run('search', state.query, null)} />
-  ) : state.status === 'done' ? (
-    <Text tone="subdued" style={{ textAlign: 'center', paddingVertical: spacing[600] }}>
-      {state.query !== '' ? `No one matches ‘${state.query}’.` : 'No one to add yet.'}
-    </Text>
-  ) : undefined;
+  // With nobody offered: progress until every page has answered, then why.
+  const noOne = noOneShown(matches.directory, adding.title);
+  const empty =
+    noOne.kind === 'searching' ? (
+      <View style={{ paddingVertical: spacing[600], alignItems: 'center' }}>
+        <ProgressCircle label="Searching people" />
+      </View>
+    ) : noOne.kind === 'failed' ? (
+      <ErrorNotice error={noOne.error} onRetry={matches.retry} />
+    ) : (
+      <Text tone="subdued" style={{ textAlign: 'center', paddingVertical: spacing[600] }}>
+        {noOne.text}
+      </Text>
+    );
 
   const column = { width: '100%', maxWidth: MAX_CONTENT_WIDTH, alignSelf: 'center', gap: spacing[200] } as const;
   // Under the chosen people and above the matches, so the choice is in view before Add.
@@ -226,9 +204,7 @@ export default function AddPeopleScreen() {
             />
           );
         }}
-        onEndReached={() => {
-          if (canLoadMore(state)) run('load-more', state.query, state.nextCursor);
-        }}
+        onEndReached={matches.loadMore}
         onEndReachedThreshold={0.5}
         ListEmptyComponent={empty}
         keyboardDismissMode="on-drag"

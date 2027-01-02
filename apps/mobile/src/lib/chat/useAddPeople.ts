@@ -150,6 +150,16 @@ export function useAddPeople(api: ApiClient, id: string, myId: string, dependenc
   const memberIds = loaded?.memberIds;
   const isInIt = useCallback((userId: string) => memberIds?.has(userId) ?? userId === myId, [memberIds, myId]);
 
+  // Someone chosen who is in it now (another admin added them meanwhile) is let go: they're no longer
+  // offered, so their tag can't stay. Not while adding, which holds the choices still.
+  useEffect(() => {
+    if (memberIds === undefined || saving) return;
+    setChosen((current) => {
+      const next = new Map([...current].filter(([userId]) => !memberIds.has(userId)));
+      return next.size === current.size ? current : next;
+    });
+  }, [memberIds, saving]);
+
   const toggle = useCallback(
     (person: UserSummary) => {
       if (savingNow.current) return;

@@ -255,6 +255,16 @@ describe('useAddPeople', () => {
     expect(full.hook.result.current.isFull).toBe(true);
   });
 
+  it('lets go of someone chosen once they’re in it, added meanwhile by someone else', async () => {
+    const { hook, signals, answer } = setup();
+    await answer();
+    act(() => hook.result.current.toggle(cy));
+    act(() => hook.result.current.toggle({ ...cy, id: 'u-dee', displayName: 'Dee' }));
+    act(() => signals.emit({ type: 'updated', conversationId: 'k-2' }));
+    await answer({ ...designTeam, memberCount: 4 }, [...people, member(cy, { history: 'since_joining', addedBy: ada })]);
+    expect([...hook.result.current.chosen.keys()]).toEqual(['u-dee']);
+  });
+
   it('follows the conversation while it’s open: people added elsewhere aren’t offered', async () => {
     const { hook, signals, answer } = setup();
     await answer();
