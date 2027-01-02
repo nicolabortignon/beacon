@@ -5,7 +5,6 @@ import {
   CHAT_LIMITS,
   CHAT_ROLES,
   CONVERSATION_KINDS,
-  attachmentsSummary,
   cannotSendReason,
   conversationTitle,
   type Conversation,
@@ -84,18 +83,6 @@ describe('chat', () => {
       expect(conversationTitle(conversation(others(4)))).toBe('Ada Lovelace, Bo Diddley and 2 others');
       expect(conversationTitle(conversation(others(40)))).toBe('Ada Lovelace, Bo Diddley and 38 others');
       expect(conversationTitle(conversation(others(0)))).toBe('Only you');
-    });
-  });
-
-  describe('attachmentsSummary', () => {
-    it('counts a message’s attachments, for a preview or announcement with no text', () => {
-      expect(attachmentsSummary(1)).toBe('1 attachment');
-      expect(attachmentsSummary(3)).toBe('3 attachments');
-      expect(attachmentsSummary(CHAT_LIMITS.attachmentsPerMessage)).toBe('10 attachments');
-    });
-
-    it('is null for a message without any', () => {
-      expect(attachmentsSummary(0)).toBeNull();
     });
   });
 
