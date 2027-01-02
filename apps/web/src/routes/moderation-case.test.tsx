@@ -1,7 +1,8 @@
 import type {LiveState, ModerationCase} from '@beacon/core';
-import {screen, waitFor, within} from '@testing-library/react';
+import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {formatDateTime} from '../lib/format';
+import {moderationKeys} from '../lib/moderation';
 import {admin, member, owner} from '../test/fixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {
@@ -300,6 +301,33 @@ describe('moderation case', () => {
     expect(within(main()).getByText('Removed by a moderator')).toBeDefined();
   });
 
+  it('starts every decision with an empty note, whatever was typed in one cancelled', async () => {
+    const {user, api} = renderCase(moderationCase(1));
+    const noteIn = (dialog: HTMLElement) =>
+      within(dialog).getByRole('textbox', {name: 'Note (optional)'}) as HTMLTextAreaElement;
+    const cancel = async (dialog: HTMLElement) => {
+      await user.click(within(dialog).getByRole('button', {name: 'Cancel'}));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    };
+
+    await user.click(await screen.findByRole('button', {name: 'Dismiss…'}));
+    const dismiss = await screen.findByRole('alertdialog', {name: 'Dismiss this report?'});
+    await user.type(noteIn(dismiss), 'Not spam: a launch note.');
+    await cancel(dismiss);
+
+    await user.click(screen.getByRole('button', {name: 'Remove…'}));
+    const remove = await screen.findByRole('alertdialog', {name: 'Remove this post?'});
+    expect(noteIn(remove).value).toBe('');
+    await user.type(noteIn(remove), 'Spam, twice over.');
+    await cancel(remove);
+
+    await user.click(screen.getByRole('button', {name: 'Dismiss…'}));
+    const again = await screen.findByRole('alertdialog', {name: 'Dismiss this report?'});
+    expect(noteIn(again).value).toBe('');
+    expect(api.calls(DISMISS)).toHaveLength(0);
+    expect(api.calls(REMOVE)).toHaveLength(0);
+  });
+
   it('refuses a note the server would refuse, saying why, until it is put right', async () => {
     const {user, api} = renderCase(moderationCase(1));
     await user.click(await screen.findByRole('button', {name: 'Remove…'}));
@@ -342,6 +370,53 @@ describe('moderation case', () => {
     expect(decision.textContent).toContain('Removed');
     expect(decision.textContent).toContain('Handled');
     expect(within(main()).queryByRole('button', {name: 'Dismiss…'})).toBeNull();
+  });
+
+  it('keeps a loaded case, and a decision being written, when fetching it again fails', async () => {
+    const c = moderationCase(1);
+    let failing = false;
+    const {user, api, queryClient} = renderCase(c, {
+      [CASE]: () => (failing ? problem(503, 'busy') : json(c))
+    });
+    await user.click(await screen.findByRole('button', {name: 'Dismiss…'}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Dismiss this report?'});
+    const field = within(dialog).getByRole('textbox', {name: 'Note (optional)'});
+    await user.type(field, 'Not spam: a launch note.');
+    failing = true;
+
+    await act(async () => {
+      await queryClient.refetchQueries({queryKey: moderationKeys.detail(c.id)});
+      // The query tells the page on a zero-delay timer: let it render what it was told.
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
+    expect(queryClient.getQueryState(moderationKeys.detail(c.id))?.status).toBe('error');
+    expect(api.calls(CASE)).toHaveLength(2);
+    // Behind the open dialog, the page is hidden from assistive technology.
+    expect(
+      screen.queryByRole('heading', {name: 'This report couldn’t be loaded', hidden: true})
+    ).toBeNull();
+    expect(
+      screen.getByRole('heading', {level: 1, name: 'Report about a post', hidden: true})
+    ).toBeDefined();
+    expect(screen.getByRole('alertdialog', {name: 'Dismiss this report?'})).toBe(dialog);
+    expect((field as HTMLTextAreaElement).value).toBe('Not spam: a launch note.');
+  });
+
+  it('says when a case couldn’t be loaded, offering to try again', async () => {
+    const c = moderationCase(1);
+    let failing = true;
+    const {user} = renderCase(c, {[CASE]: () => (failing ? problem(503, 'busy') : json(c))});
+
+    expect(
+      await screen.findByRole('heading', {level: 1, name: 'This report couldn’t be loaded'})
+    ).toBeDefined();
+    failing = false;
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    expect(
+      await screen.findByRole('heading', {level: 1, name: 'Report about a post'})
+    ).toBeDefined();
   });
 
   it('shows a resolved case with its decision and no actions', async () => {

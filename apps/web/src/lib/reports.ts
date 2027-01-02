@@ -1,5 +1,5 @@
 import type {CreateReportRequest, Report, ReportTarget} from '@beacon/core';
-import {useMutation} from '@tanstack/react-query';
+import {useIsMutating, useMutation} from '@tanstack/react-query';
 import {api, contractResponse} from './api';
 
 /** What sending a report came to: the report, and whether it had been made already. */
@@ -37,9 +37,32 @@ function post(target: ReportTarget, body: CreateReportRequest) {
   }
 }
 
-/** Sends a report about `target`. Nothing cached changes: only moderators see reports. */
-export function useReport(target: ReportTarget) {
+/** Mutation keys: a report about one item, so anything can tell one is on its way. */
+export const reportKeys = {
+  about: (target: ReportTarget) => ['report', target.kind, target.id] as const
+};
+
+/** What became of a report, for `useReport`. */
+export interface ReportCallbacks {
+  onSuccess?: (outcome: ReportOutcome) => void;
+  onError?: (error: unknown) => void;
+}
+
+/**
+ * Sends a report about `target`. Nothing cached changes: only moderators see reports. The
+ * callbacks are the mutation's own, so they run even if the component that sent it has gone
+ * (unlike those given to `mutate`, which TanStack Query drops then).
+ */
+export function useReport(target: ReportTarget, {onSuccess, onError}: ReportCallbacks = {}) {
   return useMutation({
-    mutationFn: (body: CreateReportRequest) => reportsApi.send(target, body)
+    mutationKey: reportKeys.about(target),
+    mutationFn: (body: CreateReportRequest) => reportsApi.send(target, body),
+    onSuccess: outcome => onSuccess?.(outcome),
+    onError: error => onError?.(error)
   });
+}
+
+/** Whether a report about `target` is on its way, from wherever it was sent. */
+export function useReportSending(target: ReportTarget): boolean {
+  return useIsMutating({mutationKey: reportKeys.about(target)}) > 0;
 }

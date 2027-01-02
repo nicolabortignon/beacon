@@ -191,12 +191,18 @@ export function moderationCasesQuery(status: CaseStatus) {
   });
 }
 
-/** One case in full. */
+/**
+ * One case in full. Fetching a chat message's case is audited as a look each time, so it's fetched
+ * only when the page asks for it (and again when someone else decided it first), never because
+ * the window regained focus or the connection came back.
+ */
 export function moderationCaseQuery(id: string) {
   return queryOptions({
     queryKey: moderationKeys.detail(id),
     queryFn: ({signal}) => moderationApi.get(id, signal),
-    staleTime: MODERATION_CASE_STALE_MS
+    staleTime: MODERATION_CASE_STALE_MS,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false
   });
 }
 
@@ -230,9 +236,18 @@ function refreshQueue(queryClient: QueryClient) {
   void queryClient.invalidateQueries({queryKey: moderationKeys.overview()});
 }
 
-/** Stores a case a decision returned, and refreshes the lists and the open count. */
-export function storeResolvedCase(queryClient: QueryClient, resolved: ModerationCase): void {
-  queryClient.setQueryData(moderationKeys.detail(resolved.id), resolved);
+/**
+ * Stores a case a decision returned, and refreshes the lists and the open count. A fetch of the
+ * case still on its way is called off first: it started before the decision, so its answer would
+ * put the case back as it was.
+ */
+export async function storeResolvedCase(
+  queryClient: QueryClient,
+  resolved: ModerationCase
+): Promise<void> {
+  const key = moderationKeys.detail(resolved.id);
+  await queryClient.cancelQueries({queryKey: key});
+  queryClient.setQueryData(key, resolved);
   refreshQueue(queryClient);
 }
 
@@ -255,8 +270,8 @@ export function useResolveCase(id: string, action: ResolveAction) {
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: (note: string | null) => moderationApi.resolve(id, action, note),
-    onSuccess: decided => {
-      storeResolvedCase(queryClient, decided);
+    onSuccess: async decided => {
+      await storeResolvedCase(queryClient, decided);
       toast('positive', doneMessage(action, decided.contentKind));
     },
     onError: (error, note) => {

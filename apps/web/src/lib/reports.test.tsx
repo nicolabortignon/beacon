@@ -1,8 +1,8 @@
 import {CLIENT_HEADER, reportPath, type ReportTarget} from '@beacon/core';
 import {QueryClientProvider} from '@tanstack/react-query';
-import {act, renderHook} from '@testing-library/react';
+import {act, renderHook, waitFor} from '@testing-library/react';
 import type {ReactNode} from 'react';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {conversationId, messageId} from '../test/chatFixtures';
 import {commentId} from '../test/engagementFixtures';
 import {postId} from '../test/fixtures';
@@ -10,7 +10,7 @@ import {mockApi, problem, reportRoutes} from '../test/mockApi';
 import {reportFixture} from '../test/reportFixtures';
 import {ApiProblemError} from './http';
 import {createQueryClient} from './queryClient';
-import {reportsApi, useReport} from './reports';
+import {reportsApi, useReport, useReportSending} from './reports';
 
 const targets: ReportTarget[] = [
   {kind: 'post', id: postId(1)},
@@ -88,5 +88,38 @@ describe('useReport', () => {
     });
 
     expect(outcome).toEqual({report, alreadyReported: false});
+  });
+
+  it('says what became of a report once the component that sent it has gone', async () => {
+    let answer: () => void = () => {};
+    const late = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    const report = reportFixture(1);
+    mockApi({
+      routes: {
+        'POST /api/v1/posts/:id/report': async () => {
+          await late;
+          return Response.json(report, {status: 201});
+        }
+      }
+    });
+    const queryClient = createQueryClient({maxRetries: 0});
+    const wrapper = ({children}: {children: ReactNode}) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const onSuccess = vi.fn();
+    const sender = renderHook(() => useReport(targets[0]!, {onSuccess}), {wrapper});
+    const elsewhere = renderHook(() => useReportSending(targets[0]!), {wrapper});
+    const otherItem = renderHook(() => useReportSending(targets[1]!), {wrapper});
+
+    act(() => sender.result.current.mutate({reason: 'spam'}));
+    await waitFor(() => expect(elsewhere.result.current).toBe(true));
+    expect(otherItem.result.current).toBe(false);
+    sender.unmount();
+    answer();
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith({report, alreadyReported: false}));
+    await waitFor(() => expect(elsewhere.result.current).toBe(false));
   });
 });

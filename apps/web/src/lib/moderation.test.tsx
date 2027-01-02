@@ -1,9 +1,14 @@
 import type {ModerationCase} from '@beacon/core';
 import {Provider, ToastContainer} from '@react-spectrum/s2';
-import {type QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {
+  focusManager,
+  onlineManager,
+  type QueryClient,
+  QueryClientProvider
+} from '@tanstack/react-query';
 import {act, renderHook, screen, waitFor} from '@testing-library/react';
 import type {ReactNode} from 'react';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {owner, sessionFor} from '../test/fixtures';
 import {json, type MockApi, mockApi, problem} from '../test/mockApi';
 import {
@@ -171,6 +176,54 @@ describe('useModerationCases', () => {
   });
 });
 
+describe('useModerationCase', () => {
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+    onlineManager.setOnline(true);
+  });
+
+  it('never fetches a case again on focus or on reconnecting, as the overview does', async () => {
+    // Fetching a chat message's case is audited as a look: switching tabs mustn't make one.
+    const open = moderationCase(1, {contentKind: 'message'});
+    const api = mockApi({
+      routes: {
+        [CASE]: () => json(open),
+        [OVERVIEW]: () => json({scope: 'organisation', openCases: 1})
+      }
+    });
+    signIn();
+    const {result} = renderHook(
+      () => ({case: useModerationCase(open.id), overview: useModerationOverview()}),
+      {wrapper}
+    );
+    await waitFor(() => expect(result.current.case.data).toBeDefined());
+    await waitFor(() => expect(result.current.overview.data).toBeDefined());
+    // Both stale, as if the reader had been away for a while.
+    const longAgo = Date.now() - 10 * 60_000;
+    act(() => {
+      queryClient.setQueryData(moderationKeys.detail(open.id), open, {updatedAt: longAgo});
+      queryClient.setQueryData(
+        moderationKeys.overview(),
+        {scope: 'organisation', openCases: 1},
+        {updatedAt: longAgo}
+      );
+    });
+
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(api.calls(OVERVIEW)).toHaveLength(2));
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await act(async () => {});
+
+    expect(api.calls(CASE)).toHaveLength(1);
+  });
+});
+
 describe('useResolveCase', () => {
   const open = moderationCase(1);
   let api: MockApi;
@@ -215,6 +268,35 @@ describe('useResolveCase', () => {
     // The case it returned is kept: nothing fetches it again.
     expect(api.calls(CASE)).toHaveLength(1);
     expect(await screen.findByText('Report dismissed')).toBeDefined();
+  });
+
+  it('keeps the decided case over a fetch of it that started before the decision', async () => {
+    let answer: () => void = () => {};
+    const late = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    const {result} = renderCaseAnd('dismiss');
+    await waitFor(() => expect(result.current.case.data?.status).toBe('open'));
+    // Fetching the case again (its page asked for it) before the decision, answered after it.
+    api.on(CASE, async () => {
+      await late;
+      return json(open);
+    });
+    act(() => {
+      void queryClient.refetchQueries({queryKey: moderationKeys.detail(open.id)});
+    });
+    await waitFor(() => expect(api.calls(CASE)).toHaveLength(2));
+
+    await act(() => result.current.resolve.mutateAsync(null));
+    await act(async () => {
+      answer();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
+    expect(queryClient.getQueryData<ModerationCase>(moderationKeys.detail(open.id))?.status).toBe(
+      'resolved'
+    );
+    expect(result.current.case.data?.status).toBe('resolved');
   });
 
   it('names what was removed', async () => {

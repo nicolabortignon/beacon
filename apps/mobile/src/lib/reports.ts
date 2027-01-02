@@ -1,9 +1,10 @@
-// Reporting a post or a comment (Eltanin): the request, the hook the report sheet sends it with, and
-// the sheet's rules and words. The request is compiled against the server's OpenAPI contract
-// (./contract.ts), as the other API modules are, and its report parsed strictly. Reporting again
-// while your report is open isn't an error: the server answers 200 with the report already made, and
-// the sheet says so. Notes follow the server's rules (`checkReportNote` in @beacon/core), so it
-// refuses nothing the sheet allowed. Copy is British English.
+// Reporting a post or a comment (Eltanin): the request, the hook the report sheet sends it with, the
+// sheet's rules and words, and what its host tells once a report has finished. The request is
+// compiled against the server's OpenAPI contract (./contract.ts), as the other API modules are, and
+// its report parsed strictly. Reporting again while your report is open isn't an error: the server
+// answers 200 with the report already made, and the sheet says so. Notes follow the server's rules
+// (`checkReportNote` in @beacon/core), so it refuses nothing the sheet allowed. Copy is British
+// English.
 
 import {
   MODERATION_LIMITS,
@@ -18,12 +19,14 @@ import {
   type ReportTarget,
   type ReportedContentKind,
 } from '@beacon/core';
+import { useShowToast } from '@beacon/ui-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isRecord, type ApiClient, type ApiError, type ApiResult } from './api';
 import type { RequestJson, ResponseJson } from './contract';
 import { failureDialog } from './messages';
 import { nullableText } from './parsing';
 import { useApi } from './session';
+import { failureText } from './toast';
 
 /** What the post and the comment report endpoints both take, and answer with. */
 type ReportRequest = RequestJson<'/posts/{id}/report', 'post'> & RequestJson<'/comments/{id}/report', 'post'>;
@@ -82,33 +85,36 @@ export function parseReport(data: unknown): Report | undefined {
 export interface ReportControls {
   /**
    * Sends the report. One at a time: pressing again while it's on its way gets the same answer.
-   * A report still on its way when the sheet goes is called off, and resolves as `aborted`.
+   * Closing the sheet doesn't call off a report on its way (the server may have it already): it
+   * finishes, and the host tells how it went. Only the session ending does, and it resolves as
+   * `aborted`.
    */
   readonly send: (request: CreateReportRequest) => Promise<ApiResult<ReportSent>>;
   readonly sending: boolean;
 }
 
-/** Reporting `target`, for the report sheet, through the session's API client. */
-export function useReport(target: ReportTarget): ReportControls {
+/**
+ * Reporting `target`, for the report sheet, through the session's API client. `signal` is the
+ * session's (`useReportOutcomes`): reports on their way are called off when it ends.
+ */
+export function useReport(target: ReportTarget, signal?: AbortSignal): ReportControls {
   const api = useApi();
   const [sending, setSending] = useState(false);
-  const inFlight = useRef<{ readonly controller: AbortController; readonly answer: Promise<ApiResult<ReportSent>> } | null>(null);
-  useEffect(() => () => inFlight.current?.controller.abort(), []);
+  const inFlight = useRef<Promise<ApiResult<ReportSent>> | null>(null);
 
-  const latestTarget = useRef(target);
+  const latest = useRef({ target, signal });
   useEffect(() => {
-    latestTarget.current = target;
+    latest.current = { target, signal };
   });
 
   const send = useCallback(
     (request: CreateReportRequest) => {
-      if (inFlight.current !== null) return inFlight.current.answer;
-      const controller = new AbortController();
-      const answer = sendReport(api, latestTarget.current, request, controller.signal).finally(() => {
+      if (inFlight.current !== null) return inFlight.current;
+      const answer = sendReport(api, latest.current.target, request, latest.current.signal).finally(() => {
         inFlight.current = null;
         setSending(false);
       });
-      inFlight.current = { controller, answer };
+      inFlight.current = answer;
       setSending(true);
       return answer;
     },
@@ -172,6 +178,80 @@ export function checkReport(draft: ReportDraft): { readonly ok: true; readonly r
 /** The toast once the sheet has gone: positive for a new report, neutral for one already made. */
 export function reportSentToast(sent: ReportSent): { readonly variant: 'positive' | 'neutral'; readonly message: string } {
   return sent.alreadyReported ? { variant: 'neutral', message: REPORT_COPY.alreadyReported } : { variant: 'positive', message: REPORT_COPY.sent };
+}
+
+/** What the host tells once a report has finished. */
+export interface ReportToast {
+  readonly variant: 'positive' | 'neutral' | 'negative';
+  readonly message: string;
+}
+
+/**
+ * How a report went, as a toast once its sheet has gone (sent from it, or finished after it was
+ * closed): sent, already made, or not sent and why, on one line as for any failed action (a field's
+ * problem is the reason, with the field gone). Null when there's nothing to say: it was called off,
+ * or the session ended (sign-in is showing).
+ */
+export function reportToast(result: ApiResult<ReportSent>): ReportToast | null {
+  if (result.ok) return reportSentToast(result.data);
+  const failure = reportFailure(result.error);
+  const reason = failure === null ? null : (failure.alert?.detail ?? failure.reasonError ?? failure.noteError);
+  const message = reason === null ? null : failureText({ title: REPORT_COPY.notSent, message: reason });
+  return message === null ? null : { variant: 'negative', message };
+}
+
+export interface ReportOutcomes {
+  /** The session's: reports on their way are called off when it ends (see `useReport`). */
+  readonly signal: AbortSignal | undefined;
+  /** A report finished, sent from the sheet or after it was closed: tell how it went. */
+  readonly finished: (result: ApiResult<ReportSent>) => void;
+}
+
+/**
+ * For the report sheet's host, which outlives each sheet: tells how each report went as a toast
+ * (`reportToast`), once, at once, or once the tray has gone while one is up (on iOS a toast can't
+ * show over it), in turn. When the session ends, reports on their way are called off and nothing
+ * more is told, not even what was waiting.
+ */
+export function useReportOutcomes({ signedIn, trayUp }: { readonly signedIn: boolean; readonly trayUp: boolean }): ReportOutcomes {
+  const showToast = useShowToast();
+  // One signal per session, called off as the session ends.
+  const [session, setSession] = useState<AbortController | null>(null);
+  useEffect(() => {
+    if (!signedIn) return;
+    const controller = new AbortController();
+    setSession(controller);
+    return () => controller.abort();
+  }, [signedIn]);
+
+  const waiting = useRef<ReportToast[]>([]);
+  const latest = useRef({ signedIn, trayUp });
+  useEffect(() => {
+    latest.current = { signedIn, trayUp };
+    if (!signedIn) waiting.current = [];
+    if (!signedIn || trayUp) return;
+    const toasts = waiting.current;
+    waiting.current = [];
+    for (const toast of toasts) showToast(toast.variant, toast.message);
+  }, [signedIn, trayUp, showToast]);
+
+  // A second press of Report while a report was on its way got the same answer (`useReport`).
+  const told = useRef<WeakSet<ReportSent | ApiError> | null>(null);
+  const finished = useCallback(
+    (result: ApiResult<ReportSent>) => {
+      const answer = result.ok ? result.data : result.error;
+      told.current ??= new WeakSet();
+      if (told.current.has(answer)) return;
+      told.current.add(answer);
+      const toast = reportToast(result);
+      if (toast === null || !latest.current.signedIn) return;
+      if (latest.current.trayUp) waiting.current.push(toast);
+      else showToast(toast.variant, toast.message);
+    },
+    [showToast],
+  );
+
+  return { signal: session?.signal, finished };
 }
 
 /** A failed report as the sheet shows it: an alert above the fields, or the server's words on a field. */
