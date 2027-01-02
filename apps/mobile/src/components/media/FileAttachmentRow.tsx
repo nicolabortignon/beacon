@@ -87,7 +87,7 @@ export function FileAttachmentRow({ file }: { file: Attachment }) {
         </Text>
         <Text variant="meta">{detail}</Text>
       </View>
-      {busy ? <ProgressCircle label={waiting ? 'Waiting for the share sheet' : 'Downloading the file'} /> : <MediaIcon name="share" color={colors.neutralSubduedContent} size={20} />}
+      {busy ? <ProgressCircle label={waiting ? 'Waiting for the share sheet' : 'Downloading the file'} size="S" /> : <MediaIcon name="share" color={colors.neutralSubduedContent} size={20} />}
     </Pressable>
   );
 }

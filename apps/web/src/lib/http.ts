@@ -48,6 +48,14 @@ export function problemOf(error: unknown): ApiProblemError | undefined {
   return error instanceof ApiProblemError ? error : undefined;
 }
 
+/**
+ * Whether the server refused the request (a 4xx status): asking again with the same request would
+ * get the same answer, unlike when Beacon couldn't be reached or failed itself.
+ */
+export function isClientError(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
 /** Whether `error` means the request had no valid session (HTTP 401). */
 export function isUnauthorized(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401;
