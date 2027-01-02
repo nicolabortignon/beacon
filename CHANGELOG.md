@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+The mobile app is built with patched versions of three libraries that had known flaws (Hadar, security baseline).
+
+### Security
+- The mobile app is built with patched versions of three libraries with known flaws, most of them ways to make a library slow down or run out of stack: two that react-native-svg relies on to read CSS, and the file pattern matcher Expo uses to fingerprint builds. None of them was ever in the app people install, so nothing people post could reach them: Beacon doesn't use react-native-svg's CSS support, and the matcher runs only while the app is built.
+
 ## [0.0.49] - 2027-01-02
 
 Anyone can report a post or a comment to the moderators, on the web and in the app, and the people who moderate review reports on the web under Reports (Eltanin, part 2 of 3).
