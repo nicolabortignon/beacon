@@ -7,6 +7,14 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Tablets held upright get the whole width for pages, with the navigation along the bottom as on phones.
+
+### Changed
+- On tablets held upright, and other screens narrower than 1024 pixels, the web app now keeps its navigation in the tab bar along the bottom, as on phones, so pages get the whole width. The side navigation used to take a third of the screen there, which cut off columns of the audit log.
+
+### Fixed
+- The navigation on your settings pages now lines up with the page below it on phones and tablets, where it used to sit further out than the page's own edge.
+
 ## [0.0.31] - 2027-01-01
 
 Chat on the web: your conversations, live, with unread counts on the Chat tab.
