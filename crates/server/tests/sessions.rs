@@ -295,12 +295,17 @@ async fn sessions_past_their_cap_and_ended_reset_links_are_pruned_a_week_later(d
         .unwrap();
     }
     let ada = app.create_user("ada@example.com", "Ada", "member").await;
-    for (label, expires, used, revoked) in [
-        ("expired long ago", "-8 days", None, None),
-        ("used long ago", "1 hour", Some("-8 days"), None),
-        ("revoked long ago", "1 hour", None, Some("-8 days")),
-        ("used lately", "1 hour", Some("-1 day"), None),
-        ("open", "1 hour", None, None),
+    let grace = app
+        .create_user("grace@example.com", "Grace", "member")
+        .await;
+    // A person has one open (unused, unrevoked) link at most, expired or not: Grace's is the
+    // expired one.
+    for (label, person, expires, used, revoked) in [
+        ("expired long ago", grace, "-8 days", None, None),
+        ("used long ago", ada, "1 hour", Some("-8 days"), None),
+        ("revoked long ago", ada, "1 hour", None, Some("-8 days")),
+        ("used lately", ada, "1 hour", Some("-1 day"), None),
+        ("open", ada, "1 hour", None, None),
     ] {
         sqlx::query(
             "insert into password_resets (user_id, issued_by, token_hash, expires_at, used_at, \
@@ -308,7 +313,7 @@ async fn sessions_past_their_cap_and_ended_reset_links_are_pruned_a_week_later(d
              values ($1, $2, sha256($3::bytea), now() + $4::interval, now() + $5::interval, \
                  now() + $6::interval)",
         )
-        .bind(ada)
+        .bind(person)
         .bind(owner.id())
         .bind(label)
         .bind(expires)
