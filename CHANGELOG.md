@@ -7,6 +7,15 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Reporting and moderation arrive on the server (Eltanin, part 1 of 2): people can report posts, comments and chat messages, and moderators can review and act on the reports, ready for the web and mobile apps.
+
+### Added
+- Reporting on the server (not yet in the apps): anyone can report a post, a comment or a chat message they can see and didn't write, choosing a reason (spam; harassment or bullying; hate; violence or threats; misinformation; something else) and adding a note of up to 500 characters if they like. What they reported is kept as it was at that moment, whatever its author does next, and a report made after an edit keeps the new version too. Reporting the same thing again while your report is open gives you back the report you made. Each person can make 20 new reports an hour.
+- The moderation queue on the server: reports about the same thing gather in one case. Organisation owners and admins see every case, and a group's admins and moderators see the cases about posts and comments in their group; nobody sees a case about something they wrote, and the person who wrote it never learns who reported it. Cases about chat messages go to owners and admins only, who see that one message, with its author and the kind of conversation, and nothing else of the conversation; every time one is opened, it's recorded in the audit log. In a secret group they aren't in, owners and admins see that it's a secret group but not which. Open cases come oldest first, with how many reports each has and for which reasons, and each case says what became of the content since (edited, deleted, removed).
+- Moderators can dismiss a case (no action) or remove the content for everyone, with an optional note, at most 60 decisions a minute. Removing works like deleting: a post or comment disappears from every feed, list and search, a removed post's address says "A moderator removed this post", and a removed chat message stays in its place as a tombstone: it no longer counts as unread, and when it was a conversation's last message, the conversation list's preview says it was removed rather than what it said. Each decision is recorded in the audit log under "Moderation", and a case can't be decided twice.
+- A new realtime event, `message.deleted`, tells the people in a conversation who saw a chat message that it was deleted, when and whether a moderator removed it, so the apps can show its tombstone in place: for now, when a moderator removes it. Removed posts and comments send `post.deleted` and `comment.deleted`, as deletions do.
+- `@beacon/core` has the reporting and moderation types, the reasons in words (with a line under each, ready for a radio group), where to send a report, whether to offer reporting, and the note rules.
+
 ## [0.0.41] - 2027-01-02
 
 Import people from a spreadsheet: preview every row, then invite and update everyone at once (Enif, part 2 of 2).

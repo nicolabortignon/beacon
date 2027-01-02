@@ -318,7 +318,10 @@ export type ApiErrorCode =
   // Enif: the admin console for people
   | 'last_owner'
   // Alpheratz: saved posts
-  | 'saved_limit';
+  | 'saved_limit'
+  // Eltanin: reporting content and moderation
+  | 'content_removed'
+  | 'case_resolved';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

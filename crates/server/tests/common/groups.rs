@@ -295,6 +295,7 @@ pub async fn hold_row(app: &TestApp, table: &str, id: Uuid) -> Transaction<'stat
         "posts" => "select 1 from posts where id = $1 for update",
         "polls" => "select 1 from polls where post_id = $1 for update",
         "conversations" => "select 1 from conversations where id = $1 for update",
+        "moderation_cases" => "select 1 from moderation_cases where id = $1 for update",
         _ => panic!("no lock for {table}"),
     };
     let mut held = app.db.begin().await.unwrap();

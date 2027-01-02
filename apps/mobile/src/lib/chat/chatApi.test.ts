@@ -131,6 +131,16 @@ describe('parseConversation', () => {
     expect(parseConversation(JSON.parse(JSON.stringify(conversation)))).toEqual(conversation);
   });
 
+  it('reads a removed last message’s preview; without the deletion fields it’s of a message that’s there, with them wrong it’s refused', () => {
+    const removed = message(4, ada, { body: '', deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true });
+    const conversation = withLastMessage(groupConversation(), removed);
+    expect(parseConversation(JSON.parse(JSON.stringify(conversation)))?.lastMessage).toMatchObject({ deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true });
+    const shown = withLastMessage(groupConversation(), message(5));
+    const { deletedAt: _deletedAt, removedByModerator: _removed, ...older } = shown.lastMessage!;
+    expect(parseConversation({ ...shown, lastMessage: older })).toEqual(shown);
+    expect(parseConversation({ ...shown, lastMessage: { ...older, removedByModerator: 'yes' } })).toBeUndefined();
+  });
+
   it('refuses an unknown kind, a missing viewer or a bad count', () => {
     expect(parseConversation({ ...groupConversation(), kind: 'channel' })).toBeUndefined();
     expect(parseConversation({ ...groupConversation(), viewer: null })).toBeUndefined();

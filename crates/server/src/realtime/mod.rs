@@ -25,9 +25,9 @@ pub use events::{
     AnnouncementAcknowledgedData, AnnouncementEndReason, AnnouncementEndedData,
     AnnouncementPublishedData, CommentChangedData, CommentCreatedData, CommentDeletedData,
     ConversationMembershipChangedData, ConversationUpdatedData, EmptyData, MembershipChangedData,
-    MessageCreatedData, NotificationCreatedData, PollChangedData, PollOptionCount, PostChangedData,
-    PostCreatedData, ReactionsChangedData, ReadyData, RealtimeEvent, RealtimeMessage,
-    SeenChangedData,
+    MessageCreatedData, MessageDeletedData, NotificationCreatedData, PollChangedData,
+    PollOptionCount, PostChangedData, PostCreatedData, ReactionsChangedData, ReadyData,
+    RealtimeEvent, RealtimeMessage, SeenChangedData,
 };
 pub(crate) use events::{Change, Scope};
 pub use hub::{Limits, Realtime};

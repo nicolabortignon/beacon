@@ -155,8 +155,13 @@ export interface ConversationMessage {
   id: string;
   conversationId: string;
   author: UserSummary;
+  /** `''` once the message is deleted. */
   body: string;
   createdAt: string;
+  /** When it was deleted (it stays as a tombstone in its place), or `null`. */
+  deletedAt: string | null;
+  /** A moderator removed it. */
+  removedByModerator: boolean;
 }
 
 /**
@@ -167,6 +172,18 @@ export interface ConversationMessage {
 export interface MessageCreatedData {
   conversationId: string;
   message: ConversationMessage;
+}
+
+/**
+ * `message.deleted`: a chat message was deleted for everyone. Keep it in its place as a tombstone
+ * ("Removed by a moderator" when `removedByModerator`), with its author and time, as
+ * `GET /conversations/{id}/messages` now shows it. Reaches the same people as `message.created`.
+ */
+export interface MessageDeletedData {
+  conversationId: string;
+  messageId: string;
+  deletedAt: string;
+  removedByModerator: boolean;
 }
 
 /** `conversation.updated`: a group was renamed, or its people or their roles changed; refetch it. */
@@ -209,6 +226,7 @@ export interface RealtimeEventMap {
   'announcement.acknowledged': AnnouncementAcknowledgedData;
   'notification.created': NotificationCreatedData;
   'message.created': MessageCreatedData;
+  'message.deleted': MessageDeletedData;
   'conversation.updated': ConversationUpdatedData;
   'conversation.membership.changed': ConversationMembershipChangedData;
 }
@@ -251,6 +269,7 @@ export const REALTIME_EVENT_TYPES = [
   'announcement.acknowledged',
   'notification.created',
   'message.created',
+  'message.deleted',
   'conversation.updated',
   'conversation.membership.changed',
 ] as const satisfies readonly RealtimeEventType[];
