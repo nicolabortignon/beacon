@@ -57,9 +57,13 @@ pub struct RealtimeQuery {
 /// `membership.changed` only the person it's about. Resume by reconnecting with the `id` of the
 /// last message, within 10 minutes. With the session cookie, the handshake must come from
 /// Beacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;
-/// each IP address may have 1,000 open. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,
-/// `4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and
-/// resume).
+/// each IP address may have 1,000 open. Clients may send `RealtimeClientMessage`s (typing and
+/// presence), JSON text frames of `{type, data}` up to 4 KiB each, 60 a minute in bursts of 20
+/// (more are dropped); unknown types and malformed frames are ignored. Typing and presence
+/// messages are never stored or replayed, and their `id` repeats the current cursor. Close codes:
+/// `1001` shutting down, `1008` more than 120 client messages in a minute, `1009` a message over
+/// 4 KiB, `1011` server error, `4001` the session ended (sign in again), `4008` too slow and
+/// `4010` idle (reconnect and resume).
 #[utoipa::path(
     get,
     path = "/v1/realtime",

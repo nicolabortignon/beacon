@@ -34,6 +34,10 @@ pub struct RealtimeMessage {
 /// message only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,
 /// `notification.created` and `conversation.membership.changed` reach only the person they're
 /// about; `resync`, `ready` and `heartbeat` belong to the socket.
+///
+/// `typing.started`, `typing.stopped`, `presence` and `presence.changed` are ephemeral: never
+/// stored or replayed, dropped rather than queued when a socket is behind, and their `id` repeats
+/// the socket's current cursor, so they never move it.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "type", content = "data")]
 pub enum RealtimeEvent {
@@ -96,6 +100,21 @@ pub enum RealtimeEvent {
     /// was removed: add, refetch or drop it.
     #[serde(rename = "conversation.membership.changed")]
     ConversationMembershipChanged(ConversationMembershipChangedData),
+    /// Someone started or kept typing in a conversation (at most once every 2 seconds each): show
+    /// them as typing for 6 seconds, until `typing.stopped`, or until a `message.created` from
+    /// them. Reaches the conversation's other members, never the typist's own devices. Ephemeral.
+    #[serde(rename = "typing.started")]
+    TypingStarted(TypingData),
+    /// They emptied the composer, sent, or closed the conversation. Ephemeral.
+    #[serde(rename = "typing.stopped")]
+    TypingStopped(TypingData),
+    /// The answer to `presence.watch`: whether each person watched is active now. Ephemeral.
+    #[serde(rename = "presence")]
+    Presence(PresenceData),
+    /// A person this socket watches became active, or stopped being active (30 seconds after
+    /// their last app went idle or closed). Ephemeral.
+    #[serde(rename = "presence.changed")]
+    PresenceChanged(PersonPresence),
     /// What was missed can't be replayed: refetch whatever is on screen.
     #[serde(rename = "resync")]
     Resync(EmptyData),
@@ -305,6 +324,81 @@ pub struct ConversationMembershipChangedData {
     /// The person's role in the conversation now, or `null` when they're no longer in it.
     #[schema(required = true)]
     pub role: Option<ChatRole>,
+}
+
+/// `typing.started` and `typing.stopped`: who, in which conversation. Nothing of what they type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TypingData {
+    pub conversation_id: Uuid,
+    pub user_id: Uuid,
+}
+
+/// `presence`: each person watched, in the order asked (duplicates left out, at most 50).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceData {
+    pub people: Vec<PersonPresence>,
+}
+
+/// Whether a person is active in Beacon right now. Unknown IDs, deactivated and sample people,
+/// and people who don't share their presence, all read `active: false`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonPresence {
+    pub user_id: Uuid,
+    pub active: bool,
+}
+
+/// What a client may send on the stream: JSON text frames of `{type, data}`, each at most
+/// 4 KiB. The server ignores types it doesn't know and frames it can't read, takes 60 a minute
+/// per socket in bursts of up to 20 (dropping the rest), and closes a socket that sends more
+/// than 120 in a minute with `1008`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(tag = "type", content = "data")]
+pub enum RealtimeClientMessage {
+    /// The person is typing in the conversation: send it at most every 3 seconds while the
+    /// composer's text changes. Its other members get `typing.started`, if the person may send
+    /// there and it has a message.
+    #[serde(rename = "typing.start")]
+    TypingStart(TypingSignalData),
+    /// The person emptied the composer, sent the message, or closed the conversation. Its other
+    /// members get `typing.stopped` if they were told the person was typing.
+    #[serde(rename = "typing.stop")]
+    TypingStop(TypingSignalData),
+    /// This socket is in use (`true`: the page or app is in front and being used) or not
+    /// (`false`: hidden, in the background, or 5 minutes without input). A person is active
+    /// while any of their sockets is; each starts as not in use.
+    #[serde(rename = "presence.set")]
+    PresenceSet(PresenceSetData),
+    /// Replaces the people this socket watches (those on screen): the server answers
+    /// `presence`, then sends `presence.changed` as they change. Send it again after every
+    /// reconnect.
+    #[serde(rename = "presence.watch")]
+    PresenceWatch(PresenceWatchData),
+}
+
+/// `typing.start` and `typing.stop`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TypingSignalData {
+    pub conversation_id: Uuid,
+}
+
+/// `presence.set`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceSetData {
+    pub active: bool,
+}
+
+/// `presence.watch`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceWatchData {
+    /// The people to watch, at most 50 (more are cut to the first 50); `[]` watches nobody.
+    #[schema(max_items = 50)]
+    pub user_ids: Vec<Uuid>,
 }
 
 /// `ready`.

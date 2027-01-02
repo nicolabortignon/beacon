@@ -60,6 +60,15 @@ describe('chat', () => {
     );
   });
 
+  it('watches as many people as the contract takes in presence.watch', () => {
+    const schemas = JSON.parse(contract).components.schemas;
+    expect(schemas.PresenceWatchData.properties.userIds.maxItems).toBe(CHAT_LIMITS.presenceWatchMax);
+  });
+
+  it('shows typing for two missed signals', () => {
+    expect(CHAT_LIMITS.typingTimeoutMs).toBe(2 * CHAT_LIMITS.typingSignalMs);
+  });
+
   it('counts unread up to the maximum the contract states', () => {
     const schemas = JSON.parse(contract).components.schemas;
     expect(schemas.Conversation.properties.unreadCount.maximum).toBe(CHAT_LIMITS.maxUnreadCount);
