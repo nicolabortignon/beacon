@@ -17,6 +17,7 @@ const admin = { ...groupConversation().viewer, canManageMembers: true };
 /** Design team, which the reader runs: they, Ada and Bo, with a message in it. */
 const designTeam = withLastMessage(groupConversation({ viewer: admin }), message(1));
 const people: ConversationMember[] = [member(me, { role: 'admin' }), member(ada), member(bo)];
+const notFound = { code: 'not_found', status: 404, title: 'Not found' };
 
 function setup() {
   const server = fakeServer();
@@ -188,6 +189,56 @@ describe('useAddPeople', () => {
     await again;
     expect(hook.result.current.alert?.detail).toBe('Only this group chat’s admins can add people to it.');
     expect(hook.result.current.alertKey).not.toBe(key);
+  });
+
+  it('looks again after a refusal about the chat, so what’s true now takes over from the picker', async () => {
+    // No longer one of its admins: the screen says so instead of a picker that refuses every press.
+    const demoted = setup();
+    await demoted.answer();
+    act(() => demoted.hook.result.current.toggle(cy));
+    const first = demoted.add();
+    await demoted.adds()[0]!.answer(403, { code: 'forbidden', status: 403, title: 'Forbidden' });
+    await first;
+    expect(demoted.conversations()).toHaveLength(2);
+    expect(demoted.members()).toHaveLength(2);
+    await demoted.answer(withLastMessage(groupConversation(), message(1)));
+    expect(demoted.hook.result.current.canAdd).toBe(false);
+    cleanup();
+
+    // Removed from it meanwhile: the conversation isn't available.
+    const removed = setup();
+    await removed.answer();
+    act(() => removed.hook.result.current.toggle(cy));
+    const second = removed.add();
+    await removed.adds()[0]!.answer(404, notFound);
+    await second;
+    await removed.conversations().at(-1)!.answer(404, notFound);
+    await removed.members().at(-1)!.answer(404, notFound);
+    expect(removed.hook.result.current.status).toBe('error');
+    expect(removed.hook.result.current.error).toMatchObject({ code: 'not_found' });
+    cleanup();
+
+    // Filled up meanwhile: the screen says it's full.
+    const filled = setup();
+    await filled.answer();
+    act(() => filled.hook.result.current.toggle(cy));
+    const third = filled.add();
+    const reason = `A group chat can have up to ${CHAT_LIMITS.maxMembers} people.`;
+    await filled.adds()[0]!.answer(422, { code: 'validation_failed', status: 422, title: 'Invalid', errors: [{ field: 'userIds', message: reason }] });
+    await third;
+    await filled.answer({ ...designTeam, memberCount: CHAT_LIMITS.maxMembers });
+    expect(filled.hook.result.current.isFull).toBe(true);
+  });
+
+  it('doesn’t look again after a refusal that says nothing about the chat', async () => {
+    const { hook, conversations, adds, answer, add } = setup();
+    await answer();
+    act(() => hook.result.current.toggle(cy));
+    const done = add();
+    await adds()[0]!.answer(503, { code: null, status: 503, title: 'Unavailable' });
+    await done;
+    expect(conversations()).toHaveLength(1);
+    expect(hook.result.current.alert).not.toBeNull();
   });
 
   it('makes room only for as many people as the group has left, and knows when it’s full', async () => {

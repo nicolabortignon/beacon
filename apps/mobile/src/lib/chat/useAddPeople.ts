@@ -20,6 +20,9 @@ export interface AddPeopleDependencies {
   readonly signals?: ChatSignals;
 }
 
+/** Refusals that may mean the chat changed under the screen: it fetches the chat again. */
+const REFUSALS_ABOUT_THE_CHAT = ['forbidden', 'not_found', 'validation_failed'] as const;
+
 type Loaded = { readonly conversation: Conversation; readonly memberIds: ReadonlySet<string> };
 
 type LoadState =
@@ -177,6 +180,9 @@ export function useAddPeople(api: ApiClient, id: string, myId: string, dependenc
       if (result.error.kind === 'aborted' || endsSession(result.error)) return null;
       setAlert(addRefusal(result.error));
       setAlertKey((key) => key + 1);
+      // A refusal about the chat itself (the reader is no longer an admin, or no longer in it, or
+      // it has filled up): look again, so the screen says so instead of offering what it refuses.
+      if (REFUSALS_ABOUT_THE_CHAT.some((code) => isProblem(result.error, code))) void fetchBoth(true);
       return null;
     }
     const everyone = result.data.items;
