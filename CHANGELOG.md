@@ -7,6 +7,19 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Admin › People: owners and admins see everyone, invite colleagues, change roles, and deactivate people who leave (Enif, part 1 of 2; CSV import comes next).
+
+### Added
+- Admin › People lists everyone in the organisation, whatever their status (active, invited or deactivated), by name: their email address, job title, department, role, status and when they last used Beacon. Search by name, email, job title or department, filter by status and role (kept in the page's address, so a filtered list can be shared), and show more a page at a time.
+- Changing roles: owners and admins move people between member and admin, themselves included; only owners make someone an owner or change an owner's role. The organisation always keeps at least one owner, so the only owner is told how to hand on ownership: make someone else an owner first, then change their own role. An invite link carries its sender's authority: when an owner stops being one, the admin invite links they sent stop working.
+- Deactivating someone who leaves signs them out on every device at once (web and mobile, live connections included) and stops them signing in. Their posts, comments and messages stay, under their name; they leave the directory, search, mentions, the chat pickers and the org chart, and people who reported to them keep them as manager (the org chart shows those people at the top). Invites they sent stop working, and group chats they were the last active admin of get a new one. Nobody can deactivate themselves, and only owners deactivate owners. Reactivating lets them sign in again with their existing password.
+- Invited people are people now: inviting someone creates them, with the status Invited, and accepting the link turns them into an active account. Invites can carry a name, which the invite page suggests. From the list, an invited person can get a new link (their old one stops working; links are shown once, as Beacon keeps only a fingerprint of each) or have their invite revoked, which removes them. Inviting someone again whose link expired gives them a new one.
+- Every role change, deactivation, reactivation, new link and revoked invite is recorded in the audit log, and changes to people are limited to 60 a minute per owner or admin. When Beacon can't be reached, deactivating, reactivating and revoking an invite offer "Try again" from their message. New API: `GET /admin/people`, `PUT /admin/people/{id}/role`, `POST /admin/people/{id}/deactivate` and `/reactivate`, and `POST` and `DELETE /admin/people/{id}/invite`, with the error code `last_owner`.
+
+### Fixed
+- The Admin pages' navigation no longer widens the page on narrow screens: it's now Spectrum 2 tabs, which fold into a menu when they don't fit, instead of links that ran off the edge below about 400px. It no longer shifts as the current page's name turns bold.
+- Admin › People no longer shows invites in a table of fixed height that scrolled inside the page, with email addresses cut short beside an empty Actions column: the new list grows with the page, and its actions sit in a narrow column aligned with their header.
+
 ## [0.0.37] - 2027-01-02
 
 Photos and link-preview images are now read in a separate, limited process, so a decoder bug set off by a hostile image meets that process's limits instead of running inside the server.

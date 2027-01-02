@@ -25,8 +25,8 @@ use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
 use crate::{
     AppState, announcements, audit_log, comments, feed, hashtags, invites, link_previews,
-    notifications, openapi, org_chart, polls, post_settings, posts, preferences, reactions,
-    realtime, sample_data, search, setup, users, views,
+    notifications, openapi, org_chart, people_admin, polls, post_settings, posts, preferences,
+    reactions, realtime, sample_data, search, setup, users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -150,6 +150,14 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(announcements::end))
         .routes(routes!(announcements::acknowledgements))
         .routes(routes!(audit_log::list))
+        .routes(routes!(people_admin::list))
+        .routes(routes!(people_admin::change_role))
+        .routes(routes!(people_admin::deactivate))
+        .routes(routes!(people_admin::reactivate))
+        .routes(routes!(
+            people_admin::renew_invite,
+            people_admin::revoke_invite
+        ))
         .routes(routes!(chat::list, chat::create))
         .routes(routes!(chat::start_direct))
         .routes(routes!(chat::get, chat::update))

@@ -425,11 +425,13 @@ async fn invites_stop_working_once_their_inviter_is_deactivated(db: PgPool) {
         code(accept).await,
         (StatusCode::NOT_FOUND, json!("invite_invalid"))
     );
-    let accounts: i64 =
-        sqlx::query_scalar("select count(*) from users where email = 'grace@example.com'")
-            .fetch_one(&app.db)
-            .await
-            .unwrap();
+    // Grace is still only invited: no account was made.
+    let accounts: i64 = sqlx::query_scalar(
+        "select count(*) from users where email = 'grace@example.com' and status <> 'invited'",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
     assert_eq!(accounts, 0);
 }
 
@@ -447,7 +449,7 @@ async fn an_invite_link_previews_the_organisation_and_email(db: PgPool) {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         body_json(response).await,
-        json!({"orgName": "Example Ltd", "email": "grace@example.com"})
+        json!({"orgName": "Example Ltd", "email": "grace@example.com", "displayName": null})
     );
 }
 

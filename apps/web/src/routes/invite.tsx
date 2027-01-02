@@ -189,7 +189,8 @@ function AcceptInvite({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [displayName, setDisplayName] = useState('');
+  // The name they were invited with, if any, to keep or change.
+  const [displayName, setDisplayName] = useState(invite.displayName ?? '');
   const [password, setPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<{

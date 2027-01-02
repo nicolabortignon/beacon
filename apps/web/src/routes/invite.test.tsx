@@ -14,7 +14,7 @@ function renderInvite(routes: MockRoutes = {}, {user = null}: {user?: User | nul
     routes: {
       'GET /api/v1/invites/:token/preview': ({params}) =>
         params.token === TOKEN
-          ? json({orgName: 'Northwind', email: 'theo@northwind.example'})
+          ? json({orgName: 'Northwind', email: 'theo@northwind.example', displayName: null})
           : problem(404, 'invite_invalid'),
       ...routes
     }
@@ -30,6 +30,28 @@ async function accept(user: UserEvents, password = PASSWORD) {
 }
 
 describe('invite page', () => {
+  it('suggests the name they were invited with, which they can change', async () => {
+    const {user, api} = renderInvite({
+      'GET /api/v1/invites/:token/preview': () =>
+        json({orgName: 'Northwind', email: 'theo@northwind.example', displayName: 'Theo M'}),
+      'POST /api/v1/invites/:token/accept': () => {
+        api.setUser(member);
+        return json({user: member}, {status: 201});
+      }
+    });
+
+    const name = await screen.findByRole<HTMLInputElement>('textbox', {name: 'Full name'});
+    expect(name.value).toBe('Theo M');
+    await user.clear(name);
+    await accept(user);
+
+    await waitFor(() =>
+      expect(api.calls('POST /api/v1/invites/:token/accept')[0]?.body).toMatchObject({
+        displayName: 'Theo Mensah'
+      })
+    );
+  });
+
   it('shows who the invite is for, then creates the account and signs in', async () => {
     const {user, api, router} = renderInvite({
       'POST /api/v1/invites/:token/accept': () => {
@@ -196,7 +218,7 @@ describe('invite page', () => {
       'GET /api/v1/invites/:token/preview': () =>
         ++attempts === 1
           ? new Response('Bad gateway', {status: 502})
-          : json({orgName: 'Northwind', email: 'theo@northwind.example'})
+          : json({orgName: 'Northwind', email: 'theo@northwind.example', displayName: null})
     });
 
     expect(

@@ -65,6 +65,10 @@ pub enum Limit {
     /// Requests marking one person's conversations read: 300 a minute, since clients mark read
     /// as messages arrive in an open conversation.
     ChatRead,
+    /// Changes one owner or admin makes to people (invites, new links and revoking them; role
+    /// changes; deactivating and reactivating): 60 a minute, so a stolen admin session can't
+    /// empty the organisation in seconds.
+    ManagePeople,
 }
 
 impl Limit {
@@ -77,7 +81,7 @@ impl Limit {
             Self::Create => 20,
             Self::RealtimeConnect => 30,
             Self::React | Self::MarkRead => 120,
-            Self::ViewReport | Self::Search | Self::ChatMessage => 60,
+            Self::ViewReport | Self::Search | Self::ChatMessage | Self::ManagePeople => 60,
             Self::Typeahead | Self::ChatRead => 300,
             Self::Edit | Self::Upload | Self::LinkPreview => 30,
             Self::Announce => 10,
