@@ -8,10 +8,14 @@ const LABEL = 'Attach images or files';
  * Opens the file picker, for images and files alike, several at a time. Off while the post has a
  * poll (a poll post can't have attachments), and once it has the most files a post can have,
  * which the tray then says, and the button cites. (A turned-off button shows no tooltip, so the
- * tray's note is what says why.)
+ * tray's note is what says why.) A chat message's composer gives the same, without a poll.
  */
-export function AttachButton({media}: {media: ComposerMedia}) {
-  const {attachments, hasPoll, isFull, limitNoteId} = media;
+export function AttachButton({
+  media
+}: {
+  media: Pick<ComposerMedia, 'attachments' | 'isFull' | 'limitNoteId'> & {hasPoll?: boolean};
+}) {
+  const {attachments, hasPoll = false, isFull, limitNoteId} = media;
   return (
     <FileTrigger
       allowsMultiple

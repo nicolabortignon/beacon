@@ -2,7 +2,8 @@
 //! deletes:
 //!
 //! - chat attachments whose message went (`purge_at`, set when their rows go), files and rows,
-//!   within the hour: nobody could read them from the moment their message went;
+//!   within the hour: nobody could read them from the moment their message went; and sample
+//!   people's photos whose removal couldn't delete them after its commit (`purge_at` too);
 //! - unattached uploads older than 24 hours, files and rows;
 //! - attachments detached more than 30 days ago, files and rows (nothing refers to them any
 //!   more: an edit removed them from their post);
@@ -40,7 +41,8 @@ const LOCK: i64 = 0x6265_6163_6f6e_2e63;
 /// What one clean-up deleted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Report {
-    /// Chat attachments whose message went.
+    /// Media due for purging: chat attachments whose message went, and sample people's photos
+    /// a removal of sample data let go of but couldn't delete.
     pub purged_chat_attachments: u64,
     pub unattached_uploads: u64,
     pub detached_attachments: u64,

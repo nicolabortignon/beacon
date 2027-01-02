@@ -285,6 +285,21 @@ describe('useDraftAttachments', () => {
     expect(current().notice).toBeNull();
   });
 
+  it('takes as many as it’s told, when a post’s limit isn’t the one', () => {
+    const xhr = mockXhr();
+    const hook = renderHook(() => useDraftAttachments({announce: vi.fn(), limit: 2}));
+    const files = ['a.jpg', 'b.jpg', 'c.jpg'].map(name => localFile(name, 'image/jpeg'));
+
+    act(() => hook.result.current.add(files));
+
+    expect(hook.result.current.limit).toBe(2);
+    expect(hook.result.current.items).toHaveLength(2);
+    expect(xhr.requests).toHaveLength(2);
+    expect(hook.result.current.notice).toBe('You can attach up to 2 files. 1 wasn’t added.');
+    // A post's, otherwise.
+    expect(setUp().current().limit).toBe(10);
+  });
+
   it('says which files it took, up to the limit, so the text can place the images', () => {
     const {items, current} = setUp();
     const photos = Array.from({length: 8}, (_, index) =>
@@ -403,6 +418,32 @@ describe('useDraftAttachments', () => {
 
     expect(xhr.latest().aborted).toBe(true);
     expect(objectUrls.revoked).toContain(preview);
+  });
+
+  it('leaves its finished uploads when it goes, unless told to delete them', async () => {
+    const {xhr, api, hook, settle, current} = setUp();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    act(() => current().add([photo]));
+    xhr.latest().respond(201, uploadOf(photo, 1));
+    await settle();
+
+    hook.unmount();
+    await settle();
+    expect(api.calls(DELETE)).toEqual([]);
+
+    const draft = renderHook(() => useDraftAttachments({announce: vi.fn(), discardsWhenGone: true}));
+    const notes = localFile('notes.pdf', 'application/pdf');
+    const film = localFile('film.mov', 'video/quicktime');
+    act(() => draft.result.current.add([notes, film]));
+    xhr.requests.at(-2)!.respond(201, uploadOf(notes, 2));
+    await settle();
+
+    draft.unmount();
+    await settle();
+
+    // The finished one is deleted; the one on its way is stopped.
+    expect(api.calls(DELETE).map(call => call.params.id)).toEqual([uploadOf(notes, 2).id]);
+    expect(xhr.latest().aborted).toBe(true);
   });
 
   it('starts afresh after posting, leaving the uploads to the post', async () => {

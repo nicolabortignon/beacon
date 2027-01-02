@@ -96,6 +96,36 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
+/**
+ * The People directory's filters (Canopus): one department and one location, for `GET /users`
+ * (with `q`, `cursor` and `limit`) and `GET /users/facets`. Each is trimmed and matched whatever
+ * its case; empty or absent means no filter. At most 100 characters, without control characters,
+ * else `422 validation_failed` on that parameter. A `nextCursor` works only with the search and
+ * filters it came from (`422` on `cursor` otherwise).
+ */
+export interface DirectoryFilters {
+  department?: string;
+  location?: string;
+}
+
+/** A value of a directory filter, and how many active people have it. */
+export interface DirectoryFacet {
+  /** As most of the people counted spell it: spellings that differ only in case are one value. */
+  value: string;
+  count: number;
+}
+
+/**
+ * `GET /users/facets?department=&location=`: the choices for the directory's filters. Each list
+ * is narrowed only by the other's filter (the departments of people in the location chosen, the
+ * locations of people in the department chosen), so no choice leads to an empty list. People
+ * without a value aren't counted. Each list holds its 500 largest values, in name order.
+ */
+export interface DirectoryFacets {
+  departments: DirectoryFacet[];
+  locations: DirectoryFacet[];
+}
+
 /** `GET /setup`: anyone may ask, signed in or not. */
 export interface SetupStatus {
   needsSetup: boolean;

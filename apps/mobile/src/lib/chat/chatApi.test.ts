@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ada, directConversation, groupConversation, member, message, withLastMessage } from '../../test/chatFixtures';
+import { ada, directConversation, file, groupConversation, member, message, photo, withLastMessage } from '../../test/chatFixtures';
 import { createApiClient, type ApiFetch } from '../api';
 import {
   CONVERSATIONS_PAGE_SIZE,
@@ -152,12 +152,42 @@ describe('messages', () => {
     expect(answer.ok && answer.data.items.map((item) => item.replyTo)).toEqual(odd.map(() => unavailable));
   });
 
+  it('reads messages’ attachments in order, and takes a message without them as having none', async () => {
+    const withBoth = message(1, ada, { body: '', attachments: [photo('m-1', 'A cat'), file('m-2')] });
+    const { attachments: _attachments, ...older } = message(2);
+    const { api } = clientAnswering(200, { items: [withBoth, older], olderCursor: null });
+    expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [withBoth, message(2)], olderCursor: null } });
+  });
+
+  it('drops a malformed attachment but keeps its message and the others, text included', async () => {
+    const broken = { ...message(3), attachments: [photo('m-3'), { id: 'm-4' }, { ...photo('m-5'), altText: null }, file('m-6')] };
+    const notAList = { ...message(4), attachments: 'm-7' };
+    const { api } = clientAnswering(200, { items: [broken, notAList], olderCursor: null });
+    expect(await listMessages(api, 'k-1', {})).toEqual({
+      ok: true,
+      data: { items: [message(3, ada, { attachments: [photo('m-3'), file('m-6')] }), message(4)], olderCursor: null },
+    });
+  });
+
   it('sends with an Idempotency-Key', async () => {
     const { fetch, api } = clientAnswering(201, message(3));
     expect(await sendMessage(api, 'k-1', 'Hello', 'key-1')).toEqual({ ok: true, data: message(3) });
     const request = sent(fetch);
     expect(request).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-1/messages`, method: 'POST', body: { body: 'Hello' } });
     expect(request.headers['Idempotency-Key']).toBe('key-1');
+  });
+
+  it('sends attachments in order, with the images’ descriptions, and an empty body with them', async () => {
+    const sentBack = message(4, ada, { body: '', attachments: [photo('m-1', 'A cat'), file('m-2')] });
+    const { fetch, api } = clientAnswering(201, sentBack);
+    expect(await sendMessage(api, 'k-1', '', 'key-2', [{ id: 'm-1', altText: 'A cat' }, { id: 'm-2' }])).toEqual({ ok: true, data: sentBack });
+    expect(sent(fetch).body).toEqual({ body: '', attachments: [{ id: 'm-1', altText: 'A cat' }, { id: 'm-2' }] });
+  });
+
+  it('leaves attachments out of a message without any', async () => {
+    const { fetch, api } = clientAnswering(201, message(3));
+    await sendMessage(api, 'k-1', 'Hello', 'key-1', []);
+    expect(sent(fetch).body).toEqual({ body: 'Hello' });
   });
 
   it('marks read up to a message, answering with the counts', async () => {
