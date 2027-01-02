@@ -285,6 +285,31 @@ describe('useDraftAttachments', () => {
     expect(current().notice).toBeNull();
   });
 
+  it('says which files it took, up to the limit, so the text can place the images', () => {
+    const {items, current} = setUp();
+    const photos = Array.from({length: 8}, (_, index) =>
+      localFile(`photo-${index}.jpg`, 'image/jpeg')
+    );
+    act(() => void current().add(photos));
+    let taken: ReturnType<ReturnType<typeof useDraftAttachments>['add']> = [];
+
+    act(() => {
+      taken = current().add([
+        localFile('office.png', 'image/png'),
+        localFile('agenda.pdf', 'application/pdf'),
+        localFile('left-out.jpg', 'image/jpeg')
+      ]);
+      // Between renders, the list as it is now.
+      expect(current().latest().map(item => item.name)).toContain('agenda.pdf');
+    });
+
+    expect(taken.map(({name, kind}) => ({name, kind}))).toEqual([
+      {name: 'office.png', kind: 'image'},
+      {name: 'agenda.pdf', kind: 'file'}
+    ]);
+    expect(items().slice(8).map(item => item.key)).toEqual(taken.map(item => item.key));
+  });
+
   it('keeps a description for images only, on one line, and sends it trimmed', async () => {
     const {xhr, items, settle, current} = setUp();
     const photo = localFile('beach.jpg', 'image/jpeg');

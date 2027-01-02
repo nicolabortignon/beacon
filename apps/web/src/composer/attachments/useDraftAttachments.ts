@@ -50,8 +50,13 @@ export interface DraftAttachment {
 
 export interface DraftAttachments {
   items: readonly DraftAttachment[];
-  /** Adds files and starts uploading them, up to the limit. */
-  add: (files: readonly File[]) => void;
+  /** The list as it is now, between renders too. */
+  latest: () => readonly DraftAttachment[];
+  /**
+   * Adds files and starts uploading them, up to the limit. Returns the items it took, in order,
+   * so images can be placed in the text as they upload.
+   */
+  add: (files: readonly File[]) => readonly DraftAttachment[];
   /** Stops an upload, and deletes the file from the server if it had arrived. */
   cancel: (key: string) => void;
   /** Takes an item out, deleting a new upload from the server. */
@@ -289,8 +294,8 @@ export function useDraftAttachments({
   );
 
   const add = useCallback(
-    (added: readonly File[]) => {
-      if (added.length === 0) return;
+    (added: readonly File[]): readonly DraftAttachment[] => {
+      if (added.length === 0) return [];
       const room = Math.max(0, MEDIA_LIMITS.maxAttachments - current.current.length);
       const accepted = added.slice(0, room);
       const left = added.length - accepted.length;
@@ -300,7 +305,7 @@ export function useDraftAttachments({
           : `You can attach up to ${MEDIA_LIMITS.maxAttachments} files. ` +
               `${left === 1 ? '1 wasn’t' : `${left} weren’t`} added.`
       );
-      if (accepted.length === 0) return;
+      if (accepted.length === 0) return [];
       const fresh = accepted.map((file): DraftAttachment => {
         const isEmpty = file.size === 0;
         return {
@@ -331,6 +336,7 @@ export function useDraftAttachments({
           `Uploading ${uploading.length === 1 ? uploading[0]!.name : `${uploading.length} files`}.`
         );
       }
+      return fresh;
     },
     [commit, start]
   );
@@ -405,6 +411,7 @@ export function useDraftAttachments({
     []
   );
 
+  const latest = useCallback(() => current.current, []);
   const inputs = useCallback(() => uploadedOf(current.current).map(inputOf), []);
   const attachments = useCallback(
     () =>
@@ -431,6 +438,7 @@ export function useDraftAttachments({
 
   return {
     items,
+    latest,
     add,
     cancel,
     remove,
