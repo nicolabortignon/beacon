@@ -16,6 +16,15 @@ describe('Initials', () => {
     expect(circle(container).getAttribute('aria-hidden')).toBe('true');
   });
 
+  it('shows only the first initial at the small size, in the same colour', () => {
+    const small = render(<Initials name="Maya Lindqvist" id={MAYA} size="S" />);
+    const medium = render(<Initials name="Maya Lindqvist" id={MAYA} />);
+
+    expect(circle(small.container).textContent).toBe('M');
+    expect(circle(small.container).dataset.hue).toBe(circle(medium.container).dataset.hue);
+    expect(circle(small.container).className).not.toBe(circle(medium.container).className);
+  });
+
   it('sets them on the Spectrum hue picked from the person’s ID', () => {
     const {container} = render(<Initials name="Maya Lindqvist" id={MAYA} />);
 

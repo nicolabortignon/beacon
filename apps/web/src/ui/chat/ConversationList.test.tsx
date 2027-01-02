@@ -34,6 +34,38 @@ const busy: ConversationItem = {
   href: personHref('c3')
 };
 
+// A group of 20: the reader, and 19 others, of whom the server lists the first 5.
+const allHands: ConversationItem = {
+  id: 'c4',
+  name: 'All hands',
+  members: [
+    {id: 'priya', name: 'Priya Raman'},
+    {id: 'theo', name: 'Theo Mensah'},
+    {id: 'ada', name: 'Ada Lovelace'},
+    {id: 'ben', name: 'Ben Okafor'},
+    {id: 'cy', name: 'Cy Twombly'}
+  ],
+  memberCount: 20,
+  excerpt: 'Priya Raman: slides are up',
+  lastActivityAt: minutesAgo(10),
+  unreadCount: 2,
+  href: personHref('c4')
+};
+
+// A group of 3: the reader and the two others, who both show.
+const trio: ConversationItem = {
+  id: 'c5',
+  name: 'Priya Raman and Theo Mensah',
+  members: [
+    {id: 'priya', name: 'Priya Raman'},
+    {id: 'theo', name: 'Theo Mensah'}
+  ],
+  memberCount: 3,
+  lastActivityAt: minutesAgo(30),
+  unreadCount: 0,
+  href: personHref('c5')
+};
+
 function renderList(items: ConversationItem[], onAction = vi.fn(), navigate = vi.fn()) {
   const result = renderComponent(
     <RouterProvider navigate={navigate}>
@@ -88,6 +120,44 @@ describe('ConversationList', () => {
     expect(initials.closest('[aria-hidden="true"]')).not.toBeNull();
     expect(initials.dataset.hue).toBeDefined();
     expect(within(group!).getByText('DT').dataset.hue).toBeUndefined();
+  });
+
+  it('shows a group’s first two members overlapping, with "+N" for the others from its count', () => {
+    renderList([allHands, trio]);
+    const [many, few] = rows();
+
+    const initials = within(many!).getAllByText(/^[A-Z]$/);
+    expect(initials.map(circle => circle.textContent)).toEqual(['P', 'T']);
+    expect(initials.every(circle => circle.dataset.hue !== undefined)).toBe(true);
+    // 20 people: the reader, 2 shown, and 17 more, though only 5 are listed.
+    expect(within(many!).getByText('+17')).toBeDefined();
+    expect(within(few!).getAllByText(/^[A-Z]$/).map(circle => circle.textContent)).toEqual([
+      'P',
+      'T'
+    ]);
+    expect(within(few!).queryByText(/^\+\d+$/)).toBeNull();
+  });
+
+  it('hides a group’s initials from screen readers, and keeps its name as it was', () => {
+    renderList([allHands]);
+    const [row] = rows();
+
+    const group = within(row!).getByText('+17').parentElement!;
+    expect(group.getAttribute('aria-hidden')).toBe('true');
+    expect(within(group).getByText('P')).toBeDefined();
+    expect(row!.getAttribute('aria-label')).toBe(
+      'All hands, 2 unread, 10 minutes ago. Priya Raman: slides are up'
+    );
+  });
+
+  it('shows a one-to-one’s two initials as before, and a group with no one listed in grey', () => {
+    const empty: ConversationItem = {...trio, id: 'c6', name: 'Old team', members: [], memberCount: 1};
+    renderList([direct, empty]);
+    const [person, group] = rows();
+
+    expect(within(person!).getByText('AL').dataset.hue).toBeDefined();
+    expect(within(person!).queryByText(/^\+\d+$/)).toBeNull();
+    expect(within(group!).getByText('OT').dataset.hue).toBeUndefined();
   });
 
   it('opens a conversation by click or keyboard, and tells the page which', async () => {

@@ -7,13 +7,14 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 // and dark (packages/tokens tests each one). The macro needs the names written out; the list is
 // `initialsHues` in @beacon/tokens. Without an ID, and for the generic person, the circle is
 // neutral grey.
-const circle = style<{size: 'M' | 'L'; hue?: InitialsHue}>({
+const circle = style<{size: InitialsSize; hue?: InitialsHue}>({
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
   flexShrink: 0,
   size: {
     size: {
+      S: 20,
       M: 32,
       L: 80
     }
@@ -43,6 +44,7 @@ const circle = style<{size: 'M' | 'L'; hue?: InitialsHue}>({
   },
   font: {
     size: {
+      S: 'ui',
       M: 'ui',
       L: 'title-xl'
     }
@@ -78,9 +80,10 @@ const circle = style<{size: 'M' | 'L'; hue?: InitialsHue}>({
 
 // About 60% of the circle, as the initials are. S2's icon sizes stop at 22px, so the size goes
 // through S2's own IconContext, the way S2 components size the icons in their slots.
-const genericIcon = style<{size: 'M' | 'L'}>({
+const genericIcon = style<{size: InitialsSize}>({
   size: {
     size: {
+      S: 12,
       M: 20,
       L: 48
     }
@@ -108,6 +111,12 @@ export function initialsOf(name: string): string | null {
   return (first + last).toUpperCase();
 }
 
+/**
+ * S (20px) is for groups of people overlapping in a small space (`ui/InitialsGroup`), M (32px) for
+ * list rows and headers, L (80px) for a profile.
+ */
+export type InitialsSize = 'S' | 'M' | 'L';
+
 interface InitialsProps {
   name: string;
   /**
@@ -115,7 +124,8 @@ interface InitialsProps {
    * the same everywhere. Without it, the circle is grey.
    */
   id?: string;
-  size?: 'M' | 'L';
+  /** S shows only the first initial: two letters of Switzer at 14px don't fit a 20px circle. */
+  size?: InitialsSize;
 }
 
 /**
@@ -137,7 +147,7 @@ export function Initials({name, id, size = 'M'}: InitialsProps) {
   const hue = id === undefined ? undefined : initialsHueFor(id);
   return (
     <span aria-hidden="true" data-hue={hue} className={circle({size, hue})}>
-      {initials}
+      {size === 'S' ? Array.from(initials)[0] : initials}
     </span>
   );
 }
