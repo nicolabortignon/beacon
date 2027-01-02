@@ -552,6 +552,28 @@ describe('attaching to a message', () => {
     expect(within(tray()).getAllByRole('listitem')).toHaveLength(1);
   });
 
+  it('ignores files dropped on the image viewer, which opens over the conversation', async () => {
+    const {user} = renderConversation(directFixture(), [
+      messageFixture(1, {body: '', attachments: [imageFixture(1, {altText: 'The new office'})]})
+    ]);
+    const region = await screen.findByRole('region', {name: 'Messages in Theo Mensah'});
+    await user.click(within(region).getByRole('button', {name: 'The new office'}));
+    const viewer = await screen.findByRole('dialog', {name: 'Image viewer'});
+    const dataTransfer = {
+      types: ['Files'],
+      files: [localFile('beach.jpg', 'image/jpeg')],
+      dropEffect: ''
+    };
+
+    fireEvent.dragEnter(viewer, {dataTransfer});
+    fireEvent.dragOver(viewer, {dataTransfer});
+    expect(dataTransfer.dropEffect).toBe('none');
+    fireEvent.drop(viewer, {dataTransfer});
+
+    expect(xhr.requests).toEqual([]);
+    expect(screen.queryByRole('list', {name: 'Attachments'})).toBeNull();
+  });
+
   const DELETE_UPLOAD = 'DELETE /api/v1/uploads/:id';
   const leaveQuestion = () =>
     screen.queryByRole('alertdialog', {name: 'Leave without sending?'});
