@@ -252,3 +252,79 @@ export function cannotSendReason(
   }
   return 'You can’t send messages in this conversation.';
 }
+
+/**
+ * Who added someone to a group chat and what they chose, for People (web and mobile): "Added by
+ * Ada Lovelace · Chat history shared", "Added by you · New messages only" when `me` (the reader's
+ * ID) added them, or the choice alone when who added them isn't known. `null` for people there
+ * from the start, and for a history this version doesn't know.
+ */
+export function memberHistoryLine(
+  member: Pick<ConversationMember, 'history' | 'addedBy'>,
+  me: string,
+): string | null {
+  const choice =
+    member.history === 'shared'
+      ? 'Chat history shared'
+      : member.history === 'since_joining'
+        ? 'New messages only'
+        : null;
+  if (choice === null) return null;
+  const { addedBy } = member;
+  if (addedBy === null) return choice;
+  return `Added by ${addedBy.id === me ? 'you' : addedBy.displayName} · ${choice}`;
+}
+
+/**
+ * The thread's first line, above its oldest message: "You can read messages sent since you joined"
+ * for someone added with only new messages; otherwise `null`.
+ */
+export function threadStartNote(conversation: Pick<Conversation, 'viewer'>): string | null {
+  return conversation.viewer.history === 'since_joining'
+    ? 'You can read messages sent since you joined'
+    : null;
+}
+
+/**
+ * The people an addition to a group chat brought in, from the server's answer to it (everyone in
+ * the conversation now): those asked for (`request.userIds`) whom it lists as added by `adderId`
+ * with the history asked for, leaving out anyone known to be in it already (`knownIn`). The server
+ * skips people already in it, and they keep who added them and what they chose, so the rest of
+ * those asked for were in it already (another admin may have just added them).
+ */
+export function peopleAdded(
+  members: readonly ConversationMember[],
+  request: AddConversationMembersRequest,
+  { adderId, knownIn = [] }: { adderId: string; knownIn?: readonly string[] },
+): ConversationMember[] {
+  const history: ChatHistory = request.shareHistory === true ? 'shared' : 'since_joining';
+  return members.filter(
+    ({ user, addedBy, history: theirs }) =>
+      request.userIds.includes(user.id) &&
+      !knownIn.includes(user.id) &&
+      addedBy?.id === adderId &&
+      theirs === history,
+  );
+}
+
+/**
+ * What to say once people are added to a group chat (web and mobile): "Added 3 people to Launch
+ * crew.", then "They can read the chat's history." when it was shared with them, and "1 was
+ * already in it." for people the server skipped; "Everyone you chose was already in Launch crew."
+ * when it added no one. `added` is how many of `request.userIds` it added (`peopleAdded`).
+ */
+export function addedPeopleMessage(
+  title: string,
+  request: AddConversationMembersRequest,
+  added: number,
+): string {
+  if (added === 0) return `Everyone you chose was already in ${title}.`;
+  const skipped = request.userIds.length - added;
+  return [
+    `Added ${added} ${added === 1 ? 'person' : 'people'} to ${title}.`,
+    request.shareHistory === true ? 'They can read the chat’s history.' : null,
+    skipped > 0 ? `${skipped} ${skipped === 1 ? 'was' : 'were'} already in it.` : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
