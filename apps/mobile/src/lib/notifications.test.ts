@@ -352,6 +352,7 @@ describe('moderation notifications', () => {
       time: '5 minutes ago',
       isUnread: true,
       accessibilityHint: undefined,
+      actorPhoto: null,
     });
     expect(notificationRoute(resolved)).toBeNull();
   });
