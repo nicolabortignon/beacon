@@ -7,6 +7,7 @@ These rules sit on top of Spectrum 2's layout guidance and components: read `doc
 1. **Pages grow with their content, and the window scrolls.**
    - Never size a page to the viewport (`100vh`/`100dvh`, `height: 'screen'`) or scroll a list inside the page.
    - Paginate with a "Show more" button (`lib/useShowMore.ts`). A fixed-height Groups page once let its list spill over the footer.
+   - **An S2 `TableView` without rows is the exception**: it gets a height of its own, `styles={tableHeight(rows.length)}` (`ui/table.ts`). S2 draws the empty state and the first-load spinner inside the table, sized to its height, so a table with no height and no rows was 2px tall and cut its message off (the moderation queue, Admin searches that found no one).
    - **The one exception: chat** (Atria; the split view from Hadar). The app frame sizes its grid to the window (`100dvh`, the page's row `minmax(0, 1fr)`) for a route that asks, and the footer stays at the window's foot. Nothing else uses it.
      - **A conversation** (`/chat/$id`) sets `staticData: {fillsWindow: true}` and fills the window at every width: the thread scrolls inside the page and the composer stays at its foot.
      - **The split view, from 1280px** (`SIDE_COLUMN`, `chat/ChatLayout.tsx`): the conversation list, a 320px pane, beside the open conversation, or beside a "Choose a conversation" pane on `/chat`. The chat route sets `fillsWindow: 'wide'`, so `/chat` fills the window too from 1280px, and the list doesn't jump between `/chat` and a conversation. Each pane scrolls by itself; the list pane is a scrolling region of focusable rows, so the keyboard reaches all of it. Beside the list, a conversation has no "Chat" breadcrumbs: the list's "Chat" heading is the way back up.
@@ -22,6 +23,7 @@ These rules sit on top of Spectrum 2's layout guidance and components: read `doc
    - Wide content (tables, charts, tab bars) scrolls inside its own region, with `minWidth: 0` on its grid or flex parent.
    - Tables contain their own width: the table's region is `width: 'full'`, `minWidth: 0` and `contain: 'inline-size'`, so its width never depends on the table's and the table scrolls inside it. With `minWidth: 0` alone, the moderation queue's table once pushed into the page's padding at 1024px.
    - Grids of like items use `autoColumns(min)` (rule 9), whose `min(100%, …)` keeps one track from widening the page at 320px.
+   - S2 `Breadcrumbs` sit in `breadcrumbsBox` (`ui/breadcrumbs.ts`), which clips sideways: S2 1.9.0 measures them with a hidden copy as wide as every crumb side by side, and a profile's four-person reporting line once widened the page at every width.
 6. **Sizes:** touch targets at least 24×24 px. Switzer at 14px and up, Geist Mono at 12px and below, never under 11px.
 7. **Themes:** light and dark both hold up. Use tokens, not raw colours.
 8. **The frame switches at 1024px** (S2's `lg`).
