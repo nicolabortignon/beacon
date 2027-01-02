@@ -9,7 +9,7 @@ import { attachmentSummary, type ConversationMessage } from '@beacon/core';
 import type { ChatComposerEdit, ChatComposerReply, ChatMessageActions } from '@beacon/ui-native';
 import { replyQuoteOf } from './actions';
 import { messageText } from './model';
-import type { PendingReply } from './outbox';
+import { REPLY_TARGET_DELETED, type PendingReply } from './outbox';
 
 export type ComposeMode =
   | { readonly kind: 'new' }
@@ -64,6 +64,17 @@ export function checkedComposeMode(mode: ComposeMode, messages: ReadonlyMap<stri
   if (mode.kind === 'new') return mode;
   const message = messages.get(mode.messageId);
   return message === undefined || message.deletedAt !== null || message.removedByModerator ? WRITING : mode;
+}
+
+/**
+ * What the reader is told when `stored`, the mode as it was, has ended by itself: the message they
+ * were replying to was deleted (the reply bar closes; what they wrote stays). Null otherwise, and for
+ * a message that's just no longer loaded.
+ */
+export function endedModeNotice(stored: ComposeMode, messages: ReadonlyMap<string, ConversationMessage>): string | null {
+  if (stored.kind !== 'reply') return null;
+  const message = messages.get(stored.messageId);
+  return message !== undefined && (message.deletedAt !== null || message.removedByModerator) ? REPLY_TARGET_DELETED : null;
 }
 
 /**

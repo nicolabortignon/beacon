@@ -45,7 +45,16 @@ import {
 } from '@/lib/chat/actions';
 import { outgoingAttachments, sendBlockedReason } from '@/lib/chat/attachments';
 import { leaveConversation } from '@/lib/chat/chatApi';
-import { actionsWhileComposing, checkedComposeMode, composeModeReducer, composerEdit, composerReply, pendingReplyOf } from '@/lib/chat/composeMode';
+import {
+  actionsWhileComposing,
+  checkedComposeMode,
+  composeModeReducer,
+  composerEdit,
+  composerReply,
+  endedModeNotice,
+  pendingReplyOf,
+  type ComposeMode,
+} from '@/lib/chat/composeMode';
 import { conversationsStore } from '@/lib/chat/conversations';
 import { conversationAvatar, messageText } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
@@ -117,12 +126,18 @@ export default function ConversationScreen() {
   const { conversation, removed, messageById } = thread;
   const title = conversation === null ? 'Chat' : conversationTitle(conversation);
 
-  // Replying to a message or editing one: the composer's mode, ended when its message goes.
+  // Replying to a message or editing one: the composer's mode, ended when its message goes. A reply
+  // whose message was deleted says so (in a toast, which screen readers hear); what was written stays.
   const [storedMode, dispatchMode] = useReducer(composeModeReducer, { kind: 'new' });
   const mode = checkedComposeMode(storedMode, messageById);
+  const noticed = useRef<ComposeMode | null>(null);
   useEffect(() => {
-    if (mode !== storedMode) dispatchMode({ type: 'done' });
-  }, [mode, storedMode]);
+    if (mode === storedMode) return;
+    const notice = endedModeNotice(storedMode, messageById);
+    if (notice !== null && noticed.current !== storedMode) showToast('neutral', notice);
+    noticed.current = storedMode;
+    dispatchMode({ type: 'done' });
+  }, [mode, storedMode, messageById, showToast]);
   // The message whose reaction is being chosen in the picker; kept while the picker slides away,
   // since the choice is passed on once it has gone.
   const [reactingTo, setReactingTo] = useState<string | null>(null);

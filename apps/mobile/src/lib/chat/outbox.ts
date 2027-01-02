@@ -2,7 +2,8 @@
 // a time per conversation in the order written, each exactly once. Every message has its own
 // Idempotency-Key, which "Try again" sends again (with the same attachments and the same message it
 // replies to), so a send whose answer was lost comes back as the message it created instead of a
-// second one. A message's attachments are
+// second one. A reply whose quoted message was deleted as it went loses its quote, so "Try again"
+// sends it without. A message's attachments are
 // uploads the composer finished; the outbox keeps them with it, to send and to show. One store for
 // the whole app, so a message keeps going (or stays "Not sent") when the reader leaves the
 // conversation. Signing out clears it. It isn't kept when the app is closed (see
@@ -56,11 +57,22 @@ export interface ChatSendFailure {
   readonly retryable: boolean;
   /** The reader may no longer send here (`403`): the conversation is worth fetching again. */
   readonly forbidden: boolean;
+  /**
+   * The message a reply answers was deleted as it went (`422` on `replyToId`): the outbox drops its
+   * quote, so trying again sends it without. Left out otherwise.
+   */
+  readonly dropsReply?: true;
   readonly error: ApiError;
 }
 
 /** The heading for a message that wasn't sent, as the web's toast starts. */
 export const SEND_FAILED_TITLE = 'Your message wasn’t sent';
+
+/** Said when the message being replied to is deleted before Send: the reply bar closes, and the text stays. */
+export const REPLY_TARGET_DELETED = 'The message you were replying to was deleted.';
+
+/** Why a reply wasn't sent when the message it answers was deleted as it went; its quote is dropped. */
+export const REPLY_TARGET_GONE_REASON = `${REPLY_TARGET_DELETED} Try again to send yours without the quote.`;
 
 /** What screen readers hear when a message isn't sent: "Your message wasn’t sent. " and why. */
 export function sendFailedAnnouncement(failure: ChatSendFailure): string {
@@ -80,11 +92,11 @@ export function chatSendFailure(error: ApiError): ChatSendFailure {
   switch (error.code) {
     case 'validation_failed': {
       // The body's problem first, then its attachments' (`attachments`, or `attachments[1].id`), then
-      // the reply's (the message it answers has gone).
+      // the reply's: the message it answers was deleted as it went, so the quote goes.
       const problem =
         error.fieldErrors.find((entry) => entry.field === 'body') ??
-        error.fieldErrors.find((entry) => entry.field === 'attachments' || entry.field.startsWith('attachments[')) ??
-        error.fieldErrors.find((entry) => entry.field === 'replyToId');
+        error.fieldErrors.find((entry) => entry.field === 'attachments' || entry.field.startsWith('attachments['));
+      if (problem === undefined && error.fieldErrors.some((entry) => entry.field === 'replyToId')) return { ...failure(REPLY_TARGET_GONE_REASON, false), dropsReply: true };
       return failure(problem?.message ?? sentence(apiErrorMessage(error)), false);
     }
     case 'forbidden':
@@ -198,7 +210,7 @@ export function createOutbox(options: OutboxOptions = {}): Outbox {
       return;
     }
     const failure = chatSendFailure(result.error);
-    update(entry.localId, (current) => ({ ...current, status: 'failed', failure }));
+    update(entry.localId, (current) => ({ ...(failure.dropsReply === true ? withoutReply(current) : current), status: 'failed', failure }));
     const failed = entries.find((current) => current.localId === entry.localId);
     if (failed !== undefined) for (const listener of [...failedListeners]) listener({ entry: failed, failure });
   }
@@ -253,6 +265,11 @@ export function createOutbox(options: OutboxOptions = {}): Outbox {
       if (entries.length > 0) write([]);
     },
   };
+}
+
+function withoutReply(entry: OutboxEntry): OutboxEntry {
+  const { replyTo: _dropped, ...rest } = entry;
+  return rest;
 }
 
 /** The app's one outbox. */

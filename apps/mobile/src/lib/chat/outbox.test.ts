@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ada, file, me, message, messageId, photo } from '../../test/chatFixtures';
 import { createApiClient, type ApiError, type ApiResult } from '../api';
 import { apiErrorMessage } from '../messages';
-import { chatSendFailure, createOutbox, pendingIn, sendFailedAnnouncement, type FailedMessage, type SentMessage } from './outbox';
+import { REPLY_TARGET_GONE_REASON, chatSendFailure, createOutbox, pendingIn, sendFailedAnnouncement, type FailedMessage, type SentMessage } from './outbox';
 
 const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 'tok', fetch: async () => ({ status: 500, headers: { get: () => null }, text: async () => '' }) });
 
@@ -146,6 +146,32 @@ describe('the chat outbox', () => {
     expect(sent.map((entry) => entry.localId)).toEqual([localId]);
   });
 
+  it('drops the quote of a message deleted as the reply went, says so, and sends it without the quote on Try again', async () => {
+    const { outbox, calls, failed, sent } = setup();
+    const replyTo = { id: messageId(2), quote: { state: 'visible', id: messageId(2), author: ada, excerpt: 'Lunch?', attachmentCount: 0 } as const };
+    const localId = outbox.send(api, 'k-1', 'Yes', [], replyTo);
+    await calls[0]!.answer(fail(http(422, 'validation_failed', [{ field: 'replyToId', message: 'The message you’re replying to isn’t available.' }])));
+    const entry = outbox.snapshot()[0]!;
+    expect(entry).toMatchObject({ localId, body: 'Yes', status: 'failed', failure: { reason: REPLY_TARGET_GONE_REASON, retryable: false } });
+    expect(entry).not.toHaveProperty('replyTo');
+    expect(failed[0]!.entry).not.toHaveProperty('replyTo');
+    expect(sendFailedAnnouncement(failed[0]!.failure)).toBe(
+      'Your message wasn’t sent. The message you were replying to was deleted. Try again to send yours without the quote.',
+    );
+    outbox.retry(api, localId);
+    expect(calls[1]).toMatchObject({ body: 'Yes', key: 'key-1', replyToId: null });
+    await calls[1]!.answer(ok(message(8, me, { body: 'Yes' })));
+    expect(sent.map((item) => item.localId)).toEqual([localId]);
+  });
+
+  it('keeps the quote when the server turned the reply down for something else', async () => {
+    const { outbox, calls } = setup();
+    const replyTo = { id: messageId(2), quote: { state: 'visible', id: messageId(2), author: ada, excerpt: 'Lunch?', attachmentCount: 0 } as const };
+    outbox.send(api, 'k-1', 'Yes', [], replyTo);
+    await calls[0]!.answer(fail(http(422, 'validation_failed', [{ field: 'body', message: 'Too many mentions.' }, { field: 'replyToId', message: 'Gone.' }])));
+    expect(outbox.snapshot()[0]).toMatchObject({ replyTo, failure: { reason: 'Too many mentions.' } });
+  });
+
   it('sends no reply with a message that answers nothing', () => {
     const { outbox, calls } = setup();
     outbox.send(api, 'k-1', 'Hello');
@@ -223,9 +249,14 @@ describe('chatSendFailure', () => {
     ).toBe('Too many mentions.');
   });
 
-  it('gives the server’s reason when the message a reply answers has gone', () => {
+  it('says the message a reply answers was deleted, and that Try again sends it without the quote', () => {
     const gone = 'The message you’re replying to isn’t available.';
-    expect(chatSendFailure(http(422, 'validation_failed', [{ field: 'replyToId', message: gone }]))).toMatchObject({ retryable: false, reason: gone });
+    expect(chatSendFailure(http(422, 'validation_failed', [{ field: 'replyToId', message: gone }]))).toMatchObject({
+      retryable: false,
+      reason: 'The message you were replying to was deleted. Try again to send yours without the quote.',
+      dropsReply: true,
+    });
+    expect(chatSendFailure(http(422, 'validation_failed', [{ field: 'body', message: 'Too long.' }])).dropsReply).toBeUndefined();
   });
 
   it('says when the reader may no longer send, or isn’t in the conversation', () => {

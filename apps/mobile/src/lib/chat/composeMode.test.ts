@@ -1,7 +1,7 @@
 import type { ConversationMessage } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import { ada, me, message, messageId, photo } from '../../test/chatFixtures';
-import { actionsWhileComposing, checkedComposeMode, composeModeReducer, composerEdit, composerReply, pendingReplyOf, type ComposeMode } from './composeMode';
+import { actionsWhileComposing, checkedComposeMode, composeModeReducer, composerEdit, composerReply, endedModeNotice, pendingReplyOf, type ComposeMode } from './composeMode';
 
 const idle: ComposeMode = { kind: 'new' };
 const byId = (...messages: ConversationMessage[]) => new Map(messages.map((entry) => [entry.id, entry]));
@@ -66,6 +66,22 @@ describe('checkedComposeMode', () => {
     expect(checkedComposeMode(replying, byId(message(1, ada, { body: '', deletedAt: '2027-01-01T11:00:00Z' })))).toEqual(idle);
     expect(checkedComposeMode({ kind: 'edit', messageId: messageId(1), saving: false }, byId(message(2)))).toEqual(idle);
     expect(checkedComposeMode(idle, byId())).toBe(idle);
+  });
+});
+
+describe('endedModeNotice', () => {
+  const replying: ComposeMode = { kind: 'reply', messageId: messageId(1) };
+
+  it('tells the reader when the message they were replying to was deleted (their text stays)', () => {
+    expect(endedModeNotice(replying, byId(message(1, ada, { body: '', deletedAt: '2027-01-01T11:00:00Z' })))).toBe('The message you were replying to was deleted.');
+    expect(endedModeNotice(replying, byId(message(1, ada, { body: '', removedByModerator: true })))).toBe('The message you were replying to was deleted.');
+  });
+
+  it('says nothing while the message is there, when it isn’t loaded any more, or for other modes', () => {
+    expect(endedModeNotice(replying, byId(message(1)))).toBeNull();
+    expect(endedModeNotice(replying, byId(message(2)))).toBeNull();
+    expect(endedModeNotice(idle, byId(message(1)))).toBeNull();
+    expect(endedModeNotice({ kind: 'edit', messageId: messageId(1), saving: false }, byId(message(1, me, { body: '', deletedAt: '2027-01-01T11:00:00Z' })))).toBeNull();
   });
 });
 
