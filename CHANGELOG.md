@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.77] - 2027-01-02
+
 Chat messages on the server can get reactions, quote the message they answer, and be edited or deleted by their authors (Bellatrix, part 4 of 9: reactions, replies, edit and delete (server)).
 
 ### Added
