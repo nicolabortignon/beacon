@@ -23,6 +23,8 @@ const HELD_LOOSELY: Readonly<Record<string, string>> = {
   'a URL ending in asterisks leaves them out':
     'Formatting that runs on into a link is written on each side of it.',
   'a non-breaking space alone is trimmed': 'A post of spaces alone is empty.',
+  'a link of only whitespace after an attachment image shares its line':
+    'Spaces at the end of a post are trimmed.',
   // Too deep to send: what's past the limit is hidden from readers, and the editor flattens the
   // quotes, so the rest reads the same.
   'blocks nested 20 deep are dropped': 'A quote holds lines, not quotes.',
