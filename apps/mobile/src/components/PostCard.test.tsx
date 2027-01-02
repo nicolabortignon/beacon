@@ -2,7 +2,8 @@
 // A post card's images (Mirfak): those the body places show where it places them, the grid gets the
 // rest, and one viewer pages through the placed images in body order, then the grid's. A post
 // without image blocks shows every image in the grid, as before. The card's other parts (the menu,
-// the poll, the engagement footer, the grid's and viewer's drawing) are stand-ins here.
+// the author's avatar, the poll, the engagement footer, the grid's and viewer's drawing) are
+// stand-ins here.
 
 import { type Attachment, type Post } from '@beacon/core';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -20,6 +21,7 @@ vi.mock('@/components/moderation/ReportSheet', () => ({ useReportSheet: () => ()
 vi.mock('@/components/engagement/PollView', () => ({ PollView: () => null }));
 vi.mock('@/components/engagement/PostEngagement', () => ({ PostEngagement: () => null }));
 vi.mock('@/components/Icon', () => ({ Icon: () => null }));
+vi.mock('@/components/PersonAvatar', () => ({ PersonAvatar: () => null }));
 vi.mock('@/components/media/MediaIcon', () => ({ MediaIcon: () => null }));
 vi.mock('@/components/media/hooks', () => ({ useMediaSource: (path: string | null) => (path === null ? null : { uri: path, headers: {} }), useReduceMotion: () => false }));
 vi.mock('@/components/media/FileAttachmentRow', () => ({ FileAttachmentRow: ({ file }: { file: Attachment }) => <div data-native="FileAttachmentRow">{file.name}</div> }));
