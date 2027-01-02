@@ -106,6 +106,7 @@ pub struct Post {
     pub seen_count: i64,
     /// The last people to see it: at most 3, newest first, as "Seen by" lists them. Empty
     /// unless `viewer.canSeeSeenBy`; never the author.
+    #[schema(max_items = 3)] // `engagement::RECENT_PEOPLE`: the openapi_drift test checks.
     pub recently_seen_by: Vec<UserSummary>,
     pub viewer: PostViewer,
 }
