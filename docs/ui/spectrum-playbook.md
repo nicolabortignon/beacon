@@ -122,6 +122,8 @@ https://spectrum.adobe.com/foundations/typography/typography-system *[research]*
 
 **Scale.** Major Second (×1.125) from 14px on the medium scale (17px on large): 11, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45 px… S2's `font` presets set family, size, weight, line height and colour together: `heading-2xs…3xl`, `title-xs…3xl`, `body-2xs…3xl`, `detail-sm…xl`, `code-xs…xl`, `ui-xs…3xl`.
 
+**Pitfall: `font` sets more than the font.** The macro expands `font: '…'` into `fontFamily`, `fontSize`, `fontWeight`, `lineHeight` and `color`, so any of those written *before* `font` in the same style object is silently overridden. That hid the skip link (dark text on a dark pill) and the initials' hue colours. Write overrides after `font`: `{font: 'ui', color: 'gray-25'}`. `apps/web/src/ui/styleOrder.test.ts` checks every `style({…})` in the web app.
+
 | Family | Role | Weight | Beacon examples |
 |---|---|---|---|
 | Heading | The broadest idea: page and section titles | ExtraBold 800 | `PageLayout` h1 (`heading-xl`), dialog titles (S2 `Heading slot="title"`) |
@@ -159,8 +161,8 @@ https://spectrum.adobe.com/foundations/layout-and-structure/spacing/overview, �
 - **Layout vs component spacing.** Between regions: 16–32px (Beacon: page gap 24, page padding 16 → 32 from `md`). Inside components: let S2 do it.
 - **Density** moves every gap one step: compact / regular / spacious. S2 exposes `density` on `Accordion`, `Disclosure`, `ActionButtonGroup`, `Card`, `CardView`, `ColorSwatchPicker`, `TableView`, `Tabs` *[source]*. Beacon uses regular everywhere except dense admin tables (`density="compact"` allowed) and reaction tabs (`Tabs density="compact"`).
 - **Container padding:** 8 (XS cards), 12 (dense panels, small cards), 16 (medium panels and cards: Beacon's post cards), 24 (large cards, mobile dialogs), 32 (desktop dialogs; S2 does this), 40 (takeover dialogs).
-- **Breakpoints** (S2 macro, min-width): `xs` 480, `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536. Beacon switches the frame at `md`. Spectrum publishes no column grid *[research: grid pages were placeholders]*; Beacon uses flex/grid with these breakpoints.
-- **App frame (browsing context):** a 56px header (brand, search, global actions, the user), an optional side navigation (icons on first-level items; 160/200/240px minimum by depth), the content area. One primary call to action in the header. Skip link first. Below 768px Spectrum turns the side nav into an overlay from a hamburger; **Beacon deviates** with a bottom tab bar to match the native app (documented gap, §6).
+- **Breakpoints** (S2 macro, min-width): `xs` 480, `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536. Beacon switches the frame at `lg` (1024px): phones and tablets held upright keep the tab bar and give the page the whole width (layout rule 8). Spectrum publishes no column grid *[research: grid pages were placeholders]*; Beacon uses flex/grid with these breakpoints.
+- **App frame (browsing context):** a 56px header (brand, search, global actions, the user), an optional side navigation (icons on first-level items; 160/200/240px minimum by depth), the content area. One primary call to action in the header. Skip link first. Below 768px Spectrum turns the side nav into an overlay from a hamburger; **Beacon deviates** with a bottom tab bar to match the native app (documented gap, §6), and keeps it up to 1024px, where a side nav would leave the page too narrow.
 - **The page scrolls as one unit**; sections don't scroll separately (Spectrum content-area guidance, Beacon layout rule 1). S2's virtualised collections (`ListView`, `TableView`, `TreeView`, `CardView`) scroll inside themselves when you give them a height; in Beacon give them **no height** and paginate with "Show more" (`lib/useShowMore.ts`).
 - See `docs/ui/layout-rules.md` for the checked rules and screenshot widths.
 
@@ -325,10 +327,10 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 - For: an app's main, hierarchical navigation on wide screens. Labels of one or two words; icons on level one only; at most three levels. Not for: in-page sections (`Tabs`).
 - Props: `selectedRoute`, RAC navigation tree props (`items`, `expandedKeys`, `onExpandedChange`); `SideNavItem`: `href`, `textValue`, `hasChildItems`; `SideNavItemLink` holds `Icon`, `Text`, and an `ActionMenu`/`ActionButtonGroup`.
 - A11y: a navigation tree of links; the selected route is marked current; items are named by their text (put counts inside the text, as `LabelWithUnread` does).
-- Beacon: the main navigation from 768px (`AppShell.tsx`, used). Admin's pages could be nested items (§6, A8).
+- Beacon: the main navigation from 1024px (`AppShell.tsx`, used). Admin's pages could be nested items (§6, A8).
 
 **SideNavPanel** (`SideNavPanel.tsx`)
-- For: a container for `SideNav` and app chrome that collapses to an icon rail. Props: `isCollapsed`, `defaultCollapsed`, `onCollapsedChange`, labelling props. Beacon: optional later, for a collapsible nav at `md`–`lg`.
+- For: a container for `SideNav` and app chrome that collapses to an icon rail. Props: `isCollapsed`, `defaultCollapsed`, `onCollapsedChange`, labelling props. Beacon: not used; below `lg` the tab bar takes the side nav's place. Optional later, for a nav people can collapse on wide screens.
 
 **Tabs** (`Tabs.tsx`; `TabList`, `Tab`, `TabPanel`) *[site]*
 - For: sections of equal importance within one view. Not for: content of different importance, step-by-step flows, or nested levels (use side navigation). Don't truncate tab labels; don't mix icon and text-only tabs.
@@ -568,6 +570,12 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 
 Also exported and useful: `pressScale` (the press-in effect for custom controls), `FileTrigger` (file picker behind any button: `AttachButton`), `Autocomplete` (React Aria's, for search-over-a-list), `useListData`, `useTreeData`, `useAsyncList`, `useDragAndDrop`, `useLocale`.
 
+**Style macro traps** (found by the visual QA of 2027-01-01; each one shipped a bug):
+- **`font` sets more than the font** (the colour too): see the pitfall in §2.2; `apps/web/src/ui/styleOrder.test.ts` fails on any new case.
+- **Variant values match as strings.** `style<{level: 1 | 2 | 3}>({font: {level: {1: …, 2: …}}})` never matches the number `1`, so no class applies (post headings fell back to the browser's 13px h5). Name the variants (`size: 'xl' | 'lg' | 'md'`) and map numbers to names.
+- **Boolean conditions start with `is`.** A custom boolean condition named `ordered` isn't treated as one; `isOrdered` is, and the style becomes a function.
+- **`display: 'flex'` on an `li` drops its bullet or number.** Keep `display: 'list-item'` and put a flex column inside it.
+
 ---
 
 ## 4. Patterns Beacon needs
@@ -607,7 +615,7 @@ Each pattern names the S2 pieces and the rules. Native screens follow the same s
 - **Feeds of posts** are a different pattern (§4.8).
 
 ### 4.5 Navigation
-- **App level:** `SideNav` in the side column from 768px (icons on first-level items, one-word labels, unread counts inside the link text); below 768px Beacon's `TabBar` (documented gap, §6 A22). Header: brand, `SearchField` (max 480px), then the bell and the account menu at the far end; skip link first.
+- **App level:** `SideNav` in the side column from 1024px (icons on first-level items, one-word labels, unread counts inside the link text); below 1024px Beacon's `TabBar` (documented gap, §6 A22). Header: brand, `SearchField` (max 480px), then the bell and the account menu at the far end; skip link first.
 - **Within a page:** `Tabs` for sections of equal importance (group Posts/About/Members; people Directory/Org chart). Keep labels short; never truncate; icons on all tabs or none. Tabs whose content has its own URL use `Tab href` (routed tabs) so the back button and links work.
 - **Where am I:** `Breadcrumbs` on pages below a section root (post, announcement report, admin subpages, group settings). The page heading still names the page.
 - **View switches:** `SegmentedControl` (chart/list). **Filters:** `Picker`, `ComboBox`, `TagGroup`, `SearchField`, not tabs.

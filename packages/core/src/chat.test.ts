@@ -89,7 +89,7 @@ describe('chat', () => {
         viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false },
       });
       expect(cannotSendReason(direct)).toBe(
-        "Bo Diddley's account is deactivated, so they can't receive messages.",
+        'Bo Diddley’s account is deactivated, so they can’t receive messages.',
       );
     });
 
@@ -97,7 +97,7 @@ describe('chat', () => {
       const group = conversation({
         viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: true },
       });
-      expect(cannotSendReason(group)).toBe("You can't send messages in this conversation.");
+      expect(cannotSendReason(group)).toBe('You can’t send messages in this conversation.');
     });
   });
 });

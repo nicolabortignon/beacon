@@ -32,7 +32,7 @@ use crate::AppState;
 use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
-use crate::content;
+use crate::content::{self, BlockKind};
 use crate::engagement;
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
@@ -99,8 +99,10 @@ pub struct Announcement {
     pub author: UserSummary,
     #[schema(example = "The office is closed on Friday")]
     pub title: String,
-    /// The start of the post as plain text (Markdown left out, whitespace collapsed), at most
-    /// 280 characters and cut at a word with "…". Empty when the post has only attachments.
+    /// The start of the post as plain text on one line, at most 280 characters and cut at a word
+    /// with "…". Markdown is left out, whitespace collapsed, and lines that don't end in
+    /// punctuation are separated by " · ". A first heading that repeats the title is left out.
+    /// Empty when the post has no other text, as when it has only attachments.
     pub excerpt: String,
     /// Whether people acknowledge it (`true`) or dismiss it (`false`). Both are
     /// `POST /announcements/{id}/acknowledge`.
@@ -494,18 +496,78 @@ impl AnnouncementRow {
     }
 }
 
-/// The start of a post body as plain text: Markdown left out, whitespace collapsed to single
-/// spaces, and cut at a word to at most [`MAX_EXCERPT`] characters, "…" included.
-pub(crate) fn excerpt(body: &str) -> String {
-    let text = content::extract(body).plain_text;
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let collapsed = words.join(" ");
-    if collapsed.chars().count() <= MAX_EXCERPT {
-        return collapsed;
+/// What joins two lines of an excerpt when the first doesn't end in a [`PAUSES`] character.
+const SEPARATOR: &str = " · ";
+
+/// Punctuation that ends a line of an excerpt with a pause already, so a plain space is enough
+/// before the next: sentence punctuation, the ellipsis and the comma, in their ASCII,
+/// full-width, ideographic, Arabic and Devanagari forms.
+const PAUSES: &[char] = &[
+    '.', '!', '?', ':', ';', ',', '…', '。', '｡', '．', '！', '？', '：', '；', '，', '、', '؟',
+    '،', '؛', '۔', '।', '॥',
+];
+
+/// Closing quotes and brackets, which may follow the punctuation that ends a line: `"Yes."`,
+/// `(See below.)`.
+const CLOSERS: &[char] = &[
+    '"', '\'', ')', ']', '}', '”', '’', '»', '›', '）', '］', '｝', '」', '』', '〉', '》', '】',
+];
+
+/// The start of a post body as plain text on one line, for an announcement titled `title`.
+///
+/// - Markdown is left out and mentions read `@Name`, as in [`content::Extracted::plain_text`].
+/// - Each line a reader sees (a heading, paragraph, list item or code block, or a line of one
+///   after a line break, which Beacon Markdown shows) has its whitespace collapsed to single
+///   spaces. Lines are joined with " · " so they don't run together, or with a plain space after
+///   a line that ends in [`PAUSES`] punctuation, closing quotes and brackets aside. That includes
+///   the comma: "Dear all," reads on into the next line, and ", ·" would look cluttered.
+/// - A first block that is a heading repeating the title (ignoring case and whitespace) is left
+///   out: the banner shows the title right above. Later headings stay.
+/// - It's cut at a word to at most [`MAX_EXCERPT`] characters, "…" included, never right after a
+///   separator.
+pub(crate) fn excerpt(body: &str, title: &str) -> String {
+    let extracted = content::extract(body);
+    let mut blocks = extracted
+        .blocks
+        .iter()
+        .filter(|block| block.text.chars().any(|c| !c.is_whitespace()))
+        .peekable();
+    blocks.next_if(|block| block.kind == BlockKind::Heading && same_words(&block.text, title));
+    let mut text = String::new();
+    let mut length = 0;
+    for line in blocks.flat_map(|block| block.text.split('\n')) {
+        let mut words = line.split_whitespace().peekable();
+        if words.peek().is_none() {
+            continue;
+        }
+        if !text.is_empty() {
+            let join = if text.trim_end_matches(CLOSERS).ends_with(PAUSES) {
+                " "
+            } else {
+                SEPARATOR
+            };
+            text.push_str(join);
+            length += join.chars().count();
+        }
+        for (index, word) in words.enumerate() {
+            if index > 0 {
+                text.push(' ');
+                length += 1;
+            }
+            text.push_str(word);
+            length += word.chars().count();
+        }
+        // Enough to cut: the rest of a long body needn't be read.
+        if length > MAX_EXCERPT {
+            break;
+        }
+    }
+    if length <= MAX_EXCERPT {
+        return text;
     }
     // Room for the ellipsis, then back to the end of the last whole word, if there is one.
-    let cut: String = collapsed.chars().take(MAX_EXCERPT - 1).collect();
-    let next = collapsed.chars().nth(MAX_EXCERPT - 1);
+    let cut: String = text.chars().take(MAX_EXCERPT - 1).collect();
+    let next = text.chars().nth(MAX_EXCERPT - 1);
     let kept = if next == Some(' ') {
         cut.as_str()
     } else {
@@ -514,7 +576,16 @@ pub(crate) fn excerpt(body: &str) -> String {
             _ => cut.as_str(),
         }
     };
+    let kept = kept.trim_end();
+    let kept = kept.strip_suffix(SEPARATOR.trim_end()).unwrap_or(kept);
     format!("{}…", kept.trim_end())
+}
+
+/// Whether `a` and `b` have the same words, ignoring case.
+fn same_words(a: &str, b: &str) -> bool {
+    a.split_whitespace()
+        .map(str::to_lowercase)
+        .eq(b.split_whitespace().map(str::to_lowercase))
 }
 
 /// The reports of `announcements`, in one query: one pass over each one's audience, joined to
@@ -595,7 +666,10 @@ async fn into_announcements(
     }
     let mut reports = reports(&mut *conn, &with_report).await?;
     let (rows, excerpts) = tokio::task::spawn_blocking(move || {
-        let excerpts: Vec<String> = rows.iter().map(|row| excerpt(&row.body)).collect();
+        let excerpts: Vec<String> = rows
+            .iter()
+            .map(|row| excerpt(&row.body, &row.title))
+            .collect();
         (rows, excerpts)
     })
     .await
@@ -1339,34 +1413,123 @@ mod tests {
     fn excerpts_are_plain_text_on_one_line() {
         assert_eq!(
             excerpt(
-                "# Big news\n\nHello **everyone**,\n\n- one\n- two\n\nSee [this](https://a.test)."
+                "# Big news\n\nHello **everyone**,\n\n- one\n- two\n\nSee [this](https://a.test).",
+                "Office news"
             ),
-            "Big news Hello everyone, one two See this."
+            "Big news · Hello everyone, one · two · See this."
         );
         assert_eq!(
-            excerpt("Hi @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b) #news"),
+            excerpt(
+                "Hi @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b) #news",
+                ""
+            ),
             "Hi @Ada Lovelace #news"
         );
-        assert_eq!(excerpt(""), "");
+        assert_eq!(excerpt("", ""), "");
+    }
+
+    #[test]
+    fn lines_without_punctuation_are_kept_apart() {
+        // Headings, list items and paragraphs, as in the expenses announcement of the visual QA.
+        assert_eq!(
+            excerpt(
+                "## Reminders\n\n- Claim expenses within 30 days\n\
+                 - Travel over 500 EUR needs approval first\n\nQuestions? Ask Ana",
+                "Expenses"
+            ),
+            "Reminders · Claim expenses within 30 days · \
+             Travel over 500 EUR needs approval first · Questions? Ask Ana"
+        );
+        // Beacon Markdown shows a line break inside a paragraph, so it separates too.
+        assert_eq!(
+            excerpt("Office 3\nMain Street 5\n\n\n```\nfloor 2\n```", ""),
+            "Office 3 · Main Street 5 · floor 2"
+        );
+    }
+
+    #[test]
+    fn lines_ending_in_punctuation_are_followed_by_a_space() {
+        assert_eq!(
+            excerpt(
+                "First.\n\nSecond!\n\nThird?\n\n# Fourth:\n\n- a;\n- b…\n\nDear all,\nc",
+                ""
+            ),
+            "First. Second! Third? Fourth: a; b… Dear all, c"
+        );
+        // Also inside closing quotes and brackets, and in full-width forms.
+        assert_eq!(
+            excerpt(
+                "She said \"yes.\"\n\n(See below.)\n\n締め切り。\n\n次へ",
+                ""
+            ),
+            "She said \"yes.\" (See below.) 締め切り。 次へ"
+        );
+    }
+
+    #[test]
+    fn a_first_heading_that_repeats_the_title_is_left_out() {
+        assert_eq!(
+            excerpt(
+                "# The office is closed on Friday\n\nSee you on Monday.",
+                "The office is closed on Friday"
+            ),
+            "See you on Monday."
+        );
+        // Whatever the case, spacing and formatting, and for setext headings too.
+        assert_eq!(
+            excerpt(
+                "#   the OFFICE is  closed on *Friday*  \n\nSee you.",
+                " The office is closed\ton Friday "
+            ),
+            "See you."
+        );
+        assert_eq!(excerpt("Closed\n======\n\nSee you.", "closed"), "See you.");
+        // A post that only repeats its title has nothing else to show.
+        assert_eq!(excerpt("# Closed", "Closed"), "");
+    }
+
+    #[test]
+    fn other_headings_and_paragraphs_that_repeat_the_title_stay() {
+        // A first heading that says something else.
+        assert_eq!(
+            excerpt("# Closed Friday\n\nSee you.", "Closed"),
+            "Closed Friday · See you."
+        );
+        // The title repeated by a heading further down.
+        assert_eq!(
+            excerpt("Hello.\n\n# Closed\n\nSee you.", "Closed"),
+            "Hello. Closed · See you."
+        );
+        // The title repeated by a first paragraph rather than a heading.
+        assert_eq!(
+            excerpt("**Closed**\n\nSee you.", "Closed"),
+            "Closed · See you."
+        );
     }
 
     #[test]
     fn long_excerpts_are_cut_at_a_word_with_an_ellipsis() {
         let body = "word ".repeat(100);
 
-        let cut = excerpt(&body);
+        let cut = excerpt(&body, "");
 
         assert_eq!(cut.chars().count(), 280);
         assert!(cut.ends_with("word…"), "{cut}");
         assert!(!cut.contains("  "));
         // Exactly the longest that fits is kept whole.
         let fits = "a".repeat(MAX_EXCERPT);
-        assert_eq!(excerpt(&fits), fits);
+        assert_eq!(excerpt(&fits, ""), fits);
         // A single long word is cut where it must be.
         let word = "é".repeat(400);
-        let cut = excerpt(&word);
+        let cut = excerpt(&word, "");
         assert_eq!(cut.chars().count(), MAX_EXCERPT);
         assert!(cut.ends_with("é…"));
+        // Many short lines are cut the same way.
+        let lines = "- item\n".repeat(100);
+        let cut = excerpt(&lines, "");
+        assert!(cut.chars().count() <= MAX_EXCERPT, "{cut}");
+        assert!(cut.starts_with("item · item · "), "{cut}");
+        assert!(cut.ends_with("item…"), "{cut}");
     }
 
     #[test]
@@ -1375,8 +1538,26 @@ mod tests {
         let words = "abcd ".repeat(56).trim_end().to_owned();
         assert_eq!(words.chars().count(), MAX_EXCERPT - 1);
 
-        let cut = excerpt(&format!("{words} tail"));
+        let cut = excerpt(&format!("{words} tail"), "");
 
         assert_eq!(cut, format!("{words}…"));
+    }
+
+    #[test]
+    fn a_cut_never_ends_in_a_separator() {
+        // 277 characters, then " · tail": the cut falls right after the "·".
+        let first = format!("{} ab", "abcd ".repeat(55).trim_end());
+        assert_eq!(first.chars().count(), MAX_EXCERPT - 3);
+        assert_eq!(
+            excerpt(&format!("{first}\n\ntail"), ""),
+            format!("{first}…")
+        );
+        // 270 characters, then " · " and a long word: the cut goes back to the "·".
+        let first = format!("{}abcde", "abcd ".repeat(53));
+        assert_eq!(first.chars().count(), MAX_EXCERPT - 10);
+        assert_eq!(
+            excerpt(&format!("{first}\n\n{}", "x".repeat(20)), ""),
+            format!("{first}…")
+        );
     }
 }

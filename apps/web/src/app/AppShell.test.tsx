@@ -236,10 +236,11 @@ describe('AppShell', () => {
   });
 });
 
-// Below 768px the main navigation is a tab bar along the bottom, as in the mobile app: Home,
-// Groups, Chat, Notifications and Me, with People, Settings and Admin opening from the Me page.
-// jsdom's window is 1024px wide, so the tests above get the wide layout; these set a narrow width.
-describe('tab bar (below 768px)', () => {
+// Below 1024px (phones, and tablets held upright) the main navigation is a tab bar along the
+// bottom, as in the mobile app: Home, Groups, Chat, Notifications and Me, with People, Settings and
+// Admin opening from the Me page. jsdom's window is 1024px wide, so the tests above get the wide
+// layout; these set a narrower width.
+describe('tab bar (below 1024px)', () => {
   const TABS = ['Home', 'Groups', 'Chat', 'Notifications', 'Me'];
   const mainNav = () => screen.getByRole('navigation', {name: 'Main'});
 
@@ -322,18 +323,31 @@ describe('tab bar (below 768px)', () => {
     }
   );
 
-  it('gives way to the side navigation from 768px, and comes back below it', async () => {
-    const display = setScreenWidth(767);
+  // A tablet held upright gets the whole width for the page, where a side navigation would leave
+  // it about 500px.
+  it('is the main navigation at 768px (a tablet held upright), as on phones', async () => {
+    setScreenWidth(768);
+    renderApp('/');
+
+    const nav = await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual(TABS);
+    expect(screen.getAllByRole('navigation', {name: 'Main'})).toHaveLength(1);
+    expect(within(screen.getByRole('banner')).queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('button', {name: 'Account'})).toBeNull();
+  });
+
+  it('gives way to the side navigation from 1024px, and comes back below it', async () => {
+    const display = setScreenWidth(1023);
     renderApp('/');
     await screen.findByRole('navigation', {name: 'Main'});
     expect(within(mainNav()).getByRole('link', {name: 'Me'})).toBeDefined();
 
-    display.resize(768);
+    display.resize(1024);
     expect(within(mainNav()).getByRole('link', {name: 'People'})).toBeDefined();
     expect(within(mainNav()).queryByRole('link', {name: 'Me'})).toBeNull();
     expect(screen.getByRole('button', {name: 'Account'})).toBeDefined();
 
-    display.resize(767);
+    display.resize(1023);
     expect(within(mainNav()).getByRole('link', {name: 'Me'})).toBeDefined();
     expect(screen.queryByRole('button', {name: 'Account'})).toBeNull();
   });
@@ -346,7 +360,7 @@ describe('unread counts', () => {
     };
   const mainNav = () => screen.getByRole('navigation', {name: 'Main'});
 
-  it('has a Notifications link in the header from 768px, beside the account menu', async () => {
+  it('has a Notifications link in the header from 1024px, beside the account menu', async () => {
     renderApp('/');
 
     const header = await screen.findByRole('banner');
@@ -373,7 +387,7 @@ describe('unread counts', () => {
     expect(within(header).getByRole('link', {name: 'Notifications, 12 unread'})).toBeDefined();
   });
 
-  it('shows them on the Chat and Notifications tabs below 768px', async () => {
+  it('shows them on the Chat and Notifications tabs below 1024px', async () => {
     setScreenWidth(375);
     renderApp('/', {wrapper: unread(3, 12)});
 
