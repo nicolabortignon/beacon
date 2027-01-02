@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.43] - 2027-01-02
+
 Chat messages a moderator removes show as removed on the web and in the app, the moment it happens (Eltanin, in chat).
 
 ### Changed
