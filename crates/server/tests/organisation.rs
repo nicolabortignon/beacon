@@ -16,7 +16,7 @@ use beacon_server::cleanup;
 use beacon_server::media::sandbox::{WORKER_NAME, Worker};
 use common::accounts::{Call, TestApp, test_media};
 use common::body_bytes;
-use common::groups::{Person, answer, send_in_background, until_waiting_for_locks};
+use common::groups::{Person, answer, group_uri, send_in_background, until_waiting_for_locks};
 use common::media::{PDF, SVG, claims_to_be, inline, media_uri, phone_photo};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -114,6 +114,52 @@ async fn fetch(
     let status = response.status();
     let headers = response.headers().clone();
     (status, headers, body_bytes(response).await.to_vec())
+}
+
+/// Posts to the company group as `by`, with `upload` attached, which must succeed.
+async fn post_with(app: &TestApp, by: &Person, upload: &Value) {
+    let group = app.company_group(by).await;
+    let (status, post) = answer(
+        app.send(
+            by.post(&group_uri(&group, "/posts"))
+                .json(json!({"body": "Our new look", "attachments": [{"id": upload["id"]}]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{post}");
+}
+
+/// How many files the media store holds.
+fn stored_files(app: &TestApp) -> usize {
+    fn count(dir: &Path) -> usize {
+        std::fs::read_dir(dir).map_or(0, |entries| {
+            entries
+                .map(|entry| entry.unwrap().path())
+                .map(|path| if path.is_dir() { count(&path) } else { 1 })
+                .sum()
+        })
+    }
+    count(&app.media_root().join("objects"))
+}
+
+/// Begins a transaction of the test's own that holds the instance row, as every change to the
+/// organisation does, until it commits.
+async fn hold_instance(app: &TestApp) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query("select 1 from instance for update")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held
+}
+
+async fn demote(held: &mut sqlx::PgConnection, person: &Person) {
+    sqlx::query("update users set org_role = 'member' where id = $1")
+        .bind(person.id)
+        .execute(held)
+        .await
+        .unwrap();
 }
 
 /// Sets a logo from `bytes` as `by`, which must succeed, returning the organisation.
@@ -250,18 +296,10 @@ async fn an_admin_demoted_while_the_change_waits_changes_nothing(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
     let admin = app.person("Ada Admin", "admin").await;
-    let mut held = app.db.begin().await.unwrap();
-    sqlx::query("select 1 from instance for update")
-        .execute(&mut *held)
-        .await
-        .unwrap();
+    let mut held = hold_instance(&app).await;
     let waiting = send_in_background(&app, rename(&admin, "Ada's now"));
     until_waiting_for_locks(&app, 1).await;
-    sqlx::query("update users set org_role = 'member' where id = $1")
-        .bind(admin.id)
-        .execute(&mut *held)
-        .await
-        .unwrap();
+    demote(&mut held, &admin).await;
     held.commit().await.unwrap();
 
     let (status, body) = waiting.await.unwrap();
@@ -408,6 +446,10 @@ async fn only_the_callers_own_unused_images_of_96_pixels_or_more_become_logos(db
     let theirs = app
         .upload(&admin, "logo.png", &solid_png(200, 200, [9, 9, 9]))
         .await;
+    let posted = app
+        .upload(&owner, "posted.png", &solid_png(200, 200, [9, 9, 9]))
+        .await;
+    post_with(&app, &owner, &posted).await;
     let mine = app
         .upload(&owner, "logo.png", &solid_png(200, 200, [9, 9, 9]))
         .await;
@@ -425,6 +467,7 @@ async fn only_the_callers_own_unused_images_of_96_pixels_or_more_become_logos(db
         ("a PDF", pdf["id"].clone(), choose),
         ("a tiny image", tiny["id"].clone(), small),
         ("someone else's", theirs["id"].clone(), again),
+        ("one on a post", posted["id"].clone(), again),
         ("a detached one", mine["id"].clone(), again),
         ("an unknown one", json!(Uuid::now_v7()), again),
     ] {
@@ -672,4 +715,92 @@ async fn two_logos_set_at_once_leave_one_logo_and_both_on_the_record(db: PgPool)
     .await
     .unwrap();
     assert_eq!(attached, 1, "one logo");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_admin_demoted_while_their_logo_is_made_changes_nothing_and_leaves_nothing(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let admin = app.person("Ada Admin", "admin").await;
+    let upload = app
+        .upload(&admin, "logo.png", &solid_png(200, 200, [1, 2, 3]))
+        .await;
+    let files_before = stored_files(&app);
+    let mut held = hold_instance(&app).await;
+    // Made and stored by now, waiting only to become the logo.
+    let waiting = send_in_background(&app, set_logo(&admin, &upload));
+    until_waiting_for_locks(&app, 1).await;
+    demote(&mut held, &admin).await;
+    held.commit().await.unwrap();
+
+    let (status, body) = waiting.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(setup_status(&app).await["orgLogo"], Value::Null);
+    assert!(updates(&app).await.is_empty());
+    let ids: Vec<Uuid> = sqlx::query_scalar("select id from media")
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        ids,
+        [Uuid::parse_str(upload["id"].as_str().unwrap()).unwrap()],
+        "only the upload: the logo made from it is taken back"
+    );
+    assert_eq!(stored_files(&app), files_before, "the logo's files too");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_admin_demoted_while_removing_the_logo_leaves_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let admin = app.person("Ada Admin", "admin").await;
+    let body = logo_from(&app, &admin, "logo.png", &solid_png(200, 200, [1, 2, 3])).await;
+    let logo = body["logo"].clone();
+    let mut held = hold_instance(&app).await;
+    let waiting = send_in_background(&app, admin.delete(LOGO));
+    until_waiting_for_locks(&app, 1).await;
+    demote(&mut held, &admin).await;
+    held.commit().await.unwrap();
+
+    let (status, body) = waiting.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(setup_status(&app).await["orgLogo"], logo);
+    assert_eq!(
+        fetch(&app, logo["large"].as_str().unwrap(), None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(updates(&app).await.len(), 1, "only its setting");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_upload_posted_while_its_logo_is_made_stays_on_its_post(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let upload = app
+        .upload(&owner, "logo.png", &solid_png(200, 200, [1, 2, 3]))
+        .await;
+    let upload_id = Uuid::parse_str(upload["id"].as_str().unwrap()).unwrap();
+    let held = hold_instance(&app).await;
+    let waiting = send_in_background(&app, set_logo(&owner, &upload));
+    until_waiting_for_locks(&app, 1).await;
+    // Past the checks, so only the upload's deletion can still notice.
+    post_with(&app, &owner, &upload).await;
+    held.commit().await.unwrap();
+
+    let (status, body) = waiting.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(setup_status(&app).await["orgLogo"], body["logo"]);
+    let on_post: bool = sqlx::query_scalar(
+        "select attached_at is not null and detached_at is null from media where id = $1",
+    )
+    .bind(upload_id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(on_post, "the upload is still there, on its post");
+    let response = app.send(owner.get(&media_uri(&upload, "large"))).await;
+    assert_eq!(response.status(), StatusCode::OK, "and its files with it");
 }
