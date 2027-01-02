@@ -105,7 +105,7 @@ Pickers and trays are labelled ("Department", "Location"); the chosen value is r
 - **Audit:** own changes `user.updated` `{"fields": ["photo"]}`; an owner's or admin's removal `user.photo_removed` `{"source": "upload" | "entra"}`, the removed photo's source, for Dubhe.
 - **Serving** is the existing `GET /media/{id}/{variant}` with its `private, max-age=31536000, immutable` caching: a new photo is a new ID.
 
-### Storage (slice 3, migration `0016_profile_photos.sql`)
+### Storage (slice 3, migration `0025_profile_photos.sql` as built)
 
 `The number is **provisional** (Martin, 2027-01-02 00:42 UTC): develop has up to 0015, Enif takes 0016 and Eltanin part 1 0017 if they merge first, so photos take the next free number at merge, and Martin renumbers.
 
@@ -407,7 +407,7 @@ UI copy follows Spectrum's writing guidelines: sentence case, short, and errors 
 | `GET /media/{id}/{variant}` | 3 | Reads current profile photos for anyone signed in |
 | `Post.reactions: PostReactionSummary` (adds `recent`), `Post.recentlySeenBy`; `PUT`/`DELETE /posts/{id}/reaction` → `PostReactionSummary` | 5 | New fields: at most 3 people (`RECENT_PEOPLE`), newest first; `recentlySeenBy` only with `viewer.canSeeSeenBy`. No migration |
 | `reactions.changed`: `recent` | 5 | New field: a post's last reactors; `null` for a comment's |
-| Migration | 3 | `0016_profile_photos.sql` |
+| Migration | 3 | `0025_profile_photos.sql` (as built; planned as 0016) |
 | Error codes | — | None new |
 | Audit actions | 3 | `user.photo_removed` |
 | Rate limits | 3 | `ProfilePhoto`: 10 an hour per person |
