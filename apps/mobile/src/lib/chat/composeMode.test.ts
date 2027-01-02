@@ -1,7 +1,7 @@
 import type { ConversationMessage } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import { ada, me, message, messageId, photo } from '../../test/chatFixtures';
-import { checkedComposeMode, composeModeReducer, composerEdit, composerReply, pendingReplyOf, type ComposeMode } from './composeMode';
+import { actionsWhileComposing, checkedComposeMode, composeModeReducer, composerEdit, composerReply, pendingReplyOf, type ComposeMode } from './composeMode';
 
 const idle: ComposeMode = { kind: 'new' };
 const byId = (...messages: ConversationMessage[]) => new Map(messages.map((entry) => [entry.id, entry]));
@@ -16,17 +16,46 @@ describe('composeModeReducer', () => {
 
   it('shows an edit saving, and lets it be saved again when that fails', () => {
     const editing = composeModeReducer(idle, { type: 'edit', messageId: messageId(2) });
-    const saving = composeModeReducer(editing, { type: 'saving' });
+    const saving = composeModeReducer(editing, { type: 'saving', messageId: messageId(2) });
     expect(saving).toEqual({ kind: 'edit', messageId: messageId(2), saving: true });
-    expect(composeModeReducer(saving, { type: 'save-failed' })).toEqual(editing);
+    expect(composeModeReducer(saving, { type: 'save-failed', messageId: messageId(2) })).toEqual(editing);
     // Nothing to save while replying.
     const replying = composeModeReducer(idle, { type: 'reply', messageId: messageId(1) });
-    expect(composeModeReducer(replying, { type: 'saving' })).toBe(replying);
+    expect(composeModeReducer(replying, { type: 'saving', messageId: messageId(1) })).toBe(replying);
   });
 
   it('goes back to writing a new message once sent, saved or cancelled', () => {
     expect(composeModeReducer({ kind: 'reply', messageId: messageId(1) }, { type: 'done' })).toEqual(idle);
     expect(composeModeReducer(idle, { type: 'done' })).toBe(idle);
+    expect(composeModeReducer({ kind: 'edit', messageId: messageId(2), saving: true }, { type: 'saved', messageId: messageId(2) })).toEqual(idle);
+  });
+
+  it('ends only the edit a save belongs to, when it comes back', () => {
+    // The edit was cancelled while its save was on its way, and the reader chose Reply since.
+    const replying: ComposeMode = { kind: 'reply', messageId: messageId(1) };
+    expect(composeModeReducer(replying, { type: 'saved', messageId: messageId(2) })).toBe(replying);
+    expect(composeModeReducer(replying, { type: 'save-failed', messageId: messageId(2) })).toBe(replying);
+    // Or started editing another message.
+    const editingAnother: ComposeMode = { kind: 'edit', messageId: messageId(3), saving: false };
+    expect(composeModeReducer(editingAnother, { type: 'saved', messageId: messageId(2) })).toBe(editingAnother);
+    expect(composeModeReducer(editingAnother, { type: 'saving', messageId: messageId(2) })).toBe(editingAnother);
+    const savingAnother: ComposeMode = { kind: 'edit', messageId: messageId(3), saving: true };
+    expect(composeModeReducer(savingAnother, { type: 'save-failed', messageId: messageId(2) })).toBe(savingAnother);
+  });
+});
+
+describe('actionsWhileComposing', () => {
+  const all = { canReply: true, canReact: true, canEdit: true, canDelete: true, canReport: false };
+
+  it('offers no Reply or Edit while a message is edited, so the edit can’t be lost to another', () => {
+    expect(actionsWhileComposing(all, { kind: 'edit', messageId: messageId(1), saving: false })).toEqual({ ...all, canReply: false, canEdit: false });
+    expect(actionsWhileComposing(all, { kind: 'edit', messageId: messageId(1), saving: true })).toEqual({ ...all, canReply: false, canEdit: false });
+  });
+
+  it('offers everything the message allows otherwise', () => {
+    expect(actionsWhileComposing(all, idle)).toBe(all);
+    expect(actionsWhileComposing(all, { kind: 'reply', messageId: messageId(1) })).toBe(all);
+    expect(actionsWhileComposing({}, { kind: 'edit', messageId: messageId(1), saving: false })).toEqual({ canReply: false, canEdit: false });
   });
 });
 

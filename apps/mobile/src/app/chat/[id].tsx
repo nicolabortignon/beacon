@@ -45,7 +45,7 @@ import {
 } from '@/lib/chat/actions';
 import { outgoingAttachments, sendBlockedReason } from '@/lib/chat/attachments';
 import { leaveConversation } from '@/lib/chat/chatApi';
-import { checkedComposeMode, composeModeReducer, composerEdit, composerReply, pendingReplyOf } from '@/lib/chat/composeMode';
+import { actionsWhileComposing, checkedComposeMode, composeModeReducer, composerEdit, composerReply, pendingReplyOf } from '@/lib/chat/composeMode';
 import { conversationsStore } from '@/lib/chat/conversations';
 import { conversationAvatar, messageText } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
@@ -161,11 +161,15 @@ export default function ConversationScreen() {
     [attachmentItems, clearSent, sendMessage, replyTo],
   );
 
-  // Message actions. What each message offers follows the clock (editing stops after 24 hours).
+  // Message actions. What each message offers follows the clock (editing stops after 24 hours), and
+  // the composer: no Reply or Edit while a message is edited.
   const canAct = conversation !== null && userId !== undefined;
   const actionsFor = useCallback(
-    (message: ChatMessage) => (conversation === null || userId === undefined ? {} : chatMessageActions(messageById.get(message.id), conversation, userId, now, { removed })),
-    [conversation, userId, messageById, now, removed],
+    (message: ChatMessage) =>
+      conversation === null || userId === undefined
+        ? {}
+        : actionsWhileComposing(chatMessageActions(messageById.get(message.id), conversation, userId, now, { removed }), mode),
+    [conversation, userId, messageById, now, removed, mode],
   );
   const onReply = useCallback((messageId: string) => dispatchMode({ type: 'reply', messageId }), []);
   const onEdit = useCallback((messageId: string) => dispatchMode({ type: 'edit', messageId }), []);
@@ -246,13 +250,15 @@ export default function ConversationScreen() {
         dispatchMode({ type: 'done' });
         return;
       }
-      dispatchMode({ type: 'saving' });
-      void edit(editMessageId, text).then((result) => {
+      const messageId = editMessageId;
+      dispatchMode({ type: 'saving', messageId });
+      void edit(messageId, text).then((result) => {
+        // Only that edit ends: the reader may have cancelled it and started replying meanwhile.
         if (result.ok) {
-          dispatchMode({ type: 'done' });
+          dispatchMode({ type: 'saved', messageId });
           announce(ACTION_ANNOUNCEMENTS.edited);
         } else {
-          dispatchMode({ type: 'save-failed' });
+          dispatchMode({ type: 'save-failed', messageId });
           alertFailure('edit', result.error);
         }
       });

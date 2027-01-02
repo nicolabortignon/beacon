@@ -1,11 +1,12 @@
 // What the conversation's composer is doing (Bellatrix), without React: writing a new message,
 // replying to one (the reply bar), or editing one of the reader's own (edit mode, and whether it's
 // saving). One at a time; a message deleted or gone while it's replied to or edited ends the mode.
-// What the kit's ChatComposer is given for each, and the reply the outbox sends. Pure, so it can be
-// unit-tested in Node.
+// While a message is edited, no message offers Reply or Edit, so the edit can't be lost to another
+// mode; a save's answer ends only the edit it belongs to. What the kit's ChatComposer is given for
+// each, and the reply the outbox sends. Pure, so it can be unit-tested in Node.
 
 import { attachmentSummary, type ConversationMessage } from '@beacon/core';
-import type { ChatComposerEdit, ChatComposerReply } from '@beacon/ui-native';
+import type { ChatComposerEdit, ChatComposerReply, ChatMessageActions } from '@beacon/ui-native';
 import { replyQuoteOf } from './actions';
 import { messageText } from './model';
 import type { PendingReply } from './outbox';
@@ -18,11 +19,13 @@ export type ComposeMode =
 export type ComposeAction =
   | { readonly type: 'reply'; readonly messageId: string }
   | { readonly type: 'edit'; readonly messageId: string }
-  /** The edit is on its way. */
-  | { readonly type: 'saving' }
-  /** It didn't go through: still editing, ready to save again. */
-  | { readonly type: 'save-failed' }
-  /** Sent, saved or cancelled: back to a new message. */
+  /** The edit of `messageId` is on its way. */
+  | { readonly type: 'saving'; readonly messageId: string }
+  /** It didn't go through: still editing it, ready to save again. */
+  | { readonly type: 'save-failed'; readonly messageId: string }
+  /** It's saved: back to a new message, if that edit is still the mode (it may have been cancelled meanwhile). */
+  | { readonly type: 'saved'; readonly messageId: string }
+  /** Sent or cancelled: back to a new message. */
   | { readonly type: 'done' };
 
 const WRITING: ComposeMode = { kind: 'new' };
@@ -34,12 +37,26 @@ export function composeModeReducer(mode: ComposeMode, action: ComposeAction): Co
     case 'edit':
       return { kind: 'edit', messageId: action.messageId, saving: false };
     case 'saving':
-      return mode.kind === 'edit' && !mode.saving ? { ...mode, saving: true } : mode;
+      return isEditing(mode, action.messageId) && !mode.saving ? { ...mode, saving: true } : mode;
     case 'save-failed':
-      return mode.kind === 'edit' && mode.saving ? { ...mode, saving: false } : mode;
+      return isEditing(mode, action.messageId) && mode.saving ? { ...mode, saving: false } : mode;
+    case 'saved':
+      return isEditing(mode, action.messageId) ? WRITING : mode;
     case 'done':
       return mode.kind === 'new' ? mode : WRITING;
   }
+}
+
+function isEditing(mode: ComposeMode, messageId: string): mode is Extract<ComposeMode, { kind: 'edit' }> {
+  return mode.kind === 'edit' && mode.messageId === messageId;
+}
+
+/**
+ * What a message offers while the composer is in `mode`: no Reply or Edit while a message is edited
+ * (either would put the edit aside, and its changes with it); everything `actions` allows otherwise.
+ */
+export function actionsWhileComposing(actions: ChatMessageActions, mode: ComposeMode): ChatMessageActions {
+  return mode.kind === 'edit' ? { ...actions, canReply: false, canEdit: false } : actions;
 }
 
 /** The mode, ended when the message it's about was deleted or isn't loaded any more. */
