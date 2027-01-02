@@ -216,7 +216,8 @@ Pure functions, exhaustively unit-tested:
 - `moderation_scope(org_role, moderates_a_group) -> ModerationScope`: `Organisation` for owners and admins, `Groups` for anyone who is a group admin or moderator, else `None`.
 - `moderate_case(kind, org_role, group_role, is_author) -> Decision`: `NotFound` for authors; owners and admins any kind; group admins and moderators posts and comments of their group; else `NotFound`.
 - `see_case_group(group, actor)`: `see_group` (a secret group's name stays hidden).
-- SQL twin `sql_moderates_group_case!` for the group moderators' list.
+- `list_shows_case_content(kind)`: whether the list shows a case's author and excerpt (not for chat messages); `audit_case_view(kind)`: whether each opening is audited (chat messages).
+- SQL twins, each tested against `moderate_case`: `sql_moderates_any_case!("$1")` for owners' and admins' list and count (any case but their own), `sql_moderates_group_case!` for the group moderators' list.
 
 ### Tests
 

@@ -28,7 +28,7 @@ use crate::groups::{GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::notifications;
 use crate::page::{self, Cursor};
-use crate::policy::{self, Actor, GroupFacts, sql_moderates_group_case};
+use crate::policy::{self, Actor, GroupFacts, sql_moderates_any_case, sql_moderates_group_case};
 use crate::users::{User, UserSummary};
 
 /// Open cases are counted up to this: 100 stands for "99+".
@@ -322,7 +322,7 @@ macro_rules! group_moderator_join {
 /// Open cases after the cursor `$2` (a case ID, or null), `$3` at most.
 macro_rules! open_page {
     () => {
-        "mc.status = 'open' and mc.author_id <> $1 \
+        "mc.status = 'open' \
          and mc.id > coalesce($2::uuid, '00000000-0000-0000-0000-000000000000') \
          order by mc.id limit $3"
     };
@@ -331,7 +331,7 @@ macro_rules! open_page {
 /// Resolved cases after the cursor (`$2` the time, `$3` the case, or nulls), `$4` at most.
 macro_rules! resolved_page {
     () => {
-        "mc.status = 'resolved' and mc.author_id <> $1 \
+        "mc.status = 'resolved' \
          and ($2::timestamptz is null or (mc.resolved_at, mc.id) < ($2, $3::uuid)) \
          order by mc.resolved_at desc, mc.id desc limit $4"
     };
@@ -478,10 +478,9 @@ impl CaseExtras {
                 (std::cmp::Reverse(count.count), order)
             });
         }
-        // Chat messages show nothing of what they said until opened.
         let with_text: Vec<Uuid> = rows
             .iter()
-            .filter(|row| row.content_kind != ContentKind::Message)
+            .filter(|row| policy::list_shows_case_content(row.content_kind))
             .map(|row| row.id)
             .collect();
         let bodies: Vec<(Uuid, String)> = sqlx::query_as(
@@ -518,7 +517,7 @@ fn summarise(
         content_kind: row.content_kind,
         status: row.status,
         place: row.place(viewer)?,
-        author: (row.content_kind != ContentKind::Message).then(|| row.author()),
+        author: policy::list_shows_case_content(row.content_kind).then(|| row.author()),
         excerpt: extras.excerpt(row.id),
         report_count: row.report_count,
         reasons: extras.reasons(row.id),
@@ -782,10 +781,12 @@ pub(crate) async fn overview(auth: AuthSession) -> Result<Json<ModerationOvervie
     let open_cases: i64 = match scope {
         ModerationScope::None => 0,
         ModerationScope::Organisation => {
-            sqlx::query_scalar(
+            sqlx::query_scalar(concat!(
                 "select count(*) from (select 1 from moderation_cases mc \
-                 where mc.status = 'open' and mc.author_id <> $1 limit $2) as open",
-            )
+                 where mc.status = 'open' and ",
+                sql_moderates_any_case!("$1"),
+                " limit $2) as open"
+            ))
             .bind(auth.user.id)
             .bind(MAX_OPEN_COUNT)
             .fetch_one(&mut *conn)
@@ -857,7 +858,13 @@ pub(crate) async fn list(
                     open_page!()
                 )
             } else {
-                concat!(select_cases!(), "where ", open_page!())
+                concat!(
+                    select_cases!(),
+                    "where ",
+                    sql_moderates_any_case!("$1"),
+                    " and ",
+                    open_page!()
+                )
             };
             sqlx::query_as(sql)
                 .bind(viewer)
@@ -878,7 +885,13 @@ pub(crate) async fn list(
                     resolved_page!()
                 )
             } else {
-                concat!(select_cases!(), "where ", resolved_page!())
+                concat!(
+                    select_cases!(),
+                    "where ",
+                    sql_moderates_any_case!("$1"),
+                    " and ",
+                    resolved_page!()
+                )
             };
             sqlx::query_as(sql)
                 .bind(viewer)
@@ -928,7 +941,7 @@ pub(crate) async fn get(
 ) -> Result<Json<ModerationCase>, ApiError> {
     let mut tx = auth.db.begin().await?;
     let row = load_case(&mut tx, &id, &auth.user, false).await?;
-    if row.content_kind == ContentKind::Message {
+    if policy::audit_case_view(row.content_kind) {
         audit::record(
             &mut tx,
             audit::Entry {
