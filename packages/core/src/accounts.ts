@@ -190,7 +190,10 @@ export type ApiErrorCode =
   // Altair: company announcements
   | 'announcement_exists'
   | 'announcement_limit'
-  | 'announcement_ended';
+  | 'announcement_ended'
+  // Eltanin: reporting content and moderation
+  | 'content_removed'
+  | 'case_resolved';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

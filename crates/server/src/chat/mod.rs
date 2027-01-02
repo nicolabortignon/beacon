@@ -132,12 +132,20 @@ pub struct ConversationMessage {
     pub conversation_id: Uuid,
     pub author: UserSummary,
     /// Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.
+    /// Empty once the message is deleted.
     #[schema(
         example = "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
     )]
     pub body: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    /// When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its
+    /// author and time, with `body` empty.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    pub deleted_at: Option<OffsetDateTime>,
+    /// A moderator removed it (after someone reported it): show "Removed by a moderator".
+    pub removed_by_moderator: bool,
 }
 
 /// The last message of a conversation, for the list.
@@ -439,7 +447,10 @@ macro_rules! select_conversations {
              from conversation_members m \
              join conversations c on c.id = m.conversation_id \
              left join lateral ( \
-                 select msg.id, left(msg.body, $3) as body_start, msg.created_at, msg.author_id, \
+                 select msg.id, \
+                        left(case when msg.deleted_at is null then msg.body else '' end, $3) \
+                            as body_start, \
+                        msg.created_at, msg.author_id, \
                         a.display_name, a.job_title, a.department \
                  from chat_messages msg join users a on a.id = msg.author_id \
                  where msg.conversation_id = c.id and ",

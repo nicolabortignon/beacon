@@ -50,7 +50,6 @@ impl From<Attachment> for ReportedAttachment {
 }
 
 /// What was reported, as it was when it was reported.
-#[allow(dead_code)] // Until the queue shows cases (the next tasks).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentSnapshot {
@@ -119,7 +118,6 @@ pub(super) async fn for_report(
     .await
 }
 
-#[allow(dead_code)] // Until the queue shows cases (the next tasks).
 #[derive(sqlx::FromRow)]
 struct SnapshotRow {
     case_id: Uuid,
@@ -133,7 +131,6 @@ struct SnapshotRow {
 }
 
 /// The snapshots of `cases`, oldest first, by case.
-#[allow(dead_code)] // Until the queue shows cases (the next tasks).
 pub(super) async fn of_cases(
     conn: &mut PgConnection,
     cases: &[Uuid],

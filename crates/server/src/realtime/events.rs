@@ -28,9 +28,9 @@ pub struct RealtimeMessage {
 }
 
 /// What a message says, by `type`, with its `data`. Events about a group's content reach
-/// whoever can read that group's posts when the event is delivered; `message.created` and
-/// `conversation.updated` reach whoever is in the conversation then (a message only those who
-/// were there when it was sent); `membership.changed`, `announcement.acknowledged`,
+/// whoever can read that group's posts when the event is delivered; `message.created`,
+/// `message.updated` and `conversation.updated` reach whoever is in the conversation then (a
+/// message only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,
 /// `notification.created` and `conversation.membership.changed` reach only the person they're
 /// about; `resync`, `ready` and `heartbeat` belong to the socket.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -83,6 +83,10 @@ pub enum RealtimeEvent {
     /// A chat message was sent: here it is, as `GET /conversations/{id}/messages` lists it.
     #[serde(rename = "message.created")]
     MessageCreated(MessageCreatedData),
+    /// A chat message changed: here it is as it is now. So far, a moderator removed it, so it's
+    /// a tombstone (`removedByModerator`, `body` empty) to show in its place.
+    #[serde(rename = "message.updated")]
+    MessageUpdated(MessageUpdatedData),
     /// A group conversation was renamed, or its people or their roles changed: refetch it.
     #[serde(rename = "conversation.updated")]
     ConversationUpdated(ConversationUpdatedData),
@@ -263,6 +267,14 @@ pub struct MessageCreatedData {
     pub message: ConversationMessage,
 }
 
+/// `message.updated`: the message as it is now, read when it's delivered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageUpdatedData {
+    pub conversation_id: Uuid,
+    pub message: ConversationMessage,
+}
+
 /// `conversation.updated`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -358,6 +370,8 @@ pub(crate) enum Change {
     },
     #[serde(rename = "message.created")]
     MessageCreated { message_id: Uuid },
+    #[serde(rename = "message.updated")]
+    MessageUpdated { message_id: Uuid },
     #[serde(rename = "conversation.updated")]
     ConversationUpdated {},
     #[serde(rename = "conversation.membership.changed")]

@@ -23,7 +23,7 @@ use crate::auth::{csrf, handlers as auth, session};
 use crate::chat::{self, members as chat_members, messages as chat_messages};
 use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
-use crate::moderation::reports;
+use crate::moderation::{actions as moderation_actions, queue as moderation, reports};
 use crate::{
     AppState, announcements, audit_log, comments, feed, hashtags, invites, link_previews,
     notifications, openapi, org_chart, polls, posts, preferences, reactions, realtime, sample_data,
@@ -148,6 +148,11 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(reports::report_post))
         .routes(routes!(reports::report_comment))
         .routes(routes!(reports::report_message))
+        .routes(routes!(moderation::overview))
+        .routes(routes!(moderation::list))
+        .routes(routes!(moderation::get))
+        .routes(routes!(moderation_actions::dismiss))
+        .routes(routes!(moderation_actions::remove))
 }
 
 async fn openapi_json() -> impl IntoResponse {

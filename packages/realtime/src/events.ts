@@ -154,8 +154,13 @@ export interface ConversationMessage {
   id: string;
   conversationId: string;
   author: UserSummary;
+  /** `''` once the message is deleted. */
   body: string;
   createdAt: string;
+  /** When it was deleted (it stays as a tombstone in its place), or `null`. */
+  deletedAt: string | null;
+  /** A moderator removed it. */
+  removedByModerator: boolean;
 }
 
 /**
@@ -164,6 +169,15 @@ export interface ConversationMessage {
  * your own sends by `message.id`).
  */
 export interface MessageCreatedData {
+  conversationId: string;
+  message: ConversationMessage;
+}
+
+/**
+ * `message.updated`: a chat message changed, here as it is now (so far: a moderator removed it, so
+ * it's a tombstone to show in its place). Reaches the same people as `message.created`.
+ */
+export interface MessageUpdatedData {
   conversationId: string;
   message: ConversationMessage;
 }
@@ -208,6 +222,7 @@ export interface RealtimeEventMap {
   'announcement.acknowledged': AnnouncementAcknowledgedData;
   'notification.created': NotificationCreatedData;
   'message.created': MessageCreatedData;
+  'message.updated': MessageUpdatedData;
   'conversation.updated': ConversationUpdatedData;
   'conversation.membership.changed': ConversationMembershipChangedData;
 }
@@ -250,6 +265,7 @@ export const REALTIME_EVENT_TYPES = [
   'announcement.acknowledged',
   'notification.created',
   'message.created',
+  'message.updated',
   'conversation.updated',
   'conversation.membership.changed',
 ] as const satisfies readonly RealtimeEventType[];

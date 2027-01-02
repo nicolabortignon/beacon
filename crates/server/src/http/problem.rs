@@ -97,6 +97,10 @@ pub enum ErrorCode {
     AnnouncementLimit,
     /// The announcement has ended: it's no longer pinned and takes no more acknowledgements.
     AnnouncementEnded,
+    /// A moderator removed this content: show that it was removed, not what it said.
+    ContentRemoved,
+    /// The reports were already decided (dismissed, or the content removed).
+    CaseResolved,
 }
 
 /// One rejected field of a request.
@@ -251,6 +255,11 @@ pub enum ApiError {
     AnnouncementLimit,
     #[error("announcement ended")]
     AnnouncementEnded,
+    /// A moderator removed it: 410 `content_removed`, saying what it was (`post`).
+    #[error("content removed")]
+    ContentRemoved(&'static str),
+    #[error("case resolved")]
+    CaseResolved,
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
@@ -375,6 +384,11 @@ impl ApiError {
                     "This announcement has ended, so it's no longer pinned and needs no \
                      acknowledgement.",
                 ),
+            Self::ContentRemoved(what) => problem(StatusCode::GONE, C::ContentRemoved)
+                .with_detail(format!("A moderator removed this {what}.")),
+            Self::CaseResolved => problem(StatusCode::CONFLICT, C::CaseResolved).with_detail(
+                "These reports have already been decided. Refresh to see what was decided.",
+            ),
             Self::UnsupportedMediaType => Problem::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
                 .with_detail(
                     "Send the request body as JSON, with `Content-Type: application/json`.",

@@ -853,14 +853,12 @@ pub(crate) use sql_can_see_group;
 /// SQL for [`moderate_case`] as it answers group admins and moderators whose organisation role is
 /// member: whether the caller moderates case `mc`, where `gm` is the caller's membership of the
 /// case's group. A literal for `concat!`.
-#[allow(unused_macros)] // Until the queue lists cases (the next tasks).
 macro_rules! sql_moderates_group_case {
     () => {
         "(mc.content_kind <> 'message' and gm.role in ('admin', 'moderator') \
           and mc.author_id <> gm.user_id)"
     };
 }
-#[allow(unused_imports)]
 pub(crate) use sql_moderates_group_case;
 
 /// SQL for [`read_conversation`] and [`see_message`] together, so every list, page, preview and
