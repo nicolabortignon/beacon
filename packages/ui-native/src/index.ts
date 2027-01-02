@@ -18,6 +18,7 @@ export { Meter, type MeterProps } from './Meter';
 export type { MeterSize, MeterVariant } from './meterModel';
 export { NotificationBadge, type NotificationBadgeProps } from './NotificationBadge';
 export { NotificationListItem, type NotificationListItemProps } from './NotificationListItem';
+export { Picker, type PickerItem, type PickerProps } from './Picker';
 export { RadioGroup, type RadioGroupOption, type RadioGroupProps } from './RadioGroup';
 export { SearchField, type SearchFieldProps } from './SearchField';
 export { SegmentedControl, type SegmentedControlOption, type SegmentedControlProps } from './SegmentedControl';
