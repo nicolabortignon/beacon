@@ -287,6 +287,37 @@ describe('security settings: password', () => {
 
     expect(await screen.findByText('The passwords don’t match.')).toBeDefined();
     expect(api.calls('POST /api/v1/me/password')).toHaveLength(0);
+    // Focus moves to the field to fix, so its label and error are read out.
+    await waitFor(() => expect(document.activeElement).toBe(confirmField()));
+  });
+
+  it('says the passwords don’t match when sent, not as the field loses focus', async () => {
+    // Shown as the field lost focus, on the way to the button, the message pushed the button down
+    // from under the pointer: the click never landed, and focus stayed on the button.
+    const {user} = renderSecurity();
+    await screen.findByRole('heading', {level: 2, name: 'Password'});
+    await user.type(currentField(), OLD);
+    await user.type(newField(), NEW);
+    await user.type(confirmField(), 'quiet harbour lanterns');
+    await user.tab();
+    expect(screen.queryByText('The passwords don’t match.')).toBeNull();
+
+    await user.click(screen.getByRole('button', {name: 'Change password'}));
+
+    expect(await screen.findByText('The passwords don’t match.')).toBeDefined();
+    await waitFor(() => expect(document.activeElement).toBe(confirmField()));
+    // Typing again takes the message away until the next try.
+    await user.type(confirmField(), '{Backspace}');
+    expect(screen.queryByText('The passwords don’t match.')).toBeNull();
+  });
+
+  it('focuses the first field to fix when several are', async () => {
+    const {user} = renderSecurity();
+
+    await changePassword(user, {current: '', confirmation: 'quiet harbour lanterns'});
+
+    expect(await screen.findByText('Enter your current password.')).toBeDefined();
+    await waitFor(() => expect(document.activeElement).toBe(currentField()));
   });
 
   it('changes the password, clears the fields and refreshes the devices', async () => {
