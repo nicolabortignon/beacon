@@ -257,6 +257,106 @@ describe('adding people to a group chat', () => {
     expect(api.calls(ADD)[0]?.body).toEqual({userIds: [ada!.id], shareHistory: true});
   });
 
+  it('says who was already in it: someone else added them meanwhile', async () => {
+    // Priya added Colleague 100 just before: the server skips her.
+    const {user} = renderGroup(groupChatFixture(), {
+      routes: {
+        [ADD]: () =>
+          json({
+            items: [
+              ...designTeam,
+              memberOf(ada!, {history: 'since_joining', addedBy: summaryOf(admin)}),
+              memberOf(bo!, {history: 'since_joining', addedBy: summaryOf(owner)})
+            ]
+          })
+      }
+    });
+
+    await openDialog(user);
+    await choose(user, 'colleague 100', 'Colleague 100');
+    await choose(user, 'colleague 101', 'Colleague 101');
+    await user.click(within(dialog()).getByRole('button', {name: 'Add 2 people'}));
+
+    expect(
+      await screen.findByText('Added 1 person to Design team. 1 was already in it.')
+    ).toBeDefined();
+  });
+
+  it('says when everyone chosen was already in it', async () => {
+    const {user} = renderGroup(groupChatFixture(), {
+      routes: {
+        [ADD]: () =>
+          json({
+            items: [...designTeam, memberOf(ada!, {history: 'shared', addedBy: summaryOf(admin)})]
+          })
+      }
+    });
+
+    await openDialog(user);
+    await choose(user, 'colleague 100', 'Colleague 100');
+    await user.click(within(dialog()).getByRole('radio', {name: 'Share the chat’s history'}));
+    await user.click(within(dialog()).getByRole('button', {name: 'Add'}));
+
+    expect(await screen.findByText('Everyone you chose was already in Design team.')).toBeDefined();
+  });
+
+  it('says when who’s in it couldn’t be loaded, and counts only the people it adds', async () => {
+    // Colleague 100 has been in it all along, but isn't among the people the conversation names.
+    const everyone = [...designTeam, memberOf(ada!)];
+    let membersLoad = 0;
+    const {user, api} = renderGroup(groupChatFixture(), {
+      routes: {
+        [MEMBERS]: () =>
+          membersLoad++ === 0 ? problem(500, 'busy') : json({items: everyone}),
+        [ADD]: () =>
+          json({
+            items: [...everyone, memberOf(bo!, {history: 'since_joining', addedBy: summaryOf(owner)})]
+          })
+      }
+    });
+
+    await openDialog(user);
+
+    const alert = await within(dialog()).findByText(
+      'The people in this conversation couldn’t be loaded'
+    );
+    expect(alert.closest('[role="alert"]')?.textContent).toContain(
+      'Some of the people offered may be in it already.'
+    );
+    // The search field keeps focus: the alert doesn't take it.
+    expect(document.activeElement).toBe(
+      within(dialog()).getByRole('searchbox', {name: 'Find people'})
+    );
+    await choose(user, 'colleague 100', 'Colleague 100');
+    await choose(user, 'colleague 101', 'Colleague 101');
+    await user.click(within(dialog()).getByRole('button', {name: 'Add 2 people'}));
+
+    expect(
+      await screen.findByText('Added 1 person to Design team. 1 was already in it.')
+    ).toBeDefined();
+    expect(api.calls(ADD)[0]?.body).toEqual({userIds: [ada!.id, bo!.id], shareHistory: false});
+  });
+
+  it('loads who’s in it again when asked', async () => {
+    let membersLoad = 0;
+    const {user} = renderGroup(groupChatFixture(), {
+      routes: {
+        [MEMBERS]: () =>
+          membersLoad++ === 0 ? problem(500, 'busy') : json({items: designTeam})
+      }
+    });
+
+    await openDialog(user);
+    await within(dialog()).findByText('The people in this conversation couldn’t be loaded');
+    await user.click(within(dialog()).getByRole('button', {name: 'Try again'}));
+
+    await waitFor(() =>
+      expect(
+        within(dialog()).queryByText('The people in this conversation couldn’t be loaded')
+      ).toBeNull()
+    );
+  });
+
   it('shows the people added, and the choice, in People straight away', async () => {
     const {user} = renderGroup(groupChatFixture(), {history: 'shared'});
 
@@ -307,6 +407,7 @@ describe('adding people to a group chat', () => {
     function renderEmpty() {
       const written: ConversationMessage[] = [];
       const rendered = renderGroup(empty(), {
+        history: 'shared',
         routes: {
           [MESSAGES]: () => json(messagesPageFixture(written)),
           [SEND]: ({body}) => {

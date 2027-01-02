@@ -1,8 +1,10 @@
 import {
   type AddConversationMembersRequest,
+  addedPeopleMessage,
   CHAT_LIMITS,
   type Conversation,
   conversationTitle,
+  peopleAdded,
   type UserSummary
 } from '@beacon/core';
 import {
@@ -27,7 +29,6 @@ import {
   newestMessage
 } from '../lib/chat';
 import {errorMessage} from '../lib/errors';
-import {plural} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {directorySearch} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
@@ -36,6 +37,12 @@ import {PeoplePicker} from '../ui/PeoplePicker';
 
 /** The answer to "Chat history", as the radio group's values. */
 type HistoryChoice = 'new' | 'shared';
+
+/** An addition as sent: the request, and who was known to be in the conversation then. */
+interface Addition {
+  request: AddConversationMembersRequest;
+  knownIn: string[];
+}
 
 /** Why people couldn't be added, for the dialog's alert: the server's reason when it gave one. */
 function addRefusal(error: unknown): string {
@@ -55,12 +62,14 @@ function addRefusal(error: unknown): string {
  * "Sharing a group chat's history"). Nothing custom: an S2 `Dialog` with Beacon's shared
  * `PeoplePicker` (`ui/PeoplePicker.tsx`, which names its S2 gap; everyone already in it is left
  * out of its matches), an S2 `RadioGroup` for the history, shown only when there's something to
- * share, an `InlineAlert` that takes focus for refusals, and a `ButtonGroup`. As a group's Add
- * people (`groups/AddMembersDialog.tsx`).
+ * share, an `InlineAlert` that takes focus for refusals (and a notice, which doesn't, when who's
+ * in it couldn't be loaded), and a `ButtonGroup`. As a group's Add people
+ * (`groups/AddMembersDialog.tsx`).
  * - Behaviour: focus starts in the search field; Tab moves through the picker → the choice
- *   (arrow keys move between its options) → Cancel → Add. Once added, a toast says so, People
- *   shows the server's answer, and the conversation and the list are loaded again. S2's
- *   `DialogContainer` gives focus back to More actions on closing.
+ *   (arrow keys move between its options) → Cancel → Add. While adding, the picker and the choice
+ *   are disabled. Once added, a toast says how many people were added (and how many were in it
+ *   already), People shows the server's answer, and the conversation and the list are loaded
+ *   again. S2's `DialogContainer` gives focus back to More actions on closing.
  *
  * S2's Dialog renders its children more than once, so the state lives here, in the component
  * that renders it. (`Content`'s children are rendered once, so the picker keeps what's typed.)
@@ -99,9 +108,8 @@ export function AddPeopleDialog({
 
   // What's sent is the request itself, so what's said once it's done is what was sent.
   const add = useMutation({
-    mutationFn: (request: AddConversationMembersRequest) =>
-      chatApi.addMembers(conversation.id, request),
-    onSuccess: (everyone, request) => {
+    mutationFn: ({request}: Addition) => chatApi.addMembers(conversation.id, request),
+    onSuccess: (everyone, {request, knownIn}) => {
       // The answer is everyone in it now, as People lists them.
       queryClient.setQueryData(chatKeys.members(conversation.id), everyone);
       void queryClient.invalidateQueries({
@@ -110,11 +118,10 @@ export function AddPeopleDialog({
       });
       void queryClient.invalidateQueries({queryKey: chatKeys.list(), exact: true});
       close();
-      const added = `Added ${plural(request.userIds.length, 'person', 'people')} to ${title}.`;
-      toast(
-        'positive',
-        request.shareHistory === true ? `${added} They can read the chat’s history.` : added
-      );
+      // The server skips people already in it, the list here may not have known of: the answer
+      // says whom this added.
+      const added = peopleAdded(everyone.items, request, {adderId: readerId ?? '', knownIn});
+      toast('positive', addedPeopleMessage(title, request, added.length));
     },
     onError: error => setFailure(addRefusal(error))
   });
@@ -127,6 +134,22 @@ export function AddPeopleDialog({
           {failure && (
             <InlineAlert variant="negative" autoFocus>
               <Content>{failure}</Content>
+            </InlineAlert>
+          )}
+          {members.isError && (
+            // Only the few people the conversation names are left out of the matches.
+            <InlineAlert variant="notice">
+              <Heading>The people in this conversation couldn’t be loaded</Heading>
+              <Content>
+                Some of the people offered may be in it already. Adding them changes nothing for
+                them.{' '}
+                <Button
+                  variant="secondary"
+                  isPending={members.isFetching}
+                  onPress={() => void members.refetch()}>
+                  Try again
+                </Button>
+              </Content>
             </InlineAlert>
           )}
           <PeoplePicker
@@ -175,7 +198,10 @@ export function AddPeopleDialog({
           onPress={() => {
             setFailure(null);
             const userIds = chosen.map(person => person.id);
-            add.mutate(canShare ? {userIds, shareHistory: history === 'shared'} : {userIds});
+            add.mutate({
+              request: canShare ? {userIds, shareHistory: history === 'shared'} : {userIds},
+              knownIn: inIt
+            });
           }}>
           {chosen.length > 1 ? `Add ${chosen.length} people` : 'Add'}
         </Button>

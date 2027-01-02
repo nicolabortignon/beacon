@@ -6,9 +6,11 @@ import {
   CHAT_LIMITS,
   CHAT_ROLES,
   CONVERSATION_KINDS,
+  addedPeopleMessage,
   cannotSendReason,
   conversationTitle,
   memberHistoryLine,
+  peopleAdded,
   threadStartNote,
   type ChatHistory,
   type Conversation,
@@ -183,6 +185,71 @@ describe('chat', () => {
       expect(threadStartNote(withHistory('from_start'))).toBeNull();
       expect(threadStartNote(withHistory('shared'))).toBeNull();
       expect(threadStartNote(withHistory('from_the_future' as ChatHistory))).toBeNull();
+    });
+  });
+
+  describe('peopleAdded', () => {
+    const me = person('Me').user;
+    const priya = person('Priya').user;
+    const member = (name: string, fields: Partial<ConversationMember> = {}) => ({
+      ...person(name),
+      ...fields,
+    });
+    const everyone = [
+      member('Me', { role: 'admin' }),
+      member('Ada', { history: 'since_joining', addedBy: me }),
+      member('Bo', { history: 'shared', addedBy: me }),
+      member('Cy', { history: 'since_joining', addedBy: priya }),
+      member('Di'),
+    ];
+    const names = (members: ConversationMember[]) => members.map((m) => m.user.displayName);
+
+    it('is the people asked for whom the answer lists as added by the adder, as asked', () => {
+      const asked = ['u-Ada', 'u-Bo', 'u-Cy', 'u-Di'];
+      expect(names(peopleAdded(everyone, { userIds: asked }, { adderId: me.id }))).toEqual(['Ada']);
+      expect(
+        names(peopleAdded(everyone, { userIds: asked, shareHistory: true }, { adderId: me.id })),
+      ).toEqual(['Bo']);
+    });
+
+    it('leaves out people known to be in it already, whoever added them', () => {
+      const added = peopleAdded(
+        everyone,
+        { userIds: ['u-Ada', 'u-Cy'], shareHistory: false },
+        { adderId: me.id, knownIn: ['u-Me', 'u-Ada'] },
+      );
+      expect(added).toEqual([]);
+    });
+
+    it('never counts people who weren’t asked for', () => {
+      expect(peopleAdded(everyone, { userIds: ['u-Di'] }, { adderId: me.id })).toEqual([]);
+    });
+  });
+
+  describe('addedPeopleMessage', () => {
+    const say = (userIds: string[], shareHistory: boolean | undefined, added: number) =>
+      addedPeopleMessage('Launch crew', { userIds, shareHistory }, added);
+
+    it('says how many people were added', () => {
+      expect(say(['a'], undefined, 1)).toBe('Added 1 person to Launch crew.');
+      expect(say(['a', 'b', 'c'], false, 3)).toBe('Added 3 people to Launch crew.');
+    });
+
+    it('says they can read the chat’s history when it was shared', () => {
+      expect(say(['a', 'b'], true, 2)).toBe(
+        'Added 2 people to Launch crew. They can read the chat’s history.',
+      );
+    });
+
+    it('says how many were in it already', () => {
+      expect(say(['a', 'b', 'c'], true, 1)).toBe(
+        'Added 1 person to Launch crew. They can read the chat’s history. 2 were already in it.',
+      );
+      expect(say(['a', 'b'], false, 1)).toBe('Added 1 person to Launch crew. 1 was already in it.');
+    });
+
+    it('says when everyone chosen was in it already', () => {
+      expect(say(['a', 'b'], true, 0)).toBe('Everyone you chose was already in Launch crew.');
     });
   });
 });
