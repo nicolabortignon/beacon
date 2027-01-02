@@ -98,7 +98,9 @@ export type CaseOutcome = 'removed' | 'dismissed';
 
 /**
  * What kind of place a case's item is in. `deleted_group`: a group deleted from Admin › Groups
- * (only owners and admins see its cases until it's restored).
+ * (only owners and admins see its cases until it's restored). `secret_group`: a secret group the
+ * caller isn't in, unnamed; nobody gets it since Peacock (owners and admins see every group, and a
+ * group's moderators are its members), kept until the apps stop reading it.
  */
 export type PlaceKind = 'group' | 'secret_group' | 'deleted_group' | 'conversation';
 

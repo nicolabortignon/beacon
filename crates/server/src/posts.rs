@@ -229,7 +229,8 @@ impl PostRow {
     }
 
     /// Refuses unless `viewer` may read the post: `not_found` for deleted posts and secret
-    /// groups, `forbidden` for closed groups they aren't in.
+    /// groups, `forbidden` for closed groups they aren't in; the organisation's owners and admins
+    /// read every group's ([`policy::read_posts`]).
     pub fn readable_by(&self, viewer: &User) -> Result<(), ApiError> {
         if self.deleted {
             return Err(ApiError::NotFound);
@@ -1139,7 +1140,7 @@ pub(crate) async fn create(
 /// A post
 ///
 /// A post the caller may read: any in open groups, and in closed and secret groups they're a
-/// member of. One a moderator removed answers `410 content_removed` to those who could read it,
+/// member of; the organisation's owners and admins read them in every group. One a moderator removed answers `410 content_removed` to those who could read it,
 /// so they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
 #[utoipa::path(
     get,
@@ -1151,8 +1152,8 @@ pub(crate) async fn create(
     responses(
         (status = 200, description = "The post.", body = Post),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: a closed group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such post, deleted, or in a secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: a closed group the caller isn't in, unless they're an owner or admin of the organisation.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such post, deleted, or in a secret group the caller isn't in (and isn't an owner or admin of the organisation).", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`content_removed`: a moderator removed it.", body = Problem, content_type = "application/problem+json"),
     ),
 )]

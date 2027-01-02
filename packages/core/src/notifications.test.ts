@@ -66,6 +66,7 @@ describe('notifications', () => {
       required_group_added: true,
       report_resolved: true,
       content_removed: true,
+      org_admin_joined: true,
     };
     expect([...NOTIFICATION_KINDS].sort()).toEqual(
       (Object.keys(everyKind) as NotificationKind[]).sort(),
@@ -87,6 +88,9 @@ describe('notificationSummary', () => {
     expect(sentence('group_admin_appointed')).toBe('Ana Silva made you an admin of Marketing');
     expect(sentence('required_group_added')).toBe(
       'Ana Silva added you to the required group Marketing',
+    );
+    expect(sentence('org_admin_joined')).toBe(
+      'Ana Silva used their admin rights to join Marketing',
     );
   });
 

@@ -31,7 +31,10 @@ export type NotificationKind =
   // Eltanin: a moderator decided a case the recipient reported. Names nobody.
   | 'report_resolved'
   // Eltanin: a moderator removed the recipient's post, comment or message. Names nobody.
-  | 'content_removed';
+  | 'content_removed'
+  // Peacock: an organisation owner or admin joined a secret group the recipient is in, using their
+  // admin rights. About the group: no post.
+  | 'org_admin_joined';
 
 /** Every kind. `NOTIFICATION_ACTIONS` words each one. */
 export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
@@ -45,6 +48,7 @@ export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'required_group_added',
   'report_resolved',
   'content_removed',
+  'org_admin_joined',
 ];
 
 /**
@@ -75,6 +79,7 @@ export const NOTIFICATION_ACTIONS: Readonly<Record<NotificationKind, string>> = 
   required_group_added: 'added you to the required group',
   report_resolved: 'Your report was reviewed',
   content_removed: 'A moderator removed something you wrote',
+  org_admin_joined: 'used their admin rights to join',
 };
 
 /** What was reported, as the moderation notifications name it. */
@@ -257,12 +262,13 @@ export interface Notification {
   /**
    * Who did it; for `poll_closed`, whoever closed the poll (its author when it closed by itself);
    * for `group_admin_appointed`, whoever appointed the recipient; for `required_group_added`,
-   * whoever required the group. `null` for the moderation kinds, which name nobody.
+   * whoever required the group; for `org_admin_joined`, the owner or admin who joined it. `null`
+   * for the moderation kinds, which name nobody.
    */
   actor: UserSummary | null;
   /**
    * The group of the post it's about, or the group it's about (`group_admin_appointed`,
-   * `required_group_added`). For the moderation kinds, the content's group while the caller can
+   * `required_group_added`, `org_admin_joined`). For the moderation kinds, the content's group while the caller can
    * see it: `null` for a chat message, or a group they can't see now.
    */
   group: GroupRef | null;

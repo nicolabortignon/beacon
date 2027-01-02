@@ -2,7 +2,9 @@
 //! everyone belongs to. Membership is in [`members`], join requests in [`requests`].
 //!
 //! Who may do what is decided in [`crate::policy`]. A group the caller can't see answers
-//! `404 not_found` on every endpoint, so secret groups never show that they exist.
+//! `404 not_found` on every endpoint, so secret groups never show that they exist to anyone
+//! outside them but the organisation's owners and admins, who see and read every group
+//! (`policy::reads_every_group`, Peacock) and take part only once they join.
 
 pub(crate) mod members;
 pub(crate) mod requests;
@@ -203,8 +205,9 @@ pub struct GroupViewer {
     /// Add members and answer join requests.
     pub can_manage_members: bool,
     pub can_change_roles: bool,
-    /// Join straight away: open groups, and closed ones for organisation owners and admins, even
-    /// with a pending request (joining closes it).
+    /// Join straight away: open groups, and closed and secret ones for organisation owners and
+    /// admins, even with a pending request (joining closes it). Their joining a closed or secret
+    /// group is audited, and a secret group's members are told (`org_admin_joined`).
     pub can_join: bool,
     /// Ask to join: closed groups, for everyone but organisation owners and admins.
     pub can_request: bool,
@@ -600,7 +603,8 @@ pub(crate) async fn join_company_group(
 pub enum GroupScope {
     /// Every group the caller is in.
     Mine,
-    /// Open and closed groups the caller isn't in.
+    /// Open and closed groups the caller isn't in; secret ones too for the organisation's owners
+    /// and admins.
     Discover,
 }
 
@@ -648,8 +652,8 @@ impl Cursor for NameCursor {}
 /// `scope=mine` (the default): every group the caller is in, up to 500, archived ones included:
 /// the company group first, then by latest post (newest first, groups without posts last), then
 /// by name. `scope=discover`: open and closed groups the caller isn't in and that aren't
-/// archived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.
-/// Deleted groups are never listed.
+/// archived (secret ones too, for the organisation's owners and admins), by name, paginated with
+/// `cursor` and `limit`; `q` matches names, forgiving typos. Deleted groups are never listed.
 #[utoipa::path(
     get,
     path = "/v1/groups",
@@ -693,7 +697,8 @@ pub(crate) async fn list(
     }))
 }
 
-/// Open and closed groups the caller isn't in and that aren't archived, by name.
+/// Open and closed groups the caller isn't in and that aren't archived, by name; secret ones too
+/// for whoever reads every group ([`policy::reads_every_group`]).
 async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPage, ApiError> {
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     // Control characters are spaces, as in search (a NUL can't even reach Postgres).
@@ -869,7 +874,8 @@ pub(crate) async fn create(
 
 /// A group
 ///
-/// A group the caller can see, with what they may do in it.
+/// A group the caller can see, with what they may do in it. The organisation's owners and
+/// admins see every group, secret ones included.
 #[utoipa::path(
     get,
     path = "/v1/groups/{id}",
@@ -880,7 +886,7 @@ pub(crate) async fn create(
     responses(
         (status = 200, description = "The group.", body = Group),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, or a secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a secret group the caller isn't in (and isn't an owner or admin of the organisation).", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn get(
