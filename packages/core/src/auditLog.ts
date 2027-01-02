@@ -33,6 +33,10 @@ export type AuditAction =
   | 'group.admin_appointed'
   | 'group.deleted'
   | 'group.restored'
+  // Gacrux: required groups
+  | 'group.required_set'
+  | 'group.required_changed'
+  | 'group.required_cleared'
   | 'post.removed'
   | 'post.pinned'
   | 'post.unpinned'
@@ -75,6 +79,9 @@ export const AUDIT_ACTIONS = [
   'group.admin_appointed',
   'group.deleted',
   'group.restored',
+  'group.required_set',
+  'group.required_changed',
+  'group.required_cleared',
   'post.removed',
   'post.pinned',
   'post.unpinned',

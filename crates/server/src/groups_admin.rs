@@ -51,6 +51,7 @@ use crate::notifications;
 use crate::page::{self, Cursor};
 use crate::policy::{self, Actor, GroupFacts, sql_group_live, sql_privacy_shows_group};
 use crate::realtime::{self, Change, Scope};
+use crate::required_groups::{self, RequiredScope};
 use crate::users::{self, OrgRole, UserSummary};
 use crate::{AppState, search};
 
@@ -132,7 +133,24 @@ pub struct AdminGroup {
     /// The caller's role in the group, or `null` when they aren't a member.
     #[schema(required = true)]
     pub viewer_role: Option<GroupRole>,
+    /// The group is required (Gacrux), hidden groups included.
+    pub is_required: bool,
+    /// Who it's required for; `null` when it isn't required, and for hidden groups (who it's
+    /// required for is the group's own business, and a count would bound its member count).
+    #[schema(required = true)]
+    pub requirement: Option<AdminGroupRequirement>,
     pub viewer: AdminGroupViewer,
+}
+
+/// Who a group is required for, as the console lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminGroupRequirement {
+    pub scope: RequiredScope,
+    /// How many people are on the list (deactivated people on it included); `null` for
+    /// everyone.
+    #[schema(required = true)]
+    pub people_count: Option<i64>,
 }
 
 /// What the caller may do to a group from the console. The server decides; the console offers
@@ -145,6 +163,12 @@ pub struct AdminGroupViewer {
     pub can_archive: bool,
     /// The privacies it may move to, most open first; empty when none.
     pub privacy_options: Vec<GroupPrivacy>,
+    /// Make it required, or change who it's required for
+    /// (`PUT /admin/groups/{id}/requirement`).
+    pub can_require: bool,
+    /// Stop requiring it (`DELETE /admin/groups/{id}/requirement`): while it's required, hidden
+    /// groups included.
+    pub can_stop_requiring: bool,
     /// Delete it (`POST /admin/groups/{id}/delete`): a group the caller can see, not deleted,
     /// never the company group.
     pub can_delete: bool,
@@ -184,6 +208,9 @@ pub struct AdminGroupsQuery {
     /// `true`: only groups without an active admin; `false`: only groups with one.
     #[param(value_type = Option<bool>)]
     pub needs_admin: Option<String>,
+    /// `true`: only required groups; `false`: only groups that aren't.
+    #[param(value_type = Option<bool>)]
+    pub required: Option<String>,
     /// The `nextCursor` of the previous page.
     pub cursor: Option<String>,
     /// Page size, 1 to 100 (default 50).
@@ -260,6 +287,8 @@ struct Row {
     hidden: bool,
     has_posts: bool,
     sort_name: String,
+    /// `everyone` or `people` when the group is required.
+    required_scope: Option<String>,
 }
 
 /// Whether the group `g` has an active admin: one who is active and, in a real group, not a
@@ -295,6 +324,8 @@ macro_rules! select_groups {
                     d.display_name as deleted_by_display_name, \
                     d.job_title as deleted_by_job_title, d.department as deleted_by_department, \
                     g.created_at, g.last_post_at, vm.role as viewer_role, \
+                    (select rq.scope from group_requirements rq where rq.group_id = g.id) \
+                        as required_scope, \
                     not ",
             sql_privacy_shows_group!(),
             " as hidden, \
@@ -310,9 +341,9 @@ macro_rules! select_groups {
 }
 
 /// The list for the caller `$1`: privacy `$2`, state `$3` (`null`: active and archived, never
-/// deleted), names like `$4` (groups they can see only), without an active admin `$5` (each
-/// `null` for any), after the cursor `($6, $7, $8)`, at most `$9`. Public for the query plan
-/// test.
+/// deleted), names like `$4` (groups they can see only), without an active admin `$5`, required
+/// or not `$10` (each `null` for any), after the cursor `($6, $7, $8)`, at most `$9`. Public for
+/// the query plan test.
 pub const LIST_SQL: &str = concat!(
     select_groups!(),
     "where ($2::text is null or g.privacy = $2) \
@@ -321,6 +352,8 @@ pub const LIST_SQL: &str = concat!(
              when 'archived' then g.deleted_at is null and g.archived_at is not null \
              when 'active' then g.deleted_at is null and g.archived_at is null \
              else g.deleted_at is null end \
+       and ($10::bool is null \
+            or exists (select 1 from group_requirements rq where rq.group_id = g.id) = $10) \
        and ($4::text is null or (",
     sql_privacy_shows_group!(),
     " and lower(g.name) like $4)) \
@@ -342,6 +375,10 @@ pub const COUNTS_SQL: &str = "select m.group_id, \
                            and (g.is_sample or not u.is_sample)) as admins \
      from group_members m join users u on u.id = m.user_id join groups g on g.id = m.group_id \
      where m.group_id = any($1) group by m.group_id";
+
+/// How many people are on the lists of the groups `$1` required for chosen people.
+const LIST_COUNTS_SQL: &str = "select group_id, count(*) from group_required_people \
+     where group_id = any($1) group by group_id";
 
 /// How many groups have no active admin, leaving out deleted ones. Public for the query plan
 /// test.
@@ -379,6 +416,7 @@ struct Filters {
     /// A LIKE pattern for the lower-case name.
     pattern: Option<String>,
     needs_admin: Option<bool>,
+    required: Option<bool>,
     limit: i64,
     cursor: Option<GroupsCursor>,
 }
@@ -414,6 +452,14 @@ impl AdminGroupsQuery {
                 None
             }
         });
+        let required = given(self.required.as_deref()).and_then(|text| match text {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => {
+                errors.push(FieldError::new("required", "Use true or false."));
+                None
+            }
+        });
         // Control characters are spaces, as in search (a NUL can't even reach Postgres).
         let q = search::clean(self.q.as_deref());
         // Counted as given: lower-casing can change how many characters there are.
@@ -444,6 +490,7 @@ impl AdminGroupsQuery {
                 state,
                 pattern,
                 needs_admin,
+                required,
                 limit,
                 cursor,
             }),
@@ -453,7 +500,7 @@ impl AdminGroupsQuery {
 }
 
 /// Refuses anyone who may not use the console, before anything about a group is looked at.
-fn may_oversee(auth: &AuthSession) -> Result<(), ApiError> {
+pub(crate) fn may_oversee(auth: &AuthSession) -> Result<(), ApiError> {
     if policy::can_oversee_groups(auth.user.org_role) {
         Ok(())
     } else {
@@ -480,19 +527,38 @@ async fn present(
             .map(|(id, members, admins)| (id, (members, admins)))
             .collect()
     };
+    // Lists only for the groups required for chosen people that the caller can see.
+    let listed: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| !row.hidden && row.required_scope.as_deref() == Some("people"))
+        .map(|row| row.id)
+        .collect();
+    let lists: HashMap<Uuid, i64> = if listed.is_empty() {
+        HashMap::new()
+    } else {
+        sqlx::query_as::<_, (Uuid, i64)>(LIST_COUNTS_SQL)
+            .bind(&listed)
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .collect()
+    };
     rows.into_iter()
         .map(|row| {
             let (members, admins) = counts.get(&row.id).copied().unwrap_or((0, 0));
-            admin_group(row, members, admins, org_role)
+            let listed = lists.get(&row.id).copied().unwrap_or(0);
+            admin_group(row, members, admins, listed, org_role)
         })
         .collect()
 }
 
-/// A row as the list shows it, with what the caller may do to it.
+/// A row as the list shows it, with what the caller may do to it. `listed` is how many people
+/// are on its requirement's list.
 fn admin_group(
     row: Row,
     members: i64,
     admins: i64,
+    listed: i64,
     org_role: OrgRole,
 ) -> Result<AdminGroup, ApiError> {
     let facts = GroupFacts {
@@ -512,12 +578,24 @@ fn admin_group(
     let can_appoint_admin = policy::appoint_group_admin(&facts, &actor, !row.hidden, admins > 0)
         .is_ok()
         && (!row.hidden || members > 0);
+    let scope = row
+        .required_scope
+        .map(RequiredScope::try_from)
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
     let can_archive = if facts.archived {
         policy::unarchive(&facts, &actor)
     } else {
         policy::archive(&facts, &actor)
+            .and_then(|()| policy::archive_required_group(scope.is_some()))
     }
     .is_ok();
+    let requirement = scope
+        .filter(|_| !row.hidden)
+        .map(|scope| AdminGroupRequirement {
+            scope,
+            people_count: (scope == RequiredScope::People).then_some(listed),
+        });
     let privacy_options = [
         GroupPrivacy::Open,
         GroupPrivacy::Closed,
@@ -555,10 +633,14 @@ fn admin_group(
         admin_count: admins,
         last_post_at: if row.hidden { None } else { row.last_post_at },
         viewer_role,
+        is_required: scope.is_some(),
+        requirement,
         viewer: AdminGroupViewer {
             can_appoint_admin,
             can_archive,
             privacy_options,
+            can_require: policy::require_group(&facts, &actor).is_ok(),
+            can_stop_requiring: scope.is_some() && policy::stop_requiring(&facts, &actor).is_ok(),
             can_delete,
             can_restore,
         },
@@ -568,10 +650,10 @@ fn admin_group(
 /// Groups
 ///
 /// Every group in the organisation, for owners and admins: by name, a page at a time, filtered
-/// by privacy, state, whether it has an active admin and a search of names. Secret groups the
-/// caller isn't in are listed without their name or last post, after the others, and never match
-/// a search. Deleted groups are listed only with `state=deleted`, and `withoutAdmin` leaves them
-/// out.
+/// by privacy, state, whether it has an active admin, whether it's required and a search of
+/// names. Secret groups the caller isn't in are listed without their name or last post, after the
+/// others, and never match a search. Deleted groups are listed only with `state=deleted`, and
+/// `withoutAdmin` leaves them out.
 #[utoipa::path(
     get,
     path = "/v1/admin/groups",
@@ -583,7 +665,7 @@ fn admin_group(
         (status = 200, description = "A page of groups.", body = AdminGroupsPage),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed`: a bad `q`, `privacy`, `state`, `needsAdmin`, `cursor` or `limit`, each named.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: a bad `q`, `privacy`, `state`, `needsAdmin`, `required`, `cursor` or `limit`, each named.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn list(
@@ -605,6 +687,7 @@ pub(crate) async fn list(
         .bind(filters.cursor.as_ref().map(|cursor| cursor.name.as_str()))
         .bind(filters.cursor.as_ref().map(|cursor| cursor.id))
         .bind(filters.limit + 1)
+        .bind(filters.required)
         .fetch_all(&mut *conn)
         .await?;
     let (rows, next_cursor) = page::split(rows, filters.limit, |last| GroupsCursor {
@@ -624,7 +707,7 @@ pub(crate) async fn list(
 }
 
 /// The group `id` as the list shows it to `viewer`, whose organisation role is `org_role`.
-async fn load(
+pub(crate) async fn load(
     conn: &mut PgConnection,
     id: Uuid,
     viewer: Uuid,
@@ -643,7 +726,7 @@ async fn load(
 /// see it (a secret group they aren't in); `404` when there's no such group. Each change refuses
 /// here what such a caller may never do, so only people who can see a group, or who may act in
 /// it, ever wait for its lock (as `groups::lock_visible`).
-async fn peek(
+pub(crate) async fn peek(
     conn: &mut PgConnection,
     auth: &AuthSession,
     id: Uuid,
@@ -660,7 +743,7 @@ async fn peek(
 /// demotion that came first is seen. `403` unless they may still oversee groups; `404` when
 /// there's no such group. Then the group, with the caller's membership, as it is now: every
 /// rule is checked again on that.
-async fn lock_group(
+pub(crate) async fn lock_group(
     conn: &mut PgConnection,
     auth: &AuthSession,
     id: Uuid,
@@ -676,7 +759,7 @@ async fn lock_group(
     Ok((role, group))
 }
 
-fn rate_limit(state: &AppState, auth: &AuthSession) -> Result<(), ApiError> {
+pub(crate) fn rate_limit(state: &AppState, auth: &AuthSession) -> Result<(), ApiError> {
     state
         .rate_limiter()
         .check(&[(Limit::ManageGroups, rate_limit::user_key(auth.user.id))])
@@ -1066,7 +1149,9 @@ pub(crate) async fn delete(
 ///
 /// Brings a deleted group back exactly as it was: its members and their roles, posts, comments,
 /// saves, requests to join and announcements, archived if it was archived. Members are told
-/// (`membership.changed` with their role). A deleted secret group the caller isn't in is
+/// (`membership.changed` with their role). A required group's requirement applies again, so
+/// whoever it covers who became active meanwhile is added, told and audited, as when they join
+/// it by becoming active. A deleted secret group the caller isn't in is
 /// restored too, so it can't be stranded when whoever deleted it loses their role; the answer is
 /// its hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group
 /// that isn't deleted changes nothing. Audited (`group.restored`).
@@ -1123,6 +1208,8 @@ pub(crate) async fn restore(
         )
         .await?;
         tell_members(&mut tx, group.id, true).await?;
+        // A required group's requirement applies again: whoever became active meanwhile joins.
+        required_groups::restored(&mut tx, group.id, auth.user.id, auth.meta.ip).await?;
     }
     let shown = load(&mut tx, group.id, auth.user.id, org_role).await?;
     tx.commit().await?;

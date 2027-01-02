@@ -17,7 +17,7 @@ use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
-use crate::policy;
+use crate::policy::{self, sql_required_for};
 use crate::users::{self, OrgRole, UserSummary};
 
 /// Most people added in one request.
@@ -33,6 +33,10 @@ pub struct GroupMember {
     pub role: GroupRole,
     #[serde(with = "time::serde::rfc3339")]
     pub joined_at: OffsetDateTime,
+    /// The organisation requires them to be in the group (Gacrux), so they can't be removed;
+    /// `null` unless the caller may manage the group's members (who else needs to know?).
+    #[schema(required = true)]
+    pub is_required: Option<bool>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -44,27 +48,51 @@ struct MemberRow {
     joined_at: OffsetDateTime,
     rank: i32,
     sort_name: String,
+    is_required: bool,
 }
 
-impl From<MemberRow> for GroupMember {
-    fn from(row: MemberRow) -> Self {
-        Self {
-            user: row.user,
-            role: row.role,
-            joined_at: row.joined_at,
+impl MemberRow {
+    /// The member as shown to a caller who may manage the group's members (`manages`), or not.
+    fn shown(self, manages: bool) -> GroupMember {
+        GroupMember {
+            user: self.user,
+            role: self.role,
+            joined_at: self.joined_at,
+            is_required: manages.then_some(self.is_required),
         }
     }
 }
 
-/// Selects [`MemberRow`]s from `group_members m` joined to `users u`, followed by a `where`
-/// clause, as a literal for `concat!`. Admins rank first, then moderators, then members.
+/// Selects [`MemberRow`]s from `group_members m` joined to `users u` and the group `g`, followed
+/// by a `where` clause, as a literal for `concat!`. Admins rank first, then moderators, then
+/// members.
 macro_rules! select_members {
     () => {
-        "select u.id, u.display_name, u.job_title, u.department, m.role, m.joined_at, \
-                case m.role when 'admin' then 0 when 'moderator' then 1 else 2 end as rank, \
-                lower(u.display_name) as sort_name \
-         from group_members m join users u on u.id = m.user_id "
+        concat!(
+            "select u.id, u.display_name, u.job_title, u.department, m.role, m.joined_at, \
+                    case m.role when 'admin' then 0 when 'moderator' then 1 else 2 end as rank, \
+                    lower(u.display_name) as sort_name, ",
+            sql_required_for!("u.id", "u.is_sample"),
+            " as is_required \
+             from group_members m join users u on u.id = m.user_id \
+             join groups g on g.id = m.group_id "
+        )
     };
+}
+
+/// Whether `group`'s requirement covers `user` ([`policy::required_for`]), read under the
+/// group's lock, which every change to a requirement holds.
+async fn required_of(conn: &mut PgConnection, group: Uuid, user: Uuid) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar(concat!(
+        "select ",
+        sql_required_for!("u.id", "u.is_sample"),
+        " from groups g, users u where g.id = $1 and u.id = $2"
+    ))
+    .bind(group)
+    .bind(user)
+    .fetch_optional(conn)
+    .await?
+    .unwrap_or(false))
 }
 
 /// The role of `user` in `group`, if they're a member.
@@ -243,7 +271,8 @@ impl Cursor for MemberCursor {}
 /// A group's members
 ///
 /// Active members of a group the caller can see: admins, then moderators, then members, each
-/// by name. Paginated with `cursor` and `limit`.
+/// by name. Paginated with `cursor` and `limit`. Whether each is required (`isRequired`) shows
+/// to those who may manage the group's members.
 #[utoipa::path(
     get,
     path = "/v1/groups/{id}/members",
@@ -264,6 +293,7 @@ pub(crate) async fn list(
     ApiQuery(query): ApiQuery<MemberQuery>,
 ) -> Result<Json<GroupMemberPage>, ApiError> {
     let group = super::visible(&auth, &id).await?;
+    let manages = policy::manage_members(&group.facts(), &group.actor(auth.user.org_role)?).is_ok();
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     // Control characters are spaces, as in search (a NUL can't even reach Postgres).
     let search = Some(crate::search::clean(query.q.as_deref()))
@@ -299,7 +329,7 @@ pub(crate) async fn list(
         id: last.user.id,
     });
     Ok(Json(GroupMemberPage {
-        items: rows.into_iter().map(GroupMember::from).collect(),
+        items: rows.into_iter().map(|row| row.shown(manages)).collect(),
         next_cursor,
     }))
 }
@@ -496,15 +526,17 @@ pub(crate) async fn change_role(
     .await?;
     tx.commit().await?;
     state.realtime().wake();
-    Ok(Json(member.into()))
+    // Only the group's admins change roles, and they manage its members.
+    Ok(Json(member.shown(true)))
 }
 
 /// Leave a group, or remove someone
 ///
 /// With the caller's own ID: leaves the group, which any member can do (not audited). With
 /// someone else's: removes them; group admins remove anyone, moderators remove members only
-/// (audited). The last admin can't leave or be removed (`last_admin`), and nobody leaves the
-/// company group (`company_group`).
+/// (audited). The last admin can't leave or be removed (`last_admin`), nobody leaves the
+/// company group (`company_group`), and nobody a group is required for leaves it or is removed
+/// (`required_group`) until an owner or admin stops requiring it.
 #[utoipa::path(
     delete,
     path = "/v1/groups/{id}/members/{userId}",
@@ -520,7 +552,7 @@ pub(crate) async fn change_role(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such group or member.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`last_admin` or `company_group`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`last_admin`, `company_group` or `required_group`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn remove(
@@ -545,6 +577,8 @@ pub(crate) async fn remove(
         policy::remove_member(&facts, &actor, role)?;
         role
     };
+    let required = required_of(&mut tx, group.id, user).await?;
+    policy::stay_in_required_group(required, leaving)?;
     keep_an_admin(&mut tx, group.id, user, role, None).await?;
     sqlx::query("delete from group_members where group_id = $1 and user_id = $2")
         .bind(group.id)

@@ -313,8 +313,14 @@ const personRoute = createRoute({
   // are left to the page, which explains them.
   loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(profileQuery(id)),
   component: pages.person,
-  pendingComponent: ProfilePageSkeleton
+  pendingComponent: ProfilePending
 });
+
+/** The profile's skeleton, told whose profile it is: the reader's own has other buttons. */
+function ProfilePending() {
+  const {id} = personRoute.useParams();
+  return <ProfilePageSkeleton personId={id} />;
+}
 
 const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,

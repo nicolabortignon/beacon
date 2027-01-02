@@ -359,13 +359,20 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         Action::GroupCreated => &["privacy", "posting", "isCompany", "migration"],
         Action::GroupUpdated => &["fields"],
         Action::GroupArchived | Action::GroupUnarchived => &[],
-        Action::GroupMemberAdded | Action::GroupMemberRemoved => &["userId", "role"],
+        // `via: "requirement"`: added by a requirement when they became active.
+        Action::GroupMemberAdded => &["userId", "role", "via"],
+        Action::GroupMemberRemoved => &["userId", "role"],
         Action::GroupJoinedAsOrgAdmin => &["orgRole", "role", "requestId"],
         Action::GroupRoleChanged => &["userId", "from", "to"],
         Action::GroupRequestApproved | Action::GroupRequestDeclined => &["requestId", "userId"],
         Action::GroupAdminAppointed => &["userId", "from", "automatic"],
         // Their only detail is the name.
         Action::GroupDeleted | Action::GroupRestored => &[],
+        // Who it's required for, as membership changes show who; never the counts, which would
+        // say roughly how many members the group has.
+        Action::GroupRequiredSet => &["scope", "userIds"],
+        Action::GroupRequiredChanged => &["from", "scope", "userIds", "listAdded", "listRemoved"],
+        Action::GroupRequiredCleared => &["from"],
         // Not about a group, so never hidden.
         Action::SetupCompleted
         | Action::InviteCreated

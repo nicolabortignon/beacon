@@ -27,8 +27,8 @@ use crate::moderation::{actions as moderation_actions, queue as moderation, repo
 use crate::{
     AppState, announcements, audit_log, comments, feed, groups_admin, hashtags, invites,
     link_previews, notifications, openapi, org_chart, organisation, people_admin, people_import,
-    polls, post_settings, posts, preferences, reactions, realtime, sample_data, search, setup,
-    users, views,
+    polls, post_settings, posts, preferences, reactions, realtime, required_groups, sample_data,
+    search, setup, users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -165,6 +165,12 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(groups_admin::change_privacy))
         .routes(routes!(groups_admin::delete))
         .routes(routes!(groups_admin::restore))
+        .routes(routes!(
+            required_groups::get,
+            required_groups::set,
+            required_groups::stop
+        ))
+        .routes(routes!(required_groups::preview))
         .routes(routes!(organisation::update))
         .routes(routes!(organisation::set_logo, organisation::remove_logo))
         .routes(routes!(organisation::logo))

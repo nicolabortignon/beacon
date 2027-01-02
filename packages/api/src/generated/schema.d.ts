@@ -78,10 +78,10 @@ export interface paths {
         /**
          * Groups
          * @description Every group in the organisation, for owners and admins: by name, a page at a time, filtered
-         *     by privacy, state, whether it has an active admin and a search of names. Secret groups the
-         *     caller isn't in are listed without their name or last post, after the others, and never match
-         *     a search. Deleted groups are listed only with `state=deleted`, and `withoutAdmin` leaves them
-         *     out.
+         *     by privacy, state, whether it has an active admin, whether it's required and a search of
+         *     names. Secret groups the caller isn't in are listed without their name or last post, after the
+         *     others, and never match a search. Deleted groups are listed only with `state=deleted`, and
+         *     `withoutAdmin` leaves them out.
          */
         get: operations["listAdminGroups"];
         put?: never;
@@ -168,6 +168,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/groups/{id}/requirement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who a group is required for
+         * @description Whether a group is required, for everyone or for a list of people, with the list's people by
+         *     name (deactivated people on it included). For owners and admins, on groups they can see.
+         */
+        get: operations["getGroupRequirement"];
+        /**
+         * Require a group
+         * @description Makes a group required, for everyone (every active person, and whoever becomes active later;
+         *     never across the sample line: real people for a real group, sample people for a sample group)
+         *     or for a list of people, replacing the requirement it
+         *     had. Everyone it covers who isn't a member is added as a member, now; they can't leave, and
+         *     the group's admins can't remove them, until it's no longer required. Memberships are never
+         *     taken away: people taken off a list stay in the group. Everyone added is told
+         *     (`required_group_added`). Not the company group, an archived group, a secret group the caller
+         *     isn't in, or a deleted group. Setting the requirement a group has, with nobody to add, changes
+         *     nothing.
+         */
+        put: operations["setGroupRequirement"];
+        post?: never;
+        /**
+         * Stop requiring a group
+         * @description The group is no longer required. Everyone stays in it, and can leave if they want. Also for a
+         *     secret group the caller isn't in, which reveals nothing; not for a deleted group, whose
+         *     requirement waits for it to be restored. Stopping the requirement of a group that isn't
+         *     required changes nothing.
+         */
+        delete: operations["stopRequiringGroup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/groups/{id}/requirement/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a requirement
+         * @description How many people a requirement would cover, and how many of them it would add as members,
+         *     with the same checks as setting it. Changes nothing.
+         */
+        post: operations["previewGroupRequirement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/groups/{id}/restore": {
         parameters: {
             query?: never;
@@ -181,7 +242,9 @@ export interface paths {
          * Restore a group
          * @description Brings a deleted group back exactly as it was: its members and their roles, posts, comments,
          *     saves, requests to join and announcements, archived if it was archived. Members are told
-         *     (`membership.changed` with their role). A deleted secret group the caller isn't in is
+         *     (`membership.changed` with their role). A required group's requirement applies again, so
+         *     whoever it covers who became active meanwhile is added, told and audited, as when they join
+         *     it by becoming active. A deleted secret group the caller isn't in is
          *     restored too, so it can't be stranded when whoever deleted it loses their role; the answer is
          *     its hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group
          *     that isn't deleted changes nothing. Audited (`group.restored`).
@@ -379,7 +442,8 @@ export interface paths {
         /**
          * Reactivate someone
          * @description Lets a deactivated person sign in again, with their existing password; their old sessions
-         *     stay ended. Only owners reactivate owners. Reactivating someone active changes nothing.
+         *     stay ended. They join the groups required of them they aren't in. Only owners reactivate
+         *     owners. Reactivating someone active changes nothing.
          */
         post: operations["reactivatePerson"];
         delete?: never;
@@ -1107,8 +1171,9 @@ export interface paths {
          * Archive a group
          * @description Archives a group: everyone who could read it still can, but nobody can post in it, edit its
          *     posts, join it or ask to join until it's unarchived. For the group's admins, and the
-         *     organisation's owners and admins as oversight. The company group can't be archived.
-         *     Archiving an archived group changes nothing.
+         *     organisation's owners and admins as oversight. The company group can't be archived, nor a
+         *     required group until an owner or admin stops requiring it (`required_group`). Archiving an
+         *     archived group changes nothing.
          */
         post: operations["archiveGroup"];
         delete?: never;
@@ -1233,7 +1298,8 @@ export interface paths {
         /**
          * A group's members
          * @description Active members of a group the caller can see: admins, then moderators, then members, each
-         *     by name. Paginated with `cursor` and `limit`.
+         *     by name. Paginated with `cursor` and `limit`. Whether each is required (`isRequired`) shows
+         *     to those who may manage the group's members.
          */
         get: operations["listGroupMembers"];
         put?: never;
@@ -1264,8 +1330,9 @@ export interface paths {
          * Leave a group, or remove someone
          * @description With the caller's own ID: leaves the group, which any member can do (not audited). With
          *     someone else's: removes them; group admins remove anyone, moderators remove members only
-         *     (audited). The last admin can't leave or be removed (`last_admin`), and nobody leaves the
-         *     company group (`company_group`).
+         *     (audited). The last admin can't leave or be removed (`last_admin`), nobody leaves the
+         *     company group (`company_group`), and nobody a group is required for leaves it or is removed
+         *     (`required_group`) until an owner or admin stops requiring it.
          */
         delete: operations["removeGroupMember"];
         options?: never;
@@ -1437,8 +1504,8 @@ export interface paths {
         /**
          * Accept an invite
          * @description Makes the invited person an active account with the invite's role and the name they enter,
-         *     keeping what was set for them, puts them in the company group, and signs them in: web clients
-         *     get the session cookie, mobile clients a token.
+         *     keeping what was set for them, puts them in the company group and the groups required of them,
+         *     and signs them in: web clients get the session cookie, mobile clients a token.
          *     Limited to 10 attempts a minute per IP address and per invite.
          */
         post: operations["acceptInvite"];
@@ -1508,7 +1575,8 @@ export interface paths {
          * Notifications
          * @description The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
          *     posts and comments, comments on their posts and on posts they follow, replies to their
-         *     comments, polls they voted in closing, and being made a group's admin. Only those they can
+         *     comments, polls they voted in closing, being made a group's admin, and being added to a
+         *     required group. Only those they can
          *     still read show: one about a deleted post or comment, in a group they can no longer read (or
          *     that's been deleted), or about a post they've muted, is left out (and not counted as unread).
          */
@@ -2589,6 +2657,8 @@ export interface components {
              *     to do is have an admin appointed while it has none.
              */
             isHidden: boolean;
+            /** @description The group is required (Gacrux), hidden groups included. */
+            isRequired: boolean;
             /** @description Made-up groups from sample data. */
             isSample: boolean;
             /**
@@ -2609,8 +2679,19 @@ export interface components {
              */
             name: string | null;
             privacy: components["schemas"]["GroupPrivacy"];
+            requirement: components["schemas"]["AdminGroupRequirement"] | null;
             viewer: components["schemas"]["AdminGroupViewer"];
             viewerRole: components["schemas"]["GroupRole"] | null;
+        };
+        /** @description Who a group is required for, as the console lists it. */
+        AdminGroupRequirement: {
+            /**
+             * Format: int64
+             * @description How many people are on the list (deactivated people on it included); `null` for
+             *     everyone.
+             */
+            peopleCount: number | null;
+            scope: components["schemas"]["RequiredScope"];
         };
         /**
          * @description What the caller may do to a group from the console. The server decides; the console offers
@@ -2625,8 +2706,18 @@ export interface components {
              *     never the company group.
              */
             canDelete: boolean;
+            /**
+             * @description Make it required, or change who it's required for
+             *     (`PUT /admin/groups/{id}/requirement`).
+             */
+            canRequire: boolean;
             /** @description Restore it (`POST /admin/groups/{id}/restore`): any deleted group, hidden ones included. */
             canRestore: boolean;
+            /**
+             * @description Stop requiring it (`DELETE /admin/groups/{id}/requirement`): while it's required, hidden
+             *     groups included.
+             */
+            canStopRequiring: boolean;
             /** @description The privacies it may move to, most open first; empty when none. */
             privacyOptions: components["schemas"]["GroupPrivacy"][];
         };
@@ -2802,7 +2893,7 @@ export interface components {
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "last_owner" | "saved_limit" | "content_removed" | "case_resolved";
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "last_owner" | "saved_limit" | "content_removed" | "case_resolved" | "required_group";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */
@@ -2884,7 +2975,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -3437,6 +3528,11 @@ export interface components {
         };
         /** @description Someone in a group. */
         GroupMember: {
+            /**
+             * @description The organisation requires them to be in the group (Gacrux), so they can't be removed;
+             *     `null` unless the caller may manage the group's members (who else needs to know?).
+             */
+            isRequired: boolean | null;
             /** Format: date-time */
             joinedAt: string;
             role: components["schemas"]["GroupRole"];
@@ -3480,6 +3576,26 @@ export interface components {
             /** @example Engineering */
             name: string;
             privacy: components["schemas"]["GroupPrivacy"];
+        };
+        /** @description Who a group is required for, with its list's people. */
+        GroupRequirement: {
+            /** @description The list, by name, deactivated people on it included; empty for everyone. */
+            people: components["schemas"]["UserSummary"][];
+            scope: components["schemas"]["RequiredScope"] | null;
+        };
+        /** @description What a requirement would do, before it's set. */
+        GroupRequirementPreview: {
+            /**
+             * Format: int64
+             * @description People it would cover now: active, and of the group's kind (sample people for a sample
+             *     group, real people otherwise).
+             */
+            inScope: number;
+            /**
+             * Format: int64
+             * @description Of them, people who aren't members yet: the ones it would add.
+             */
+            toAdd: number;
         };
         /** @description A group search found. */
         GroupResult: {
@@ -3557,13 +3673,21 @@ export interface components {
              *     with a pending request (joining closes it).
              */
             canJoin: boolean;
-            /** @description Leaving can still fail with `last_admin` when they're the group's only admin. */
+            /**
+             * @description Leaving can still fail with `last_admin` when they're the group's only admin. `false`
+             *     while the group is required for them (`isRequired`).
+             */
             canLeave: boolean;
             /** @description Add members and answer join requests. */
             canManageMembers: boolean;
             canPost: boolean;
             /** @description Ask to join: closed groups, for everyone but organisation owners and admins. */
             canRequest: boolean;
+            /**
+             * @description The organisation requires the caller to be in this group (Gacrux), so they can't leave it
+             *     until an owner or admin stops requiring it.
+             */
+            isRequired: boolean;
             /** @description They've asked to join and are waiting for an answer. */
             pendingRequest: boolean;
         };
@@ -3995,7 +4119,7 @@ export interface components {
         Notification: {
             /**
              * @description Who did it: the author of the post or comment, whoever closed the poll (its author when it
-             *     closed by itself), or whoever appointed the recipient.
+             *     closed by itself), whoever appointed the recipient, or whoever required the group.
              */
             actor: components["schemas"]["UserSummary"];
             /**
@@ -4019,7 +4143,10 @@ export interface components {
              * @example Thanks @Ada Lovelace for the notes!
              */
             excerpt: string | null;
-            /** @description The group of the post it's about, or the group it's about (`group_admin_appointed`). */
+            /**
+             * @description The group of the post it's about, or the group it's about (`group_admin_appointed`,
+             *     `required_group_added`).
+             */
             group: components["schemas"]["GroupRef"];
             /** Format: uuid */
             id: string;
@@ -4027,7 +4154,7 @@ export interface components {
             /**
              * Format: uuid
              * @description The post it's about; `null` for a notification about the group itself
-             *     (`group_admin_appointed`), which leads to the group.
+             *     (`group_admin_appointed`, `required_group_added`), which leads to the group.
              */
             postId: string | null;
             /**
@@ -4046,7 +4173,7 @@ export interface components {
          * @description What a notification is about.
          * @enum {string}
          */
-        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment" | "group_admin_appointed";
+        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment" | "group_admin_appointed" | "required_group_added";
         /** @description A page of the caller's notifications. */
         NotificationsPage: {
             /** @description Newest first. */
@@ -4655,6 +4782,11 @@ export interface components {
          * @enum {string}
          */
         ReportedContentKind: "post" | "comment" | "message";
+        /**
+         * @description Who a group is required for.
+         * @enum {string}
+         */
+        RequiredScope: "everyone" | "people";
         /** @description A moderator's decision. */
         ResolveCaseRequest: {
             /**
@@ -4903,6 +5035,25 @@ export interface components {
         SessionResponse: {
             session: components["schemas"]["Session"];
             user: components["schemas"]["User"];
+        };
+        /** @description Who a group should be required for. */
+        SetGroupRequirementRequest: {
+            scope: components["schemas"]["RequiredScope"];
+            /**
+             * @description With `people`: 1 to 500 people (repeats count once), each active or on the list already,
+             *     and of the group's kind: no sample people in a real group, only sample people in a sample
+             *     group. Left out with `everyone`.
+             */
+            userIds?: string[];
+        };
+        /** @description The group as the console shows it now, and how many members the requirement added. */
+        SetGroupRequirementResponse: {
+            /**
+             * Format: int64
+             * @description People it added as members (those it covers who weren't in the group).
+             */
+            added: number;
+            group: components["schemas"]["AdminGroup"];
         };
         /** @description `PUT /admin/organisation/logo`. */
         SetOrganisationLogoRequest: {
@@ -5278,6 +5429,8 @@ export interface operations {
                 state?: components["schemas"]["GroupState"];
                 /** @description `true`: only groups without an active admin; `false`: only groups with one. */
                 needsAdmin?: boolean;
+                /** @description `true`: only required groups; `false`: only groups that aren't. */
+                required?: boolean;
                 /** @description The `nextCursor` of the previous page. */
                 cursor?: string;
                 /** @description Page size, 1 to 100 (default 50). */
@@ -5316,7 +5469,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: a bad `q`, `privacy`, `state`, `needsAdmin`, `cursor` or `limit`, each named. */
+            /** @description `validation_failed`: a bad `q`, `privacy`, `state`, `needsAdmin`, `required`, `cursor` or `limit`, each named. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5561,6 +5714,268 @@ export interface operations {
             };
             /** @description `rate_limited`. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getGroupRequirement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requirement. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupRequirement"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such group, a secret group the caller isn't in, or a deleted group. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    setGroupRequirement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetGroupRequirementRequest"];
+            };
+        };
+        responses: {
+            /** @description The group, and how many members the requirement added. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetGroupRequirementResponse"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such group, a secret group the caller isn't in, or a deleted group. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `company_group` or `group_archived`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `userIds` missing, given for everyone, empty, over 500, or naming someone who can't be on the list, each named. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    stopRequiringGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The group, as the caller sees it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGroup"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such group, or a deleted group. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    previewGroupRequirement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetGroupRequirementRequest"];
+            };
+        };
+        responses: {
+            /** @description What it would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupRequirementPreview"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such group, a secret group the caller isn't in, or a deleted group. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `company_group` or `group_archived`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `userIds` missing, given for everyone, empty, over 500, or naming someone who can't be on the list, each named. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8674,7 +9089,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `company_group`. */
+            /** @description `company_group`, or `required_group`: the group is required. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9104,7 +9519,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `last_admin` or `company_group`. */
+            /** @description `last_admin`, `company_group` or `required_group`. */
             409: {
                 headers: {
                     [name: string]: unknown;
