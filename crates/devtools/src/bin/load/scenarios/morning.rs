@@ -27,25 +27,36 @@ pub struct Options {
     pub sign_in_share: f64,
 }
 
-/// The password the tool gives people who sign in (only in the scratch database).
-const PASSWORD: &str = "hadar load test: correct horse battery staple";
+/// Who signs in with a password, and the password: a new random one each run, so a password
+/// left behind by an interrupted run opens nothing (the tool removes them, but still).
+pub struct SigningIn {
+    pub count: usize,
+    pub password: Arc<str>,
+}
 
-/// Gives the first `share` of `chosen` a password. Returns how many.
-pub async fn prepare(run: &Run, chosen: &[db::Person], share: f64) -> anyhow::Result<usize> {
+/// A password nobody can guess: 32 random bytes, as session tokens are.
+pub fn new_password() -> String {
+    db::new_token().0
+}
+
+/// Gives the first `share` of `chosen` this run's password.
+pub async fn prepare(run: &Run, chosen: &[db::Person], share: f64) -> anyhow::Result<SigningIn> {
     let count = ((chosen.len() as f64) * share.clamp(0.0, 1.0)).round() as usize;
+    let password: Arc<str> = new_password().into();
     if count > 0 {
-        let hash = tokio::task::spawn_blocking(|| db::password_hash(PASSWORD)).await??;
+        let plain = password.clone();
+        let hash = tokio::task::spawn_blocking(move || db::password_hash(&plain)).await??;
         let ids: Vec<_> = chosen[..count].iter().map(|p| p.id).collect();
         run.db.passwords(&ids, &hash).await?;
     }
-    Ok(count)
+    Ok(SigningIn { count, password })
 }
 
 pub async fn run(
     run: Arc<Run>,
     people: Vec<Person>,
     options: &Options,
-    signing_in: usize,
+    signing_in: SigningIn,
 ) -> Value {
     let started = Instant::now();
     let n = people.len().max(1);
@@ -54,11 +65,11 @@ pub async fn run(
     let mut tasks = Vec::new();
     for (i, person) in people.into_iter().enumerate() {
         let arrives = started + ramp.mul_f64(i as f64 / n as f64);
-        let signs_in = i < signing_in;
+        let password = (i < signing_in.count).then(|| signing_in.password.clone());
         let run = run.clone();
         tasks.push(tokio::spawn(async move {
             tokio::time::sleep_until(arrives).await;
-            arrive(&run, person, signs_in).await;
+            arrive(&run, person, password.as_deref()).await;
             tokio::time::sleep_until(end).await;
         }));
     }
@@ -69,18 +80,18 @@ pub async fn run(
         "people": n,
         "rampSeconds": options.ramp,
         "tailSeconds": options.tail,
-        "signingIn": signing_in,
+        "signingIn": signing_in.count,
     })
 }
 
-async fn arrive(run: &Run, mut p: Person, signs_in: bool) {
-    if signs_in {
+async fn arrive(run: &Run, mut p: Person, password: Option<&str>) {
+    if let Some(password) = password {
         let reply = p
             .http
             .post(
                 "POST /auth/login",
                 "/auth/login",
-                &json!({ "email": p.user.email, "password": PASSWORD, "client": "mobile" }),
+                &json!({ "email": p.user.email, "password": password, "client": "mobile" }),
             )
             .await;
         let Some(token) = reply
@@ -126,5 +137,18 @@ async fn arrive(run: &Run, mut p: Person, signs_in: bool) {
     }
     if p.dice.chance(0.2) {
         p.read_chat(None).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_run_has_its_own_password() {
+        let (one, two) = (new_password(), new_password());
+        assert_ne!(one, two);
+        // 32 random bytes, base64url: nothing anyone could type from the docs.
+        assert_eq!(one.len(), 43);
     }
 }

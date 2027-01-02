@@ -50,6 +50,9 @@ struct Cli {
     /// Lets the tool write to this database although its name doesn't start with `beacon_load`.
     #[arg(long, global = true)]
     allow_database: Option<String>,
+    /// Lets `--base-url` name a server on another machine.
+    #[arg(long, global = true)]
+    allow_remote: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -152,8 +155,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             setup_token,
             people,
         } => {
-            let target = Arc::new(Target::parse(&cli.base_url).await?);
-            setup(target, &db, setup_token.as_deref(), people).await
+            let target = Arc::new(Target::parse(&cli.base_url, cli.allow_remote).await?);
+            let done = unless_interrupted(setup(target, &db, setup_token.as_deref(), people)).await;
+            let (sessions, _) = db.clean_up().await?;
+            eprintln!("removed the sessions the tool used ({sessions})");
+            done.unwrap_or_else(|| bail!("setup was interrupted"))
         }
         Command::CleanUp => {
             let (sessions, passwords) = db.clean_up().await?;
@@ -171,7 +177,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             out,
             scenario,
         } => {
-            let target = Arc::new(Target::parse(&cli.base_url).await?);
+            let target = Arc::new(Target::parse(&cli.base_url, cli.allow_remote).await?);
             let base = Base {
                 target,
                 metrics: Arc::new(Metrics::default()),
@@ -188,9 +194,21 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 "seed": seed,
                 "realtime": !no_realtime,
             });
-            let result = run_scenario(base, &scenario, server_pid, server_log.as_ref()).await;
+            let result = unless_interrupted(run_scenario(
+                base,
+                &scenario,
+                server_pid,
+                server_log.as_ref(),
+            ))
+            .await;
             let (sessions, passwords) = db.clean_up().await?;
-            eprintln!("cleaned up {sessions} sessions and {passwords} passwords");
+            eprintln!(
+                "cleaned up {sessions} sessions and {passwords} passwords; sample people are \
+                 sample people again"
+            );
+            let Some(result) = result else {
+                bail!("the run was interrupted, so there's nothing to report");
+            };
             let (notes, peaks, counters, seconds, log, realtime, endpoints) = result?;
             let report = Report {
                 label,
@@ -237,6 +255,9 @@ async fn run_scenario(
     let real = base.db.make_sample_people_real().await?;
     eprintln!("{real} sample people are real people for the run");
     let mut org = base.db.org().await?;
+    let someone = org.people.first().context("there are no sample people")?;
+    let token = base.db.sessions(&[someone.id]).await?.remove(0);
+    same_database(&base.target, &token, &base.db.name).await?;
     let mut dice = Dice::new(base.seed);
     if let Scenario::BigGroup(options) = scenario {
         big_group::prepare(
@@ -268,8 +289,8 @@ async fn run_scenario(
         base.db.name
     );
     let signing_in = match scenario {
-        Scenario::Morning(o) => morning::prepare(&run, &chosen, o.sign_in_share).await?,
-        _ => 0,
+        Scenario::Morning(o) => Some(morning::prepare(&run, &chosen, o.sign_in_share).await?),
+        _ => None,
     };
     let people = scenarios::people(&run, &chosen).await?;
     let owner = match owner {
@@ -292,7 +313,10 @@ async fn run_scenario(
     let started = Instant::now();
 
     let notes = match scenario {
-        Scenario::Morning(o) => morning::run(run.clone(), people, o, signing_in).await,
+        Scenario::Morning(o) => {
+            let signing_in = signing_in.expect("prepared for the morning rush");
+            morning::run(run.clone(), people, o, signing_in).await
+        }
         Scenario::Steady(o) => steady::run(run.clone(), people, o).await,
         Scenario::Announce(o) => {
             announce::run(run.clone(), people, owner.expect("an owner"), o).await
@@ -334,6 +358,67 @@ async fn run_scenario(
         run.deliveries.summary(),
         base.metrics.summary(),
     ))
+}
+
+/// Runs `work` unless Ctrl-C or SIGTERM comes first: then every virtual person stops sending
+/// (and sockets stop reopening), requests on their way get a moment to land, and it returns
+/// `None`. Either way the caller puts the database back with [`Scratch::clean_up`].
+async fn unless_interrupted<T>(work: impl Future<Output = T>) -> Option<T> {
+    tokio::select! {
+        done = work => Some(done),
+        signal = interrupted() => {
+            eprintln!("{signal}: stopping everyone, then putting back what the run changed");
+            http::stop_everyone();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            None
+        }
+    }
+}
+
+/// Waits for Ctrl-C or SIGTERM, and says which. Never, if neither can be listened for.
+async fn interrupted() -> &'static str {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                Ok(()) = tokio::signal::ctrl_c() => return "interrupted",
+                _ = terminate.recv() => return "terminated",
+            }
+        }
+    }
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+    "interrupted"
+}
+
+/// Checks that the server at `target` uses the database the tool writes to: it must know the
+/// session the tool just made there.
+async fn same_database(target: &Arc<Target>, token: &str, database: &str) -> anyhow::Result<()> {
+    let http = Http::new(
+        target.clone(),
+        Arc::new(Metrics::default()),
+        "10.255.0.4",
+        Some(token),
+    );
+    let reply = http
+        .get("GET /auth/session", "/auth/session")
+        .await
+        .with_context(|| format!("the server at {} doesn't answer", target.authority))?;
+    match reply.status {
+        200 => Ok(()),
+        401 => bail!(
+            "the server at {} doesn't know the session the tool made in the database {database:?}, \
+             so it uses another database: point --base-url at the server whose \
+             BEACON_DATABASE_URL is the tool's DATABASE_URL",
+            target.authority
+        ),
+        status => bail!(
+            "the server at {} answered GET /api/v1/auth/session with {status}",
+            target.authority
+        ),
+    }
 }
 
 /// First-run setup (if needed) and sample data (if there's none), through the API.
@@ -388,6 +473,7 @@ async fn setup(
         .await?
         .context("there's no owner to add sample data as")?;
     let session = db.sessions(&[owner]).await?.remove(0);
+    same_database(&target, &session, &db.name).await?;
     let http = Http::new(target, metrics, "10.255.0.3", Some(&session));
     let state = http
         .get("GET /admin/sample-data", "/admin/sample-data")
@@ -429,7 +515,6 @@ async fn setup(
             }
         }
     }
-    let (sessions, _) = db.clean_up().await?;
-    eprintln!("ready (removed the {sessions} session the tool used)");
+    eprintln!("ready");
     Ok(())
 }

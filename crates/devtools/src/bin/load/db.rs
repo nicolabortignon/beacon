@@ -258,10 +258,13 @@ impl Scratch {
     /// Removes what the tool added: its sessions (made directly or by signing in with its user
     /// agent) and sample people's passwords, and makes sample people sample people again. Returns
     /// how many sessions and passwords.
+    /// All in one transaction, so a failure part-way leaves everything as the run left it, to
+    /// clean up again, rather than half put back.
     pub async fn clean_up(&self) -> anyhow::Result<(u64, u64)> {
+        let mut tx = self.pool.begin().await?;
         let sessions = sqlx::query("delete from sessions where user_agent = $1")
             .bind(AGENT)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?
             .rows_affected();
         let passwords = sqlx::query(
@@ -269,13 +272,14 @@ impl Scratch {
              where u.id = p.user_id and u.email like $1",
         )
         .bind(SAMPLE_EMAILS)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
         sqlx::query("update users set is_sample = true where not is_sample and email like $1")
             .bind(SAMPLE_EMAILS)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok((sessions, passwords))
     }
 
@@ -422,6 +426,87 @@ impl Counters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Scratch {
+        /// A test database, which the name guard would refuse.
+        fn for_tests(pool: PgPool) -> Self {
+            Self {
+                pool,
+                name: "test".to_owned(),
+            }
+        }
+    }
+
+    async fn count(pool: &PgPool, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+    }
+
+    #[sqlx::test(migrations = "../server/migrations")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn cleaning_up_puts_everything_back_or_nothing(pool: PgPool) {
+        // What a run leaves: a sample person made real, with a session and a password.
+        let person: Uuid = sqlx::query_scalar(
+            "insert into users (email, display_name, org_role, is_sample) \
+             values ('ada@sample.invalid', 'Ada', 'member', false) returning id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let (_, hash) = new_token();
+        sqlx::query(
+            "insert into sessions (user_id, token_hash, client, user_agent, expires_at) \
+             values ($1, $2, 'mobile', $3, now() + interval '1 day')",
+        )
+        .bind(person)
+        .bind(&hash[..])
+        .bind(AGENT)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("insert into password_credentials (user_id, password_hash) values ($1, 'x')")
+            .bind(person)
+            .execute(&pool)
+            .await
+            .unwrap();
+        // Putting sample people back fails after the sessions and passwords have gone (a trigger
+        // here; a dropped connection in life).
+        sqlx::raw_sql(
+            "create function refuse() returns trigger language plpgsql as \
+                 $$ begin raise exception 'refused'; end $$; \
+             create trigger refuse before update on users \
+                 for each row execute function refuse();",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let scratch = Scratch::for_tests(pool.clone());
+
+        assert!(scratch.clean_up().await.is_err());
+        assert_eq!(count(&pool, "select count(*) from sessions").await, 1);
+        assert_eq!(
+            count(&pool, "select count(*) from password_credentials").await,
+            1
+        );
+        assert_eq!(
+            count(&pool, "select count(*) from users where is_sample").await,
+            0
+        );
+
+        sqlx::query("drop trigger refuse on users")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(scratch.clean_up().await.unwrap(), (1, 1));
+        assert_eq!(count(&pool, "select count(*) from sessions").await, 0);
+        assert_eq!(
+            count(&pool, "select count(*) from password_credentials").await,
+            0
+        );
+        assert_eq!(
+            count(&pool, "select count(*) from users where is_sample").await,
+            1
+        );
+    }
 
     #[test]
     fn only_scratch_databases_or_the_one_named_are_allowed() {

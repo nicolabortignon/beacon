@@ -3,6 +3,7 @@
 //! Each request's latency is from sending it to reading the last byte of its body.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,20 @@ pub const AGENT: &str = "beacon-load";
 /// Longest a request may take before it counts as a transport error.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Set when the run is interrupted: from then on no virtual person sends anything, so nothing
+/// new (a session from a sign-in, say) lands after the tool has put the database back.
+static STOPPING: AtomicBool = AtomicBool::new(false);
+
+/// Stops every client from sending requests, and sockets from reopening, for good.
+pub fn stop_everyone() {
+    STOPPING.store(true, Ordering::SeqCst);
+}
+
+/// Whether [`stop_everyone`] has been called.
+pub fn stopping() -> bool {
+    STOPPING.load(Ordering::SeqCst)
+}
+
 /// Where the server is.
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -32,8 +47,10 @@ pub struct Target {
 }
 
 impl Target {
-    /// Parses `http://host:port` (plain HTTP only; the tool doesn't speak TLS).
-    pub async fn parse(base: &str) -> anyhow::Result<Self> {
+    /// Parses `http://host:port` (plain HTTP only; the tool doesn't speak TLS). Only this machine
+    /// unless `allow_remote`: the tool drives whatever server the URL names, with sessions it
+    /// made in the database it was given.
+    pub async fn parse(base: &str, allow_remote: bool) -> anyhow::Result<Self> {
         let url = url::Url::parse(base).with_context(|| format!("{base:?} isn't a URL"))?;
         if url.scheme() != "http" {
             bail!("the load test speaks plain HTTP only: use http://host:port");
@@ -44,6 +61,13 @@ impl Target {
             .await?
             .next()
             .with_context(|| format!("{host} doesn't resolve"))?;
+        if !allow_remote && !addr.ip().is_loopback() {
+            bail!(
+                "{base} isn't on this machine ({}): the load test drives local servers unless \
+                 --allow-remote says otherwise",
+                addr.ip()
+            );
+        }
         Ok(Self {
             addr,
             authority: format!("{host}:{port}"),
@@ -137,6 +161,9 @@ impl Http {
         path: &str,
         body: Option<&Value>,
     ) -> Option<Reply> {
+        if stopping() {
+            return None;
+        }
         let metrics = &self.inner.metrics;
         // A kept-alive connection the server has closed fails at once; a browser would retry on a
         // fresh one, and so does this, once.

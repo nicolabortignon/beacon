@@ -4,7 +4,7 @@ Hadar's 3,000-person load test: `beacon-devtools`' `load` binary drives a runnin
 
 ## Running it
 
-Everything runs on your machine against a **scratch database** on the development Postgres (`deploy/compose.dev.yaml`). The tool writes sessions and passwords straight into the database it's given, so it refuses any database whose name doesn't start with `beacon_load` (or the one named with `--allow-database`). Don't point it at staging's database without the owner's go-ahead ([below](#what-this-says-about-the-nas)).
+Everything runs on your machine against a **scratch database** on the development Postgres (`deploy/compose.dev.yaml`). The tool writes sessions and passwords straight into the database it's given, so it refuses any database whose name doesn't start with `beacon_load` (or the one named with `--allow-database`). Don't point it at staging's database without the owner's go-ahead ([below](#what-this-says-about-the-nas)). It also refuses a `--base-url` on another machine unless `--allow-remote` says so, and before each run it checks that the server knows a session it has just made in the database, so the URL and `DATABASE_URL` can't name different instances.
 
 ```sh
 source scripts/dev/env.sh
@@ -27,7 +27,7 @@ echo $! > /tmp/beacon-load/server.pid
 
 # 3. Set it up and add the 3,000-person sample organisation, through the API as an owner would
 #    (the setup token is in the server's log).
-target/release/load setup --setup-token "$(grep -o 'setup_token="[^"]*"' /tmp/beacon-load/server.log | cut -d'"' -f2)"
+target/release/load setup --setup-token "$(grep -oE '[0-9A-Z]{4}(-[0-9A-Z]{4}){5}' /tmp/beacon-load/server.log | tail -1)"
 
 # 4. A scenario (see `load run --help` and `load run <scenario> --help` for every setting).
 target/release/load run --label local --server-pid "$(cat /tmp/beacon-load/server.pid)" \
@@ -49,7 +49,7 @@ Useful settings: `--pace 0.25` runs think times four times faster (a stress vari
 
 **Queries per request:** start the server with `BEACON_LOG_FORMAT=json BEACON_LOG=info,sqlx::query=debug`, run a short scenario, then `target/release/load queries /tmp/beacon-load/server.log` prints, per route, the statements each request ran (mean and most), their time and rows, and the slowest statements. Logging every statement costs time, so don't time runs with it on.
 
-**Afterwards:** each run removes what it added (its sessions, the passwords, and sample people go back to being sample people); `load clean-up` does the same after an interrupted run. Stop the server (`kill "$(cat /tmp/beacon-load/server.pid)"`) and drop the database (`DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon cargo run -q -p beacon-devtools --bin sql -- "drop database beacon_load"`).
+**Afterwards:** each run removes what it added, in one transaction: its sessions, the passwords (a new random one each run), and sample people go back to being sample people. Ctrl-C or `SIGTERM` stops every virtual person and does the same before exiting; `load clean-up` does it after a run that was killed outright. What people wrote stays (posts, comments, reactions, messages), and so do "Load test: big group" and the owner's announcement posts: on a scratch database that doesn't matter, but on a database named with `--allow-database` they outlive the run, and removing sample data (they're the owner's, not sample data's) too. Stop the server (`kill "$(cat /tmp/beacon-load/server.pid)"`) and drop the database (`DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon cargo run -q -p beacon-devtools --bin sql -- "drop database beacon_load"`).
 
 ### How virtual people get in
 

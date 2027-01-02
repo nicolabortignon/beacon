@@ -17,7 +17,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use uuid::Uuid;
 
-use crate::http::{AGENT, Target};
+use crate::http::{AGENT, Target, stopping};
 use crate::metrics::{Percentiles, micros};
 
 /// How often a dropped socket is reopened before its person gives up.
@@ -279,7 +279,7 @@ pub async fn hold(
 ) {
     let mut cursor: Option<String> = None;
     let mut attempts = 0;
-    while !*stop.borrow() && attempts <= MAX_RECONNECTS {
+    while !*stop.borrow() && !stopping() && attempts <= MAX_RECONNECTS {
         if attempts > 0 {
             deliveries.reconnected();
             tokio::select! {
