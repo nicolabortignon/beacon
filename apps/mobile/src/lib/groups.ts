@@ -23,15 +23,18 @@ export function privacyLabel(privacy: GroupPrivacy): string {
   }
 }
 
-/** Who can find the group and read its posts. */
+/**
+ * Who can find the group and read its posts. The organisation's owners and admins read closed and
+ * secret groups without joining (Peacock), and the words say so.
+ */
 export function privacyDescription(privacy: GroupPrivacy): string {
   switch (privacy) {
     case 'open':
       return 'Anyone in your organisation can find the group, join it and read its posts.';
     case 'closed':
-      return 'Anyone can find the group and see who’s in it. Only members can read its posts, and people ask to join.';
+      return 'Anyone can find the group and see who’s in it. Only members and your organisation’s owners and admins can read its posts, and people ask to join.';
     case 'secret':
-      return 'Only members can find the group and read its posts. People join when a group admin or moderator adds them.';
+      return 'Only members and your organisation’s owners and admins can find the group and read its posts. People join when a group admin or moderator adds them.';
   }
 }
 
@@ -73,9 +76,9 @@ export function audienceLine(group: Pick<GroupRef, 'name' | 'privacy'>): string 
     case 'open':
       return 'Everyone in your organisation can see this post.';
     case 'closed':
-      return `Only members of ‘${group.name}’ can see this post.`;
+      return `Only members of ‘${group.name}’ and your organisation’s owners and admins can see this post.`;
     case 'secret':
-      return `Only members of ‘${group.name}’ can see this post or find the group.`;
+      return `Only members of ‘${group.name}’ and your organisation’s owners and admins can see this post or find the group.`;
   }
 }
 
@@ -107,6 +110,19 @@ export function pendingRequestNote(group: Pick<Group, 'viewer'>): string | null 
 export function joinFailureTitle(group: Pick<Group, 'viewer'>): string {
   return membershipAction(group) === 'join' ? 'You didn’t join' : 'Your request wasn’t sent';
 }
+
+/**
+ * The group screen's heading when the server refuses a closed group's posts to the person, over
+ * `lockedPostsMessage`. It says what the person needs, not that only members read them: the
+ * organisation's owners and admins do too (Peacock).
+ */
+export const LOCKED_POSTS_TITLE = 'You need to be a member to read these posts';
+
+/** The post screen's state when the server refuses the post: it's in a closed group the person isn't in. */
+export const LOCKED_POST_COPY = {
+  title: 'You need to be a member to read this post',
+  description: 'Ask to join the group to read it.',
+} as const;
 
 /** What would show a closed group's posts, when the server refuses them to the person. */
 export function lockedPostsMessage(group: Pick<Group, 'viewer'>): string {

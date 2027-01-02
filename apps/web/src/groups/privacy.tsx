@@ -10,11 +10,16 @@ export const PRIVACY_LABELS: Record<GroupPrivacy, string> = {
   secret: 'Secret'
 };
 
-/** What each privacy setting means, for the people choosing it. */
+/**
+ * What each privacy setting means, for the people choosing it. The organisation's owners and
+ * admins read closed and secret groups without joining (Peacock), and the words say so.
+ */
 export const PRIVACY_DESCRIPTIONS: Record<GroupPrivacy, string> = {
   open: 'Anyone in the organisation can find the group, read its posts and join.',
-  closed: 'Anyone can find the group and see who’s in it. Only members read its posts.',
-  secret: 'Only members can find the group, see who’s in it and read its posts.'
+  closed:
+    'Anyone can find the group and see who’s in it. Only members and the organisation’s owners and admins read its posts.',
+  secret:
+    'Only members and the organisation’s owners and admins can find the group, see who’s in it and read its posts.'
 };
 
 export const POSTING_LABELS: Record<GroupPosting, string> = {
@@ -47,6 +52,6 @@ export function audienceOf(
       : 'Everyone in your organisation can see this post.';
   }
   return group.privacy === 'closed'
-    ? `Only members of ${group.name} can see this post.`
-    : `Only members of ${group.name}, a secret group, can see this post.`;
+    ? `Only members of ${group.name} and your organisation’s owners and admins can see this post.`
+    : `${group.name} is secret: only its members and your organisation’s owners and admins can see this post.`;
 }

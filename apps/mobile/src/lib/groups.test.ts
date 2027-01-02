@@ -2,6 +2,8 @@ import type { Group, GroupMember, GroupRole, GroupViewer, Post } from '@beacon/c
 import { describe, expect, it } from 'vitest';
 import { postViewer } from '../test/fixtures';
 import {
+  LOCKED_POST_COPY,
+  LOCKED_POSTS_TITLE,
   audienceLine,
   canRemoveMember,
   groupMenuActions,
@@ -18,6 +20,7 @@ import {
   postingBlockedReason,
   postsAccess,
   postsNeedReload,
+  privacyDescription,
   removeMemberMessage,
 } from './groups';
 
@@ -245,8 +248,30 @@ describe('leaving the group', () => {
 describe('copy', () => {
   it('says who can see a post before it is written', () => {
     expect(audienceLine({ name: 'Everyone', privacy: 'open' })).toBe('Everyone in your organisation can see this post.');
-    expect(audienceLine({ name: 'Design', privacy: 'closed' })).toBe('Only members of ‘Design’ can see this post.');
-    expect(audienceLine({ name: 'Board', privacy: 'secret' })).toBe('Only members of ‘Board’ can see this post or find the group.');
+    expect(audienceLine({ name: 'Design', privacy: 'closed' })).toBe(
+      'Only members of ‘Design’ and your organisation’s owners and admins can see this post.',
+    );
+    expect(audienceLine({ name: 'Board', privacy: 'secret' })).toBe(
+      'Only members of ‘Board’ and your organisation’s owners and admins can see this post or find the group.',
+    );
+  });
+
+  it('says who can find each group and read its posts', () => {
+    expect(privacyDescription('open')).toBe('Anyone in your organisation can find the group, join it and read its posts.');
+    expect(privacyDescription('closed')).toBe(
+      'Anyone can find the group and see who’s in it. Only members and your organisation’s owners and admins can read its posts, and people ask to join.',
+    );
+    expect(privacyDescription('secret')).toBe(
+      'Only members and your organisation’s owners and admins can find the group and read its posts. People join when a group admin or moderator adds them.',
+    );
+  });
+
+  it('says being a member is what reads a closed group’s posts, without promising nobody else does', () => {
+    expect(LOCKED_POSTS_TITLE).toBe('You need to be a member to read these posts');
+    expect(LOCKED_POST_COPY).toEqual({
+      title: 'You need to be a member to read this post',
+      description: 'Ask to join the group to read it.',
+    });
   });
 
   it('describes a group in lists', () => {
