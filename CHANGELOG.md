@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.52] - 2027-01-02
+
 The mobile app is built with patched versions of three libraries that had known flaws (Hadar, security baseline).
 
 ### Security
