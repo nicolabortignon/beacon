@@ -180,6 +180,8 @@ describe('BeaconMarkdown', () => {
     expect(link.getAttribute('href')).toBe('https://docs.example/guide');
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    // Inline, as a paragraph may hold: a div there is invalid HTML.
+    expect(within(link).getByText('(opens in a new tab)').tagName).toBe('SPAN');
   });
 
   it('keeps mailto: links in the same tab', () => {

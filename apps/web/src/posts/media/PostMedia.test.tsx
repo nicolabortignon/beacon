@@ -252,6 +252,8 @@ describe('PostMedia: link previews', () => {
 
     const card = screen.getByRole('link', {name: 'Northwind moves to Leeds (opens in a new tab)'});
     expect(card.getAttribute('href')).toBe(preview.url);
+    // Inline, inside the title's span: a div there is invalid HTML.
+    expect(within(card).getByText('(opens in a new tab)').tagName).toBe('SPAN');
     expect(card.getAttribute('target')).toBe('_blank');
     expect(card.getAttribute('rel')).toBe('noopener noreferrer');
     const description = card
