@@ -61,12 +61,21 @@ export type FeedScope =
   | { readonly kind: 'hashtag'; readonly tag: string }
   | { readonly kind: 'saved' };
 
+/** Who is reading a feed, as far as what they may still read after leaving a group goes. */
+export interface FeedReader {
+  /**
+   * The organisation's owners and admins read every group without joining (Peacock, `readsEveryGroup`
+   * in groups.ts): a group they leave keeps its posts in hashtag feeds and Saved.
+   */
+  readonly readsEveryGroup?: boolean;
+}
+
 /**
  * The feed action for an event, or null when the event doesn't concern this feed. New posts go to
  * the home feed and to their group's feed. A hashtag feed can't tell which tags a new post has
  * without parsing it, so it finds new posts with its regular check instead.
  */
-export function feedActionFor(scope: FeedScope, event: AppEvent): FeedAction | null {
+export function feedActionFor(scope: FeedScope, event: AppEvent, reader: FeedReader = {}): FeedAction | null {
   switch (event.type) {
     case 'post-created':
       if (scope.kind === 'home' || (scope.kind === 'group' && scope.groupId === event.post.group.id)) {
@@ -82,8 +91,10 @@ export function feedActionFor(scope: FeedScope, event: AppEvent): FeedAction | n
     case 'group-left':
       // The group's own screen reloads its feed once the person's role there has changed. Saved
       // drops the group's posts too: a closed group's can no longer be read, and an open group's
-      // come back when Saved is next loaded.
-      return scope.kind === 'group' ? null : { type: 'group-left', groupId: event.groupId };
+      // come back when Saved is next loaded. Owners and admins still read them, so only Home, which
+      // lists the groups they're in, drops them.
+      if (scope.kind === 'group' || (reader.readsEveryGroup === true && scope.kind !== 'home')) return null;
+      return { type: 'group-left', groupId: event.groupId };
     case 'group-changed':
       return null;
   }

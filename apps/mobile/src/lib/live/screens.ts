@@ -4,7 +4,7 @@
 
 import type { Post } from '@beacon/core';
 import type { ThreadState } from '../engagement/thread';
-import type { FeedScope } from '../events';
+import type { FeedReader, FeedScope } from '../events';
 import type { FeedAction } from '../feed';
 import type { CommentChange, LiveCounts, LiveFeed, LiveSignal } from './signals';
 
@@ -19,7 +19,8 @@ function isFeed(scope: FeedScope, feed: LiveFeed): boolean {
   return feed.kind === scope.kind;
 }
 
-export function feedLiveStep(scope: FeedScope, signal: LiveSignal): FeedLiveStep {
+/** `reader`: owners and admins keep a group's posts in hashtag feeds and Saved after leaving it. */
+export function feedLiveStep(scope: FeedScope, signal: LiveSignal, reader: FeedReader = {}): FeedLiveStep {
   switch (signal.type) {
     case 'post-counts':
       return { type: 'post-live', postId: signal.postId, counts: signal.counts };
@@ -31,7 +32,11 @@ export function feedLiveStep(scope: FeedScope, signal: LiveSignal): FeedLiveStep
       return isFeed(scope, signal.feed) ? 'check' : null;
     case 'membership-changed':
       // The group's own screen reloads the group, and its posts once the reader's access changes.
-      if (signal.role === null) return scope.kind === 'group' ? null : { type: 'group-left', groupId: signal.groupId };
+      // Owners and admins still read it (Peacock): only Home, the groups they're in, drops its posts.
+      if (signal.role === null) {
+        if (scope.kind === 'group' || (reader.readsEveryGroup === true && scope.kind !== 'home')) return null;
+        return { type: 'group-left', groupId: signal.groupId };
+      }
       // Joined, or approved: the home feed now has the group's posts.
       return scope.kind === 'home' ? 'check' : null;
     case 'resync':

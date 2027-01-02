@@ -64,6 +64,16 @@ describe('feedActionFor', () => {
     expect(feedActionFor({ kind: 'group', groupId: 'g-1' }, left)).toBeNull();
   });
 
+  it("keeps a left group's posts in hashtag feeds and Saved for owners and admins, who still read them (Peacock)", () => {
+    const left: AppEvent = { type: 'group-left', groupId: 'g-1' };
+    const reader = { readsEveryGroup: true };
+    // Home lists the groups the reader is in, whoever they are.
+    expect(feedActionFor({ kind: 'home' }, left, reader)).toEqual({ type: 'group-left', groupId: 'g-1' });
+    expect(feedActionFor({ kind: 'hashtag', tag: 'x' }, left, reader)).toBeNull();
+    expect(feedActionFor({ kind: 'saved' }, left, reader)).toBeNull();
+    expect(feedActionFor({ kind: 'hashtag', tag: 'x' }, left, { readsEveryGroup: false })).toEqual({ type: 'group-left', groupId: 'g-1' });
+  });
+
   it('keeps new posts out of Saved, and shows changes to the posts it lists', () => {
     expect(feedActionFor({ kind: 'saved' }, { type: 'post-created', post: post('g-1') })).toBeNull();
     const settings = { saved: false };

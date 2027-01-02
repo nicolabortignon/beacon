@@ -3,8 +3,9 @@ import { useCallback, useMemo } from 'react';
 import { View } from 'react-native';
 import { FeedList } from '@/components/FeedList';
 import type { FeedScope } from '@/lib/events';
+import { readsEveryGroup } from '@/lib/groups';
 import { listSavedPosts } from '@/lib/postSettings';
-import { useApi } from '@/lib/session';
+import { useApi, useSession } from '@/lib/session';
 import { useFeed } from '@/lib/useFeed';
 
 /**
@@ -15,10 +16,12 @@ import { useFeed } from '@/lib/useFeed';
  */
 export default function SavedScreen() {
   const api = useApi();
+  const { user: me } = useSession();
   const { colors, spacing } = useTheme();
   const scope = useMemo<FeedScope>(() => ({ kind: 'saved' }), []);
   const load = useCallback((cursor: string | null, signal: AbortSignal) => listSavedPosts(api, { cursor }, signal), [api]);
-  const feed = useFeed({ scope, load, backgroundChecks: false });
+  // Owners and admins still read a group's posts after leaving it, so they stay here (Peacock).
+  const feed = useFeed({ scope, load, backgroundChecks: false, readsEveryGroup: readsEveryGroup(me?.orgRole) });
   return (
     <View style={{ flex: 1, backgroundColor: colors.backgroundBase, paddingHorizontal: spacing[400] }}>
       <FeedList

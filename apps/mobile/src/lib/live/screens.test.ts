@@ -49,6 +49,15 @@ describe('feedLiveStep', () => {
     expect(feedLiveStep(hashtag, { type: 'membership-changed', groupId: 'g-1', role: 'member' })).toBeNull();
   });
 
+  it('keeps a group’s posts in hashtag feeds and Saved for owners and admins who leave it, who still read them (Peacock)', () => {
+    const left = { type: 'membership-changed', groupId: 'g-1', role: null } as const;
+    const reader = { readsEveryGroup: true };
+    expect(feedLiveStep(home, left, reader)).toEqual({ type: 'group-left', groupId: 'g-1' });
+    expect(feedLiveStep(hashtag, left, reader)).toBeNull();
+    expect(feedLiveStep({ kind: 'saved' }, left, reader)).toBeNull();
+    expect(feedLiveStep(hashtag, left, { readsEveryGroup: false })).toEqual({ type: 'group-left', groupId: 'g-1' });
+  });
+
   it('leaves comments to the post’s screen', () => {
     expect(feedLiveStep(home, { type: 'comment-deleted', postId: 'p-1', commentId: 'c-1', removedByModerator: false })).toBeNull();
   });

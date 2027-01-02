@@ -6,8 +6,9 @@ import { View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { FeedList } from '@/components/FeedList';
 import type { FeedScope } from '@/lib/events';
+import { readsEveryGroup } from '@/lib/groups';
 import { listHashtagPosts } from '@/lib/groupsApi';
-import { useApi } from '@/lib/session';
+import { useApi, useSession } from '@/lib/session';
 import { useFeed } from '@/lib/useFeed';
 
 /** Posts the person can read that use a hashtag, newest first. Opened from a hashtag in a post. */
@@ -17,10 +18,12 @@ export default function HashtagScreen() {
   const normalised = normaliseHashtag(typeof params.tag === 'string' ? params.tag : '');
   const tag = normalised ?? '';
   const api = useApi();
+  const { user: me } = useSession();
   const { colors, spacing } = useTheme();
   const scope = useMemo<FeedScope>(() => ({ kind: 'hashtag', tag }), [tag]);
   const load = useCallback((cursor: string | null, signal: AbortSignal) => listHashtagPosts(api, tag, { cursor }, signal), [api, tag]);
-  const feed = useFeed({ scope, load, enabled: normalised !== null });
+  // Owners and admins still read a group's posts after leaving it, so they stay here (Peacock).
+  const feed = useFeed({ scope, load, enabled: normalised !== null, readsEveryGroup: readsEveryGroup(me?.orgRole) });
   const screenOptions = useMemo(() => ({ title: normalised === null ? 'Hashtag' : `#${normalised}` }), [normalised]);
   if (normalised === null) {
     return (

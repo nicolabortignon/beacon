@@ -49,6 +49,11 @@ export interface UseFeedOptions {
    * opened and pulled.
    */
   readonly backgroundChecks?: boolean;
+  /**
+   * The reader is an organisation owner or admin, who reads every group (Peacock): a group they leave
+   * keeps its posts in hashtag feeds and Saved (see `FeedReader`).
+   */
+  readonly readsEveryGroup?: boolean;
 }
 
 export interface Feed {
@@ -80,7 +85,7 @@ export interface Feed {
 /** How long screen readers' move to the first new post waits for its card before giving up. */
 export const FOCUS_TARGET_MS = 3_000;
 
-export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled = true, onUnreadable, backgroundChecks = true }: UseFeedOptions): Feed {
+export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled = true, onUnreadable, backgroundChecks = true, readsEveryGroup = false }: UseFeedOptions): Feed {
   const [state, setState] = useState(() => initialFeedState({ pinnedSection }));
   const requestCount = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
@@ -229,13 +234,15 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
   // Changes the person makes elsewhere: new, edited, pinned and deleted posts, left groups.
   const scopeKey = scope.kind === 'group' ? `group:${scope.groupId}` : scope.kind === 'hashtag' ? `tag:${scope.tag}` : scope.kind;
   const scopeRef = useRef(scope);
+  const readsEveryGroupRef = useRef(readsEveryGroup);
   useEffect(() => {
     scopeRef.current = scope;
+    readsEveryGroupRef.current = readsEveryGroup;
   });
   useEffect(
     () =>
       appEvents.subscribe((event) => {
-        const action = feedActionFor(scopeRef.current, event);
+        const action = feedActionFor(scopeRef.current, event, { readsEveryGroup: readsEveryGroupRef.current });
         if (action === null) return;
         // A check still running saw the posts from before this change, and would bring them back.
         checking.current?.abort();
@@ -247,7 +254,7 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
   // Others' changes, as the realtime stream tells them. New posts are looked for only while the feed
   // is on screen: coming back to it checks anyway.
   useLiveSignal((signal) => {
-    const step = feedLiveStep(scopeRef.current, signal);
+    const step = feedLiveStep(scopeRef.current, signal, { readsEveryGroup: readsEveryGroupRef.current });
     if (step === null) return;
     if (step === 'check') {
       if (focused.current) void check();
