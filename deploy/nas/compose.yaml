@@ -2,7 +2,7 @@
 #
 # scripts/deploy-nas.sh copies this file to the NAS: edit it in the repository, not on the NAS.
 # Run it through beaconctl, which supplies the right paths and Docker command:
-#   ./beaconctl status | deploy <image> | rollback | backup | logs [service]
+#   ./beaconctl status | deploy <image> | rollback | backup | full-backup | logs [service]
 #   ./beaconctl compose --profile updater up -d --build updater   # start the auto-updater
 #
 # Settings come from .env next to this file (created on the first deploy, mode 600):
@@ -34,6 +34,10 @@
 #   BEACON_SWITCH_DB_VOLUME
 #                        optional, for beaconctl: lets a deploy switch PostgreSQL to the volume
 #                        named here, where it starts empty (docs/ops/nas.md)
+#   BEACON_BACKUP_TIME   optional: when the nightly full backup runs, HH:MM in UTC (02:30)
+#   BEACON_BACKUP_KEEP_DAILY, BEACON_BACKUP_KEEP_WEEKLY, BEACON_BACKUP_KEEP_MONTHLY
+#                        optional: how many full backups to keep, as the newest of each of the last
+#                        so many days, weeks and months that have one (7, 4 and 3; daily at least 1)
 #
 # Images: beacon-staging:<version>-<sha7>, plus beacon-staging:current and :previous.
 
@@ -46,9 +50,47 @@ x-logging: &logging
     max-size: 10m
     max-file: "5"
 
+# The database's image, which the backup and restore services run too, so their pg_dump and
+# pg_restore are always the server's version (and there's no second image to pull or keep).
+x-postgres-image: &postgres-image postgres:19-trixie
+
+# What the backup and restore services share. They run backup/beacon-backup from the stack
+# directory (deploy/nas/backup/ in the repository), as root with every capability dropped but
+# the three it needs: reading media files owned by Beacon's user (mode 600) and writing backups/,
+# owned by the NAS user (DAC_OVERRIDE); giving the files it writes to their folder's owner
+# (CHOWN); hard-linking files it didn't create (FOWNER, for fs.protected_hardlinks). They mount
+# what they need, not the stack directory: .env and the updater's deploy key stay out of reach.
+x-backup: &backup
+  image: *postgres-image
+  user: "0:0"
+  init: true
+  entrypoint: ["bash", "/opt/beacon-backup/beacon-backup"]
+  environment:
+    PGHOST: postgres
+    PGPORT: "5432"
+    PGUSER: beacon
+    PGDATABASE: beacon
+    PGPASSWORD: ${POSTGRES_PASSWORD:?missing in .env}
+    BEACON_BACKUP_TIME: ${BEACON_BACKUP_TIME:-02:30}
+    BEACON_BACKUP_KEEP_DAILY: ${BEACON_BACKUP_KEEP_DAILY:-7}
+    BEACON_BACKUP_KEEP_WEEKLY: ${BEACON_BACKUP_KEEP_WEEKLY:-4}
+    BEACON_BACKUP_KEEP_MONTHLY: ${BEACON_BACKUP_KEEP_MONTHLY:-3}
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  cap_add:
+    - CHOWN
+    - DAC_OVERRIDE
+    - FOWNER
+  security_opt:
+    - no-new-privileges:true
+  logging: *logging
+
 services:
   postgres:
-    image: postgres:19-trixie
+    image: *postgres-image
     # `always` (not `unless-stopped`) brings the stack back after NAS firmware updates and
     # reboots, even if a container happened to be stopped at that moment.
     restart: always
@@ -156,11 +198,41 @@ services:
     stop_grace_period: 10m
     logging: *logging
 
+  # A full backup every night (the database and the media, consistent with each other) into
+  # backups/full/, kept 7 daily, 4 weekly and 3 monthly; backups/full/status says how the last
+  # run went. beaconctl starts it after each deploy, and `beaconctl full-backup` takes one now.
+  # See docs/ops/nas.md (Backups).
+  backup:
+    <<: *backup
+    command: ["schedule"]
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - media:/media:ro
+      - ${BEACON_STACK_DIR:?missing in .env}/backups:/backups
+      - ${BEACON_STACK_DIR:?missing in .env}/backup:/opt/beacon-backup:ro
+    # A backup in progress removes its partial copy and ends its database session on SIGTERM.
+    stop_grace_period: 2m
+
+  # Restores (`beaconctl restore-backup`), in one-off containers only: the only container
+  # besides Beacon that can write the media volume, and it can't write the backups.
+  restore:
+    <<: *backup
+    profiles: ["restore"]
+    restart: "no"
+    volumes:
+      - media:/media
+      - ${BEACON_STACK_DIR:?missing in .env}/backups:/backups:ro
+      - ${BEACON_STACK_DIR:?missing in .env}/backup:/opt/beacon-backup:ro
+
 volumes:
   # The database. External, so `compose down -v` can't delete it, and made by beaconctl (or
   # scripts/deploy-nas.sh) with `docker volume create`, so it carries none of Compose's labels:
   # even `docker compose -p beacon-staging down -v`, which needs no compose file, leaves it alone.
-  # Back it up with `beaconctl backup` (SQL dumps in backups/). To really delete the data:
+  # Backed up every night by the backup service (backups/full/), and dumped by `beaconctl backup`
+  # and before every deploy (SQL dumps in backups/). To really delete the data:
   # docker volume rm beacon-staging_db. Before the switch to it, the data lived in
   # beacon-staging_pgdata, which Compose made; nothing touches that volume: remove it yourself.
   pgdata:
@@ -168,7 +240,7 @@ volumes:
     name: beacon-staging_db
   # Uploaded photos and files (Beacon 0.0.4 and later), mounted at /var/lib/beacon/media in the
   # beacon service. External and made with `docker volume create`, like the database's, so no
-  # `down -v` deletes it. It isn't in the database dumps: see docs/ops/nas.md (Restoring a backup).
+  # `down -v` deletes it. It's in the full backups (backups/full/), not in the database dumps.
   media:
     external: true
     name: beacon-staging_media

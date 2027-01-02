@@ -7,15 +7,17 @@
 # 1. Builds beacon-staging:<version>-<sha7> for linux/amd64 (cross-compiled, no emulation).
 # 2. Streams the image to the NAS: docker save | gzip | ssh ... docker load.
 # 3. Installs the stack files in /volume1/docker/beacon-staging: compose.yaml, beaconctl, the
-#    updater and, when present here, the local-only Switzer fonts, then stack-version, their
+#    backup script (backup/beacon-backup), the updater and, when present here, the local-only
+#    Switzer fonts, then stack-version, their
 #    version (deploy/nas/stack-version), which the updater checks releases against. Creates the
 #    database and media volumes when they're missing. The first run also creates .env with a
 #    random database password and the first free port from 8100.
 #    It stops before building while the NAS has NEEDS_ATTENTION or RESTORING, except for the
 #    updater's note that a release needs newer stack files: this run installs them and clears it.
 #    It also stops when the NAS has newer stack files than this checkout, unless told otherwise.
-# 4. Runs `beaconctl deploy` on the NAS: backup, swap, health check, automatic rollback. The
-#    deploy keeps running on the NAS if this script or the connection is interrupted.
+# 4. Runs `beaconctl deploy` on the NAS: backup, swap, health check, automatic rollback, and the
+#    nightly backup service started if it isn't running. The deploy keeps running on the NAS if
+#    this script or the connection is interrupted.
 #
 # Options:
 #   --dry-run            print the plan; build nothing and don't connect to the NAS
@@ -123,15 +125,15 @@ if [ "$DRY_RUN" = 1 ]; then
                 $older_plan
     1. Build    ${BUILD[*]}
     2. Upload   docker save $IMAGE | gzip | ssh $NAS_USER@$NAS_HOST '$NAS_DOCKER load'
-    3. Stack    create $STACK/{backups,fonts,src,updater,logs}
-                install compose.yaml, beaconctl, updater/{Dockerfile,updater.sh,.dockerignore},
+    3. Stack    create $STACK/{backups,backup,fonts,src,updater,logs}
+                install compose.yaml, beaconctl, backup/beacon-backup, updater/{Dockerfile,updater.sh,.dockerignore},
                 ${#FONTS[@]} Switzer font file(s) into fonts/ and, last, stack-version ($STACK_VERSION);
                 then clear a NEEDS_ATTENTION that only asked for those stack files; create the
                 volumes beacon-staging_db (database) and beacon-staging_media (media) if missing
     4. Config   only if $STACK/.env doesn't exist yet: create it with a random hex
                 POSTGRES_PASSWORD and the first free port from 8100
     5. Deploy   beaconctl deploy $IMAGE (backup, start, health and readiness check,
-                automatic rollback with database restore)
+                automatic rollback with database restore; starts the nightly backup service)
     6. Updater  rebuild and restart it, if it's running
     7. Open     http://$NAS_HOST:<port from .env>
 EOF
@@ -241,17 +243,18 @@ ok "Uploaded in $(($(date +%s) - start))s"
 # ---------------------------------------------------------------- stack files
 
 say "Installing the stack files in $STACK"
-nas "mkdir -p '$STACK/backups' '$STACK/fonts' '$STACK/src' '$STACK/updater' '$STACK/logs'" ||
+nas "mkdir -p '$STACK/backups' '$STACK/backup' '$STACK/fonts' '$STACK/src' '$STACK/updater' '$STACK/logs'" ||
   die "Couldn't create $STACK on the NAS (is $(dirname "$STACK") writable by $NAS_USER?)"
 STAGE="$(mktemp -d /tmp/beacon-stack.XXXXXX)"
-mkdir -p "$STAGE/updater" "$STAGE/fonts"
+mkdir -p "$STAGE/updater" "$STAGE/backup" "$STAGE/fonts"
 install -m 0644 deploy/nas/compose.yaml "$STAGE/compose.yaml"
 install -m 0755 deploy/nas/beaconctl "$STAGE/beaconctl"
+install -m 0755 deploy/nas/backup/beacon-backup "$STAGE/backup/beacon-backup"
 install -m 0644 deploy/nas/updater/Dockerfile "$STAGE/updater/Dockerfile"
 install -m 0644 deploy/nas/updater/.dockerignore "$STAGE/updater/.dockerignore"
 install -m 0755 deploy/nas/updater/updater.sh "$STAGE/updater/updater.sh"
 install -m 0644 deploy/nas/stack-version "$STAGE/stack-version"
-MEMBERS=(compose.yaml beaconctl updater/Dockerfile updater/.dockerignore updater/updater.sh)
+MEMBERS=(compose.yaml beaconctl backup/beacon-backup updater/Dockerfile updater/.dockerignore updater/updater.sh)
 for f in ${FONTS[@]+"${FONTS[@]}"}; do
   install -m 0644 "$f" "$STAGE/fonts/$(basename "$f")"
   MEMBERS+=("fonts/$(basename "$f")")
@@ -262,7 +265,7 @@ MEMBERS+=(stack-version)
 # lock keeps the files from changing under a deploy the updater may be running.
 (cd "$STAGE" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf - "${MEMBERS[@]}") |
   nas "flock -w 900 '$STACK/deploy.lock' tar -xzf - -C '$STACK' --no-same-owner"
-ok "compose.yaml, beaconctl, updater files, stack version $STACK_VERSION and ${#FONTS[@]} Switzer font file(s)"
+ok "compose.yaml, beaconctl, the backup script, updater files, stack version $STACK_VERSION and ${#FONTS[@]} Switzer font file(s)"
 
 # The stack files are in place: clear the updater's note that a release needs them, under the
 # deploy lock and as the note is now (the updater may have written it during the build, or
