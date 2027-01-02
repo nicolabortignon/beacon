@@ -8,7 +8,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeServer } from '../test/fakeServer';
 import type { ApiClient, ApiError } from './api';
-import { checkReport, mayReport, noteDescription, reportFailure, reportSentToast, reportSheetTitle, sendReport, useReport } from './reports';
+import { REPORT_COPY, checkReport, mayReport, noteDescription, reportFailure, reportSentToast, reportSheetTitle, sendReport, useReport } from './reports';
 
 const session = vi.hoisted(() => ({ api: null as ApiClient | null }));
 vi.mock('./session', () => ({ useApi: () => session.api }));
@@ -134,7 +134,7 @@ describe('mayReport', () => {
 
 describe('checkReport', () => {
   it('asks for a reason', () => {
-    expect(checkReport({ reason: null, note: '' })).toEqual({ ok: false, reasonError: 'Choose a reason', noteError: null });
+    expect(checkReport({ reason: null, note: '' })).toEqual({ ok: false, reasonError: 'Choose a reason.', noteError: null });
   });
 
   it('refuses a note the server would, in checkReportNote’s words', () => {
@@ -144,7 +144,7 @@ describe('checkReport', () => {
       reasonError: null,
       noteError: 'Remove characters that change the direction of text.',
     });
-    expect(checkReport({ reason: null, note: 'x'.repeat(501) })).toEqual({ ok: false, reasonError: 'Choose a reason', noteError: 'Use at most 500 characters.' });
+    expect(checkReport({ reason: null, note: 'x'.repeat(501) })).toEqual({ ok: false, reasonError: 'Choose a reason.', noteError: 'Use at most 500 characters.' });
   });
 
   it('sends the note as the server keeps it: trimmed, and blank is none', () => {
@@ -158,14 +158,18 @@ describe('checkReport', () => {
 });
 
 describe('the report sheet’s words', () => {
-  it('names what is being reported in its title', () => {
-    expect(reportSheetTitle('post')).toBe('Report this post');
-    expect(reportSheetTitle('comment')).toBe('Report this comment');
+  it('says who sees a report, as the web’s dialog does', () => {
+    expect(REPORT_COPY.intro).toBe('The moderators will see your report and who sent it. The author won’t know it was you.');
   });
 
-  it('says who reads the note, then how much is left near the limit', () => {
-    expect(noteDescription('')).toBe('Only moderators see this.');
-    expect(noteDescription('x'.repeat(399))).toBe('Only moderators see this.');
+  it('names what is being reported in its title', () => {
+    expect(reportSheetTitle('post')).toBe('Report this post?');
+    expect(reportSheetTitle('comment')).toBe('Report this comment?');
+  });
+
+  it('gives the note’s limit, then how much is left near it', () => {
+    expect(noteDescription('')).toBe('Up to 500 characters.');
+    expect(noteDescription('x'.repeat(399))).toBe('Up to 500 characters.');
     expect(noteDescription('x'.repeat(400))).toBe('100 characters left');
     expect(noteDescription(`  ${'x'.repeat(499)}  `)).toBe('1 character left');
     expect(noteDescription('x'.repeat(500))).toBe('0 characters left');

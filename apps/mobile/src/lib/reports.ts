@@ -121,10 +121,12 @@ export function useReport(target: ReportTarget): ReportControls {
 // The sheet
 
 export const REPORT_COPY = {
+  /** Under the title, as on the web: who sees the report, and that its author doesn’t. */
+  intro: 'The moderators will see your report and who sent it. The author won’t know it was you.',
   reasonLabel: 'Why are you reporting this?',
-  reasonRequired: 'Choose a reason',
+  reasonRequired: 'Choose a reason.',
   noteLabel: 'Add details (optional)',
-  noteReaders: 'Only moderators see this.',
+  noteLimit: `Up to ${MODERATION_LIMITS.noteMaxLength} characters.`,
   cancel: 'Cancel',
   send: 'Report',
   sent: 'Report sent',
@@ -135,16 +137,16 @@ export const REPORT_COPY = {
 
 /** The sheet's title, which names what is being reported. */
 export function reportSheetTitle(kind: ReportTarget['kind']): string {
-  return `Report this ${kind}`;
+  return `Report this ${kind}?`;
 }
 
-/** From this many characters left, the note's help counts down instead of saying who reads it. */
+/** From this many characters left, the note's help counts down instead of giving the limit. */
 const COUNT_DOWN_FROM = 100;
 
-/** The note's help: who reads it, and near the limit how many characters are left. */
+/** The note's help: its limit, and near it how many characters are left. */
 export function noteDescription(note: string): string {
   const left = MODERATION_LIMITS.noteMaxLength - [...note.trim()].length;
-  if (left > COUNT_DOWN_FROM || left < 0) return REPORT_COPY.noteReaders;
+  if (left > COUNT_DOWN_FROM || left < 0) return REPORT_COPY.noteLimit;
   return `${left.toLocaleString('en-GB')} ${left === 1 ? 'character' : 'characters'} left`;
 }
 

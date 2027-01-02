@@ -187,6 +187,7 @@ function ReportSheet({ target, visible, onClose, onSent, onDismiss }: ReportShee
         keyboardShouldPersistTaps="handled"
         onContentSizeChange={keepNoteInView}
       >
+        <Text variant="bodySm">{REPORT_COPY.intro}</Text>
         {alert !== null ? (
           <InlineAlert variant="negative" title={alert.title} announceKey={alert.attempt}>
             {alert.detail}
