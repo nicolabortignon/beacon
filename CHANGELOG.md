@@ -20,6 +20,16 @@ The mobile app's building blocks take more after Spectrum 2: a picker for choosi
 ### Fixed
 - Switches in the mobile app, "Ask everyone to acknowledge" on a new announcement and "Allow multiple answers" on a poll, now turn on and off when you tap anywhere on their row, label included, not just the small switch. They look like Spectrum 2's switch, with an outlined track when off that's easy to see in light and dark. Screen readers hear each as one switch, with its label, its explanation and whether it's on, and keyboard users reach it in one step and see the focus ring around it.
 
+## [0.0.34] - 2027-01-02
+
+Times, counts and other small print on the web now share one style, and the counts and times you can press are easier to hit.
+
+### Changed
+- The web app's small print (times, counts, file sizes, hints and other details) comes from one shared definition: Geist Mono at a fixed 12px on a 16px line. It already looked that way; now it can't drift apart. That alone changes nothing on screen.
+- Counts and times you can press, such as "4 comments", "Seen by 3", a poll answer's votes and an audit entry's time, are now one shared kind of button, and easier to hit: the area you can press is at least 24 pixels square, and 44 on touch screens (in the audit log, where the whole row opens the entry too, it stays 24), though the text stays just as small and where it was. Their names, keyboard use and focus ring are as before, and they no longer flash grey when tapped on a touch screen, like Beacon's other buttons.
+- The version at the foot of the page ("Beacon 0.0.30 · abc1234") is small print throughout: signed in, its link to What's new was bold text at 14px beside a smaller commit; now it reads in the same small grey type as when you're signed out, underlined when you point at it, with the same larger pressable area as those buttons.
+- Text that only screen readers hear, such as "your vote" in a poll or why a muted post stays quiet, is hidden in React Aria's standard way. The words are the same.
+
 ## [0.0.33] - 2027-01-02
 
 Chat in the mobile app: your conversations in the Chat tab, live, with unread counts.

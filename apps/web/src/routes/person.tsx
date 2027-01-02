@@ -27,6 +27,7 @@ import {profileQuery, roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
 import {PersonLink} from '../people/PersonLink';
 import {ReportingLine} from '../people/ReportingLine';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 const ROLE_LABELS = {owner: 'Owner', admin: 'Admin'} as const;
 
@@ -55,9 +56,7 @@ const tags = style({display: 'flex', alignItems: 'center', gap: 8, marginTop: 8}
 
 // Metadata: Geist Mono at a fixed 12px.
 const mono = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 

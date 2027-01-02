@@ -1,6 +1,7 @@
 import {Button} from '@react-spectrum/s2';
 import SendIcon from '@react-spectrum/s2/icons/Send';
 import {baseColor, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {metaFont} from '../meta' with {type: 'macro'};
 import {type KeyboardEvent, useId, useLayoutEffect, useRef, useState} from 'react';
 import {TextArea, TextField} from 'react-aria-components';
 import {charactersLeftText, composerKeyAction, shouldSignalTyping} from './chatModel';
@@ -65,9 +66,7 @@ const textArea = style({
 // Helper text: Geist Mono at a fixed 12px.
 const helper = style({
   margin: 0,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'neutral-subdued'
 });
 
