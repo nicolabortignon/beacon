@@ -3,6 +3,7 @@ import {
   type ApiProblem,
   CLIENT_HEADER,
   type CreateReportRequest,
+  type DirectoryFacets,
   type OrgLogo,
   type PersonPhoto,
   type Post,
@@ -246,7 +247,12 @@ export function mockApi(options: MockApiOptions = {}) {
     theme: options.theme ?? 'system'
   };
   const routes = new Map(
-    Object.entries({...defaultRoutes(state, options), ...photoRoutes(state), ...options.routes})
+    Object.entries({
+      ...defaultRoutes(state, options),
+      ...photoRoutes(state),
+      ...facetRoutes(),
+      ...options.routes
+    })
   );
   const requests: MockRequest[] = [];
 
@@ -327,4 +333,24 @@ export function reportRoutes(): MockRoutes {
 /** `GET /posts/{id}` of a post a moderator removed, for someone who could read it. */
 export function removedByModerator(): Response {
   return problem(410, 'content_removed', {detail: 'A moderator removed this post.'});
+}
+
+// Directory filters (Canopus, slice 2). --------------------------------------------------------
+
+/**
+ * `GET /users/facets` when nobody has a department or a location. Before the tests' own routes,
+ * so a test's `GET /api/v1/users/:id` doesn't answer for it; tests replace it with
+ * `directoryFacets(…)`.
+ */
+function facetRoutes(): MockRoutes {
+  return {'GET /api/v1/users/facets': () => json({departments: [], locations: []})};
+}
+
+/** `GET /users/facets`' answer, from `[value, count]` pairs, as the server sends them. */
+export function directoryFacets(
+  departments: [string, number][],
+  locations: [string, number][] = []
+): DirectoryFacets {
+  const facet = ([value, count]: [string, number]) => ({value, count});
+  return {departments: departments.map(facet), locations: locations.map(facet)};
 }

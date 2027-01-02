@@ -2,6 +2,7 @@ import type { User } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import {
   changePassword,
+  getDirectoryFacets,
   getPreferences,
   getSession,
   getUser,
@@ -121,6 +122,80 @@ describe('listUsers', () => {
   it('rejects a page without items', async () => {
     const { api } = clientAnswering(200, { nextCursor: null });
     expect(await listUsers(api, {})).toMatchObject({ ok: false, error: { kind: 'invalid-response' } });
+  });
+
+  it('sends the department and location filters, trimmed, with the search and cursor', async () => {
+    const { fetch, api } = clientAnswering(200, { items: [], nextCursor: null });
+    await listUsers(api, { q: 'ada', department: ' Engines ', location: 'São Paulo', cursor: 'c2' });
+    expect(fetch.mock.calls[0]![0]).toBe(
+      'https://beacon.example.com/api/v1/users?q=ada&department=Engines&location=S%C3%A3o%20Paulo&cursor=c2&limit=25',
+    );
+  });
+
+  it('leaves out filters that are empty, or that the server would refuse', async () => {
+    const { fetch, api } = clientAnswering(200, { items: [], nextCursor: null });
+    await listUsers(api, { department: '  ', location: 'x'.repeat(101) });
+    await listUsers(api, { department: 'Eng\u0007ines', location: undefined });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      'https://beacon.example.com/api/v1/users?limit=25',
+      'https://beacon.example.com/api/v1/users?limit=25',
+    ]);
+  });
+});
+
+describe('getDirectoryFacets', () => {
+  const facets = {
+    departments: [
+      { value: 'Engines', count: 42 },
+      { value: 'Research', count: 1 },
+    ],
+    locations: [{ value: 'London', count: 3000 }],
+  };
+
+  it('asks for the choices narrowed by the other filter, and returns them', async () => {
+    const { fetch, api } = clientAnswering(200, facets);
+    expect(await getDirectoryFacets(api, { department: ' Engines ', location: '' })).toEqual({ ok: true, data: facets });
+    expect(fetch.mock.calls[0]![0]).toBe('https://beacon.example.com/api/v1/users/facets?department=Engines');
+  });
+
+  it('asks for every choice without filters', async () => {
+    const { fetch, api } = clientAnswering(200, facets);
+    await getDirectoryFacets(api, {});
+    expect(fetch.mock.calls[0]![0]).toBe('https://beacon.example.com/api/v1/users/facets');
+  });
+
+  it('drops malformed choices, and reads a missing or malformed list as empty', async () => {
+    const { api } = clientAnswering(200, {
+      departments: [
+        { value: 'Engines', count: 42 },
+        { value: '', count: 3 },
+        { value: '   ', count: 3 },
+        { value: 'Research', count: -1 },
+        { value: 'Design', count: 1.5 },
+        { value: 7, count: 2 },
+        { value: 'Sales' },
+        null,
+        'Finance',
+        { value: ' Marketing ', count: 0 },
+        { value: 'engines', count: 2 },
+      ],
+      locations: 'London',
+    });
+    expect(await getDirectoryFacets(api, {})).toEqual({
+      ok: true,
+      data: {
+        departments: [
+          { value: 'Engines', count: 42 },
+          { value: 'Marketing', count: 0 },
+        ],
+        locations: [],
+      },
+    });
+  });
+
+  it('rejects an answer that is not an object', async () => {
+    const { api } = clientAnswering(200, [{ value: 'Engines', count: 1 }]);
+    expect(await getDirectoryFacets(api, {})).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
   });
 });
 

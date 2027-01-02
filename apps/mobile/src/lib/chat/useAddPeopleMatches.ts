@@ -7,7 +7,7 @@ import type { UserSummary } from '@beacon/core';
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { listUsers } from '../accountsApi';
 import type { ApiClient } from '../api';
-import { SEARCH_DEBOUNCE_MS, canLoadMore, directoryReducer, initialDirectoryState, normalizeQuery, type DirectoryRequest, type DirectoryState } from '../directory';
+import { SEARCH_DEBOUNCE_MS, canLoadMore, directoryReducer, initialDirectoryState, normalizeQuery, type DirectoryQuery, type DirectoryRequest, type DirectoryState } from '../directory';
 import { needsNextPage } from './addPeople';
 
 export interface AddPeopleMatches {
@@ -27,7 +27,7 @@ export function useAddPeopleMatches(api: ApiClient, text: string, isInIt: (userI
   const inFlight = useRef<AbortController | null>(null);
 
   const run = useCallback(
-    async (request: DirectoryRequest, query: string, cursor: string | null) => {
+    async (request: DirectoryRequest, query: DirectoryQuery, cursor: string | null) => {
       // A next page is asked for from the end of the list and by this hook itself: once is enough,
       // and it never calls off a search or a page already on its way.
       if (request === 'load-more' && inFlight.current !== null) return;
@@ -36,7 +36,7 @@ export function useAddPeopleMatches(api: ApiClient, text: string, isInIt: (userI
       inFlight.current = controller;
       const requestId = ++requestCount.current;
       dispatch({ type: 'start', request, query, requestId });
-      const result = await listUsers(api, { q: query, cursor }, controller.signal);
+      const result = await listUsers(api, { q: query.q, cursor }, controller.signal);
       if (inFlight.current === controller) inFlight.current = null;
       if (result.ok) dispatch({ type: 'page', requestId, page: result.data });
       else if (result.error.kind !== 'aborted') dispatch({ type: 'failed', requestId, error: result.error });
@@ -47,7 +47,7 @@ export function useAddPeopleMatches(api: ApiClient, text: string, isInIt: (userI
 
   const query = normalizeQuery(text);
   useEffect(() => {
-    const timer = setTimeout(() => void run('search', query, null), query === '' ? 0 : SEARCH_DEBOUNCE_MS);
+    const timer = setTimeout(() => void run('search', { q: query }, null), query === '' ? 0 : SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [query, run]);
 

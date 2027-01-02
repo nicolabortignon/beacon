@@ -3,7 +3,7 @@ import {describe, expect, it} from 'vitest';
 import type {User} from '@beacon/core';
 import {reportingTrail} from '../people/ReportingLine';
 import {directFixture, messagesPageFixture} from '../test/chatFixtures';
-import {admin, member, owner, profileOf} from '../test/fixtures';
+import {admin, member, owner, profileOf, summaryOf} from '../test/fixtures';
 import {json, type MockHandler, personPhoto, problem, withPhoto} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
@@ -24,6 +24,15 @@ function renderPerson(id: string, user = owner) {
   });
 }
 
+/** The line under the profile's name: their job and department. */
+function roleLine(): HTMLElement {
+  return screen.getByRole('heading', {level: 1}).nextElementSibling as HTMLElement;
+}
+
+function roleLineText(): string | null {
+  return roleLine().textContent;
+}
+
 /** The profile's "Manager" entry: its heading and the card under it. */
 function managerBlock(): HTMLElement {
   return screen.getByRole('heading', {level: 3, name: 'Manager'}).parentElement as HTMLElement;
@@ -34,7 +43,7 @@ describe('person page', () => {
     renderPerson(member.id);
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
-    expect(screen.getByText('Software Engineer · Engineering')).toBeDefined();
+    expect(roleLineText()).toBe('Software Engineer · Engineering');
     expect(screen.getByRole('link', {name: 'theo@northwind.example'}).getAttribute('href')).toBe(
       'mailto:theo@northwind.example'
     );
@@ -67,8 +76,54 @@ describe('person page', () => {
     arrive();
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
-    expect(screen.getByText('Software Engineer · Engineering')).toBeDefined();
+    expect(roleLineText()).toBe('Software Engineer · Engineering');
     expect(screen.queryByText('Loading profile…')).toBeNull();
+  });
+
+  it('links their department and location to the directory filtered by them', async () => {
+    // A phone, where the directory is a list.
+    setScreenWidth(390);
+    const {user, router} = renderApp(`/people/${owner.id}`, {
+      routes: {
+        'GET /api/v1/users/:id': () => json(profiles[owner.id]),
+        'GET /api/v1/users': ({url}) =>
+          json({
+            items: url.searchParams.get('department') === 'Operations' ? [summaryOf(owner)] : [],
+            nextCursor: null
+          })
+      }
+    });
+    await screen.findByRole('heading', {level: 1, name: 'Maya Lindqvist'});
+
+    expect(roleLineText()).toBe('Chief Operating Officer · Operations');
+    const department = screen.getByRole('link', {name: 'Operations'});
+    expect(department.getAttribute('href')).toBe('/people?department=Operations');
+    expect(screen.getByRole('link', {name: 'Leeds'}).getAttribute('href')).toBe(
+      '/people?location=Leeds'
+    );
+
+    await user.click(department);
+
+    const directory = await screen.findByRole('grid', {name: 'People in Operations'});
+    expect(await within(directory).findByRole('row', {name: /Maya Lindqvist/})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/people');
+    expect(router.state.location.search).toEqual({department: 'Operations'});
+  });
+
+  it('links the department on its own when there’s no job title', async () => {
+    const noJob = {...admin, jobTitle: null};
+    renderApp(`/people/${noJob.id}`, {
+      routes: {'GET /api/v1/users/:id': () => json(profileOf(noJob))}
+    });
+    await screen.findByRole('heading', {level: 1, name: 'Priya Raman'});
+
+    expect(roleLineText()).toBe('People');
+    // (The navigation's People link is another.)
+    expect(within(roleLine()).getByRole('link', {name: 'People'}).getAttribute('href')).toBe(
+      '/people?department=People'
+    );
+    // No location, so no Location entry.
+    expect(screen.queryByText('Location')).toBeNull();
   });
 
   it('shows their bio as plain text, line breaks kept', async () => {

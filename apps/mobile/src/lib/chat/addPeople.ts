@@ -79,7 +79,8 @@ export function noOneShown(directory: DirectoryState, title: string): NoOneShown
   if (directory.status === 'loading') return { kind: 'searching' };
   if (directory.status === 'error' && directory.error !== null) return { kind: 'failed', error: directory.error };
   if (canLoadMore(directory)) return { kind: 'searching' };
-  const { query } = directory;
+  // Add people searches by name only: the directory's department and location filters stay unset.
+  const query = directory.query.q;
   if (directory.items.length > 0) {
     return { kind: 'text', text: query !== '' ? `Everyone matching ‘${query}’ is already in ${title}.` : `Everyone is already in ${title}.` };
   }

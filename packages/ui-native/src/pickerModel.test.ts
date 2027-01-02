@@ -51,6 +51,13 @@ describe('pickerValue', () => {
   it('falls back to the placeholder for a key that is no longer in the list', () => {
     expect(pickerValue(departments, 'marketing' as Department, 'Any')).toEqual({ text: 'Any', isPlaceholder: true });
   });
+
+  it('shows a chosen item’s short label when it has one, while the list keeps the full one', () => {
+    const withShort: PickerItem<Department>[] = [{ id: 'all', label: 'All departments', shortLabel: 'All' }, ...departments.slice(1)];
+    expect(pickerValue(withShort, 'all')).toEqual({ text: 'All', isPlaceholder: false });
+    expect(pickerActions(withShort, 'all', vi.fn())[0]?.label).toBe('All departments');
+    expect(pickerValue([{ id: 'all', label: 'All departments', shortLabel: '  ' }], 'all').text).toBe('All departments');
+  });
 });
 
 describe('pickerFieldHelp', () => {
