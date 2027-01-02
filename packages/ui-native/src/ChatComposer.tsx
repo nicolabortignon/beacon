@@ -14,7 +14,7 @@ import {
   charactersLeftText,
   composerDraft,
   composerInputHeights,
-  createTypingThrottle,
+  createTypingSignals,
   editHasChanges,
   replyingToText,
   sendButtonColors,
@@ -66,8 +66,18 @@ export interface ChatComposerProps {
    * keeps focus when there was text.
    */
   onSend: (text: string) => void;
-  /** Called while the text changes, at most once every 3 seconds. */
+  /**
+   * Called while the person writes a new message, at most once every 3 seconds (the server's
+   * `typingSignalMs`): never for an empty field (only spaces and line breaks), nor while editing one.
+   */
   onTyping?: () => void;
+  /**
+   * Called once they stop, after `onTyping`: the field emptied, the message sent, a message put in
+   * the field to edit, or the composer disabled or gone. Never without an `onTyping` before it, so
+   * opening and leaving a conversation tells nobody anything. (Leaving the screen without the
+   * composer going, or the app going to the background, are the app's to say.)
+   */
+  onTypingStop?: () => void;
   /** The most characters a message can have; "N characters left" shows in the last 10%. */
   maxLength?: number;
   isDisabled?: boolean;
@@ -113,11 +123,16 @@ export interface ChatComposerProps {
  * quote's rule, "Replying to Ada Lovelace" and the quoted text on one line, read as one element.
  * Editing swaps Send for the edit bar's "Cancel" and "Save" `Button`s, with the message's text in the
  * field. Either mode moves focus to the field, and the field's hint says which mode it's in.
+ *
+ * Typing (Betelgeuse): `onTyping` while a new message is written (at most every 3 seconds, never for
+ * an empty field), and `onTypingStop` once it's emptied, sent, put aside for an edit, or the composer
+ * goes (`createTypingSignals`). It draws nothing of its own for it.
  */
 export function ChatComposer({
   accessibilityLabel,
   onSend,
   onTyping,
+  onTypingStop,
   maxLength,
   isDisabled = false,
   disabledReason,
@@ -141,8 +156,14 @@ export function ChatComposer({
   const [focused, setFocused] = useState(false);
   const field = useFocusRing({ textInput: true, onFocus: () => setFocused(true), onBlur: () => setFocused(false) });
   const sendButton = useFocusRing();
-  const [typingThrottle] = useState(() => createTypingThrottle());
+  const [typing] = useState(() => createTypingSignals());
   const input = useRef<ComponentRef<typeof TextInput> | null>(null);
+  // Read when a stop is said, so a new handler needn't restart the effects below.
+  const typingStop = useRef(onTypingStop);
+  typingStop.current = onTypingStop;
+  const endTyping = useCallback(() => {
+    if (typing.end() === 'stop') typingStop.current?.();
+  }, [typing]);
 
   const setInput = useCallback(
     (node: ComponentRef<typeof TextInput> | null) => {
@@ -154,6 +175,11 @@ export function ChatComposer({
   );
 
   const isEditing = edit !== null;
+  // A message put in the field to edit, or the composer turned off, ends the draft; so does its going.
+  useEffect(() => {
+    if (isEditing || isDisabled) endTyping();
+  }, [isEditing, isDisabled, endTyping]);
+  useEffect(() => endTyping, [endTyping]);
   const blockedReason = sendBlockedReason !== undefined && sendBlockedReason.trim() !== '' ? sendBlockedReason : null;
   const sendable = canSend(text, isDisabled, { hasAttachments, isBlocked: blockedReason !== null });
   const savable = edit !== null && canSave(text, { allowEmpty: edit.allowEmpty, isSaving: edit.isSaving, isDisabled });
@@ -177,6 +203,7 @@ export function ChatComposer({
     const body = textToSend(text, hasAttachments);
     if (body === null || !sendable) return;
     onSend(body);
+    endTyping();
     setText('');
     // Clearing the native field too stops iOS putting back a word that autocorrect was holding.
     input.current?.clear();
@@ -234,7 +261,10 @@ export function ChatComposer({
           onChangeText={(next) => {
             setText(next);
             // Editing isn't writing a new message: nobody is told.
-            if (!isEditing && onTyping !== undefined && typingThrottle.shouldNotify(Date.now())) onTyping();
+            if (isEditing) return;
+            const signal = typing.change(next, Date.now());
+            if (signal === 'start') onTyping?.();
+            else if (signal === 'stop') onTypingStop?.();
           }}
           multiline
           submitBehavior="newline"

@@ -67,6 +67,49 @@ export function createTypingThrottle(intervalMs: number = TYPING_INTERVAL_MS): T
   };
 }
 
+/** What the composer tells the app about the person writing a new message (Betelgeuse). */
+export type TypingSignal = 'start' | 'stop';
+
+export interface TypingSignals {
+  /**
+   * The field's text changed to `text` at `now` (milliseconds): `'start'` when something is in it
+   * (more than spaces and line breaks), on the first change and then at most once an interval;
+   * `'stop'` when it's emptied after a start; otherwise null.
+   */
+  change(text: string, now: number): TypingSignal | null;
+  /**
+   * The draft ended without the field being emptied by hand: sent, put aside to edit a message, or
+   * the composer disabled or gone. `'stop'` when a start was said since the last stop; otherwise null.
+   */
+  end(): TypingSignal | null;
+}
+
+/**
+ * When the composer says `onTyping` and `onTypingStop`: starts throttled to one an interval
+ * (`TYPING_INTERVAL_MS`, the server's `typingSignalMs`), never for an empty draft, and a stop only
+ * after a start, so closing a conversation nobody typed in tells nobody anything. After a stop the
+ * next start goes at once: the others were told the last one ended.
+ */
+export function createTypingSignals(intervalMs: number = TYPING_INTERVAL_MS): TypingSignals {
+  let throttle = createTypingThrottle(intervalMs);
+  let started = false;
+  const stop = (): TypingSignal | null => {
+    if (!started) return null;
+    started = false;
+    throttle = createTypingThrottle(intervalMs);
+    return 'stop';
+  };
+  return {
+    change(text, now) {
+      if (text.trim() === '') return stop();
+      if (!throttle.shouldNotify(now)) return null;
+      started = true;
+      return 'start';
+    },
+    end: stop,
+  };
+}
+
 export interface ComposerInputMetrics {
   /** The field's line height. */
   readonly lineHeight: number;

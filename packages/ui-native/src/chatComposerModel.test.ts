@@ -6,6 +6,7 @@ import {
   canSend,
   charactersLeftText,
   composerInputHeights,
+  createTypingSignals,
   createTypingThrottle,
   sendButtonColors,
   textToSend,
@@ -107,6 +108,53 @@ describe('createTypingThrottle', () => {
     const b = createTypingThrottle();
     expect(a.shouldNotify(1000)).toBe(true);
     expect(b.shouldNotify(1000)).toBe(true);
+  });
+});
+
+describe('createTypingSignals', () => {
+  it('starts with the first change that leaves something in the field, then at most every 3 seconds', () => {
+    const typing = createTypingSignals();
+    expect(typing.change('H', 10_000)).toBe('start');
+    expect(typing.change('He', 10_500)).toBeNull();
+    expect(typing.change('Hel', 12_999)).toBeNull();
+    expect(typing.change('Hell', 13_000)).toBe('start');
+    expect(typing.change('Hello', 14_000)).toBeNull();
+  });
+
+  it('never starts for an empty field, or one with only spaces and line breaks', () => {
+    const typing = createTypingSignals();
+    expect(typing.change('', 1000)).toBeNull();
+    expect(typing.change('  ', 1100)).toBeNull();
+    expect(typing.change(' \n ', 1200)).toBeNull();
+    expect(typing.change(' a', 1300)).toBe('start');
+  });
+
+  it('stops once the field is emptied after a start, and starts again at once after that', () => {
+    const typing = createTypingSignals();
+    expect(typing.change('Hi', 1000)).toBe('start');
+    expect(typing.change('', 1500)).toBe('stop');
+    // Nothing more to stop.
+    expect(typing.change(' ', 1600)).toBeNull();
+    // Within 3 seconds of the last start, but after a stop: the others were told it ended.
+    expect(typing.change('Hey', 1700)).toBe('start');
+  });
+
+  it('stops when the draft ends (sent, edited instead, the composer gone), only after a start', () => {
+    const typing = createTypingSignals();
+    expect(typing.end()).toBeNull();
+    typing.change('Lunch?', 1000);
+    expect(typing.end()).toBe('stop');
+    expect(typing.end()).toBeNull();
+    expect(typing.change('Lunch at 2?', 1200)).toBe('start');
+  });
+
+  it('keeps each composer separately, at the composer’s interval', () => {
+    const a = createTypingSignals();
+    const b = createTypingSignals(1000);
+    expect(a.change('x', 0)).toBe('start');
+    expect(b.change('x', 0)).toBe('start');
+    expect(a.change('xy', 1000)).toBeNull();
+    expect(b.change('xy', 1000)).toBe('start');
   });
 });
 
