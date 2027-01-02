@@ -1,3 +1,4 @@
+import type {Conversation} from '@beacon/core';
 import {createRealtimeClient} from '@beacon/realtime';
 import {
   InfiniteQueryObserver,
@@ -199,6 +200,32 @@ describe('message.created', () => {
     await vi.waitFor(() => expect(countsAsked()).toBe(1));
   });
 
+  it('doesn’t count a message deleted by the time it arrives: it comes as its tombstone', async () => {
+    const {queryClient, socket, countsAsked} = await setUp();
+
+    // A replayed event brings the message as it is now.
+    const message = messageFixture(5, {
+      conversationId: direct,
+      body: '',
+      deletedAt: messageTime(30),
+      removedByModerator: true
+    });
+    socket.send('message.created', {conversationId: direct, message});
+
+    await vi.waitFor(() => expect(listed(queryClient)[0]?.id).toBe(direct));
+    expect(listed(queryClient)[0]).toMatchObject({
+      unreadCount: 0,
+      lastMessage: {
+        id: messageId(5),
+        excerpt: null,
+        deletedAt: messageTime(30),
+        removedByModerator: true
+      }
+    });
+    expect(isInvalidated(queryClient, notificationKeys.unreadCounts())).toBe(false);
+    expect(countsAsked()).toBe(0);
+  });
+
   it('loads the list again for a conversation it doesn’t have', async () => {
     const {queryClient, socket} = await setUp([groupChatFixture()]);
 
@@ -211,41 +238,108 @@ describe('message.created', () => {
   });
 });
 
-describe('message.updated', () => {
-  const removed = (n: number) =>
-    messageFixture(n, {body: '', deletedAt: messageTime(30), removedByModerator: true});
+describe('message.deleted', () => {
+  const removal = {deletedAt: messageTime(30), removedByModerator: true};
+  const removed = (n: number) => messageFixture(n, {body: '', ...removal});
+  const deleted = (n: number, id = direct) => ({
+    conversationId: id,
+    messageId: messageId(n),
+    ...removal
+  });
+  /** The one-to-one with message 5, someone else's, as its last message, unread. */
+  const unreadFive = (fields: Partial<Conversation> = {}) =>
+    directFixture(1, {
+      lastMessage: {...directFixture().lastMessage!, id: messageId(5), createdAt: messageTime(5)},
+      lastActivityAt: messageTime(5),
+      unreadCount: 1,
+      ...fields
+    });
 
-  it('puts a removed message in its place as a tombstone, and blanks the preview', async () => {
-    const {queryClient, socket, countsAsked} = await setUp([directFixture(1, {unreadCount: 1})]);
+  it('puts a removed message in its place as a tombstone, and the preview says it was removed', async () => {
+    const {queryClient, socket, countsAsked} = await setUp();
     await showConversation(queryClient, direct);
 
-    socket.send('message.updated', {conversationId: direct, message: removed(1)});
+    socket.send('message.deleted', deleted(1));
 
     await vi.waitFor(() =>
       expect(messagesInOrder(cachedMessages(queryClient, direct))).toEqual([removed(1)])
     );
-    expect(listed(queryClient)[0]).toMatchObject({
-      unreadCount: 1,
+    expect(listed(queryClient).map(conversation => conversation.id)).toEqual([group, direct]);
+    expect(listed(queryClient)[1]).toMatchObject({
+      unreadCount: 0,
       lastActivityAt: messageTime(1),
-      lastMessage: {id: messageId(1), excerpt: null}
+      lastMessage: {id: messageId(1), excerpt: null, ...removal}
     });
+    // The reader had read it: nothing to ask again.
+    expect(isInvalidated(queryClient, chatKeys.list())).toBe(false);
     expect(countsAsked()).toBe(0);
   });
 
-  it('ignores a change that isn’t a removal', async () => {
-    const {queryClient, socket} = await setUp();
-    await showConversation(queryClient, direct);
+  it('has the list and the badge loaded again when the reader hadn’t read it, and takes the server’s count', async () => {
+    const {api, queryClient, socket, countsAsked} = await setUp([unreadFive()]);
+    const list = new InfiniteQueryObserver(queryClient, conversationsQuery);
+    cleanUp.push(list.subscribe(() => {}));
+    const server = unreadFive({
+      unreadCount: 0,
+      lastMessage: {...unreadFive().lastMessage!, excerpt: null, ...removal}
+    });
+    api.on('GET /api/v1/conversations', () => json(conversationsPageFixture([server])));
+    api.on('GET /api/v1/me/unread-counts', () => json({notifications: 0, chat: 0}));
 
-    const edited = messageFixture(1, {body: 'Edited'});
-    socket.send('message.updated', {conversationId: direct, message: edited});
-    // Events are handled in order: once the next message is in, the change would have been too.
-    const next = messageFixture(5, {conversationId: direct});
-    socket.send('message.created', {conversationId: direct, message: next});
+    socket.send('message.deleted', deleted(5));
+
+    await vi.waitFor(() => expect(listed(queryClient)[0]?.unreadCount).toBe(0));
+    expect(listed(queryClient)[0]?.lastMessage).toMatchObject({excerpt: null, ...removal});
+    await vi.waitFor(() => expect(countsAsked()).toBe(1));
+    expect(queryClient.getQueryData(notificationKeys.unreadCounts())).toEqual({
+      notifications: 0,
+      chat: 0
+    });
+  });
+
+  it('has an open conversation loaded again too', async () => {
+    const {queryClient, socket} = await setUp([unreadFive()]);
+    queryClient.setQueryData(chatKeys.conversation(direct), unreadFive());
+
+    socket.send('message.deleted', deleted(5));
+
+    await vi.waitFor(() => {
+      expect(isInvalidated(queryClient, chatKeys.conversation(direct))).toBe(true);
+      expect(isInvalidated(queryClient, chatKeys.list())).toBe(true);
+    });
+  });
+
+  it('asks nothing again for a message the reader read, or wrote', async () => {
+    const own = unreadFive({
+      lastMessage: {...unreadFive().lastMessage!, author: summaryOf(owner)},
+      lastReadMessageId: messageId(1)
+    });
+    const {queryClient, socket, countsAsked} = await setUp([
+      own,
+      groupChatFixture(2, {unreadCount: 3})
+    ]);
+
+    socket.send('message.deleted', deleted(5));
+    // Read: the group's last read message is 2.
+    socket.send('message.deleted', deleted(2, group));
 
     await vi.waitFor(() =>
-      expect(messageIds(queryClient, direct)).toEqual([messageId(1), messageId(5)])
+      expect(listed(queryClient).map(conversation => conversation.lastMessage?.deletedAt)).toEqual([
+        removal.deletedAt,
+        removal.deletedAt
+      ])
     );
-    expect(messagesInOrder(cachedMessages(queryClient, direct))[0]).toEqual(messageFixture(1));
+    expect(isInvalidated(queryClient, chatKeys.list())).toBe(false);
+    expect(countsAsked()).toBe(0);
+  });
+
+  it('asks only for the badge when nothing of the conversation is cached', async () => {
+    const {queryClient, socket, countsAsked} = await setUp([groupChatFixture()]);
+
+    socket.send('message.deleted', deleted(5));
+
+    await vi.waitFor(() => expect(countsAsked()).toBe(1));
+    expect(isInvalidated(queryClient, chatKeys.list())).toBe(false);
   });
 
   it('isn’t undone by a check of the messages that was on its way', async () => {
@@ -261,7 +355,7 @@ describe('message.updated', () => {
       expect(api.calls('GET /api/v1/conversations/:id/messages')).toHaveLength(2)
     );
 
-    socket.send('message.updated', {conversationId: direct, message: removed(1)});
+    socket.send('message.deleted', deleted(1));
     // The check started before the removal: it would bring the message back. It's asked again.
     api.on('GET /api/v1/conversations/:id/messages', () => json(messagesPageFixture([removed(1)])));
     answer(json(messagesPageFixture([messageFixture(1)])));

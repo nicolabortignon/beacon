@@ -18,11 +18,13 @@ import {
   messagesPageFixture,
   messageTime
 } from '../test/chatFixtures';
+import {member, owner} from '../test/fixtures';
 import {
   applyRemoval,
+  mayBeUnread,
   type MessageRemoval,
   messagesWithRemoval,
-  withoutExcerptOf
+  withRemovedPreview
 } from './chatCache';
 
 const direct = conversationId(1);
@@ -47,7 +49,9 @@ function cached() {
     id: messageId(4),
     author: messageFixture(4).author,
     excerpt: 'Message number 4',
-    createdAt: messageTime(4)
+    createdAt: messageTime(4),
+    deletedAt: null,
+    removedByModerator: false
   };
   const conversation = directFixture(1, {
     lastMessage: last,
@@ -104,24 +108,68 @@ describe('messagesWithRemoval', () => {
   });
 });
 
-describe('withoutExcerptOf', () => {
-  it('blanks the excerpt when the last message is the one removed', () => {
-    expect(withoutExcerptOf(directFixture(), messageId(1)).lastMessage).toEqual({
+describe('withRemovedPreview', () => {
+  it('shows the preview as removed when the last message is the one removed', () => {
+    expect(withRemovedPreview(directFixture(), messageId(1), removal).lastMessage).toEqual({
       ...directFixture().lastMessage,
-      excerpt: null
+      excerpt: null,
+      deletedAt: messageTime(30),
+      removedByModerator: true
     });
   });
 
-  it('leaves the conversation as it is for any other message', () => {
+  it('leaves the conversation as it is for any other message, or when it says so already', () => {
     const conversation = directFixture();
-    expect(withoutExcerptOf(conversation, messageId(9))).toBe(conversation);
+    expect(withRemovedPreview(conversation, messageId(9), removal)).toBe(conversation);
     const empty = directFixture(1, {lastMessage: null});
-    expect(withoutExcerptOf(empty, messageId(1))).toBe(empty);
+    expect(withRemovedPreview(empty, messageId(1), removal)).toBe(empty);
+    const removed = withRemovedPreview(conversation, messageId(1), removal);
+    expect(withRemovedPreview(removed, messageId(1), removal)).toBe(removed);
+  });
+});
+
+describe('mayBeUnread', () => {
+  it('is someone else’s message after the last read one while something is unread', () => {
+    // The one-to-one: 4 is the last message, 2 unread, read up to 1.
+    expect(mayBeUnread(cached(), direct, messageId(4), owner.id)).toBe(true);
+    expect(mayBeUnread(cached(), direct, messageId(3), owner.id)).toBe(true);
+  });
+
+  it('isn’t a message read already, or in a conversation with nothing unread', () => {
+    expect(mayBeUnread(cached(), direct, messageId(1), owner.id)).toBe(false);
+    // The group: nothing unread.
+    expect(mayBeUnread(cached(), group, messageId(5), owner.id)).toBe(false);
+  });
+
+  it('isn’t the reader’s own, when the messages or the preview say who wrote it', () => {
+    const queryClient = cached();
+    expect(mayBeUnread(queryClient, direct, messageId(4), member.id)).toBe(false);
+    queryClient.removeQueries({queryKey: chatKeys.messages(direct)});
+    expect(mayBeUnread(queryClient, direct, messageId(4), member.id)).toBe(false);
+    // Who wrote 3 isn't known any more: it may be unread.
+    expect(mayBeUnread(queryClient, direct, messageId(3), member.id)).toBe(true);
+  });
+
+  it('asks the open conversation when the list doesn’t have it, and is undefined without either', () => {
+    const queryClient = cached();
+    queryClient.removeQueries({queryKey: chatKeys.list()});
+    expect(mayBeUnread(queryClient, direct, messageId(4), owner.id)).toBe(true);
+    queryClient.removeQueries({queryKey: chatKeys.conversation(direct)});
+    expect(mayBeUnread(queryClient, direct, messageId(4), owner.id)).toBeUndefined();
+  });
+
+  it('counts everything as after the last read one when nothing was read', () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<Conversation>(
+      chatKeys.conversation(direct),
+      directFixture(1, {unreadCount: 1, lastReadMessageId: null, lastMessage: null})
+    );
+    expect(mayBeUnread(queryClient, direct, messageId(1), owner.id)).toBe(true);
   });
 });
 
 describe('applyRemoval', () => {
-  it('puts a tombstone in the cached messages and blanks the list’s preview of it', () => {
+  it('puts a tombstone in the cached messages and shows the list’s preview of it as removed', () => {
     const queryClient = cached();
 
     applyRemoval(queryClient, direct, messageId(4), removal);
@@ -130,13 +178,17 @@ describe('applyRemoval', () => {
       [1, 2, 3, 4].map(messageId)
     );
     expect(messages(queryClient)[3]).toMatchObject({body: '', ...removal});
-    expect(listed(queryClient)[0]?.lastMessage).toMatchObject({id: messageId(4), excerpt: null});
+    expect(listed(queryClient)[0]?.lastMessage).toMatchObject({
+      id: messageId(4),
+      excerpt: null,
+      ...removal
+    });
     expect(
-      queryClient.getQueryData<Conversation>(chatKeys.conversation(direct))?.lastMessage?.excerpt
-    ).toBeNull();
+      queryClient.getQueryData<Conversation>(chatKeys.conversation(direct))?.lastMessage
+    ).toMatchObject({excerpt: null, ...removal});
   });
 
-  it('moves nothing: the list’s order, last activity and unread count stay', () => {
+  it('moves nothing, and leaves the unread count to the server: order, last activity and count stay', () => {
     const queryClient = cached();
 
     applyRemoval(queryClient, direct, messageId(4), removal);
@@ -161,14 +213,14 @@ describe('applyRemoval', () => {
     expect(queryClient.getQueryData(chatKeys.conversation(direct))).toBe(conversation);
   });
 
-  it('blanks the preview even when the messages aren’t loaded', () => {
+  it('shows the preview as removed even when the messages aren’t loaded', () => {
     const queryClient = cached();
     queryClient.removeQueries({queryKey: chatKeys.messages(direct)});
 
     applyRemoval(queryClient, direct, messageId(4), removal);
 
     expect(queryClient.getQueryData(chatKeys.messages(direct))).toBeUndefined();
-    expect(listed(queryClient)[0]?.lastMessage?.excerpt).toBeNull();
+    expect(listed(queryClient)[0]?.lastMessage).toMatchObject({excerpt: null, ...removal});
   });
 
   it('changes nothing for a conversation that isn’t cached', () => {
