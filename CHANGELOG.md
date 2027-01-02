@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.38] - 2027-01-02
+
 Admin › People: owners and admins see everyone, invite colleagues, change roles, and deactivate people who leave (Enif, part 1 of 2; CSV import comes next).
 
 ### Added
