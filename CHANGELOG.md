@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.74] - 2027-01-02
+
 On the web, feeds show posts in one wide column again, without the side column beside them (Hadar).
 
 ### Changed
