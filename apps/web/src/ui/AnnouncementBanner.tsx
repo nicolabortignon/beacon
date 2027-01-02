@@ -5,6 +5,7 @@ import {Link, type LinkProps} from 'react-aria-components';
 import {PAGE_HEADING_ID} from '../app/PageHeading';
 import {formatRelativeTime} from '../lib/format';
 import {announce} from './announce';
+import {metaFont} from './meta' with {type: 'macro'};
 import {useNow} from './useNow';
 
 /** An announcement, as its banner shows it. Plain props: the banner knows nothing of the API. */
@@ -54,9 +55,7 @@ const header = style({display: 'flex', flexDirection: 'column', gap: 4});
 
 // Metadata: Geist Mono at a fixed 12px.
 const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0
 });
@@ -65,9 +64,7 @@ const metaLine = style({
   display: 'flex',
   flexWrap: 'wrap',
   columnGap: 4,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0
 });
