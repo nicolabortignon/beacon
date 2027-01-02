@@ -772,9 +772,15 @@ pub(crate) async fn delete(
             )?)
         })
         .await?;
+    // Taking down someone else's comment is moderation, and counts as moderation does.
+    let limit = if comment.by(&auth.user) {
+        Limit::Edit
+    } else {
+        Limit::Moderate
+    };
     state
         .rate_limiter()
-        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
+        .check(&[(limit, rate_limit::user_key(auth.user.id))])?;
     delete_for_everyone(
         &mut tx,
         Deletion {

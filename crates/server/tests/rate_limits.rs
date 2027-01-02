@@ -502,3 +502,47 @@ async fn changes_that_change_nothing_cost_nothing(db: PgPool) {
     )
     .await;
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn deleting_someone_elses_posts_and_comments_counts_as_moderation(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let mo = app.person("Mo Member", "member").await;
+    let kim = app.person("Kim Moderator", "member").await;
+    let group = app.group(&owner, "Design", "open").await;
+    app.make_member(&group, &mo, "member").await;
+    app.make_member(&group, &kim, "moderator").await;
+    let spam = app.write(&mo, &group, "Spam").await;
+    let more_spam = app.write(&mo, &group, "More spam").await;
+    let spam_comment = app.comment(&mo, &spam, "Spam comment").await;
+    let own = app.write(&owner, &group, "Mine").await;
+    let kims = app.write(&kim, &group, "Kim's").await;
+
+    // With Moderate used up, the owner can't take down Mo's things, but can delete their own.
+    use_up_for(&app, Limit::Moderate, &owner);
+    assert_limited(
+        &app,
+        "someone else's comment",
+        owner.delete(&comment_uri(&spam_comment, "")),
+    )
+    .await;
+    assert_limited(
+        &app,
+        "someone else's post",
+        owner.delete(&post_uri(&spam, "")),
+    )
+    .await;
+    let (status, body) = answer(app.send(owner.delete(&post_uri(&own, ""))).await).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "their own post: {body}");
+
+    // With Edit used up, a moderator still takes down others' posts, but not their own.
+    use_up_for(&app, Limit::Edit, &kim);
+    let (status, body) = answer(app.send(kim.delete(&post_uri(&more_spam, ""))).await).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "someone else's post: {body}"
+    );
+    assert_limited(&app, "their own post", kim.delete(&post_uri(&kims, ""))).await;
+}

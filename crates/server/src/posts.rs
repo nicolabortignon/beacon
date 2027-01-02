@@ -1241,10 +1241,16 @@ pub(crate) async fn delete(
         )?)
     })
     .await?;
+    let is_author = post.author_id == auth.user.id;
+    // Taking down someone else's post is moderation, and counts as moderation does.
+    let limit = if is_author {
+        Limit::Edit
+    } else {
+        Limit::Moderate
+    };
     state
         .rate_limiter()
-        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
-    let is_author = post.author_id == auth.user.id;
+        .check(&[(limit, rate_limit::user_key(auth.user.id))])?;
     delete_for_everyone(
         &mut tx,
         Deletion {

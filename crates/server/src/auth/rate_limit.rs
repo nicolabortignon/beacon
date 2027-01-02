@@ -48,7 +48,7 @@ pub enum Limit {
     /// Requests reporting which posts one person has seen: 60 a minute.
     ViewReport,
     /// Edits and deletions one person makes, together: 30 a minute. Editing posts and
-    /// comments, deleting them, pinning and unpinning, closing polls; group settings (editing,
+    /// comments, deleting their own, pinning and unpinning, closing polls; group settings (editing,
     /// archiving, unarchiving); ending and unpublishing announcements; chat conversations
     /// (renaming them, adding and removing people, changing roles); and their own profile and
     /// preferences.
@@ -78,7 +78,8 @@ pub enum Limit {
     /// New reports one person makes about posts, comments and chat messages: 20 an hour, far
     /// above what anyone reports by hand, and low enough that nobody floods the queue.
     Report,
-    /// Decisions one moderator makes about reports (dismissing, removing): 60 a minute.
+    /// Decisions one moderator makes about reports (dismissing, removing), and posts and
+    /// comments they delete that aren't their own: 60 a minute.
     Moderate,
     /// Changes one owner or admin makes to people (invites, new links and revoking them; role
     /// changes; deactivating and reactivating): 60 a minute, so a stolen admin session can't
