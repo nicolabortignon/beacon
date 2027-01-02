@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.70] - 2027-01-02
+
 People added to a group chat can be given its history, on the server (Bellatrix, part 7 of 9: sharing a group chat's history (server)); nothing shows until the apps are updated.
 
 ### Added
