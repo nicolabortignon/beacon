@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Faces on posts, on the server: each post brings the last people to react to it and, for those who may see who has seen it, the last people to see it. Nothing shows them yet (Canopus, slice 5).
+
+### Added
+- Each post now carries the last three people to react to it, newest first whatever their reaction, and, for its author and the group's admins and moderators, the last three people to see it, with their photos: the top of the "Who reacted" and "Seen by" lists, which the next web and app releases will show as faces beside a post's reactions and "Seen by". Reacting answers with them, and a post's live reaction updates carry them. Nothing shows them yet, and nobody sees anyone they couldn't already see in those lists.
+
 ## [0.0.58] - 2027-01-02
 
 Profile photos: add, change or remove yours from Edit profile on the web or in the mobile app, and it shows wherever your initials did; group chats show their members' faces (Canopus, part 4).
