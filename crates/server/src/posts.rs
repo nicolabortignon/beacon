@@ -1637,6 +1637,11 @@ async fn set_pinned(
 /// faces agree, as everywhere else a post is read. Read inside the write's own transaction, which
 /// is read committed, each statement would see whatever had committed by then, and a reaction
 /// landing between the counts and the faces would show in the faces only.
+///
+/// The cost: the write has committed (and gone out live) before this read, so if the read fails,
+/// or the post is deleted or the writer loses access in between, the answer is an error for a
+/// write that happened. Retrying is harmless: pinning is idempotent, and an edit with the same
+/// body changes nothing (though it counts against the edit limit again).
 async fn written(state: &AppState, auth: &AuthSession, id: Uuid) -> Result<Post, ApiError> {
     let mut snapshot = auth.db.begin_with(db::READ_SNAPSHOT).await?;
     let row = load(&mut *snapshot, id, auth.user.id)

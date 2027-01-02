@@ -67,14 +67,27 @@ pub(super) async fn add(
     added
 }
 
+/// How long [`analyse`] may wait for a table's lock, and take in all. The run's lock is held
+/// meanwhile, and the status already says ready, so adding and removing answer "busy": an
+/// analyse queued behind a manual `VACUUM` or an index being built mustn't keep them so for long.
+const ANALYSE_LIMITS: &str = "set local lock_timeout = '5s'; set local statement_timeout = '2min'";
+
 /// Brings the planner's statistics of every table adding filled up to date, once its transaction
 /// has committed. Until autovacuum analyses them (a minute or more later, longer on a busy
 /// server), Postgres plans with what it last saw: nothing at all if autovacuum analysed them
 /// while adding was under way (an analyse counts no uncommitted rows, and an earlier removal's
 /// deletes set it off), so every query on the new rows is planned for one row, removing them
-/// among them. Only for speed: if it fails, sample data is there all the same.
+/// among them. Only for speed: if it fails or runs out of time ([`ANALYSE_LIMITS`]), sample data
+/// is there all the same.
 pub(super) async fn analyse(conn: &mut PgConnection) {
-    if let Err(error) = sqlx::raw_sql(ANALYSE).execute(conn).await {
+    let analysed: Result<(), sqlx::Error> = async {
+        let mut tx = conn.begin().await?;
+        sqlx::raw_sql(ANALYSE_LIMITS).execute(&mut *tx).await?;
+        sqlx::raw_sql(ANALYSE).execute(&mut *tx).await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(error) = analysed {
         tracing::warn!(error = %error, "analysing the tables sample data filled");
     }
 }
