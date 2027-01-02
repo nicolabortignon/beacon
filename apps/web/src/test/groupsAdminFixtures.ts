@@ -4,7 +4,9 @@ import type {
   ChangeGroupPrivacyRequest,
   GroupMember,
   GroupRole,
-  User
+  SetGroupRequirementRequest,
+  User,
+  UserSummary
 } from '@beacon/core';
 import {owner, summaryOf} from './fixtures';
 import {json, type MockRoutes} from './mockApi';
@@ -30,11 +32,15 @@ export function adminGroup(
     adminCount: 1,
     lastPostAt: null,
     viewerRole: null,
+    isRequired: false,
+    requirement: null,
     ...rest,
     viewer: {
       canAppointAdmin: true,
       canArchive: true,
       privacyOptions: ['closed', 'secret'],
+      canRequire: true,
+      canStopRequiring: false,
       canDelete: true,
       canRestore: false,
       ...viewer
@@ -55,6 +61,8 @@ export function hiddenGroup(number: number, fields: Partial<AdminGroup> = {}): A
       canAppointAdmin: true,
       canArchive: false,
       privacyOptions: [],
+      canRequire: false,
+      canStopRequiring: false,
       canDelete: false,
       canRestore: false
     },
@@ -64,7 +72,7 @@ export function hiddenGroup(number: number, fields: Partial<AdminGroup> = {}): A
 
 /** `user` in a group as `role`, as `GET /groups/{id}/members` lists them. */
 export function memberOf(user: User, role: GroupRole = 'member'): GroupMember {
-  return {user: summaryOf(user), role, joinedAt: '2026-12-02T09:00:00Z'};
+  return {user: summaryOf(user), role, joinedAt: '2026-12-02T09:00:00Z', isRequired: null};
 }
 
 /** A group `owner` deleted, as the console lists it under Deleted: it can only be restored. */
@@ -80,6 +88,8 @@ export function deletedGroup(
       canAppointAdmin: false,
       canArchive: false,
       privacyOptions: [],
+      canRequire: false,
+      canStopRequiring: false,
       canDelete: false,
       canRestore: true,
       ...fields.viewer
@@ -89,13 +99,16 @@ export function deletedGroup(
 
 /**
  * A server holding `groups`, as `GET /admin/groups` lists them (filtered by `privacy`, `state`,
- * `needsAdmin` and `q`, by name with hidden groups last, `limit` at a time; deleted groups only
- * with `state=deleted`), with `members` of each group by ID, and changing them as the console's
- * endpoints would.
+ * `needsAdmin`, `required` and `q`, by name with hidden groups last, `limit` at a time; deleted
+ * groups only with `state=deleted`), with `members` of each group by ID, the people on each
+ * required group's list (`lists`, by ID), and changing them as the console's endpoints would. A
+ * requirement adds `added` people.
  */
 export function groupsAdminRoutes(
   start: AdminGroup[],
-  members: Record<string, GroupMember[]> = {}
+  members: Record<string, GroupMember[]> = {},
+  lists: Record<string, UserSummary[]> = {},
+  added = 3
 ): {routes: MockRoutes; groups: () => AdminGroup[]} {
   let groups = [...start];
   const update = (id: string, change: Partial<AdminGroup>) => {
@@ -108,6 +121,7 @@ export function groupsAdminRoutes(
       const privacy = url.searchParams.get('privacy');
       const state = url.searchParams.get('state');
       const needsAdmin = url.searchParams.get('needsAdmin');
+      const required = url.searchParams.get('required');
       const q = url.searchParams.get('q')?.toLowerCase();
       const limit = Number(url.searchParams.get('limit') ?? 50);
       const from = Number(url.searchParams.get('cursor') ?? 0);
@@ -120,6 +134,7 @@ export function groupsAdminRoutes(
               (!state || (state === 'archived') === (group.archivedAt !== null))
         )
         .filter(group => needsAdmin === null || (needsAdmin === 'true') === (group.adminCount === 0))
+        .filter(group => required === null || (required === 'true') === group.isRequired)
         .filter(group => !q || (group.name?.toLowerCase().includes(q) ?? false))
         .sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
       return json({
@@ -149,6 +164,39 @@ export function groupsAdminRoutes(
     'POST /api/v1/groups/:id/archive': ({params}) =>
       json(update(params.id!, {archivedAt: '2027-01-02T12:00:00Z'})),
     'POST /api/v1/groups/:id/unarchive': ({params}) => json(update(params.id!, {archivedAt: null})),
+    'GET /api/v1/admin/groups/:id/requirement': ({params}) => {
+      const group = groups.find(candidate => candidate.id === params.id)!;
+      return json({scope: group.requirement?.scope ?? null, people: lists[params.id!] ?? []});
+    },
+    'POST /api/v1/admin/groups/:id/requirement/preview': ({body}) => {
+      const request = body as SetGroupRequirementRequest;
+      const inScope = request.scope === 'everyone' ? 40 : (request.userIds?.length ?? 0);
+      return json({inScope, toAdd: Math.min(added, inScope)});
+    },
+    'PUT /api/v1/admin/groups/:id/requirement': ({params, body}) => {
+      const request = body as SetGroupRequirementRequest;
+      const group = groups.find(candidate => candidate.id === params.id)!;
+      const changed = update(params.id!, {
+        isRequired: true,
+        requirement: {
+          scope: request.scope,
+          peopleCount: request.scope === 'people' ? (request.userIds?.length ?? 0) : null
+        },
+        viewer: {...group.viewer, canArchive: false, canStopRequiring: true}
+      });
+      const inScope = request.scope === 'everyone' ? 40 : (request.userIds?.length ?? 0);
+      return json({group: changed, added: Math.min(added, inScope)});
+    },
+    'DELETE /api/v1/admin/groups/:id/requirement': ({params}) => {
+      const group = groups.find(candidate => candidate.id === params.id)!;
+      return json(
+        update(params.id!, {
+          isRequired: false,
+          requirement: null,
+          viewer: {...group.viewer, canArchive: !group.isCompany, canStopRequiring: false}
+        })
+      );
+    },
     'POST /api/v1/admin/groups/:id/delete': ({params}) => {
       const group = groups.find(candidate => candidate.id === params.id)!;
       return json(
@@ -159,26 +207,32 @@ export function groupsAdminRoutes(
             canAppointAdmin: false,
             canArchive: false,
             privacyOptions: [],
+            canRequire: false,
+            canStopRequiring: false,
             canDelete: false,
             canRestore: true
           }
         })
       );
     },
-    'POST /api/v1/admin/groups/:id/restore': ({params}) =>
-      json(
+    'POST /api/v1/admin/groups/:id/restore': ({params}) => {
+      const group = groups.find(candidate => candidate.id === params.id)!;
+      return json(
         update(params.id!, {
           deletedAt: null,
           deletedBy: null,
           viewer: {
             canAppointAdmin: true,
-            canArchive: true,
+            canArchive: !group.isRequired,
             privacyOptions: ['closed', 'secret'],
+            canRequire: true,
+            canStopRequiring: group.isRequired,
             canDelete: true,
             canRestore: false
           }
         })
-      )
+      );
+    }
   };
   return {routes, groups: () => groups};
 }

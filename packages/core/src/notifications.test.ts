@@ -43,6 +43,7 @@ describe('notifications', () => {
       poll_closed: true,
       followed_post_comment: true,
       group_admin_appointed: true,
+      required_group_added: true,
     };
     expect([...NOTIFICATION_KINDS].sort()).toEqual(
       (Object.keys(everyKind) as NotificationKind[]).sort(),
@@ -62,6 +63,9 @@ describe('notificationSummary', () => {
       'Ana Silva commented on a post you follow in Marketing',
     );
     expect(sentence('group_admin_appointed')).toBe('Ana Silva made you an admin of Marketing');
+    expect(sentence('required_group_added')).toBe(
+      'Ana Silva added you to the required group Marketing',
+    );
   });
 
   it('has words for every kind', () => {

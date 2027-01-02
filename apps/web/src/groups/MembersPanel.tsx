@@ -2,9 +2,11 @@ import type {Group, GroupMember, GroupRole, JoinRequest} from '@beacon/core';
 import {
   ActionMenu,
   AlertDialog,
+  Badge,
   Button,
   ButtonGroup,
   Content,
+  ContextualHelpPopover,
   DialogContainer,
   Header,
   Heading,
@@ -15,7 +17,8 @@ import {
   MenuSection,
   ProgressCircle,
   SearchField,
-  Text
+  Text,
+  UnavailableMenuItemTrigger
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
@@ -24,11 +27,11 @@ import {Initials} from '../app/Initials';
 import {PageSection} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
 import {
-  canRemoveMember,
   GROUP_ROLE_LABELS,
   groupKeys,
   groupsApi,
   joinRequestsQuery,
+  memberRemoval,
   membersQuery
 } from '../lib/groups';
 import {personHref} from '../lib/links';
@@ -322,7 +325,8 @@ function MemberRow({
         'negative',
         `${name} wasn’t removed. ${errorMessage(error, {
           last_admin: 'A group needs at least one admin. Make someone else an admin first.',
-          company_group: 'Everyone stays in the company group.'
+          company_group: 'Everyone stays in the company group.',
+          required_group: 'The organisation requires them to be in it.'
         })}`,
         tryAgain(error, () => remove.mutate())
       ),
@@ -330,7 +334,9 @@ function MemberRow({
   });
 
   const canChangeRole = group.viewer.canChangeRoles && !group.isCompany;
-  const canRemove = canRemoveMember({group, member, viewerId: me?.id});
+  // Someone required is offered as unavailable, with why, to those who could otherwise remove them.
+  const removal = memberRemoval({group, member, viewerId: me?.id});
+  const canRemove = removal !== 'none';
 
   return (
     <li className={row}>
@@ -341,6 +347,11 @@ function MemberRow({
         </Link>
         {roleLine(member.user) && <span className={metadata}>{roleLine(member.user)}</span>}
       </div>
+      {member.isRequired === true && (
+        <Badge variant="neutral" size="S">
+          Required
+        </Badge>
+      )}
       {member.role !== 'member' && (
         <span className={metadata}>{GROUP_ROLE_LABELS[member.role]}</span>
       )}
@@ -367,9 +378,24 @@ function MemberRow({
             ),
             canRemove && (
               <MenuSection key="remove">
-                <MenuItem id="remove" textValue="Remove from group">
-                  <Text slot="label">Remove from group…</Text>
-                </MenuItem>
+                {removal === 'required' ? (
+                  <UnavailableMenuItemTrigger isUnavailable>
+                    <MenuItem id="remove" textValue="Remove from group">
+                      <Text slot="label">Remove from group…</Text>
+                    </MenuItem>
+                    <ContextualHelpPopover>
+                      <Heading>Required member</Heading>
+                      <Content>
+                        {`The organisation requires ${name} to be in ${group.name}. An owner or ` +
+                          `admin can stop requiring it.`}
+                      </Content>
+                    </ContextualHelpPopover>
+                  </UnavailableMenuItemTrigger>
+                ) : (
+                  <MenuItem id="remove" textValue="Remove from group">
+                    <Text slot="label">Remove from group…</Text>
+                  </MenuItem>
+                )}
               </MenuSection>
             )
           ].filter(Boolean)}

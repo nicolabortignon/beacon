@@ -26,7 +26,7 @@ use crate::auth::token::{self, Token, TokenHash};
 use crate::auth::{Secret, password};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
 use crate::users::{self, CreateUserError, NewLocalUser, OrgRole, User, UserSummary, user_columns};
-use crate::{AppState, groups, people_admin, policy, validate};
+use crate::{AppState, groups, people_admin, policy, required_groups, validate};
 
 /// How long an invite link works.
 pub(crate) const VALID_DAYS: i32 = 7;
@@ -720,8 +720,8 @@ pub(crate) async fn preview(
 /// Accept an invite
 ///
 /// Makes the invited person an active account with the invite's role and the name they enter,
-/// keeping what was set for them, puts them in the company group, and signs them in: web clients
-/// get the session cookie, mobile clients a token.
+/// keeping what was set for them, puts them in the company group and the groups required of them,
+/// and signs them in: web clients get the session cookie, mobile clients a token.
 /// Limited to 10 attempts a minute per IP address and per invite.
 #[utoipa::path(
     post,
@@ -807,6 +807,8 @@ pub(crate) async fn accept(
         CreateUserError::Database(error) => error.into(),
     })?;
     groups::join_company_group(&mut tx, user.id, user.org_role).await?;
+    // Now that they're active, the groups required of them (Gacrux).
+    required_groups::join_required(&mut tx, user.id, user.id, meta.ip).await?;
     sqlx::query("update invites set accepted_at = now() where id = $1")
         .bind(invite.id)
         .execute(&mut *tx)
@@ -824,6 +826,7 @@ pub(crate) async fn accept(
     .await?;
     let session_token = session::create(&mut tx, user.id, request.client, &meta).await?;
     tx.commit().await?;
+    state.realtime().wake();
 
     Ok(session::signed_in(
         StatusCode::CREATED,

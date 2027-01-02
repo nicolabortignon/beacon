@@ -298,6 +298,18 @@ describe('notificationRow', () => {
     });
   });
 
+  it('says who added the reader to a required group, and opens the group', () => {
+    const added = notification(1, { kind: 'required_group_added', postId: null, excerpt: null });
+    expect(notificationRow(added, now)).toMatchObject({
+      actorName: 'Ana Silva',
+      action: 'added you to the required group',
+      target: 'Marketing',
+      excerpt: null,
+      accessibilityHint: 'Opens the group',
+    });
+    expect(notificationRoute(added)).toEqual({ pathname: '/groups/[id]', params: { id: 'g-1' } });
+  });
+
   it('leaves the time out when the server sent none it can read', () => {
     expect(notificationRow(notification(1, { createdAt: 'soon' }), now).time).toBe('');
   });

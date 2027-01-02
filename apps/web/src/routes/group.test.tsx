@@ -341,6 +341,25 @@ describe('group page', () => {
     expect(within(dialog).getByText(message)).toBeDefined();
   });
 
+  it('shows Leave as unavailable, with why, to someone the organisation requires there', async () => {
+    const safety = groupFixture(10, {name: 'Safety', viewer: {canLeave: false, isRequired: true}});
+    const {user, api} = renderGroup(safety, {
+      'DELETE /api/v1/groups/:id/members/:userId': () => noContent()
+    });
+
+    const menu = await openMoreActions(user);
+    await user.click(within(menu).getByRole('menuitem', {name: 'Leave group…'}));
+
+    expect(
+      await screen.findByText(
+        'Your organisation requires you to be in Safety. You can leave once an owner or admin stops requiring it.'
+      )
+    ).toBeDefined();
+    expect(screen.getByRole('heading', {name: 'Required group'})).toBeDefined();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(api.calls('DELETE /api/v1/groups/:id/members/:userId')).toHaveLength(0);
+  });
+
   it('leaves a group after confirming', async () => {
     const {user, api} = renderGroup(design, {
       'DELETE /api/v1/groups/:id/members/:userId': () => noContent()
@@ -632,8 +651,12 @@ describe('group page', () => {
 });
 
 describe('group members', () => {
-  function asMember(user: typeof owner, role: GroupMember['role']): GroupMember {
-    return {user: summaryOf(user), role, joinedAt: '2026-12-01T09:00:00Z'};
+  function asMember(
+    user: typeof owner,
+    role: GroupMember['role'],
+    isRequired: boolean | null = null
+  ): GroupMember {
+    return {user: summaryOf(user), role, joinedAt: '2026-12-01T09:00:00Z', isRequired};
   }
 
   const members = [
@@ -675,6 +698,33 @@ describe('group members', () => {
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
       'Remove from group…'
     ]);
+  });
+
+  it('shows admins who is required, and Remove as unavailable for them, with why', async () => {
+    const mine = groupFixture(6, {name: 'Ops', viewerRole: 'admin', viewer: viewerAs.admin});
+    const {user, api} = renderGroup(
+      mine,
+      {
+        ...membersRoute([asMember(owner, 'admin', false), asMember(member, 'member', true)]),
+        'DELETE /api/v1/groups/:id/members/:userId': () => noContent()
+      },
+      `/groups/${mine.id}?tab=members`
+    );
+
+    const list = await screen.findByRole('list', {name: 'Members'});
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows[1]?.textContent).toContain('Required');
+    expect(rows[0]?.textContent).not.toContain('Required');
+    await user.click(within(list).getByRole('button', {name: 'Actions for Theo Mensah'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Remove from group…'}));
+
+    expect(
+      await screen.findByText(
+        'The organisation requires Theo Mensah to be in Ops. An owner or admin can stop requiring it.'
+      )
+    ).toBeDefined();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(api.calls('DELETE /api/v1/groups/:id/members/:userId')).toHaveLength(0);
   });
 
   it('lets an admin change a member’s role', async () => {
