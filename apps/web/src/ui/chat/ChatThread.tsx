@@ -207,8 +207,8 @@ const bubble = style<{isOwn: boolean}>({
   borderWidth: 1,
   borderColor: {default: 'transparent', forcedColors: 'ButtonBorder'},
   backgroundColor: {default: 'gray-100', isOwn: 'informative-subtle'},
-  color: 'neutral',
   font: 'body',
+  color: 'neutral',
   overflowWrap: 'anywhere'
 });
 

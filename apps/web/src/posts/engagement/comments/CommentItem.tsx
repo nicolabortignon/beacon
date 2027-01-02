@@ -50,7 +50,9 @@ const bubble = style<{isPending: boolean}>({
   paddingX: 12,
   paddingY: 8,
   borderRadius: 'lg',
-  backgroundColor: 'gray-100',
+  // gray-50, not gray-100: the author's name and mentions are S2 links (accent-900), which need
+  // 4.5:1 and get 4.53 (light) and 4.90 (dark) here, against 3.96 and 3.98 on gray-100.
+  backgroundColor: 'gray-50',
   opacity: {default: 1, isPending: 0.7}
 });
 

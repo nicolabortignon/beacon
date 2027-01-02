@@ -12,7 +12,7 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {keepPreviousData, useQuery} from '@tanstack/react-query';
 import {$createTextNode, type TextNode} from 'lexical';
-import {type ReactNode, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {VisuallyHidden} from 'react-aria-components';
 import {Initials} from '../app/Initials';
@@ -22,6 +22,7 @@ import {roleLine} from '../lib/people';
 import {postsApi} from '../lib/posts';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {$createMentionNode} from './MentionNode';
+import {horizontalShift} from './typeaheadPlacement';
 
 /** Suggestions asked for at a time. */
 const SUGGESTIONS = 8;
@@ -280,8 +281,20 @@ function SuggestionList({
     }
     if (selectedIndex !== null) onHighlight(selectedIndex);
   }, [selectedIndex, onHighlight]);
+  // Kept on screen after every render: the caret, and so the container, can move.
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (!element) return;
+    element.style.translate = '';
+    const shift = horizontalShift(
+      element.getBoundingClientRect(),
+      document.documentElement.clientWidth
+    );
+    if (shift !== 0) element.style.translate = `${shift}px 0`;
+  });
   return createPortal(
-    <ul className={menu} role="presentation">
+    <ul ref={list} className={menu} role="presentation">
       {children}
     </ul>,
     container

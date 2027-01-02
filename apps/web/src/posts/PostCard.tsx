@@ -44,7 +44,16 @@ export const card = style({
   borderWidth: 1,
   borderStyle: 'solid',
   borderColor: 'gray-200',
-  backgroundColor: 'layer-2',
+  backgroundColor: 'layer-2'
+});
+
+// The post is the article, which a feed moves focus to (Page Down, Page Up), so Spectrum's focus
+// ring goes on it; without one the browser drew its own black outline.
+const article = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 8,
+  borderRadius: 'lg',
   outlineStyle: {default: 'none', ':focus-visible': 'solid'},
   outlineWidth: 2,
   outlineOffset: 2,
@@ -137,7 +146,7 @@ export const PostCard = memo(function PostCard({
       aria-posinset={posInSet}
       aria-setsize={setSize}
       data-post-id={post.id}
-      className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
+      className={article}>
       {isFirstNew && (
         <div id={dividerId} className={unreadDivider}>
           <span className={dividerLine} />
