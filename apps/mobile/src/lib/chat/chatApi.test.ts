@@ -147,6 +147,36 @@ describe('messages', () => {
     expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [message(1)], olderCursor: null } });
   });
 
+  it('reads replies, reactions and edits, and takes a message without them as none of those', async () => {
+    const reply = message(2, ada, {
+      replyTo: { state: 'visible', id: 'm-1', author: ada, excerpt: 'Lunch?', attachmentCount: 1 },
+      reactions: {
+        counts: { like: 2, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 1 },
+        total: 3,
+        viewerReaction: 'like',
+      },
+      editedAt: '2027-01-01T10:05:00Z',
+    });
+    const gone = message(3, ada, { replyTo: { state: 'deleted', id: 'm-1', author: ada, excerpt: null, attachmentCount: 0 } });
+    const earlier = message(4, ada, { replyTo: { state: 'unavailable', id: null, author: null, excerpt: null, attachmentCount: 0 } });
+    const { replyTo: _replyTo, reactions: _reactions, editedAt: _editedAt, ...older } = message(5);
+    const { api } = clientAnswering(200, { items: [reply, gone, earlier, older], olderCursor: null });
+    expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [reply, gone, earlier, message(5)], olderCursor: null } });
+  });
+
+  it('reads a quote it can’t make sense of as an earlier message, telling nothing', async () => {
+    const unavailable = { state: 'unavailable', id: null, author: null, excerpt: null, attachmentCount: 0 };
+    const odd = [
+      { state: 'forwarded', id: 'm-1', author: ada, excerpt: 'x', attachmentCount: 0 },
+      { state: 'visible', id: 'm-1', author: null, excerpt: 'x', attachmentCount: 0 },
+      { state: 'unavailable', id: 'm-1', author: ada, excerpt: 'x', attachmentCount: 2 },
+      'quote',
+    ];
+    const { api } = clientAnswering(200, { items: odd.map((replyTo, n) => ({ ...message(n + 1), replyTo })), olderCursor: null });
+    const answer = await listMessages(api, 'k-1', {});
+    expect(answer.ok && answer.data.items.map((item) => item.replyTo)).toEqual(odd.map(() => unavailable));
+  });
+
   it('reads messages’ attachments in order, and takes a message without them as having none', async () => {
     const withBoth = message(1, ada, { body: '', attachments: [photo('m-1', 'A cat'), file('m-2')] });
     const { attachments: _attachments, ...older } = message(2);

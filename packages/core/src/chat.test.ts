@@ -6,10 +6,12 @@ import {
   CHAT_LIMITS,
   CHAT_ROLES,
   CONVERSATION_KINDS,
+  QUOTE_STATES,
   addedPeopleMessage,
   cannotSendReason,
   conversationTitle,
   memberHistoryLine,
+  messageActions,
   peopleAdded,
   threadStartNote,
   type ChatHistory,
@@ -86,6 +88,51 @@ describe('chat', () => {
 
   it('shows typing for two missed signals', () => {
     expect(CHAT_LIMITS.typingTimeoutMs).toBe(2 * CHAT_LIMITS.typingSignalMs);
+  });
+
+  it('lists every quote state of the contract once', () => {
+    const states: Record<components['schemas']['QuoteState'], true> = { visible: true, deleted: true, unavailable: true };
+    expect([...QUOTE_STATES].sort()).toEqual(Object.keys(states).sort());
+  });
+
+  it('cuts quotes as the contract states', () => {
+    const schemas = JSON.parse(contract).components.schemas;
+    expect(schemas.ConversationMessageQuote.properties.attachmentCount.maximum).toBe(
+      CHAT_LIMITS.attachmentsPerMessage,
+    );
+    expect(CHAT_LIMITS.quoteExcerptMaxLength).toBe(CHAT_LIMITS.excerptMaxLength);
+  });
+
+  describe('messageActions', () => {
+    const me = 'u-me';
+    const sent = '2027-01-01T09:00:00Z';
+    const hour = 60 * 60 * 1000;
+    const at = (hours: number) => Date.parse(sent) + hours * hour;
+    const mine = { author: { id: me }, createdAt: sent, deletedAt: null };
+    const theirs = { author: { id: 'u-ada' }, createdAt: sent, deletedAt: null };
+    const canSend = conversation();
+    const cannotSend = conversation({ viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false, history: 'from_start' } });
+
+    it('lets authors edit their messages for 24 hours and delete them at any time', () => {
+      expect(messageActions(mine, canSend, me, at(0))).toEqual({ canReply: true, canReact: true, canEdit: true, canDelete: true });
+      expect(messageActions(mine, canSend, me, at(24) - 1).canEdit).toBe(true);
+      expect(messageActions(mine, canSend, me, at(24))).toEqual({ canReply: true, canReact: true, canEdit: false, canDelete: true });
+      expect(messageActions(mine, canSend, me, at(24 * 400)).canDelete).toBe(true);
+    });
+
+    it("lets nobody edit or delete someone else's message", () => {
+      expect(messageActions(theirs, canSend, me, at(0))).toEqual({ canReply: true, canReact: true, canEdit: false, canDelete: false });
+    });
+
+    it('needs sending for replying, reacting and editing, but not for deleting', () => {
+      expect(messageActions(mine, cannotSend, me, at(0))).toEqual({ canReply: false, canReact: false, canEdit: false, canDelete: true });
+      expect(messageActions(theirs, cannotSend, me, at(0))).toEqual({ canReply: false, canReact: false, canEdit: false, canDelete: false });
+    });
+
+    it('offers nothing on a tombstone', () => {
+      const deleted = { ...mine, deletedAt: '2027-01-01T09:05:00Z' };
+      expect(messageActions(deleted, canSend, me, at(0))).toEqual({ canReply: false, canReact: false, canEdit: false, canDelete: false });
+    });
   });
 
   it('counts unread up to the maximum the contract states', () => {

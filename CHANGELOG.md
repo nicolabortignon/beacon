@@ -13,6 +13,27 @@ Chat on the server can show who is typing and who is active right now (Betelgeus
 - Typing and presence over the realtime stream (not yet in the apps): the apps can say when someone is typing in a conversation, seen only by its other members, and watch whether colleagues are active in Beacon right now. Neither is ever stored, and Beacon keeps no "last seen".
 - The API: the realtime stream takes four client messages, `typing.start`, `typing.stop`, `presence.set` and `presence.watch` (up to 50 people), and sends `typing.started`, `typing.stopped`, `presence` and `presence.changed`, which are never stored or replayed and don't move the cursor (`presence` may also come unasked, to correct an app that missed a change). Client messages may be up to 4 KiB (was 1 KiB), 60 a minute in bursts of 20; a socket sending more than 120 in a minute is closed with `1008`. `@beacon/realtime` gains `send`, `setPresence` and `watchPresence`, and `@beacon/core`'s `CHAT_LIMITS` the typing and presence timings.
 
+## [0.0.78] - 2027-01-02
+
+Beacon has had its 3,000-person load test, and two slow spots it found are fixed (Hadar).
+
+### Added
+- A load test for developers and operators, `beacon-devtools`' `load` tool: the morning rush, a steady day, an announcement to everyone and a 2,000-member group, against the 3,000-person sample organisation on a scratch database, reporting every endpoint's latencies, errors, realtime delivery and what the server and PostgreSQL did. How to run it and the first results are in `docs/ops/load-test.md`.
+
+### Fixed
+- Opening a post's comments no longer reads every comment in the organisation: comment lists and counts use indexes again (migration 0037). Over 11,000 comments a page took 18 ms and would have grown with every comment written; now it takes well under a millisecond.
+- A client's requests sent together with a session last used over a minute ago no longer wait on each other to refresh it.
+
+## [0.0.77] - 2027-01-02
+
+Chat messages on the server can get reactions, quote the message they answer, and be edited or deleted by their authors (Bellatrix, part 4 of 9: reactions, replies, edit and delete (server)).
+
+### Added
+- Reactions, replies, editing and deleting chat messages on the server (not yet in the apps). The seven reactions posts use, one per person on each message, for the people in the conversation who can write in it, with who reacted. A message can quote the one it answers: someone added to the conversation after the quoted message sees only that it quotes an earlier message, with nothing about it, not even who wrote it. Authors can edit their own messages for 24 hours ("Edited"; the earlier text isn't kept) and delete them at any time, which erases their text, quote, reactions and attachments for everyone and leaves "This message was deleted" in their place. Nobody else can edit or delete someone's message: not a group conversation's admins, nor the organisation's owners and admins. Nobody is notified, and none of it goes in the audit log.
+- A reported chat message edited since its last report gets a snapshot of its own, marked edited, so moderators see what each report was about.
+- Sample data: chats have reactions and the odd reply, and the owner's group has an edited message, a deleted one and a reply. Removing sample data takes sample people's reactions and their messages in chats that stay; real replies to those keep their text and lose the quote.
+- The API: `PATCH` and `DELETE /api/v1/conversations/{id}/messages/{messageId}`, `PUT` and `DELETE …/messages/{messageId}/reaction`, `GET …/messages/{messageId}/reactions`; `SendMessageRequest.replyToId`; `ConversationMessage.replyTo`, `reactions` and `editedAt`. Realtime: `message.updated` and `message.reactions.changed` for everyone in the conversation whose history includes the message, and `message.own_reaction.changed`, which shows your reaction on your other devices. Edits and deletions share the limit on editing (30 a minute); reactions share posts' (120 a minute).
+
 ## [0.0.76] - 2027-01-02
 
 Groups say who can see them: secret and closed groups' descriptions now include the organisation's owners and admins (Peacock, part 1 of 4).

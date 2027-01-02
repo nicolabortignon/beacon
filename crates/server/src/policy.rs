@@ -1,7 +1,7 @@
 //! Who may do what. Every permission check is a pure function here, tested exhaustively, so
 //! the rules can be read (and reviewed) in one place.
 
-use crate::chat::{ChatHistory, ChatRole, ConversationKind};
+use crate::chat::{ChatHistory, ChatRole, ConversationKind, QuoteState};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::ApiError;
 use crate::invites::InviteRole;
@@ -1220,11 +1220,14 @@ pub fn see_message(history_from: i64, seq: i64) -> bool {
 /// `adder_history_from` (Bellatrix, "Sharing a group chat's history"). Sharing gives them the
 /// adder's own history, never more: nobody shares what they can't read themselves. Otherwise
 /// they read from now on, as before. Either way they join at `last_seq`, with everything up to it
-/// read. Adding people needs nothing more than [`manage_conversation_members`]: whoever may add
-/// someone chooses, and everyone in the conversation sees the choice.
+/// read. Sharing a history with nothing in it (an empty group, or an adder who joined with only
+/// new messages and has seen nothing since) shares nothing, and is recorded as only new messages,
+/// so People never says "Chat history shared" about no history. Adding people needs nothing more
+/// than [`manage_conversation_members`]: whoever may add someone chooses, and everyone in the
+/// conversation sees the choice.
 pub fn newcomer_history(share: bool, adder_history_from: i64, last_seq: i64) -> (i64, ChatHistory) {
-    if share {
-        (adder_history_from.min(last_seq), ChatHistory::Shared)
+    if share && adder_history_from < last_seq {
+        (adder_history_from, ChatHistory::Shared)
     } else {
         (last_seq, ChatHistory::SinceJoining)
     }
@@ -1290,6 +1293,115 @@ pub fn see_presence(viewer: OrgRole, target_shares: bool, target_active: bool) -
 /// SQL, for `GET /media`.
 pub fn read_chat_attachment(member: Option<ChatRole>, sees: bool, deleted: bool) -> bool {
     read_conversation(member).is_ok() && sees && !deleted
+}
+
+// Chat message actions (Bellatrix): reactions, replies, editing and deleting. Authors edit and
+// delete their own messages; nobody else does, neither a group conversation's admins nor any
+// organisation role (abuse goes through reporting). None of it is audited: it's members' own
+// doing, and an entry would tell owners and admins that the conversation exists.
+
+/// How long after sending its author may edit a message, by the server's clock.
+pub const EDIT_WINDOW: time::Duration = time::Duration::hours(24);
+
+/// Why a deleted message can't be edited, reacted to or quoted.
+const MESSAGE_DELETED: &str = "This message was deleted.";
+
+/// What the message rules need to know about one message, from the caller's side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageFacts {
+    /// The caller's history includes it ([`see_message`]).
+    pub sees: bool,
+    /// The caller wrote it.
+    pub is_author: bool,
+    /// Deleted by its author, or removed by a moderator.
+    pub deleted: bool,
+    /// How long ago it was sent, by the server's clock.
+    pub age: time::Duration,
+}
+
+/// Reading one message (its reactions, who reacted): a member (`member`) whose history includes
+/// it (`sees`). Anyone else gets `NotFound`: for them the message doesn't exist. Every message rule
+/// starts here.
+pub fn read_message(member: Option<ChatRole>, sees: bool) -> Decision {
+    read_conversation(member)?;
+    if sees { Ok(()) } else { Err(Denied::NotFound) }
+}
+
+/// Editing a message's body: its author, while they can see it and could send to the
+/// conversation, for [`EDIT_WINDOW`] after sending, and not once it's deleted.
+pub fn edit_message(
+    kind: ConversationKind,
+    member: Option<ChatRole>,
+    others_active: bool,
+    facts: MessageFacts,
+) -> Decision {
+    read_message(member, facts.sees)?;
+    allow_if(facts.is_author, "Only its author can edit a message.")?;
+    allow_if(!facts.deleted, MESSAGE_DELETED)?;
+    allow_if(
+        facts.age < EDIT_WINDOW,
+        "Messages can be edited for 24 hours after they're sent.",
+    )?;
+    send_message(kind, member, others_active)
+}
+
+/// Deleting a message for everyone: its author, at any time, while they can see it (so not after
+/// leaving). A one-to-one with someone deactivated doesn't stop it. Deleting one already deleted
+/// is allowed and changes nothing.
+pub fn delete_message(member: Option<ChatRole>, facts: MessageFacts) -> Decision {
+    read_message(member, facts.sees)?;
+    allow_if(facts.is_author, "Only its author can delete a message.")
+}
+
+/// Reacting to a message, or taking a reaction back: members who could send to the conversation,
+/// on a message in their history that isn't deleted.
+pub fn react_to_message(
+    kind: ConversationKind,
+    member: Option<ChatRole>,
+    others_active: bool,
+    facts: MessageFacts,
+) -> Decision {
+    read_message(member, facts.sees)?;
+    allow_if(!facts.deleted, MESSAGE_DELETED)?;
+    send_message(kind, member, others_active)
+}
+
+/// Quoting a message in a reply: one of the same conversation that the sender can see (`sees`)
+/// and that isn't deleted. The reason is for the `replyToId` field.
+pub fn reply_to(sees: bool, deleted: bool) -> Result<(), &'static str> {
+    if !sees {
+        Err("Choose a message of this conversation.")
+    } else if deleted {
+        Err(MESSAGE_DELETED)
+    } else {
+        Ok(())
+    }
+}
+
+/// How a reply's quote of message `quoted_seq` shows to a reader whose history starts after
+/// `reader_history_from`: nothing about it unless they see it ([`see_message`]); then whether
+/// it's deleted. Used for pages and at delivery, where it picks each recipient's version.
+pub fn quote_state(reader_history_from: i64, quoted_seq: i64, deleted: bool) -> QuoteState {
+    if !see_message(reader_history_from, quoted_seq) {
+        QuoteState::Unavailable
+    } else if deleted {
+        QuoteState::Deleted
+    } else {
+        QuoteState::Visible
+    }
+}
+
+/// Receiving a person-scope event about a conversation on their own devices (Bellatrix's
+/// `message.own_reaction.changed`; Betelgeuse's read markers share it): only while they're a
+/// member (`member`), and only if it happened since they joined (`occurred_at` no earlier than
+/// `joined_at`), live or replayed, so nothing from before a return reaches them. Events about a
+/// message also need [`see_message`].
+pub fn receive_own_conversation_event(
+    member: Option<ChatRole>,
+    joined_at: time::OffsetDateTime,
+    occurred_at: time::OffsetDateTime,
+) -> bool {
+    read_conversation(member).is_ok() && occurred_at >= joined_at
 }
 
 // Reporting and moderation (Eltanin).
@@ -3978,9 +4090,15 @@ mod group_tests {
     fn sharing_gives_newcomers_the_adders_history_and_only_new_messages_is_from_now() {
         for last_seq in [0_i64, 1, 5, 9] {
             for adder_from in 0..=last_seq {
+                // Nothing to share (the adder reads nothing older than now): only new messages.
+                let expected = if adder_from < last_seq {
+                    (adder_from, ChatHistory::Shared)
+                } else {
+                    (last_seq, ChatHistory::SinceJoining)
+                };
                 assert_eq!(
                     newcomer_history(true, adder_from, last_seq),
-                    (adder_from, ChatHistory::Shared),
+                    expected,
                     "shared by someone reading from {adder_from}, at {last_seq}"
                 );
                 assert_eq!(
@@ -3995,7 +4113,8 @@ mod group_tests {
         }
         // An adder's history never starts after the last message, but sharing wouldn't reach
         // forward even if it did.
-        assert_eq!(newcomer_history(true, 7, 5), (5, ChatHistory::Shared));
+        assert_eq!(newcomer_history(true, 7, 5), (5, ChatHistory::SinceJoining));
+        assert_eq!(newcomer_history(true, 0, 0), (0, ChatHistory::SinceJoining));
     }
 
     #[test]
@@ -4105,6 +4224,184 @@ mod group_tests {
                         "{member:?}, sees {sees}, deleted {deleted}"
                     );
                 }
+            }
+        }
+    }
+
+    /// Every combination of what the message rules are asked: each kind of conversation, each
+    /// role (or none), whether the other person is active, and every [`MessageFacts`], with ages
+    /// either side of the edit window and on it.
+    fn every_message_case() -> Vec<(ConversationKind, Option<ChatRole>, bool, MessageFacts)> {
+        let ages = [
+            time::Duration::seconds(-5),
+            time::Duration::ZERO,
+            EDIT_WINDOW - time::Duration::seconds(1),
+            EDIT_WINDOW,
+            EDIT_WINDOW + time::Duration::seconds(1),
+            time::Duration::days(400),
+        ];
+        let mut cases = Vec::new();
+        for (_, kind) in CONVERSATION_KINDS {
+            for member in CHAT_ROLES {
+                for others_active in [true, false] {
+                    for sees in [true, false] {
+                        for is_author in [true, false] {
+                            for deleted in [true, false] {
+                                for age in ages {
+                                    let facts = MessageFacts {
+                                        sees,
+                                        is_author,
+                                        deleted,
+                                        age,
+                                    };
+                                    cases.push((kind, member, others_active, facts));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cases
+    }
+
+    #[test]
+    fn only_members_whose_history_includes_a_message_read_it() {
+        for member in CHAT_ROLES {
+            for sees in [true, false] {
+                let expected = if member.is_some() && sees {
+                    Ok(())
+                } else {
+                    Err(Denied::NotFound)
+                };
+                assert_eq!(read_message(member, sees), expected, "{member:?} {sees}");
+            }
+        }
+    }
+
+    #[test]
+    fn authors_edit_their_messages_for_24_hours_while_they_could_send() {
+        for (kind, member, others_active, facts) in every_message_case() {
+            let expected = if member.is_none() || !facts.sees {
+                Err(Denied::NotFound)
+            } else if !facts.is_author {
+                Err(Denied::Forbidden("Only its author can edit a message."))
+            } else if facts.deleted {
+                Err(Denied::Forbidden("This message was deleted."))
+            } else if facts.age >= EDIT_WINDOW {
+                Err(Denied::Forbidden(
+                    "Messages can be edited for 24 hours after they're sent.",
+                ))
+            } else if kind == ConversationKind::Direct && !others_active {
+                Err(Denied::Forbidden(
+                    "This person's account is deactivated, so they can't receive messages.",
+                ))
+            } else {
+                Ok(())
+            };
+            assert_eq!(
+                edit_message(kind, member, others_active, facts),
+                expected,
+                "{kind:?} {member:?} others active {others_active} {facts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn authors_delete_their_messages_at_any_time_and_nobody_else() {
+        for (kind, member, others_active, facts) in every_message_case() {
+            let expected = if member.is_none() || !facts.sees {
+                Err(Denied::NotFound)
+            } else if !facts.is_author {
+                Err(Denied::Forbidden("Only its author can delete a message."))
+            } else {
+                // Whatever its age, whether the other person is active, and already deleted too
+                // (nothing changes then). Admins get nothing more.
+                Ok(())
+            };
+            assert_eq!(
+                delete_message(member, facts),
+                expected,
+                "{kind:?} {member:?} others active {others_active} {facts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn members_who_could_send_react_to_messages_that_stay() {
+        for (kind, member, others_active, facts) in every_message_case() {
+            let expected = if member.is_none() || !facts.sees {
+                Err(Denied::NotFound)
+            } else if facts.deleted {
+                Err(Denied::Forbidden("This message was deleted."))
+            } else if kind == ConversationKind::Direct && !others_active {
+                Err(Denied::Forbidden(
+                    "This person's account is deactivated, so they can't receive messages.",
+                ))
+            } else {
+                // Their own messages included, and at any age.
+                Ok(())
+            };
+            assert_eq!(
+                react_to_message(kind, member, others_active, facts),
+                expected,
+                "{kind:?} {member:?} others active {others_active} {facts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn replies_quote_visible_messages_that_stay() {
+        assert_eq!(reply_to(true, false), Ok(()));
+        assert_eq!(reply_to(true, true), Err("This message was deleted."));
+        assert_eq!(
+            reply_to(false, false),
+            Err("Choose a message of this conversation.")
+        );
+        assert_eq!(
+            reply_to(false, true),
+            Err("Choose a message of this conversation."),
+            "nothing about a message outside the sender's history, not even that it's deleted"
+        );
+    }
+
+    #[test]
+    fn quotes_show_nothing_of_messages_from_before_the_readers_history() {
+        for history_from in [0, 4, 5, 9] {
+            for quoted in [1, 5, 6] {
+                for deleted in [false, true] {
+                    let expected = if quoted <= history_from {
+                        QuoteState::Unavailable
+                    } else if deleted {
+                        QuoteState::Deleted
+                    } else {
+                        QuoteState::Visible
+                    };
+                    assert_eq!(
+                        quote_state(history_from, quoted, deleted),
+                        expected,
+                        "history from {history_from}, quoted {quoted}, deleted {deleted}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn own_conversation_events_reach_members_if_they_happened_since_joining() {
+        let joined = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
+        let second = time::Duration::seconds(1);
+        for member in CHAT_ROLES {
+            for (occurred, since) in [
+                (joined - second, false),
+                (joined, true),
+                (joined + second, true),
+            ] {
+                assert_eq!(
+                    receive_own_conversation_event(member, joined, occurred),
+                    member.is_some() && since,
+                    "{member:?} {occurred}"
+                );
             }
         }
     }
@@ -4808,7 +5105,7 @@ mod group_tests {
             .execute(&db)
             .await
             .unwrap();
-        // Messages 1 and 2 stay; 3 and 4 are deleted.
+        // Messages 1 and 2 stay; 3 and 4 are deleted (by their author: erased).
         let mut messages = Vec::new();
         for seq in 1..=4_i64 {
             let id = uuid::Uuid::now_v7();
@@ -4816,8 +5113,8 @@ mod group_tests {
             sqlx::query(
                 "insert into chat_messages \
                      (id, conversation_id, seq, author_id, body, deleted_at, deleted_by) \
-                 values ($1, $2, $3, $4, 'Hi', case when $5 then now() end, \
-                         case when $5 then $4 end)",
+                 values ($1, $2, $3, $4, case when $5 then '' else 'Hi' end, \
+                         case when $5 then now() end, case when $5 then $4 end)",
             )
             .bind(id)
             .bind(conversation)

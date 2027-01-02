@@ -7,7 +7,9 @@
 //! - **Numbering and delivering** happen in the dispatcher ([`run`], one per server): see
 //!   [`dispatch`]. Who receives an event is decided when it's delivered, with
 //!   [`crate::policy::receive_group_events`] (and, for chat,
-//!   [`crate::policy::receive_conversation_events`] and [`crate::policy::see_message`]).
+//!   [`crate::policy::receive_conversation_events`] with [`crate::policy::see_message`] for
+//!   events about a message, [`crate::policy::deliver_new_message`] for `message.created`, and
+//!   [`crate::policy::receive_own_conversation_event`] for a person's own reactions).
 //! - **Sockets** ([`socket`]) replay what a client missed from its cursor, then forward live
 //!   events; [`hub`] keeps them, their limits and their queues.
 //! - **Cursors** are sealed ([`cursor`]), so positions in the stream never show how much
