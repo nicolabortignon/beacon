@@ -15,9 +15,16 @@ import {
   RadioGroup
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useState} from 'react';
-import {chatApi, chatKeys, conversationMembersQuery} from '../lib/chat';
+import {
+  chatApi,
+  chatKeys,
+  conversationMembersQuery,
+  conversationQuery,
+  messagesQuery,
+  newestMessage
+} from '../lib/chat';
 import {errorMessage} from '../lib/errors';
 import {plural} from '../lib/format';
 import {problemOf} from '../lib/http';
@@ -58,7 +65,7 @@ function addRefusal(error: unknown): string {
  * that renders it. (`Content`'s children are rendered once, so the picker keeps what's typed.)
  */
 export function AddPeopleDialog({
-  conversation,
+  conversation: opened,
   close
 }: {
   conversation: Conversation;
@@ -66,13 +73,21 @@ export function AddPeopleDialog({
 }) {
   const queryClient = useQueryClient();
   const readerId = useCurrentUser()?.id;
+  // The conversation is loaded again as the dialog opens, so what it asks follows the server
+  // (messages this tab didn't hear of included); until then, as the page has it.
+  const conversation =
+    useQuery({...conversationQuery(opened.id), refetchOnMount: 'always'}).data ?? opened;
+  // The thread's messages as loaded, never fetched from here.
+  const messages = useInfiniteQuery({...messagesQuery(opened.id), enabled: false});
   const members = useQuery(conversationMembersQuery(conversation.id));
   const [chosen, setChosen] = useState<UserSummary[]>([]);
   const [history, setHistory] = useState<HistoryChoice>('new');
   const [failure, setFailure] = useState<string | null>(null);
   const title = conversationTitle(conversation);
-  // The admin has something to share only when they can see a message.
-  const canShare = conversation.lastMessage !== null;
+  // The admin has something to share only when they can see a message: whichever says so first,
+  // the conversation (kept up to date as messages arrive, and loaded again now) or the thread.
+  const canShare =
+    conversation.lastMessage !== null || newestMessage(messages.data) !== undefined;
   const room = Math.max(0, CHAT_LIMITS.maxMembers - conversation.memberCount);
   const isFull = chosen.length >= room;
   // Everyone in it, as far as it's known: the people loaded, or the few the conversation names.

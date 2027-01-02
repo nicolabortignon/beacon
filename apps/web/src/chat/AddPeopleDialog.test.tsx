@@ -2,19 +2,24 @@ import {
   CHAT_LIMITS,
   type ChatHistory,
   type Conversation,
-  type ConversationMember
+  type ConversationMember,
+  type ConversationMessage
 } from '@beacon/core';
+import type {QueryClient} from '@tanstack/react-query';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {chatKeys} from '../lib/chat';
 import {
   admin,
   directFixture,
   groupChatFixture,
   member,
   memberOf,
+  messageFixture,
   messagesPageFixture,
   owner
 } from '../test/chatFixtures';
+import {latestSocket} from '../test/fakeWebSocket';
 import {colleagues, summaryOf} from '../test/fixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
@@ -23,6 +28,8 @@ import {renderApp} from '../test/renderApp';
 // conversation page's More actions.
 
 const CONVERSATION = 'GET /api/v1/conversations/:id';
+const MESSAGES = 'GET /api/v1/conversations/:id/messages';
+const SEND = 'POST /api/v1/conversations/:id/messages';
 const MEMBERS = 'GET /api/v1/conversations/:id/members';
 const ADD = 'POST /api/v1/conversations/:id/members';
 const DIRECTORY = 'GET /api/v1/users';
@@ -60,7 +67,7 @@ function renderGroup(
   return renderApp(`/chat/${conversation.id}`, {
     routes: {
       [CONVERSATION]: () => json(conversation),
-      'GET /api/v1/conversations/:id/messages': () => json(messagesPageFixture([])),
+      [MESSAGES]: () => json(messagesPageFixture([])),
       'POST /api/v1/conversations/:id/read': () => json({notifications: 0, chat: 0}),
       'GET /api/v1/me/unread-counts': () => json({notifications: 0, chat: 0}),
       [MEMBERS]: () => json({items: people}),
@@ -245,6 +252,92 @@ describe('adding people to a group chat', () => {
 
     expect(await screen.findByText('Added 1 person to Design team.')).toBeDefined();
     expect(api.calls(ADD)[0]?.body).toEqual({userIds: [ada!.id]});
+  });
+
+  describe('in a group chat that was empty when its page opened', () => {
+    const empty = () => groupChatFixture(2, {lastMessage: null, lastReadMessageId: null});
+    const thread = () => screen.getByRole('region', {name: 'Messages in Design team'});
+
+    /** The conversation's last message, as the page has it. */
+    const lastMessageOf = (queryClient: QueryClient) =>
+      queryClient.getQueryData<Conversation>(chatKeys.conversation(empty().id))?.lastMessage;
+
+    /**
+     * The server's messages, as they're written. Its conversation stays as it was loaded: even
+     * loaded again as the dialog opens, it needn't say yet what the thread shows (it may have
+     * answered first), so the thread's messages count too.
+     */
+    function renderEmpty() {
+      const written: ConversationMessage[] = [];
+      const rendered = renderGroup(empty(), {
+        routes: {
+          [MESSAGES]: () => json(messagesPageFixture(written)),
+          [SEND]: ({body}) => {
+            const message = messageFixture(3, {
+              conversationId: empty().id,
+              author: summaryOf(owner),
+              body: (body as {body: string}).body
+            });
+            written.push(message);
+            return json(message, {status: 201});
+          }
+        }
+      });
+      return {...rendered, written};
+    }
+
+    it('asks about the history once someone has written in it', async () => {
+      const {user, queryClient, written} = renderEmpty();
+      await screen.findByRole('region', {name: 'Messages in Design team'});
+      const socket = latestSocket();
+      socket.ready();
+      const message = messageFixture(3, {conversationId: empty().id, body: 'Hello all'});
+      written.push(message);
+
+      socket.send('message.created', {conversationId: empty().id, message});
+      await within(thread()).findByText('Hello all');
+      expect(lastMessageOf(queryClient)).not.toBeNull();
+      await openDialog(user);
+
+      expect(within(dialog()).getByRole('radiogroup', {name: 'Chat history'})).toBeDefined();
+      await waitFor(() => expect(lastMessageOf(queryClient)).toBeNull());
+      expect(within(dialog()).getByRole('radiogroup', {name: 'Chat history'})).toBeDefined();
+    });
+
+    it('asks about the history once the reader has written in it', async () => {
+      const {user, api, queryClient} = renderEmpty();
+
+      await user.type(await screen.findByRole('textbox', {name: 'Message Design team'}), 'Hi');
+      await user.keyboard('{Enter}');
+      await within(thread()).findByText('Sent');
+      expect(lastMessageOf(queryClient)).not.toBeNull();
+      await openDialog(user);
+
+      expect(within(dialog()).getByRole('radiogroup', {name: 'Chat history'})).toBeDefined();
+      await waitFor(() => expect(lastMessageOf(queryClient)).toBeNull());
+      await choose(user, 'colleague 100', 'Colleague 100');
+      await user.click(within(dialog()).getByRole('radio', {name: 'Share the chat’s history'}));
+      await user.click(within(dialog()).getByRole('button', {name: 'Add'}));
+      await screen.findByText(/^Added 1 person to Design team\./);
+      expect(api.calls(ADD)[0]?.body).toEqual({userIds: [ada!.id], shareHistory: true});
+    });
+
+    it('asks about the history when the server has messages the page hadn’t heard of', async () => {
+      // Someone wrote while this tab wasn't listening: the conversation, loaded again as the
+      // dialog opens, says so.
+      let hasMessages = false;
+      const {user} = renderGroup(empty(), {
+        routes: {[CONVERSATION]: () => json(hasMessages ? groupChatFixture() : empty())}
+      });
+      await screen.findByRole('region', {name: 'Messages in Design team'});
+      hasMessages = true;
+
+      await openDialog(user);
+
+      expect(
+        await within(dialog()).findByRole('radiogroup', {name: 'Chat history'})
+      ).toBeDefined();
+    });
   });
 
   it('makes room only for as many people as the group has left', async () => {

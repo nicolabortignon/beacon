@@ -213,13 +213,13 @@ export async function loadExcerpt(message: ConversationMessage): Promise<string 
 }
 
 /**
- * A message was sent: the cached list gets it as its conversation's last message, with that
- * conversation first, one more unread for someone else's message while it isn't shown, or none
- * for the reader's own (sending marks read). One that was deleted by the time it arrived (a
- * replayed event brings the message as it is now) is its tombstone, with no excerpt, and isn't
- * unread: the server doesn't count it. Returns whether the Chat badge's count may have changed:
- * someone else's message where nothing was known to be unread, or the reader's own where something
- * was. A conversation the list doesn't have has it invalidated.
+ * A message was sent: the cached list and the cached conversation get it as its last message
+ * (the list with that conversation first), one more unread for someone else's message while it
+ * isn't shown, or none for the reader's own (sending marks read). One that was deleted by the time
+ * it arrived (a replayed event brings the message as it is now) is its tombstone, with no excerpt,
+ * and isn't unread: the server doesn't count it. Returns whether the Chat badge's count may have
+ * changed: someone else's message where nothing was known to be unread, or the reader's own where
+ * something was. A conversation the list doesn't have has it invalidated.
  */
 export function messageArrived(
   queryClient: QueryClient,
@@ -238,30 +238,22 @@ export function messageArrived(
     removedByModerator: message.removedByModerator
   };
   const counts = !isOwn && !isShown && !isDeleted;
+  const arrived = (conversation: Conversation): Conversation => ({
+    ...conversation,
+    lastMessage,
+    lastActivityAt: message.createdAt,
+    ...(isOwn
+      ? {unreadCount: 0, lastReadMessageId: message.id}
+      : counts
+        ? {unreadCount: Math.min(conversation.unreadCount + 1, CHAT_LIMITS.maxUnreadCount)}
+        : {})
+  });
   let before: Conversation | undefined;
   notifyManager.batch(() => {
-    before = patchListed(
-      queryClient,
-      conversationId,
-      conversation => ({
-        ...conversation,
-        lastMessage,
-        lastActivityAt: message.createdAt,
-        ...(isOwn
-          ? {unreadCount: 0, lastReadMessageId: message.id}
-          : counts
-            ? {unreadCount: Math.min(conversation.unreadCount + 1, CHAT_LIMITS.maxUnreadCount)}
-            : {})
-      }),
-      {toTop: true}
-    );
-    if (isOwn) {
-      patchConversation(queryClient, conversationId, conversation => ({
-        ...conversation,
-        unreadCount: 0,
-        lastReadMessageId: message.id
-      }));
-    }
+    before = patchListed(queryClient, conversationId, arrived, {toTop: true});
+    // The conversation's page reads its own copy: what it says about its last message (whether
+    // there's a history to share, for one) follows the list's.
+    patchConversation(queryClient, conversationId, arrived);
   });
   if (!before) {
     void queryClient.invalidateQueries({queryKey: chatKeys.list(), exact: true});
