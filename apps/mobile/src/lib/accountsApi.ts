@@ -39,6 +39,37 @@ export function login(
   });
 }
 
+/** A password change as the mobile client: how many other devices it signed out, and this session's new token. */
+export interface PasswordChanged {
+  readonly sessionsEnded: ResponseJson<'/me/password', 'post'>['sessionsEnded'];
+  readonly token: string;
+}
+
+/**
+ * `POST /me/password`. The server ends every other session and gives this one a new token: the old
+ * one stops working, so the caller must put the new one in its place (`replaceToken`).
+ */
+export function changePassword(
+  api: ApiClient,
+  passwords: RequestJson<'/me/password', 'post'>,
+  signal?: AbortSignal,
+): Promise<ApiResult<PasswordChanged>> {
+  // Passwords are sent exactly as typed: spaces are part of them.
+  const body: RequestJson<'/me/password', 'post'> = { currentPassword: passwords.currentPassword, newPassword: passwords.newPassword };
+  return api.request<PasswordChanged>('POST', contractPath('/me/password'), {
+    body,
+    signal,
+    parse: (data) => {
+      if (!isRecord(data) || typeof data.token !== 'string' || data.token === '') return undefined;
+      // The password has changed by now and only the new token works, so a malformed count mustn't
+      // lose it: it reads as none.
+      const { sessionsEnded } = data;
+      const count = typeof sessionsEnded === 'number' && Number.isInteger(sessionsEnded) && sessionsEnded >= 0 ? sessionsEnded : 0;
+      return { sessionsEnded: count, token: data.token };
+    },
+  });
+}
+
 /** `GET /auth/session`: who is signed in, or 401 when the token is no longer valid. */
 export function getSession(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/auth/session', 'get'>>> {
   return api.request('GET', contractPath('/auth/session'), {

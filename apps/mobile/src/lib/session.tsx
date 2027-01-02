@@ -22,6 +22,7 @@ import {
   type SignedOutReason,
 } from './sessionState';
 import { SERVER_URL_KEY, clearSessionToken, createSerialQueue, loadStoredSession, saveSessionToken } from './storedSession';
+import { replaceSessionToken } from './tokenReplacement';
 
 export type { ServerConnection } from './sessionState';
 
@@ -45,6 +46,12 @@ export interface SessionContextValue {
   refresh(): void;
   /** Records the person's profile after they edit it. */
   updateUser(user: User): void;
+  /**
+   * Puts the token the server gave this session after a password change in place of the old one,
+   * which no longer works, and stores it. Resolves once stored; false when the session had already
+   * ended, so there was nothing to replace.
+   */
+  replaceToken(token: string): Promise<boolean>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -62,6 +69,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     currentServer.current = serverUrl;
   }, [serverUrl]);
+  // The current token, likewise, for a password change in flight.
+  const currentToken = useRef(token);
+  useEffect(() => {
+    currentToken.current = token;
+  }, [token]);
 
   // Launch: clear secrets left by a previous installation, then read the server and its token.
   useEffect(() => {
@@ -153,6 +165,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(() => dispatch({ type: 'check-requested' }), []);
   const updateUser = useCallback((user: User) => dispatch({ type: 'user-updated', user }), []);
 
+  // `token` is the one this render's API client sends, so it's the one a change made with it replaced.
+  const replaceToken = useCallback(
+    async (next: string): Promise<boolean> => {
+      if (serverUrl === null || token === null) return false;
+      return replaceSessionToken(token, next, {
+        currentToken: () => currentToken.current,
+        swapToken: (previous, replacement) => dispatch({ type: 'token-replaced', previous, token: replacement }),
+        saveToken: (replacement) => enqueue(() => saveSessionToken(secureStore, installMarker, serverUrl, replacement)),
+      });
+    },
+    [serverUrl, token],
+  );
+
   const value = useMemo<SessionContextValue>(
     () => ({
       ready,
@@ -167,8 +192,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signOut,
       refresh,
       updateUser,
+      replaceToken,
     }),
-    [ready, server, auth, api, connect, signIn, signOut, refresh, updateUser],
+    [ready, server, auth, api, connect, signIn, signOut, refresh, updateUser, replaceToken],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
