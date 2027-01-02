@@ -550,6 +550,12 @@ verify_backup() {
   [[ "$name" =~ $NAME_RE ]] || die "'$name' isn't a backup's name (they look like 20270102T023000Z)"
   [ -d "$dir" ] || die "There's no backup $name in backups/full"
   [ -f "$dir/SHA256SUMS" ] || die "Backup $name has no checksum list: it's incomplete"
+  # Only plain files and folders: the checksums follow a symbolic link, and a restore would copy
+  # the link itself, to whatever it points at.
+  local odd
+  odd="$(cd "$dir" && find . ! -type f ! -type d -print | sed 's|^\./||' | sort)" ||
+    die "Couldn't list what's in backup $name"
+  [ -z "$odd" ] || die "Backup $name has things that aren't plain files or folders (a backup has none): $(printf '%s\n' "$odd" | head -n 5 | tr '\n' ' ')"
   out="$(cd "$dir" && "${SHA[@]}" -c SHA256SUMS 2>&1)" || {
     printf '%s\n' "$out" | grep -v ': OK$' | head -n 20 >&2
     die "Backup $name doesn't match its checksums"

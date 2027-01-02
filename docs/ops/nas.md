@@ -125,7 +125,7 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -p "${NAS_PORT:-2
 | `beaconctl backup` | Dump the database into `backups/` now |
 | `beaconctl restore <file> --yes` | Replace the database with a dump (see [Restoring a database dump](#restoring-a-database-dump)) |
 | `beaconctl full-backup` | Take a full backup (the database and the media) into `backups/full/` now; it prints the backup's name |
-| `beaconctl verify-backup <name>` | Check a full backup against its checksums |
+| `beaconctl verify-backup <name>` | Check a full backup against its checksums (and that it holds only plain files and folders, no symbolic links) |
 | `beaconctl restore-backup <name>` | Replace the database and the media with a full backup; asks you to type its name (see [Restoring a full backup](#restoring-a-full-backup)) |
 | `beaconctl undo-restore <stamp> --yes` | Put back the database and media from before that restore |
 | `beaconctl discard-restore-leftovers [--stamp <stamp>] [--yes]` | List (with `--yes`, delete) the data a restore kept. With more than one restore's data kept, `--stamp` says which; it refuses while `RESTORING` exists or `NEEDS_ATTENTION` is about a restore |
