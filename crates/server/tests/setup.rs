@@ -269,6 +269,29 @@ async fn setup_rejects_weak_passwords(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn setup_rejects_passwords_built_from_the_owner_or_a_common_word(db: PgPool) {
+    let app = TestApp::new(db);
+    let token = issue_token(&app).await;
+
+    for (password, detail) in [
+        ("Lovelace2027!", "isn't based on your name"),
+        ("ExampleLtd2027", "isn't based on your name"),
+        ("Password2027!", "too common"),
+    ] {
+        let mut body = setup_body(&token);
+        body["owner"]["password"] = json!(password);
+
+        let response = app.send(Call::post("/api/v1/setup").json(body)).await;
+
+        let body = body_json(response).await;
+        assert_eq!(body["code"], "weak_password", "{password}: {body}");
+        let message = body["errors"][0]["message"].as_str().unwrap();
+        assert!(message.contains(detail), "{password}: {message}");
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn setup_reports_every_problem_at_once(db: PgPool) {
     let app = TestApp::new(db);
     let token = issue_token(&app).await;

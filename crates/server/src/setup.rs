@@ -150,9 +150,13 @@ pub(crate) async fn complete(
     let email = validate::email(&request.owner.email)
         .map_err(|message| errors.push(FieldError::new("owner.email", message)))
         .ok();
-    let weak = password::check_rules(request.owner.password.expose(), &request.owner.email)
-        .err()
-        .map(|message| FieldError::new("owner.password", message));
+    let weak = password::check_rules(
+        request.owner.password.expose(),
+        &request.owner.email,
+        &[&request.owner.display_name, &request.org_name],
+    )
+    .err()
+    .map(|message| FieldError::new("owner.password", message));
     if let Some(problem) = ApiError::form(errors, weak) {
         return Err(problem);
     }

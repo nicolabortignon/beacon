@@ -767,9 +767,19 @@ pub(crate) async fn accept(
 
     let invite = usable_invite(&db, hash).await?;
     let display_name = validate::required_line(&request.display_name, validate::MAX_LINE);
-    let weak = password::check_rules(request.password.expose(), &invite.email)
-        .err()
-        .map(|message| FieldError::new("password", message));
+    let org_name: Option<String> = sqlx::query_scalar("select name from instance")
+        .fetch_one(&db)
+        .await?;
+    let weak = password::check_rules(
+        request.password.expose(),
+        &invite.email,
+        &[
+            &request.display_name,
+            org_name.as_deref().unwrap_or_default(),
+        ],
+    )
+    .err()
+    .map(|message| FieldError::new("password", message));
     let name_error = display_name
         .as_ref()
         .err()

@@ -590,6 +590,28 @@ async fn accepting_checks_the_name_and_password(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn accepting_refuses_passwords_built_from_the_name_or_the_organisation(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+    let (_, token) = invited(&app, &owner, "grace@example.com").await;
+    let uri = format!("/api/v1/invites/{token}/accept");
+    let attempt = |password: &str| {
+        Call::post(&uri)
+            .json(json!({"displayName": "Grace Hopper", "password": password, "client": "web"}))
+    };
+
+    for password in ["GraceHopper1906", "Example Ltd!!!!", "Welcome2027!"] {
+        let weak = body_json(app.send(attempt(password)).await).await;
+
+        assert_eq!(weak["code"], "weak_password", "{password}: {weak}");
+        assert_eq!(weak["errors"][0]["field"], "password", "{password}");
+    }
+    let accepted = app.send(attempt(PASSWORD)).await;
+    assert_eq!(accepted.status(), StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn accepting_is_rate_limited(db: PgPool) {
     let app = TestApp::new(db);
     app.set_up().await;
