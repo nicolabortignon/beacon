@@ -11,6 +11,7 @@
  */
 
 import type { Page, UserSummary } from './accounts';
+import type { ReactionSummary } from './engagement';
 import type { Attachment, AttachmentInput } from './media';
 
 /** Between exactly two people (one per pair), or a group of 2 to 250. */
@@ -33,6 +34,31 @@ export interface ConversationMember {
 }
 
 /**
+ * How a reply's quote shows to its reader: `visible` (author, excerpt, attachment count),
+ * `deleted` (its ID and author only: "Message deleted"), or `unavailable`, a message from before
+ * the reader's history began, of which nothing is given, not even its ID ("Earlier message").
+ */
+export type QuoteState = 'visible' | 'deleted' | 'unavailable';
+
+export const QUOTE_STATES: readonly QuoteState[] = ['visible', 'deleted', 'unavailable'];
+
+/**
+ * The message a reply quotes, as the reader may see it, read when the reply is loaded (so it
+ * follows edits and deletions). Plain text only: render `excerpt` as text, never as Markdown.
+ */
+export interface ConversationMessageQuote {
+  state: QuoteState;
+  /** `null` when `unavailable`. */
+  id: string | null;
+  /** `null` when `unavailable`. */
+  author: UserSummary | null;
+  /** Plain text, at most 140 characters; only when `visible` and it has text. */
+  excerpt: string | null;
+  /** 0 unless `visible`. */
+  attachmentCount: number;
+}
+
+/**
  * A message. `body` is Beacon Markdown: render it with `parseBeaconMarkdown`, never as HTML. For
  * the chat blocks' plain `text`, use `beaconMarkdownPlainText(parseBeaconMarkdown(body))`.
  */
@@ -48,10 +74,23 @@ export interface ConversationMessage {
    * keep chat images in memory only, so they stop showing once the message is deleted or you leave.
    */
   attachments: Attachment[];
+  /**
+   * The message it answers, as the caller may see it; `null` when it isn't a reply, the quoted
+   * message no longer exists, or this one is deleted.
+   */
+  replyTo: ConversationMessageQuote | null;
+  /**
+   * Its reactions (zeros once deleted). `viewerReaction` is the caller's in REST answers and
+   * always `null` in realtime events: keep your own when taking counts or a message from an event.
+   */
+  reactions: ReactionSummary;
   createdAt: string;
+  /** When its author last edited it, or `null`: show "Edited". The earlier text isn't kept. */
+  editedAt: string | null;
   /**
    * When it was deleted, or `null`. A deleted message stays in its place as a tombstone, with its
-   * author and time (and no attachments): show that it was removed, never an empty bubble.
+   * author and time (no attachments, quote or reactions): show that it was removed, never an
+   * empty bubble.
    */
   deletedAt: string | null;
   /** A moderator removed it after someone reported it: "Removed by a moderator". */
@@ -158,6 +197,16 @@ export interface ChangeConversationRoleRequest {
 export interface SendMessageRequest {
   body: string;
   attachments?: AttachmentInput[];
+  /** The message this one answers: one of this conversation's that the caller sees, not deleted. */
+  replyToId?: string;
+}
+
+/**
+ * `PATCH /conversations/{id}/messages/{messageId}`: the body of one of your own messages, within
+ * 24 hours of sending, under the rules of sending (`''` only when it has attachments).
+ */
+export interface EditMessageRequest {
+  body: string;
 }
 
 /**
@@ -187,7 +236,50 @@ export const CHAT_LIMITS = {
   maxUnreadCount: 100,
   /** Longest `lastMessage.excerpt`, in characters, "…" included. */
   excerptMaxLength: 140,
+  /** How long after sending its author may edit a message. */
+  editWindowHours: 24,
+  /** Longest `replyTo.excerpt`, in characters, "…" included. */
+  quoteExcerptMaxLength: 140,
+  /** Editing and deleting messages: shared with other edits, a minute per person. */
+  editsPerMinute: 30,
+  /** Reactions: shared with posts' reactions and votes, a minute per person. */
+  reactionsPerMinute: 120,
 } as const;
+
+/** What the caller may do with a message, as the server decides it. */
+export interface MessageActions {
+  canReply: boolean;
+  canReact: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+}
+
+/**
+ * What the caller (`me`, their user ID) may do with `message` in `conversation` at `now` (epoch
+ * milliseconds), following the server's rules so web and mobile offer the same menu: nothing on
+ * a tombstone; reply and react while they can send; edit their own for 24 hours after sending
+ * while they can send; delete their own at any time. The server decides in the end.
+ */
+export function messageActions(
+  message: Pick<ConversationMessage, 'createdAt' | 'deletedAt'> & { author: Pick<UserSummary, 'id'> },
+  conversation: Pick<Conversation, 'viewer'>,
+  me: string,
+  now: number,
+): MessageActions {
+  if (message.deletedAt !== null) {
+    return { canReply: false, canReact: false, canEdit: false, canDelete: false };
+  }
+  const canSend = conversation.viewer.canSend;
+  const own = message.author.id === me;
+  const age = now - Date.parse(message.createdAt);
+  const withinWindow = age < CHAT_LIMITS.editWindowHours * 60 * 60 * 1000;
+  return {
+    canReply: canSend,
+    canReact: canSend,
+    canEdit: own && canSend && withinWindow,
+    canDelete: own,
+  };
+}
 
 /**
  * What to call a conversation: its name; a one-to-one's other person; otherwise its people, as

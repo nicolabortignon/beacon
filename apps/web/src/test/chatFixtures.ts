@@ -50,7 +50,14 @@ export function messageFixture(
     author: summaryOf(member),
     body: `Message number ${n}`,
     attachments: [],
+    replyTo: null,
+    reactions: {
+      counts: {like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0},
+      total: 0,
+      viewerReaction: null
+    },
     createdAt: messageTime(n),
+    editedAt: null,
     deletedAt: null,
     removedByModerator: false,
     ...fields

@@ -199,6 +199,32 @@ export interface Attachment {
   urls: MediaUrls;
 }
 
+/** The seven reactions, in display order. */
+export type ReactionType = 'like' | 'love' | 'celebrate' | 'thanks' | 'insightful' | 'funny' | 'sad';
+
+/** Reactions, as `@beacon/core`'s `ReactionSummary`. In events `viewerReaction` is always `null`. */
+export interface ReactionSummary {
+  counts: ReactionCounts;
+  total: number;
+  viewerReaction: ReactionType | null;
+}
+
+/** How a reply's quote shows to its reader. */
+export type QuoteState = 'visible' | 'deleted' | 'unavailable';
+
+/**
+ * The message a reply quotes, as the recipient may see it: `unavailable` (nothing, not even its
+ * ID) when it's from before their history began.
+ */
+export interface ConversationMessageQuote {
+  state: QuoteState;
+  id: string | null;
+  author: UserSummary | null;
+  /** Plain text; render it as text. */
+  excerpt: string | null;
+  attachmentCount: number;
+}
+
 /** A chat message, as `GET /conversations/{id}/messages` lists it. `body` is Beacon Markdown. */
 export interface ConversationMessage {
   id: string;
@@ -208,7 +234,13 @@ export interface ConversationMessage {
   body: string;
   /** Its images and files, in display order; `[]` once it's deleted. */
   attachments: Attachment[];
+  /** The message it answers, as the recipient may see it, or `null`. */
+  replyTo: ConversationMessageQuote | null;
+  /** Its reactions, nobody's own (`viewerReaction: null`): keep yours. */
+  reactions: ReactionSummary;
   createdAt: string;
+  /** When its author last edited it, or `null`. */
+  editedAt: string | null;
   /** When it was deleted (it stays as a tombstone in its place, without attachments), or `null`. */
   deletedAt: string | null;
   /** A moderator removed it. */
@@ -235,6 +267,38 @@ export interface MessageDeletedData {
   messageId: string;
   deletedAt: string;
   removedByModerator: boolean;
+}
+
+/**
+ * `message.updated`: a chat message's body was edited. Update the message if it's loaded, quotes
+ * of it (with `excerpt`) and the list's preview. Reaches the same people as `message.deleted`.
+ */
+export interface MessageUpdatedData {
+  conversationId: string;
+  messageId: string;
+  /** Beacon Markdown, as it is now. */
+  body: string;
+  /** Its plain text, at most 140 characters, for quotes and the list's preview; `null` when none. */
+  excerpt: string | null;
+  editedAt: string;
+}
+
+/**
+ * `message.reactions.changed`: the reactions to a chat message now, without anyone's own (keep
+ * your `viewerReaction`).
+ */
+export interface MessageReactionsChangedData {
+  conversationId: string;
+  messageId: string;
+  counts: ReactionCounts;
+  total: number;
+}
+
+/** `message.own_reaction.changed`: your reaction to a chat message, set on another device (`null`: taken back). */
+export interface MessageOwnReactionChangedData {
+  conversationId: string;
+  messageId: string;
+  reaction: ReactionType | null;
 }
 
 /** `conversation.updated`: a group was renamed, or its people or their roles changed; refetch it. */
@@ -277,7 +341,10 @@ export interface RealtimeEventMap {
   'announcement.acknowledged': AnnouncementAcknowledgedData;
   'notification.created': NotificationCreatedData;
   'message.created': MessageCreatedData;
+  'message.updated': MessageUpdatedData;
   'message.deleted': MessageDeletedData;
+  'message.reactions.changed': MessageReactionsChangedData;
+  'message.own_reaction.changed': MessageOwnReactionChangedData;
   'conversation.updated': ConversationUpdatedData;
   'conversation.membership.changed': ConversationMembershipChangedData;
 }
@@ -320,7 +387,10 @@ export const REALTIME_EVENT_TYPES = [
   'announcement.acknowledged',
   'notification.created',
   'message.created',
+  'message.updated',
   'message.deleted',
+  'message.reactions.changed',
+  'message.own_reaction.changed',
   'conversation.updated',
   'conversation.membership.changed',
 ] as const satisfies readonly RealtimeEventType[];

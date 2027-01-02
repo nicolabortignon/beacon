@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::chat::{ChatRole, ConversationMessage};
-use crate::engagement::ReactionCounts;
+use crate::engagement::{ReactionCounts, ReactionType};
 use crate::groups::GroupRole;
 use crate::notifications::NotificationKind;
 use crate::users::UserSummary;
@@ -30,10 +30,11 @@ pub struct RealtimeMessage {
 
 /// What a message says, by `type`, with its `data`. Events about a group's content reach
 /// whoever can read that group's posts when the event is delivered; `message.created`,
-/// `message.deleted` and `conversation.updated` reach whoever is in the conversation then (a
-/// message only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,
-/// `notification.created` and `conversation.membership.changed` reach only the person they're
-/// about; `resync`, `ready` and `heartbeat` belong to the socket.
+/// `message.updated`, `message.deleted`, `message.reactions.changed` and `conversation.updated`
+/// reach whoever is in the conversation then (the message events only those whose history
+/// includes the message); `membership.changed`, `announcement.acknowledged`,
+/// `notification.created`, `conversation.membership.changed` and `message.own_reaction.changed`
+/// reach only the person they're about; `resync`, `ready` and `heartbeat` belong to the socket.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "type", content = "data")]
 pub enum RealtimeEvent {
@@ -85,10 +86,23 @@ pub enum RealtimeEvent {
     /// A chat message was sent: here it is, as `GET /conversations/{id}/messages` lists it.
     #[serde(rename = "message.created")]
     MessageCreated(MessageCreatedData),
+    /// A chat message's body was edited: update it, quotes of it and the list's preview. The same
+    /// for every reader.
+    #[serde(rename = "message.updated")]
+    MessageUpdated(MessageUpdatedData),
     /// A chat message was deleted for everyone: show a tombstone in its place ("Removed by a
-    /// moderator" when `removedByModerator`). The same for every reader.
+    /// moderator" when `removedByModerator`), and quotes of it as deleted. The same for every
+    /// reader.
     #[serde(rename = "message.deleted")]
     MessageDeleted(MessageDeletedData),
+    /// The reactions to a chat message changed: the counts now, without anyone's own (keep your
+    /// `viewerReaction`).
+    #[serde(rename = "message.reactions.changed")]
+    MessageReactionsChanged(MessageReactionsChangedData),
+    /// The person set, changed or took back their reaction to a chat message on one device: show
+    /// it on the others.
+    #[serde(rename = "message.own_reaction.changed")]
+    MessageOwnReactionChanged(MessageOwnReactionChangedData),
     /// A group conversation was renamed, or its people or their roles changed: refetch it.
     #[serde(rename = "conversation.updated")]
     ConversationUpdated(ConversationUpdatedData),
@@ -275,7 +289,45 @@ pub struct NotificationCreatedData {
 #[serde(rename_all = "camelCase")]
 pub struct MessageCreatedData {
     pub conversation_id: Uuid,
-    pub message: ConversationMessage,
+    pub message: Box<ConversationMessage>,
+}
+
+/// `message.updated`: what an edit changes, read when it's delivered (several edits in a batch
+/// send the last): the body, its excerpt and when it was edited. Nothing in it differs by reader.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageUpdatedData {
+    pub conversation_id: Uuid,
+    pub message_id: Uuid,
+    /// Beacon Markdown source, as it is now; never render it as HTML.
+    pub body: String,
+    /// Its plain text, at most 140 characters, as quotes of it and the list's preview show it;
+    /// `null` when it has no text.
+    #[schema(required = true)]
+    pub excerpt: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub edited_at: OffsetDateTime,
+}
+
+/// `message.reactions.changed`: the reactions now, without anyone's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageReactionsChangedData {
+    pub conversation_id: Uuid,
+    pub message_id: Uuid,
+    pub counts: ReactionCounts,
+    pub total: i64,
+}
+
+/// `message.own_reaction.changed`: the person's reaction to the message now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageOwnReactionChangedData {
+    pub conversation_id: Uuid,
+    pub message_id: Uuid,
+    /// `null` once they've taken it back.
+    #[schema(required = true)]
+    pub reaction: Option<ReactionType>,
 }
 
 /// `message.deleted`: which message, when, and whether a moderator removed it. It stays in its
@@ -401,6 +453,18 @@ pub(crate) enum Change {
         deleted_at: OffsetDateTime,
         removed_by_moderator: bool,
     },
+    /// Its body was edited: the body and its edit time are read at delivery.
+    #[serde(rename = "message.updated")]
+    MessageUpdated { message_id: Uuid },
+    /// Its reactions changed: the counts are read at delivery.
+    #[serde(rename = "message.reactions.changed")]
+    MessageReactionsChanged { message_id: Uuid },
+    /// Under the reactor's person scope: their reaction is read at delivery.
+    #[serde(rename = "message.own_reaction.changed")]
+    MessageOwnReactionChanged {
+        conversation_id: Uuid,
+        message_id: Uuid,
+    },
     #[serde(rename = "conversation.updated")]
     ConversationUpdated {},
     #[serde(rename = "conversation.membership.changed")]
@@ -417,6 +481,12 @@ pub(crate) enum MergeKey {
     Reactions(Uuid, Option<Uuid>),
     Poll(Uuid),
     Seen(Uuid),
+    /// A chat message's edits.
+    MessageUpdated(Uuid),
+    /// A chat message's reaction counts.
+    MessageReactions(Uuid),
+    /// One person's own reaction to a chat message: the person, then the message.
+    OwnReaction(Uuid, Uuid),
 }
 
 impl Change {
@@ -440,7 +510,8 @@ impl Change {
         serde_json::from_value(serde_json::json!({"kind": kind, "data": data})).ok()
     }
 
-    pub(crate) fn merge_key(&self) -> Option<MergeKey> {
+    /// What this change, kept under `scope`, may be merged on with later ones, if anything.
+    pub(crate) fn merge_key(&self, scope: Scope) -> Option<MergeKey> {
         match *self {
             Self::ReactionsChanged {
                 post_id,
@@ -448,19 +519,29 @@ impl Change {
             } => Some(MergeKey::Reactions(post_id, comment_id)),
             Self::PollChanged { post_id } => Some(MergeKey::Poll(post_id)),
             Self::SeenChanged { post_id } => Some(MergeKey::Seen(post_id)),
+            Self::MessageUpdated { message_id } => Some(MergeKey::MessageUpdated(message_id)),
+            Self::MessageReactionsChanged { message_id } => {
+                Some(MergeKey::MessageReactions(message_id))
+            }
+            Self::MessageOwnReactionChanged { message_id, .. } => match scope {
+                Scope::Person(person) => Some(MergeKey::OwnReaction(person, message_id)),
+                Scope::Group(_) | Scope::Conversation(_) => None,
+            },
             _ => None,
         }
     }
 }
 
 /// Keeps, of the changes that may be merged (`reactions.changed`, `poll.changed`,
-/// `seen.changed` about the same thing), only the last; everything else stays, in order.
-pub(crate) fn merge<T>(items: Vec<T>, change: impl Fn(&T) -> &Change) -> Vec<T> {
+/// `seen.changed`, `message.updated`, `message.reactions.changed` and
+/// `message.own_reaction.changed` about the same thing), only the last; everything else stays, in
+/// order. `key` gives each item's [`MergeKey`].
+pub(crate) fn merge<T>(items: Vec<T>, key: impl Fn(&T) -> Option<MergeKey>) -> Vec<T> {
     let mut seen = HashSet::new();
     let keep: Vec<bool> = items
         .iter()
         .rev()
-        .map(|item| match change(item).merge_key() {
+        .map(|item| match key(item) {
             Some(key) => seen.insert(key),
             None => true,
         })
@@ -571,6 +652,12 @@ mod tests {
                 deleted_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
                 removed_by_moderator: true,
             },
+            Change::MessageUpdated { message_id: id(6) },
+            Change::MessageReactionsChanged { message_id: id(6) },
+            Change::MessageOwnReactionChanged {
+                conversation_id: id(7),
+                message_id: id(6),
+            },
             Change::ConversationUpdated {},
             Change::ConversationMembershipChanged {
                 conversation_id: id(7),
@@ -625,11 +712,64 @@ mod tests {
             (10, Change::PollChanged { post_id: id(1) }),
         ];
 
-        let kept: Vec<i32> = merge(items, |(_, change)| change)
+        let kept: Vec<i32> = merge(items, |(_, change)| change.merge_key(Scope::Group(id(8))))
             .into_iter()
             .map(|(n, _)| n)
             .collect();
 
         assert_eq!(kept, [2, 4, 5, 6, 7, 8, 10]);
+    }
+
+    #[test]
+    fn chat_edits_and_reactions_merge_per_message_and_own_reactions_per_person() {
+        let conversation = Scope::Conversation(id(50));
+        let updated = |message| Change::MessageUpdated {
+            message_id: id(message),
+        };
+        let counts = |message| Change::MessageReactionsChanged {
+            message_id: id(message),
+        };
+        let own = |message| Change::MessageOwnReactionChanged {
+            conversation_id: id(50),
+            message_id: id(message),
+        };
+        let items = vec![
+            (1, conversation, updated(1)),
+            (2, conversation, counts(1)),
+            (3, Scope::Person(id(7)), own(1)),
+            (4, Scope::Person(id(8)), own(1)),
+            (5, conversation, updated(2)),
+            (
+                6,
+                conversation,
+                Change::MessageCreated { message_id: id(3) },
+            ),
+            (7, conversation, updated(1)),
+            (8, conversation, counts(1)),
+            (9, Scope::Person(id(7)), own(1)),
+            (10, Scope::Person(id(7)), own(2)),
+            (
+                11,
+                conversation,
+                Change::MessageDeleted {
+                    message_id: id(1),
+                    seq: 1,
+                    deleted_at: OffsetDateTime::from_unix_timestamp(0).unwrap(),
+                    removed_by_moderator: false,
+                },
+            ),
+            (
+                12,
+                conversation,
+                Change::MessageCreated { message_id: id(3) },
+            ),
+        ];
+
+        let kept: Vec<i32> = merge(items, |(_, scope, change)| change.merge_key(*scope))
+            .into_iter()
+            .map(|(n, _, _)| n)
+            .collect();
+
+        assert_eq!(kept, [4, 5, 6, 7, 8, 9, 10, 11, 12]);
     }
 }

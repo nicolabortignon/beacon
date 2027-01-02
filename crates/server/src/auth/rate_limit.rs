@@ -43,15 +43,16 @@ pub enum Limit {
     InvitePreview,
     /// Posts, comments and groups created by one person, together: 20 a minute.
     Create,
-    /// Reactions, poll votes and announcement acknowledgements by one person: 120 a minute.
+    /// Reactions (to posts, comments and chat messages), poll votes and announcement
+    /// acknowledgements by one person: 120 a minute.
     React,
     /// Requests reporting which posts one person has seen: 60 a minute.
     ViewReport,
     /// Edits and deletions one person makes, together: 30 a minute. Editing posts and
     /// comments, deleting their own, pinning and unpinning, closing polls; group settings (editing,
     /// archiving, unarchiving); ending and unpublishing announcements; chat conversations
-    /// (renaming them, adding and removing people, changing roles); and their own profile and
-    /// preferences.
+    /// (renaming them, adding and removing people, changing roles) and their own chat messages
+    /// (editing and deleting them); and their own profile and preferences.
     Edit,
     /// Files one person uploads: 30 a minute.
     Upload,
