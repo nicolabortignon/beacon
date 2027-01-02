@@ -7,6 +7,15 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Beacon has had its 3,000-person load test, and two slow spots it found are fixed (Hadar).
+
+### Added
+- A load test for developers and operators, `beacon-devtools`' `load` tool: the morning rush, a steady day, an announcement to everyone and a 2,000-member group, against the 3,000-person sample organisation on a scratch database, reporting every endpoint's latencies, errors, realtime delivery and what the server and PostgreSQL did. How to run it and the first results are in `docs/ops/load-test.md`.
+
+### Fixed
+- Opening a post's comments no longer reads every comment in the organisation: comment lists and counts use indexes again (migration 0037). Over 11,000 comments a page took 18 ms and would have grown with every comment written; now it takes well under a millisecond.
+- A client's requests sent together with a session last used over a minute ago no longer wait on each other to refresh it.
+
 ## [0.0.77] - 2027-01-02
 
 Chat messages on the server can get reactions, quote the message they answer, and be edited or deleted by their authors (Bellatrix, part 4 of 9: reactions, replies, edit and delete (server)).

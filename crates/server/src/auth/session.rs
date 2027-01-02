@@ -318,13 +318,18 @@ impl FromRequestParts<AppState> for AuthSession {
             current: true,
         };
         if OffsetDateTime::now_utc() - session.last_seen_at >= REFRESH_EVERY {
-            // The expiry slides, but never past the session's cap.
+            // The expiry slides, but never past the session's cap. Clients send several requests
+            // at once (the web app opens Home with six): only one needs to slide the session, so
+            // the others skip the row while it's held rather than queue behind it (the load test
+            // found them waiting on each other).
             let refreshed = sqlx::query_as::<_, (OffsetDateTime, OffsetDateTime, Option<String>)>(
                 "update sessions set last_seen_at = now(), \
                         expires_at = least(now() + make_interval(days => $2), \
                                            created_at + make_interval(days => $4)), \
                         ip = coalesce($3::inet, ip) \
-                 where id = $1 and last_seen_at <= now() - interval '1 minute' \
+                 where id = (select id from sessions \
+                     where id = $1 and last_seen_at <= now() - interval '1 minute' \
+                     for no key update skip locked) \
                  returning last_seen_at, expires_at, host(ip)",
             )
             .bind(session.id)

@@ -1,6 +1,6 @@
 [package]
 name = "beacon-devtools"
-description = "Beacon development tools, not shipped: `sql` runs SQL against DATABASE_URL without psql or Docker."
+description = "Beacon development tools, not shipped: `sql` runs SQL against DATABASE_URL without psql or Docker; `load` is the load test (docs/ops/load-test.md)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,10 +10,31 @@ publish.workspace = true
 name = "sql"
 path = "src/bin/sql.rs"
 
+[[bin]]
+name = "load"
+path = "src/bin/load/main.rs"
+
 [dependencies]
 anyhow.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
+# The load test only, all already in the workspace: the password hash sign-ins check, session
+# tokens as the server makes them, an HTTP/1.1 client, the realtime socket, seeded randomness.
+argon2.workspace = true
+base64.workspace = true
+bytes.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rand.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio-tungstenite.workspace = true
+url.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true
