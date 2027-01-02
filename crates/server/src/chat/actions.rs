@@ -67,6 +67,7 @@ struct TargetRow {
     created_at: OffsetDateTime,
     now: OffsetDateTime,
     deleted: bool,
+    removed_by_moderator: bool,
     body: String,
     attachment_count: i64,
 }
@@ -75,6 +76,9 @@ struct TargetRow {
 struct Target {
     id: Uuid,
     facts: MessageFacts,
+    /// A moderator removed it (Eltanin): deleted, with its content kept until its author
+    /// deletes it too.
+    removed_by_moderator: bool,
     /// Its body as stored (a moderator's removal keeps it, never served).
     body: String,
     attachment_count: i64,
@@ -99,6 +103,7 @@ async fn target(
             deleted: false,
             age: time::Duration::ZERO,
         },
+        removed_by_moderator: false,
         body: String::new(),
         attachment_count: 0,
     };
@@ -109,7 +114,7 @@ async fn target(
         ($hold:literal) => {
             concat!(
                 "select m.id, m.seq, m.author_id, m.created_at, now() as now, \
-                        m.deleted_at is not null as deleted, m.body, \
+                        m.deleted_at is not null as deleted, m.removed_by_moderator, m.body, \
                         (select count(*) from chat_message_attachments x \
                          where x.message_id = m.id) as attachment_count \
                  from chat_messages m where m.id = $1 and m.conversation_id = $2 ",
@@ -138,6 +143,7 @@ async fn target(
             deleted: row.deleted,
             age: row.now - row.created_at,
         },
+        removed_by_moderator: row.removed_by_moderator,
         body: row.body,
         attachment_count: row.attachment_count,
     })
@@ -234,8 +240,10 @@ pub(crate) async fn edit(
 /// Deletes one of the caller's own messages for everyone, at any time while they can see it.
 /// Its text, quote, reactions and attachments are erased (the attachments stop loading at once,
 /// and their files are purged within the hour), and it stays in its place as a tombstone: its
-/// author and time, shown as "This message was deleted". Nobody else can delete it: not a group's
-/// admins, nor any organisation role. Deleting it again changes nothing. The members whose history
+/// author and time, shown as "This message was deleted". One a moderator removed is erased the
+/// same way and stays "Removed by a moderator" (moderators keep the snapshots reports took).
+/// Nobody else can delete it: not a group's admins, nor any organisation role. Deleting it again
+/// changes nothing. The members whose history
 /// includes it get `message.deleted`. Edits and deletions share the limit on editing: 30 a minute
 /// per person.
 #[utoipa::path(
@@ -268,10 +276,19 @@ pub(crate) async fn delete(
     state
         .rate_limiter()
         .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
-    if target.facts.deleted {
+    // Already erased by its author: nothing to do. A moderator's removal kept the content
+    // (unseen): the author's deletion erases it now, and it stays "Removed by a moderator".
+    if target.facts.deleted && !target.removed_by_moderator {
         return Ok(StatusCode::NO_CONTENT);
     }
-    erase(&mut tx, member.conversation, target.id, auth.user.id).await?;
+    erase(
+        &mut tx,
+        member.conversation,
+        target.id,
+        auth.user.id,
+        target.removed_by_moderator,
+    )
+    .await?;
     tx.commit().await?;
     state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
@@ -280,15 +297,19 @@ pub(crate) async fn delete(
 /// Deletes message `id` of `conversation` as its author `by`, who holds it: its body, quote and
 /// edit time are erased, its reactions and attachment rows deleted (a trigger marks the media for
 /// the clean-up to purge), and the members whose history includes it hear `message.deleted`.
+/// One a moderator already `removed` is erased the same way but stays the moderator's removal
+/// (its time and remover kept), and nobody hears anything: it was a tombstone already.
 async fn erase(
     conn: &mut PgConnection,
     conversation: Uuid,
     id: Uuid,
     by: Uuid,
+    removed: bool,
 ) -> Result<(), sqlx::Error> {
     let (seq, deleted_at): (i64, OffsetDateTime) = sqlx::query_as(
         "update chat_messages \
-         set body = '', reply_to_id = null, edited_at = null, deleted_at = now(), deleted_by = $2 \
+         set body = '', reply_to_id = null, edited_at = null, \
+             deleted_at = coalesce(deleted_at, now()), deleted_by = coalesce(deleted_by, $2) \
          where id = $1 \
          returning seq, deleted_at",
     )
@@ -304,6 +325,9 @@ async fn erase(
         .bind(id)
         .execute(&mut *conn)
         .await?;
+    if removed {
+        return Ok(());
+    }
     realtime::emit(
         conn,
         [(

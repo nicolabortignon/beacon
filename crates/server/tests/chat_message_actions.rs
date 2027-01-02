@@ -927,7 +927,8 @@ async fn only_authors_delete_and_only_while_they_see_it(db: PgPool) {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(body["detail"], "Only its author can delete a message.");
     }
-    // A moderator's removal stays a moderator's: the author's deletion changes nothing.
+    // A moderator's removal stays a moderator's, even once its author deletes it too (which
+    // erases what's left of it: see `deleting_a_removed_message_erases_it_and_it_stays_removed`).
     removed_by_a_moderator(&app, &ada, &owner, &chat, &rude).await;
     assert_eq!(
         app.send(delete(&bo, &chat, &rude)).await.status(),
@@ -964,6 +965,116 @@ async fn only_authors_delete_and_only_while_they_see_it(db: PgPool) {
     app.deactivate(&bo).await;
     assert_eq!(
         app.send(delete(&ada, &direct, &said)).await.status(),
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn deleting_a_removed_message_erases_it_and_it_stays_removed(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let chat = app.group_chat(&ada, &[&bo], None).await;
+    let earlier = app.say(&bo, &chat, "Earlier").await;
+    let notes = app.upload(&ada, "notes.pdf", PDF).await;
+    let message = sent(
+        &app,
+        &ada,
+        &chat,
+        json!({"body": "Rude", "replyToId": earlier["id"], "attachments": [{"id": notes["id"]}]}),
+    )
+    .await;
+    let (status, _) = answer(app.send(edit(&ada, &chat, &message, "Ruder")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        app.send(react(&bo, &chat, &message, "sad")).await.status(),
+        StatusCode::OK
+    );
+    removed_by_a_moderator(&app, &bo, &owner, &chat, &message).await;
+    let case: Uuid = sqlx::query_scalar("select id from moderation_cases where content_id = $1")
+        .bind(id_of(&message))
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    let outbox_before: i64 = sqlx::query_scalar("select coalesce(max(id), 0) from realtime_outbox")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        app.send(delete(&ada, &chat, &message)).await.status(),
+        StatusCode::NO_CONTENT
+    );
+
+    // Its content is erased; it stays the moderator's removal.
+    let (body, reply_to, edited, removed, deleted_by): (
+        String,
+        Option<Uuid>,
+        bool,
+        bool,
+        Option<Uuid>,
+    ) = sqlx::query_as(
+        "select body, reply_to_id, edited_at is not null, removed_by_moderator, deleted_by \
+         from chat_messages where id = $1",
+    )
+    .bind(id_of(&message))
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        (body.as_str(), reply_to, edited, removed),
+        ("", None, false, true)
+    );
+    assert_eq!(deleted_by, Some(owner.id));
+    let left: i64 = sqlx::query_scalar(
+        "select (select count(*) from chat_reactions where message_id = $1) \
+              + (select count(*) from chat_message_attachments where message_id = $1)",
+    )
+    .bind(id_of(&message))
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(
+        as_seen_by(&app, &bo, &chat, &message).await["removedByModerator"],
+        true
+    );
+    // Readers had a tombstone already: nobody is told anything.
+    let told: i64 = sqlx::query_scalar("select count(*) from realtime_outbox where id > $1")
+        .bind(outbox_before)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(told, 0);
+    // Its file goes with the clean-up.
+    let media = app.state.media().unwrap().clone();
+    let purged = cleanup::run(&app.db, &media).await.unwrap().unwrap();
+    assert_eq!(purged.purged_chat_attachments, 1);
+    let id = notes["id"].as_str().unwrap();
+    let file = app
+        .media_root()
+        .join("objects")
+        .join(&id[id.len() - 2..])
+        .join(id);
+    assert!(!file.exists(), "the file is purged");
+    // Moderators keep what the report took.
+    let (status, opened) = answer(
+        app.send(owner.get(&format!("/api/v1/moderation/cases/{case}")))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    assert_eq!(opened["snapshots"][0]["body"], "Ruder");
+    assert_eq!(
+        opened["snapshots"][0]["attachments"][0]["name"],
+        "notes.pdf"
+    );
+    assert_eq!(opened["live"]["state"], "removed");
+    // Again: nothing changes.
+    assert_eq!(
+        app.send(delete(&ada, &chat, &message)).await.status(),
         StatusCode::NO_CONTENT
     );
 }
