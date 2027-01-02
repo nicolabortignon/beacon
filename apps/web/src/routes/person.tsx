@@ -21,6 +21,7 @@ import {MessageButton} from '../chat/MessageButton';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatLocalTime} from '../lib/format';
 import {problemOf} from '../lib/http';
+import {directoryHref} from '../lib/links';
 import {profileQuery, roleLine} from '../lib/people';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {PersonLink} from '../people/PersonLink';
@@ -130,7 +131,7 @@ function Profile({person}: {person: UserProfile}) {
           <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} size="L" />
           <div className={style({flexGrow: 1, minWidth: 0})}>
             <PageHeading styles={heading}>{person.displayName}</PageHeading>
-            {roleLine(person) && <p className={subtitle}>{roleLine(person)}</p>}
+            {roleLine(person) && <RoleLine person={person} />}
             {(person.pronouns || role) && (
               <div className={tags}>
                 {person.pronouns && <span className={mono}>{person.pronouns}</span>}
@@ -172,7 +173,14 @@ function Profile({person}: {person: UserProfile}) {
             label="Email"
             value={<Link href={`mailto:${person.email}`}>{person.email}</Link>}
           />
-          {person.location && <LabeledValue label="Location" value={person.location} />}
+          {person.location && (
+            <LabeledValue
+              label="Location"
+              value={
+                <Link href={directoryHref({location: person.location})}>{person.location}</Link>
+              }
+            />
+          )}
           {localTime && (
             <LabeledValue
               label="Local time"
@@ -186,6 +194,25 @@ function Profile({person}: {person: UserProfile}) {
         </div>
       </PageSection>
     </PageLayout>
+  );
+}
+
+/**
+ * "Software Engineer · Engineering" under the person's name, the department a link to the
+ * directory filtered by it (Canopus). Secondary, so the header stays calm: a neutral, underlined
+ * link in the line's own font.
+ */
+function RoleLine({person: {jobTitle, department}}: {person: UserProfile}) {
+  return (
+    <p className={subtitle}>
+      {jobTitle}
+      {jobTitle && department && ' · '}
+      {department && (
+        <Link variant="secondary" href={directoryHref({department})}>
+          {department}
+        </Link>
+      )}
+    </p>
   );
 }
 
