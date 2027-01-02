@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A group conversation's people against a stand-in server: loaded on opening and on pull to refresh,
 // and fetched again when the conversation changes (Bellatrix: `conversation.updated`, as the chat
-// routing signals it), on resync, and when the reader is removed.
+// routing signals it), once per change, on resync, and when the reader is removed.
 
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -51,17 +51,27 @@ describe('useConversationPeople', () => {
     expect(state.status === 'loaded' ? state.members.at(-1) : null).toEqual(added);
   });
 
-  it('fetches them again on resync, when the conversation is fetched again, and when the reader is removed', async () => {
+  it('fetches them once per change: the conversation fetched again afterwards changes nothing', async () => {
+    const { signals, fetches } = setup();
+    await fetches()[0]!.answer(200, { items: [member(me)] });
+    // `conversation.updated` signals at once, and the thread's screen then fetches the conversation
+    // again and passes it on: the people were already on their way.
+    act(() => signals.emit({ type: 'updated', conversationId: 'k-2' }));
+    act(() => signals.emit({ type: 'conversation', conversation: groupConversation() }));
+    expect(fetches()).toHaveLength(2);
+    expect(fetches()[1]!.signal.aborted).toBe(false);
+  });
+
+  it('fetches them again on resync, and when the reader is removed', async () => {
     const { hook, signals, fetches } = setup();
     await fetches()[0]!.answer(200, { items: [member(me)] });
     act(() => signals.emit({ type: 'resync' }));
-    act(() => signals.emit({ type: 'conversation', conversation: groupConversation() }));
-    act(() => signals.emit({ type: 'conversation', conversation: groupConversation({ id: 'k-8' }) }));
+    act(() => signals.emit({ type: 'removed', conversationId: 'k-8' }));
     act(() => signals.emit({ type: 'removed', conversationId: 'k-2' }));
-    expect(fetches()).toHaveLength(4);
+    expect(fetches()).toHaveLength(3);
     // A newer fetch calls off the one before it, so an older answer can't land last.
-    expect(fetches().slice(1, 3).every((request) => request.signal.aborted)).toBe(true);
-    await fetches()[3]!.answer(404, notFound);
+    expect(fetches()[1]!.signal.aborted).toBe(true);
+    await fetches()[2]!.answer(404, notFound);
     expect(hook.result.current.state).toMatchObject({ status: 'error', error: { code: 'not_found' } });
   });
 

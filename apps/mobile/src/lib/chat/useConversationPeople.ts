@@ -1,7 +1,7 @@
 // A group conversation's people against React and the network, for its People screen: loaded on
 // opening and on pull to refresh, and fetched again quietly whenever the conversation changes
 // (Bellatrix: `conversation.updated`, which the chat routing passes on at once as an `updated`
-// signal), when it's fetched again, on resync, and when the reader is removed (which answers 404).
+// signal), on resync, and when the reader is removed (which answers 404).
 
 import type { ConversationMember } from '@beacon/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -24,14 +24,17 @@ export interface ConversationPeople {
   readonly reload: () => void;
 }
 
-/** Whether `signal` means the people in conversation `id` may have changed. */
+/**
+ * Whether `signal` means the people in conversation `id` may have changed. The conversation fetched
+ * again (`conversation`) isn't one: every change to its people on the server also sends
+ * `conversation.updated` (`updated`), which has already fetched them, and a conversation is fetched
+ * again for much that leaves its people as they were.
+ */
 function changesPeople(signal: ChatSignal, id: string): boolean {
   switch (signal.type) {
     case 'updated':
     case 'removed':
       return signal.conversationId === id;
-    case 'conversation':
-      return signal.conversation.id === id;
     case 'resync':
       return true;
     default:
