@@ -83,7 +83,7 @@ export function SecuritySettingsPage() {
       }
       actions={
         <Button variant="secondary" onPress={() => signOut.mutate()} isPending={signOut.isPending}>
-          Sign out
+          Sign out of this device
         </Button>
       }>
       <PageSection heading="Signed-in devices" headingRef={devicesHeading}>
