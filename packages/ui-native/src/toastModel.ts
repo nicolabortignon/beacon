@@ -1,6 +1,7 @@
 // Pure Toast logic (no React Native runtime imports, so it can be unit-tested in Node): the queue,
-// which toasts close themselves and when, what screen readers hear, the colours and icons, and where
-// the toast sits above the tab bar and the keyboard.
+// which toasts close themselves and when, what screen readers hear, the colours and icons, where the
+// toast sits above the tab bar and the keyboard, and which region draws it when a modal screen
+// covers the root one.
 
 import type { ColorPalette } from '@beacon/tokens';
 import type { GlyphName } from './Glyph';
@@ -238,6 +239,51 @@ export function toastControls(queue: ToastQueue): ToastControls {
     showToast: (variant, message, options) => queue.add(variant, message, options),
     clearToasts: () => queue.clear(),
   };
+}
+
+/**
+ * Which region draws the toasts. The provider's root region does, at the bottom of the window, unless
+ * a screen drawn over it (an iOS modal) has claimed them for its own region while it's on show: the
+ * latest claim wins, and when it lets go the one before takes over, or the root region again. Only
+ * one region draws at a time, so a toast is never on screen, or announced, twice.
+ */
+export class ToastRegions {
+  private claims: readonly symbol[] = [];
+  private readonly listeners = new Set<() => void>();
+
+  /** The region that draws the toasts, or null for the root region. */
+  readonly getOwner = (): symbol | null => this.claims[this.claims.length - 1] ?? null;
+
+  /** Listens for another region taking the toasts; returns the unsubscribe function. */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** A screen's region takes the toasts (back, if it had them before); returns the function that lets go. */
+  claim(region: symbol): () => void {
+    this.update([...this.claims.filter((claim) => claim !== region), region]);
+    return () => this.update(this.claims.filter((claim) => claim !== region));
+  }
+
+  private update(claims: readonly symbol[]): void {
+    const before = this.getOwner();
+    this.claims = claims;
+    if (this.getOwner() === before) return;
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
+/**
+ * Whether a stack screen presented this way is drawn over the root toast region, so needs a region of
+ * its own (`ScreenToastRegion`). On iOS every modal presentation (`modal`, `fullScreenModal`,
+ * `pageSheet`, `formSheet` and the transparent and contained ones) is, and a push (`card`, the
+ * default) isn't. Android draws modal screens in the stack, under the root region, so none is.
+ */
+export function presentationCoversToasts(presentation: string | undefined, os: string): boolean {
+  return os === 'ios' && presentation !== undefined && presentation !== 'card';
 }
 
 export interface ToastColors {

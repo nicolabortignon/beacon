@@ -494,6 +494,8 @@ The web labels them "Deleted a group" and "Restored a group".
 
 ## Follow-ups
 
+- **A group moderator's decision racing a group delete** (the second security review of part 2, 2027-01-02, judged acceptable): a post removal and a dismissal don't hold the group row, so a delete committing between the decision's last check (`queue::load_case`) and its commit lets it through, as it would have a moment earlier. To close it: take `select 1 from groups where id = $1 for share` before locking the post in `moderation/actions.rs` `lock_item` (the comment branch already does), and before `open_case` for dismissals (group, then post, then case). Also untested but safe by the locks: deleted at a restore's pre-check, restored by someone else before its lock, answering `404` under it.
+
 - **Bulk actions** (archive or appoint for several groups): as Enif, S2 `ActionBar` needs a table with a height.
 - **Removing or demoting a group's admins** from the console: their fellow admins can today; oversight may need it for a group run badly (with a notification to them).
 - ~~Telling the new admin~~: done in part 2 (decision 11).
