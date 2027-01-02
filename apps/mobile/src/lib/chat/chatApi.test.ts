@@ -122,12 +122,21 @@ describe('messages', () => {
     expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [message(1)], olderCursor: null } });
   });
 
-  it('reads messages’ attachments in order, takes a message without them as having none, and drops one with a malformed one', async () => {
+  it('reads messages’ attachments in order, and takes a message without them as having none', async () => {
     const withBoth = message(1, ada, { body: '', attachments: [photo('m-1', 'A cat'), file('m-2')] });
     const { attachments: _attachments, ...older } = message(2);
-    const broken = { ...message(3), attachments: [photo('m-3'), { id: 'm-4' }] };
-    const { api } = clientAnswering(200, { items: [withBoth, older, broken], olderCursor: null });
+    const { api } = clientAnswering(200, { items: [withBoth, older], olderCursor: null });
     expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [withBoth, message(2)], olderCursor: null } });
+  });
+
+  it('drops a malformed attachment but keeps its message and the others, text included', async () => {
+    const broken = { ...message(3), attachments: [photo('m-3'), { id: 'm-4' }, { ...photo('m-5'), altText: null }, file('m-6')] };
+    const notAList = { ...message(4), attachments: 'm-7' };
+    const { api } = clientAnswering(200, { items: [broken, notAList], olderCursor: null });
+    expect(await listMessages(api, 'k-1', {})).toEqual({
+      ok: true,
+      data: { items: [message(3, ada, { attachments: [photo('m-3'), file('m-6')] }), message(4)], olderCursor: null },
+    });
   });
 
   it('sends with an Idempotency-Key', async () => {
