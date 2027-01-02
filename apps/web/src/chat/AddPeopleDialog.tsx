@@ -146,7 +146,7 @@ export function AddPeopleDialog({
               <Content>{failure}</Content>
             </InlineAlert>
           )}
-          {members.isError && (
+          {members.isError && !members.data && (
             // Only the few people the conversation names are left out of the matches.
             <InlineAlert variant="notice">
               <Heading>The people in this conversation couldn’t be loaded</Heading>
