@@ -191,12 +191,18 @@ export function moderationCasesQuery(status: CaseStatus) {
   });
 }
 
-/** One case in full. */
+/**
+ * One case in full. Fetching a chat message's case is audited as a look each time, so it's fetched
+ * only when the page asks for it (and again when someone else decided it first), never because
+ * the window regained focus or the connection came back.
+ */
 export function moderationCaseQuery(id: string) {
   return queryOptions({
     queryKey: moderationKeys.detail(id),
     queryFn: ({signal}) => moderationApi.get(id, signal),
-    staleTime: MODERATION_CASE_STALE_MS
+    staleTime: MODERATION_CASE_STALE_MS,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false
   });
 }
 

@@ -153,6 +153,10 @@ export function ModerationCasePage() {
   const {caseId} = useParams({from: '/shell/moderation/$caseId'});
   const query = useModerationCase(caseId);
 
+  // A case once loaded stays on screen even when fetching it again fails (after someone else
+  // decided it first, say): the error shows only when there's no case, so a decision being written
+  // isn't lost.
+  if (query.data) return <CaseView moderationCase={query.data} />;
   if (query.isPending) {
     return (
       <PageLayout title="Report" heading="Loading report…">
@@ -160,32 +164,29 @@ export function ModerationCasePage() {
       </PageLayout>
     );
   }
-  if (query.isError) {
-    const notFound = problemOf(query.error)?.status === 404;
-    return (
-      <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-        <title>{`${notFound ? 'Report not found' : 'Report unavailable'} · Beacon`}</title>
-        <IllustratedMessage>
-          <PageHeading>
-            {notFound ? 'This report isn’t available' : 'This report couldn’t be loaded'}
-          </PageHeading>
-          <Content>{notFound ? CASE_GONE_MESSAGE : errorMessage(query.error)}</Content>
-          <ButtonGroup>
-            {notFound ? (
-              <LinkButton href="/moderation" variant="secondary">
-                Go to Reports
-              </LinkButton>
-            ) : (
-              <Button variant="secondary" onPress={() => void query.refetch()}>
-                Try again
-              </Button>
-            )}
-          </ButtonGroup>
-        </IllustratedMessage>
-      </div>
-    );
-  }
-  return <CaseView moderationCase={query.data} />;
+  const notFound = problemOf(query.error)?.status === 404;
+  return (
+    <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
+      <title>{`${notFound ? 'Report not found' : 'Report unavailable'} · Beacon`}</title>
+      <IllustratedMessage>
+        <PageHeading>
+          {notFound ? 'This report isn’t available' : 'This report couldn’t be loaded'}
+        </PageHeading>
+        <Content>{notFound ? CASE_GONE_MESSAGE : errorMessage(query.error)}</Content>
+        <ButtonGroup>
+          {notFound ? (
+            <LinkButton href="/moderation" variant="secondary">
+              Go to Reports
+            </LinkButton>
+          ) : (
+            <Button variant="secondary" onPress={() => void query.refetch()}>
+              Try again
+            </Button>
+          )}
+        </ButtonGroup>
+      </IllustratedMessage>
+    </div>
+  );
 }
 
 function CaseView({moderationCase}: {moderationCase: ModerationCase}) {
