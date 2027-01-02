@@ -44,7 +44,8 @@ import {
   directoryQuery,
   facetsQuery,
   filterChoices,
-  roleLine
+  roleLine,
+  spelledFilters
 } from '../lib/people';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useAnnounceResults} from '../lib/useAnnounceResults';
@@ -177,6 +178,8 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
   const facets = useQuery(choices);
   // Loading the first time, or with one list kept from the last answer (see facetsQuery).
   const choicesLoading = facets.isPending || facets.isPlaceholderData;
+  // The filters in use as the pickers spell them, for the tags, the list's name and what's said.
+  const shown = spelledFilters(filters, facets.data);
   const pickersRef = useRef<HTMLDivElement>(null);
   // "Try again": the filters whose choices it asks for again, and why they failed. Asking again
   // forgets the error (the query is pending once more), so the alert keeps it, its button pending
@@ -211,7 +214,7 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
     {q, department: filters.department, location: filters.location},
     directory.isSuccess ? people.length : undefined,
     directory.hasNextPage,
-    directoryAnnouncement(q, filters)
+    directoryAnnouncement(q, shown)
   );
 
   return (
@@ -262,7 +265,7 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
           </div>
         )}
         {isFiltered && (
-          <FiltersInUse filters={filters} onRemove={removeFilters} onClear={clearFilters} />
+          <FiltersInUse filters={shown} onRemove={removeFilters} onClear={clearFilters} />
         )}
       </search>
       {directory.isError && people.length === 0 ? (
@@ -277,13 +280,13 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
         </IllustratedMessage>
       ) : (
         <PeopleList
-          label={directoryLabel(q, filters)}
+          label={directoryLabel(q, shown)}
           items={people}
           loadingState={directory.isPending ? 'loading' : 'idle'}
           emptyState={
             isFiltered ? (
               <IllustratedMessage>
-                <Heading>{directoryNobody(q, filters)}</Heading>
+                <Heading>{directoryNobody(q, shown)}</Heading>
                 <Content>
                   {q
                     ? 'Try other filters or another search, or clear the filters.'
@@ -297,14 +300,14 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
               </IllustratedMessage>
             ) : q ? (
               <IllustratedMessage>
-                <Heading>{directoryNobody(q, filters)}</Heading>
+                <Heading>{directoryNobody(q, shown)}</Heading>
                 <Content>
                   Check the spelling, or search for a name, email address, job title or department.
                 </Content>
               </IllustratedMessage>
             ) : (
               <IllustratedMessage>
-                <Heading>{directoryNobody(q, filters)}</Heading>
+                <Heading>{directoryNobody(q, shown)}</Heading>
                 <Content>
                   {isAdmin
                     ? 'Invite your colleagues from Admin, and they’ll appear here once they join.'

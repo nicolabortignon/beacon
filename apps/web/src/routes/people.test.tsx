@@ -573,7 +573,9 @@ describe('directory filters', () => {
     ).toBeDefined();
     await waitFor(() => expect(picker('Department').textContent).toContain('Engines'));
     expect(picker('Location').textContent).toContain('Atlantis');
-    expect(tags()).toEqual(['Department: engines', 'Location: Atlantis']);
+    // The tags and the list's name spell it as the pickers do, once the choices list it.
+    expect(tags()).toEqual(['Department: Engines', 'Location: Atlantis']);
+    expect(screen.getByRole('grid', {name: 'People in Engines, Atlantis'})).toBeDefined();
   });
 
   it('leaves out filters the server would refuse, rather than failing', async () => {

@@ -84,6 +84,25 @@ export function directoryFiltersFrom(search: Record<string, unknown>): {
   return {department, location};
 }
 
+/**
+ * The filters in use as the choices spell them ("Engines" for "engines" typed into the address),
+ * for the tags, the list's name and what's said about it, so they match the pickers. A value the
+ * choices don't list keeps its own spelling.
+ */
+export function spelledFilters(
+  filters: DirectoryFilters,
+  facets: ShownFacets | undefined
+): DirectoryFilters {
+  const spell = (value: string | undefined, listed: DirectoryFacet[] | undefined) =>
+    value === undefined
+      ? undefined
+      : (listed?.find(facet => facet.value.toLowerCase() === value.toLowerCase())?.value ?? value);
+  return {
+    department: spell(filters.department, facets?.departments),
+    location: spell(filters.location, facets?.locations)
+  };
+}
+
 /** What the list holds after "People": " in Engines, London, matching “ada”", or nothing. */
 function directoryScope(q: string, filters: DirectoryFilters): string {
   const where = directoryFiltersText(filters);

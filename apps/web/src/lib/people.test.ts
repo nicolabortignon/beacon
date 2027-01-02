@@ -12,7 +12,8 @@ import {
   directoryQuery,
   facetsQuery,
   FACETS_STALE_MS,
-  filterChoices
+  filterChoices,
+  spelledFilters
 } from './people';
 
 function client() {
@@ -199,6 +200,32 @@ describe('filterChoices', () => {
   it('never takes a value for “All”', () => {
     const {choices} = filterChoices([{value: ALL_CHOICE, count: 2}], undefined);
     expect(choices[0]?.key).not.toBe(ALL_CHOICE);
+  });
+});
+
+describe('spelledFilters', () => {
+  const facets = {
+    departments: [{value: 'Engines', count: 42}],
+    locations: [{value: 'London', count: 12}]
+  };
+
+  it('spells each filter in use as the choices do, whatever its case', () => {
+    expect(spelledFilters({department: 'engines', location: 'LONDON'}, facets)).toEqual({
+      department: 'Engines',
+      location: 'London'
+    });
+  });
+
+  it('keeps the spelling of a value the choices don’t list, or before they arrive', () => {
+    expect(spelledFilters({department: 'engines', location: 'Atlantis'}, undefined)).toEqual({
+      department: 'engines',
+      location: 'Atlantis'
+    });
+    const departmentsOnly = {departments: facets.departments, locations: undefined};
+    expect(spelledFilters({location: 'Atlantis'}, departmentsOnly)).toEqual({
+      department: undefined,
+      location: 'Atlantis'
+    });
   });
 });
 
