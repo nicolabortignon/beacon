@@ -35,6 +35,8 @@ export function memberOf(
     role: 'member',
     joinedAt: '2026-12-31T09:00:00Z',
     active: true,
+    history: 'from_start',
+    addedBy: null,
     ...fields
   };
 }
@@ -50,7 +52,14 @@ export function messageFixture(
     author: summaryOf(member),
     body: `Message number ${n}`,
     attachments: [],
+    replyTo: null,
+    reactions: {
+      counts: {like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0},
+      total: 0,
+      viewerReaction: null
+    },
     createdAt: messageTime(n),
+    editedAt: null,
     deletedAt: null,
     removedByModerator: false,
     ...fields
@@ -94,7 +103,13 @@ export function directFixture(n = 1, fields: Partial<Conversation> = {}): Conver
     lastReadMessageId: messageId(1),
     createdAt: '2026-12-31T09:00:00Z',
     lastActivityAt: messageTime(1),
-    viewer: {canSend: true, canRename: false, canManageMembers: false, canLeave: false},
+    viewer: {
+      canSend: true,
+      canRename: false,
+      canManageMembers: false,
+      canLeave: false,
+      history: 'from_start'
+    },
     ...fields
   };
 }
@@ -120,7 +135,13 @@ export function groupChatFixture(n = 2, fields: Partial<Conversation> = {}): Con
     lastReadMessageId: messageId(2),
     createdAt: '2026-12-31T09:00:00Z',
     lastActivityAt: messageTime(2),
-    viewer: {canSend: true, canRename: true, canManageMembers: true, canLeave: true},
+    viewer: {
+      canSend: true,
+      canRename: true,
+      canManageMembers: true,
+      canLeave: true,
+      history: 'from_start'
+    },
     ...fields
   };
 }

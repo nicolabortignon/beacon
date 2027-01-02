@@ -238,7 +238,7 @@ describe('group page', () => {
     });
 
     expect(
-      await screen.findByRole('heading', {name: 'Only members can see posts in Leadership'})
+      await screen.findByRole('heading', {name: 'You need to be a member to see posts in Leadership'})
     ).toBeDefined();
     await user.click(screen.getByRole('button', {name: 'Ask to join'}));
 
@@ -449,7 +449,7 @@ describe('group page', () => {
       );
 
       expect(
-        await screen.findByRole('heading', {name: 'Only members can see posts in Board'})
+        await screen.findByRole('heading', {name: 'You need to be a member to see posts in Board'})
       ).toBeDefined();
       expect(screen.queryByRole('feed', {name: 'Posts in Board'})).toBeNull();
       expect(cachedIds(queryClient)).toEqual({
@@ -528,7 +528,7 @@ describe('group page', () => {
       );
 
       expect(
-        await screen.findByRole('heading', {name: 'Only members can see posts in Board'})
+        await screen.findByRole('heading', {name: 'You need to be a member to see posts in Board'})
       ).toBeDefined();
       expect(screen.queryByRole('feed', {name: 'Posts in Board'})).toBeNull();
       await waitFor(() =>
@@ -651,6 +651,18 @@ describe('group page', () => {
     expect(screen.getByText('All members')).toBeDefined();
     expect(router.state.location.search).toEqual({tab: 'about'});
   });
+
+  it('says on its About tab who can find a secret group and read it', async () => {
+    const {user} = renderGroup(groupFixture(12, {name: 'Board', privacy: 'secret'}));
+
+    await user.click(await screen.findByRole('tab', {name: 'About'}));
+
+    expect(
+      await screen.findByText(
+        'Secret. Only members and the organisation’s owners and admins can find the group, see who’s in it and read its posts.'
+      )
+    ).toBeDefined();
+  });
 });
 
 describe('group page on wide screens', () => {
@@ -701,6 +713,22 @@ describe('group page on wide screens', () => {
     ).toBe(`/groups/${design.id}?tab=members`);
     // After the posts, in reading and focus order as on screen.
     expect(feed.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('takes Control+End from the posts to the first link beside them, from 1280px', async () => {
+    setScreenWidth(1280);
+    const {user} = renderGroup(design, firstMembers);
+    const feed = await screen.findByRole('feed', {name: 'Posts in Design'});
+    const [first] = within(feed).getAllByRole('article');
+    const side = screen.getByRole('region', {name: 'About Design'});
+
+    act(() => first!.focus());
+    await user.keyboard('{Control>}{End}{/Control}');
+
+    // The feed's way out past the posts still to come: the first thing to focus after it.
+    expect(document.activeElement).toBe(
+      within(side).getByRole('link', {name: 'More about this group'})
+    );
   });
 
   it('shows only the posts below 1280px, without loading the side column', async () => {

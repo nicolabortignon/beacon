@@ -1317,6 +1317,204 @@ async fn removal_purges_real_peoples_attachments_in_chats_that_go(db: PgPool) {
     assert_eq!(fetched.status(), StatusCode::OK);
 }
 
+/// Sample chats show every state of a message (Bellatrix part 4): in the owner's group, an edited
+/// message, a tombstone and a reply, and reactions from sample people.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn sample_chats_have_reactions_replies_an_edit_and_a_deletion(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    add(&app, &owner, 50).await;
+    let group: Uuid = sqlx::query_scalar(
+        "select c.id from conversations c join conversation_members m on m.conversation_id = c.id \
+         where c.is_sample and c.kind = 'group' and m.user_id = $1",
+    )
+    .bind(owner.id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+
+    let (status, page) = answer(
+        app.send(owner.get(&format!("/api/v1/conversations/{group}/messages?limit=50")))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let messages = page["items"].as_array().unwrap();
+    let edited: Vec<&Value> = messages
+        .iter()
+        .filter(|m| !m["editedAt"].is_null())
+        .collect();
+    let deleted: Vec<&Value> = messages
+        .iter()
+        .filter(|m| !m["deletedAt"].is_null())
+        .collect();
+    let replies: Vec<&Value> = messages
+        .iter()
+        .filter(|m| !m["replyTo"].is_null())
+        .collect();
+    assert_eq!((edited.len(), deleted.len(), replies.len()), (1, 1, 1));
+    assert_eq!(deleted[0]["body"], "");
+    assert_eq!(deleted[0]["removedByModerator"], false);
+    assert_eq!(replies[0]["replyTo"]["state"], "visible");
+    assert_eq!(replies[0]["replyTo"]["id"], edited[0]["id"]);
+    assert!(replies[0]["replyTo"]["excerpt"].is_string());
+    // Sample people react, and sample data never reacts in the owner's name.
+    let (reactions, owners): (i64, i64) =
+        sqlx::query_as("select count(*), count(*) filter (where user_id = $1) from chat_reactions")
+            .bind(owner.id)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert!(reactions > 0);
+    assert_eq!(owners, 0);
+    let deleted_by: Option<Uuid> =
+        sqlx::query_scalar("select deleted_by from chat_messages where id = $1")
+            .bind(id_of(deleted[0]))
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        deleted_by,
+        Some(id_of(&deleted[0]["author"])),
+        "its author's deletion"
+    );
+
+    remove(&app, &owner).await;
+    assert_eq!(
+        scalar(&app.db, "select count(*) from chat_reactions").await,
+        0
+    );
+}
+
+/// Removing sample data takes sample people's reactions wherever they are, and their messages
+/// from chats that stay (telling the members with `message.deleted`); a real reply to one keeps
+/// its text and loses the quote, and real reactions on real messages stay.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn removal_takes_sample_reactions_and_messages_and_real_replies_lose_the_quote(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Member", "member").await;
+    let bo = app.person("Bo Member", "member").await;
+    add(&app, &owner, 50).await;
+    let sample: Uuid = sqlx::query_scalar(
+        "select id from users where is_sample and status = 'active' order by id limit 1",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let (status, group) = answer(
+        app.send(
+            ada.post("/api/v1/conversations")
+                .json(json!({"memberIds": [bo.id, sample]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{group}");
+    let group_id = id_of(&group);
+    let messages_uri = format!("/api/v1/conversations/{group_id}/messages");
+    let (status, first) = answer(
+        app.send(ada.post(&messages_uri).json(json!({"body": "Who's in?"})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    // Sample people can't sign in: their words and reactions are written as sample data would.
+    let sample_message = Uuid::now_v7();
+    sqlx::query(
+        "with next as (update conversations set last_seq = last_seq + 1 where id = $2 \
+                       returning last_seq) \
+         insert into chat_messages (id, conversation_id, seq, author_id, body) \
+         select $1, $2, last_seq, $3, 'Me!' from next",
+    )
+    .bind(sample_message)
+    .bind(group_id)
+    .bind(sample)
+    .execute(&app.db)
+    .await
+    .unwrap();
+    let sample_seq: i64 = sqlx::query_scalar("select seq from chat_messages where id = $1")
+        .bind(sample_message)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into chat_reactions (message_id, user_id, reaction) values ($1, $2, 'love')",
+    )
+    .bind(id_of(&first))
+    .bind(sample)
+    .execute(&app.db)
+    .await
+    .unwrap();
+    let (status, reply) = answer(
+        app.send(
+            bo.post(&messages_uri)
+                .json(json!({"body": "Great", "replyToId": sample_message})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    assert_eq!(reply["replyTo"]["state"], "visible");
+    for (person, message) in [(&bo, id_of(&first)), (&ada, sample_message)] {
+        let response = app
+            .send(person.put(
+                &format!("{messages_uri}/{message}/reaction"),
+                json!({"type": "like"}),
+            ))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    let outbox_before = scalar(&app.db, "select coalesce(max(id), 0) from realtime_outbox").await;
+
+    remove(&app, &owner).await;
+
+    let (status, page) = answer(app.send(ada.get(&messages_uri)).await).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "the sample message went: {page}");
+    assert_eq!(items[0]["id"], first["id"]);
+    assert_eq!(
+        items[0]["reactions"]["counts"]["love"], 0,
+        "the sample reaction went"
+    );
+    assert_eq!(
+        items[0]["reactions"]["counts"]["like"], 1,
+        "the real one stayed"
+    );
+    assert_eq!(items[1]["id"], reply["id"]);
+    assert_eq!(items[1]["body"], "Great");
+    assert_eq!(items[1]["replyTo"], Value::Null, "the quote went with it");
+    let deleted: Vec<(Option<Uuid>, Value)> = sqlx::query_as(
+        "select conversation_id, data from realtime_outbox \
+         where id > $1 and kind = 'message.deleted' order by id",
+    )
+    .bind(outbox_before)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(deleted.len(), 1, "{deleted:?}");
+    assert_eq!(deleted[0].0, Some(group_id));
+    assert_eq!(deleted[0].1["messageId"], json!(sample_message));
+    assert_eq!(deleted[0].1["seq"], json!(sample_seq));
+    assert_eq!(deleted[0].1["removedByModerator"], false);
+    // Ada's message lost the sample reaction: its readers get the counts again, once.
+    let recounted: Vec<(Option<Uuid>, Value)> = sqlx::query_as(
+        "select conversation_id, data from realtime_outbox \
+         where id > $1 and kind = 'message.reactions.changed' order by id",
+    )
+    .bind(outbox_before)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        recounted,
+        [(Some(group_id), json!({"messageId": first["id"]}))]
+    );
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_sample_admin_doesnt_count_as_a_real_groups_admin(db: PgPool) {
@@ -1669,6 +1867,38 @@ async fn deleting_people_finds_what_points_at_them_through_indexes(db: PgPool) {
         unindexed, small,
         "keys to people and comments without an index"
     );
+}
+
+/// Adding analyses every table it filled before it lets go of the run, so a removal (or anything
+/// else) right after it isn't planned on statistics from before, which may say the tables are
+/// empty. `last_analyze` is set only by an `ANALYZE` someone runs, never by autovacuum's.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn adding_analyses_every_table_it_filled(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let before = snapshot(&app.db).await;
+
+    add(&app, &owner, 50).await;
+
+    let after = snapshot(&app.db).await;
+    // Bar the one audit entry.
+    let filled: Vec<&str> = after
+        .iter()
+        .filter(|&(table, rows)| rows.len() > before.get(table).map_or(0, BTreeSet::len))
+        .map(|(table, _)| table.as_str())
+        .filter(|table| *table != "audit_log")
+        .collect();
+    assert!(filled.contains(&"post_views"), "{filled:?}");
+    let unanalysed: Vec<String> = sqlx::query_scalar(
+        "select relname::text from pg_stat_user_tables \
+         where relname = any($1) and last_analyze is null order by 1",
+    )
+    .bind(&filled)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(unanalysed, Vec::<String>::new(), "filled: {filled:?}");
 }
 
 /// Times adding and removing each size against the real database, for the report.
@@ -2265,7 +2495,11 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     ),
     (
         "chat_messages (deleted_by) -> users, on delete no action",
-        "sample people never moderate",
+        "sample people never moderate; their own deletions go with their messages",
+    ),
+    (
+        "chat_reactions (user_id) -> users, on delete no action",
+        "deleted, anywhere",
     ),
     (
         "comment_mentions (user_id) -> users, on delete no action",
@@ -2290,6 +2524,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "content_reports (reporter_id) -> users, on delete cascade",
         "sample people never report",
+    ),
+    (
+        "conversation_members (added_by) -> users, on delete set null",
+        "sample people never add anyone (they can't sign in); anyone shown as added by one stays",
     ),
     (
         "conversation_members (user_id) -> users, on delete no action",
@@ -2566,6 +2804,14 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "chat_message_attachments (message_id) -> chat_messages, on delete cascade",
         "deleted with their messages; a trigger marks the media for the clean-up to purge",
+    ),
+    (
+        "chat_messages (reply_to_id) -> chat_messages, on delete set null",
+        "real replies to sample messages keep their text and lose the quote",
+    ),
+    (
+        "chat_reactions (message_id) -> chat_messages, on delete cascade",
+        "deleted with their messages",
     ),
     (
         "moderation_cases (message_id) -> chat_messages, on delete set null",

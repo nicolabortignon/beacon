@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { jobLine, profileFacts, roleLabel } from './profile';
+import { factDirectoryLink, jobLine, profileFacts, roleLabel } from './profile';
 
 const NOW = Date.parse('2026-12-30T12:00:00Z');
 
@@ -38,5 +38,34 @@ describe('profileFacts', () => {
       { key: 'location', label: 'Location', value: 'London' },
       { key: 'time', label: 'Time zone', value: 'Mars/Base' },
     ]);
+  });
+
+  it('adds the department before the location when the profile links them to the directory', () => {
+    const user = { email: 'a@example.com', pronouns: null, department: 'Engines', location: 'London', timeZone: null };
+    expect(profileFacts(user, NOW, { withDepartment: true })).toEqual([
+      { key: 'email', label: 'Email', value: 'a@example.com' },
+      { key: 'department', label: 'Department', value: 'Engines' },
+      { key: 'location', label: 'Location', value: 'London' },
+    ]);
+    expect(profileFacts(user, NOW).map((fact) => fact.key)).toEqual(['email', 'location']);
+    expect(profileFacts({ ...user, department: ' ' }, NOW, { withDepartment: true }).map((fact) => fact.key)).toEqual(['email', 'location']);
+  });
+});
+
+describe('factDirectoryLink', () => {
+  it('opens the directory filtered by a department or a location', () => {
+    expect(factDirectoryLink({ key: 'department', label: 'Department', value: 'Engines' })).toEqual({
+      href: { pathname: '/people', params: { department: 'Engines' } },
+      hint: 'Shows everyone in Engines in the directory',
+    });
+    expect(factDirectoryLink({ key: 'location', label: 'Location', value: 'London' })).toEqual({
+      href: { pathname: '/people', params: { location: 'London' } },
+      hint: 'Shows everyone in London in the directory',
+    });
+  });
+
+  it('is null for the other facts', () => {
+    expect(factDirectoryLink({ key: 'email', label: 'Email', value: 'a@example.com' })).toBeNull();
+    expect(factDirectoryLink({ key: 'time', label: 'Time zone', value: 'Mars/Base' })).toBeNull();
   });
 });

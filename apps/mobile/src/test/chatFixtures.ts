@@ -1,7 +1,7 @@
 // Chat records for tests: people, conversations and messages, each a fresh object with the fields a
 // test cares about set. Only tests import this file.
 
-import type { Attachment, Conversation, ConversationMember, ConversationMessage, UserSummary } from '@beacon/core';
+import type { Attachment, Conversation, ConversationMember, ConversationMessage, ReactionSummary, UserSummary } from '@beacon/core';
 
 export const me: UserSummary = { id: 'u-me', displayName: 'Mo Reader', jobTitle: null, department: null, photo: null };
 export const ada: UserSummary = { id: 'u-ada', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: 'R&D', photo: null };
@@ -9,7 +9,7 @@ export const bo: UserSummary = { id: 'u-bo', displayName: 'Bo Diddley', jobTitle
 export const cy: UserSummary = { id: 'u-cy', displayName: 'Cy Twombly', jobTitle: null, department: null, photo: null };
 
 export function member(user: UserSummary, overrides: Partial<ConversationMember> = {}): ConversationMember {
-  return { user, role: 'member', joinedAt: '2027-01-01T08:00:00Z', active: true, ...overrides };
+  return { user, role: 'member', joinedAt: '2027-01-01T08:00:00Z', active: true, history: 'from_start', addedBy: null, ...overrides };
 }
 
 /** A UUIDv7-shaped id that sorts by `n`, as the server's do. */
@@ -59,10 +59,22 @@ export function message(n: number, author: UserSummary = ada, overrides: Partial
     author,
     body: `Message ${n}`,
     attachments: [],
+    replyTo: null,
+    reactions: noMessageReactions(),
     createdAt: `2027-01-01T10:${minute}:00Z`,
+    editedAt: null,
     deletedAt: null,
     removedByModerator: false,
     ...overrides,
+  };
+}
+
+/** A message's reactions when there are none. */
+export function noMessageReactions(): ReactionSummary {
+  return {
+    counts: { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 },
+    total: 0,
+    viewerReaction: null,
   };
 }
 
@@ -78,7 +90,7 @@ export function directConversation(overrides: Partial<Conversation> = {}): Conve
     lastReadMessageId: null,
     createdAt: '2027-01-01T08:00:00Z',
     lastActivityAt: '2027-01-01T08:00:00Z',
-    viewer: { canSend: true, canRename: false, canManageMembers: false, canLeave: false },
+    viewer: { canSend: true, canRename: false, canManageMembers: false, canLeave: false, history: 'from_start' },
     ...overrides,
   };
 }
@@ -95,7 +107,7 @@ export function groupConversation(overrides: Partial<Conversation> = {}): Conver
     lastReadMessageId: null,
     createdAt: '2027-01-01T08:00:00Z',
     lastActivityAt: '2027-01-01T08:00:00Z',
-    viewer: { canSend: true, canRename: false, canManageMembers: false, canLeave: true },
+    viewer: { canSend: true, canRename: false, canManageMembers: false, canLeave: true, history: 'from_start' },
     ...overrides,
   };
 }

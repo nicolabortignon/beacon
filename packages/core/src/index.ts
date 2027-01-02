@@ -12,6 +12,7 @@ export {
 export * from './accounts';
 export * from './auditLog';
 export * from './changelog';
+export * from './directory';
 export * from './groups';
 export * from './markdown';
 export * from './engagement';

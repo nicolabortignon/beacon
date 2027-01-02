@@ -1,6 +1,6 @@
 // Beacon's layout measures, in one place (Hadar, docs/plans/2027-01-02-hadar-full-width.md): the
 // readable line length, a grid of like items, and the page's side padding. Page widths themselves
-// (the 640px reading column, the 560px form, the side column) live only in `app/PageLayout.tsx`.
+// (the 800px reading column, the 560px form, the side column) live only in `app/PageLayout.tsx`.
 //
 // - S2 gap: S2 1.9.0 has no column grid or measure (Spectrum's grid pages were placeholders,
 //   playbook §2.3), so these are plain CSS for the style macro.
@@ -16,11 +16,15 @@
 //
 // It runs in Node while building, so it must not import anything.
 
-/** The readable measure: about 75 characters of Switzer (`ch` is the width of "0"). */
-const MEASURE = '66ch';
+/**
+ * The readable measure, one for all running text: 72ch, the owner's 72 per line (2027-01-02).
+ * `ch` is the width of "0", wider than an average letter, so a line holds about 80 characters of
+ * Switzer.
+ */
+const MEASURE = '72ch';
 
 /**
- * A readable line length for a block of running text, to spread into `style()`: at most 66ch.
+ * A readable line length for a block of running text, to spread into `style()`: at most 72ch.
  * With `within` (a CSS length, such as `'85%'`), the smaller of the two: `measure('85%')` caps a
  * chat bubble at 85% of its thread, and at the measure on a wide one.
  *

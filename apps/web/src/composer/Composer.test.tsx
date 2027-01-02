@@ -131,7 +131,9 @@ describe('PostComposer', () => {
     await user.click(screen.getByRole('button', {name: /Post in/}));
     await user.click(await screen.findByRole('option', {name: 'Leadership'}));
 
-    expect(descriptionOf(box)).toContain('Only members of Leadership can see this post.');
+    expect(descriptionOf(box)).toContain(
+      'Only members of Leadership and your organisation’s owners and admins can see this post.'
+    );
     expect(screen.queryByText('Choose a group to post in.')).toBeNull();
     await user.click(postButton());
     await waitFor(() => expect(api.calls(CREATE)[0]?.params.id).toBe(leadership.id));

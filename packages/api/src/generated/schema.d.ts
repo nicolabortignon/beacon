@@ -996,9 +996,12 @@ export interface paths {
         /**
          * Add people to a group conversation
          * @description Adds active people to a group conversation, as members. For its admins. Those already in it
-         *     are skipped. Newcomers see the messages sent from now on, not the ones before. Each newcomer
-         *     gets `conversation.membership.changed`, and the members `conversation.updated`. Shares the
-         *     limit on editing: 30 a minute per person.
+         *     are skipped, and keep what they can read. Newcomers see the messages sent from now on, not the
+         *     ones before, unless `shareHistory` is `true`: then they can read the chat's history too, as
+         *     far back as the caller can, arriving already read. Everyone sees the choice, and who made it,
+         *     in each newcomer's `history` and `addedBy`. Nothing from before is sent to them live: they
+         *     load it in pages. Each newcomer gets `conversation.membership.changed`, and the members
+         *     `conversation.updated`. Shares the limit on editing: 30 a minute per person.
          */
         post: operations["addConversationMembers"];
         delete?: never;
@@ -1049,8 +1052,8 @@ export interface paths {
         /**
          * A conversation's messages
          * @description The messages of one of the caller's conversations that they can see (those sent since they
-         *     joined): the newest page first, oldest first within each page. `olderCursor` loads the page
-         *     before.
+         *     joined, or since where the history shared with them starts): the newest page first, oldest
+         *     first within each page. `olderCursor` loads the page before.
          */
         get: operations["listConversationMessages"];
         put?: never;
@@ -1061,14 +1064,105 @@ export interface paths {
          *     whose account is deactivated (`forbidden`). A message can carry up to 10 images and files:
          *     upload each with `POST /uploads`, then list them in `attachments`; with attachments the body
          *     may be empty. They're the members' whose history includes the message, and can't be changed
-         *     afterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body,
-         *     same attachments in the same order with the same descriptions) returns the message already
-         *     sent with `200` instead of sending it again (a message deleted since comes back as its
-         *     tombstone); reusing the key in the same conversation for a different message is
+         *     afterwards. With `replyToId` it quotes an earlier message of the conversation, as each reader
+         *     may see it (`replyTo`). With an `Idempotency-Key`, repeating the request (same conversation,
+         *     same body, same `replyToId`, same attachments in the same order with the same descriptions)
+         *     returns the message already sent with `200` instead of sending it again (a message deleted
+         *     since comes back as its tombstone, and one edited since as it is now, its body no longer
+         *     compared); reusing the key in the same conversation for a different message is
          *     `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
          *     person.
          */
         post: operations["sendMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}/messages/{messageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a message
+         * @description Deletes one of the caller's own messages for everyone, at any time while they can see it.
+         *     Its text, quote, reactions and attachments are erased (the attachments stop loading at once,
+         *     and their files are purged within the hour), and it stays in its place as a tombstone: its
+         *     author and time, shown as "This message was deleted". One a moderator removed is erased the
+         *     same way and stays "Removed by a moderator" (moderators keep the snapshots reports took).
+         *     Nobody else can delete it: not a group's admins, nor any organisation role. Deleting it again
+         *     changes nothing. The members whose history includes it get `message.deleted`, unless a
+         *     moderator removed it: they already see it removed. Edits and deletions share the limit on
+         *     editing: 30 a minute per person.
+         */
+        delete: operations["deleteMessage"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit a message
+         * @description Changes the body of one of the caller's own messages, for 24 hours after it was sent, while
+         *     they could send to the conversation. The body follows the rules of sending (it may be empty
+         *     when the message has attachments, which can't be changed). `editedAt` is set and the earlier
+         *     text isn't kept; the same body again changes nothing. The members whose history includes the
+         *     message get `message.updated`. An edit doesn't move the conversation in the list, count as
+         *     unread, or notify anyone mentioned. Edits and deletions share the limit on editing: 30 a minute
+         *     per person.
+         */
+        patch: operations["editMessage"];
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}/messages/{messageId}/reaction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * React to a message
+         * @description Sets the caller's reaction to a message in their history, replacing any other they had on
+         *     it. For members who could send to the conversation (not in a one-to-one with someone whose
+         *     account is deactivated), and not on a deleted message. Its members get
+         *     `message.reactions.changed`, and the caller's other devices `message.own_reaction.changed`.
+         *     Nobody is notified. Reactions share one limit with posts' reactions and votes: 120 a minute
+         *     per person.
+         */
+        put: operations["setMessageReaction"];
+        post?: never;
+        /**
+         * Take back a reaction to a message
+         * @description Removes the caller's reaction to a message, if they have one. For whoever may react to it.
+         */
+        delete: operations["deleteMessageReaction"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}/messages/{messageId}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who reacted to a message
+         * @description Everyone who reacted to a message in the caller's history, newest first, optionally only
+         *     those who reacted with `type`; none once it's deleted. People who have left the conversation,
+         *     or been deactivated, are still listed.
+         */
+        get: operations["listMessageReactions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2849,6 +2943,13 @@ export interface components {
         };
         /** @description Add people to a group conversation. */
         AddConversationMembersRequest: {
+            /**
+             * @description `true` shares the chat's history with everyone this adds: they can read what was said
+             *     before, as far back as the caller can. Left out or `false`: only the messages sent from
+             *     now on. Everyone in the conversation sees which was chosen, and by whom; it can't be
+             *     changed afterwards.
+             */
+            shareHistory?: boolean;
             /** @description Active people; those already in it are skipped. At most 250 people in all. */
             userIds: string[];
         };
@@ -3356,6 +3457,11 @@ export interface components {
             role: components["schemas"]["GroupRole"];
         };
         /**
+         * @description What someone in a conversation can read, chosen once, when they're added.
+         * @enum {string}
+         */
+        ChatHistory: "from_start" | "shared" | "since_joining";
+        /**
          * @description Someone's role in a conversation. Both people in a one-to-one are members.
          * @enum {string}
          */
@@ -3527,8 +3633,9 @@ export interface components {
             kind: components["schemas"]["ConversationKind"];
             /**
              * Format: date-time
-             * @description When the last message the caller can see was sent, or when they joined: the list's order.
-             *     (Nothing from before they joined shows, not even when it was said.)
+             * @description The later of when the last message the caller can see was sent and when they joined: the
+             *     list's order. (Nothing from before their history shows, not even when it was said; and a
+             *     conversation whose history was shared with them comes to the top when they're added.)
              */
             lastActivityAt: string;
             lastMessage: components["schemas"]["ConversationMessagePreview"] | null;
@@ -3570,6 +3677,13 @@ export interface components {
         ConversationMember: {
             /** @description `false` once their account is deactivated: they receive nothing until it's reactivated. */
             active: boolean;
+            addedBy: components["schemas"]["UserSummary"] | null;
+            /**
+             * @description What they can read: everything (`from_start`), the history shared with them when they
+             *     were added (`shared`), or only what was sent after (`since_joining`). Everyone in the
+             *     conversation sees it; it never changes.
+             */
+            history: components["schemas"]["ChatHistory"];
             /**
              * Format: date-time
              * @description When they joined (for a one-to-one, when it was started).
@@ -3599,7 +3713,7 @@ export interface components {
             author: components["schemas"]["UserSummary"];
             /**
              * @description Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.
-             *     Empty once the message is deleted.
+             *     Empty once the message is deleted, and may be empty when it has attachments.
              * @example Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?
              */
             body: string;
@@ -3610,13 +3724,24 @@ export interface components {
             /**
              * Format: date-time
              * @description When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its
-             *     author and time, with `body` empty and no attachments.
+             *     author and time, with `body` empty, no attachments, quote or reactions.
              */
             deletedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When its author last edited it, or `null`: show "Edited". The earlier text isn't kept.
+             */
+            editedAt: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description Its reactions: zeros once it's deleted. `viewerReaction` is the caller's in answers, and
+             *     always `null` in realtime events (your own comes in `message.own_reaction.changed`).
+             */
+            reactions: components["schemas"]["ReactionSummary"];
             /** @description A moderator removed it (after someone reported it): show "Removed by a moderator". */
             removedByModerator: boolean;
+            replyTo: components["schemas"]["ConversationMessageQuote"] | null;
         };
         /** @description The last message of a conversation, for the list. */
         ConversationMessagePreview: {
@@ -3646,6 +3771,30 @@ export interface components {
             /** @description A moderator removed it: "Removed by a moderator". */
             removedByModerator: boolean;
         };
+        /**
+         * @description The message a reply quotes, as the reader may see it, read when the reply is loaded (so it
+         *     follows edits and deletions). Plain text only: never render Markdown or HTML from it.
+         */
+        ConversationMessageQuote: {
+            /**
+             * Format: int64
+             * @description How many images and files it has; 0 unless `visible`.
+             */
+            attachmentCount: number;
+            author: components["schemas"]["UserSummary"] | null;
+            /**
+             * @description Its plain text, at most 140 characters (the rules of notification excerpts); `null` unless
+             *     `visible` and it has text.
+             * @example See you at 3?
+             */
+            excerpt: string | null;
+            /**
+             * Format: uuid
+             * @description The quoted message's ID; `null` when `unavailable`.
+             */
+            id: string | null;
+            state: components["schemas"]["QuoteState"];
+        };
         /** @description A page of a conversation's messages. */
         ConversationMessagesPage: {
             /** @description Oldest first within the page; the first page holds the newest messages. */
@@ -3669,6 +3818,11 @@ export interface components {
             canRename: boolean;
             /** @description `false` in a one-to-one with someone whose account is deactivated. */
             canSend: boolean;
+            /**
+             * @description What the caller can read, as on their `ConversationMember`: with `since_joining`, the
+             *     thread can say it starts where they joined.
+             */
+            history: components["schemas"]["ChatHistory"];
         };
         /** @description A page of the caller's conversations. */
         ConversationsPage: {
@@ -4037,6 +4191,15 @@ export interface components {
              *     500 with the most people, in name order.
              */
             locations: components["schemas"]["DirectoryFacet"][];
+        };
+        /** @description Edit a message's body. */
+        EditMessageRequest: {
+            /**
+             * @description Beacon Markdown, under the rules of sending: 1 to 4,000 characters after trimming, or 0 to
+             *     4,000 when the message has attachments.
+             * @example Lunch at 13:00 instead?
+             */
+            body: string;
         };
         /** @description `resync` and `heartbeat` carry no data. */
         EmptyData: Record<string, never>;
@@ -4573,6 +4736,43 @@ export interface components {
             /** Format: uuid */
             messageId: string;
             removedByModerator: boolean;
+        };
+        /** @description `message.own_reaction.changed`: the person's reaction to the message now. */
+        MessageOwnReactionChangedData: {
+            /** Format: uuid */
+            conversationId: string;
+            /** Format: uuid */
+            messageId: string;
+            reaction: components["schemas"]["ReactionType"] | null;
+        };
+        /** @description `message.reactions.changed`: the reactions now, without anyone's own. */
+        MessageReactionsChangedData: {
+            /** Format: uuid */
+            conversationId: string;
+            counts: components["schemas"]["ReactionCounts"];
+            /** Format: uuid */
+            messageId: string;
+            /** Format: int64 */
+            total: number;
+        };
+        /**
+         * @description `message.updated`: what an edit changes, read when it's delivered (several edits in a batch
+         *     send the last): the body, its excerpt and when it was edited. Nothing in it differs by reader.
+         */
+        MessageUpdatedData: {
+            /** @description Beacon Markdown source, as it is now; never render it as HTML. */
+            body: string;
+            /** Format: uuid */
+            conversationId: string;
+            /** Format: date-time */
+            editedAt: string;
+            /**
+             * @description Its plain text, at most 140 characters, as quotes of it and the list's preview show it;
+             *     `null` when it has no text.
+             */
+            excerpt: string | null;
+            /** Format: uuid */
+            messageId: string;
         };
         /** @description A case in full. */
         ModerationCase: {
@@ -5130,6 +5330,11 @@ export interface components {
              */
             title: string;
         };
+        /**
+         * @description How a reply's quote shows to whoever reads it.
+         * @enum {string}
+         */
+        QuoteState: "visible" | "deleted" | "unavailable";
         /** @description How many people reacted with each type: all seven, zeros included. */
         ReactionCounts: {
             /** Format: int64 */
@@ -5147,7 +5352,7 @@ export interface components {
             /** Format: int64 */
             thanks: number;
         };
-        /** @description Reactions on a post or comment. */
+        /** @description Reactions on a post, a comment or a chat message. */
         ReactionSummary: {
             counts: components["schemas"]["ReactionCounts"];
             /**
@@ -5217,10 +5422,11 @@ export interface components {
         /**
          * @description What a message says, by `type`, with its `data`. Events about a group's content reach
          *     whoever can read that group's posts when the event is delivered; `message.created`,
-         *     `message.deleted` and `conversation.updated` reach whoever is in the conversation then (a
-         *     message only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,
-         *     `notification.created` and `conversation.membership.changed` reach only the person they're
-         *     about; `resync`, `ready` and `heartbeat` belong to the socket.
+         *     `message.updated`, `message.deleted`, `message.reactions.changed` and `conversation.updated`
+         *     reach whoever is in the conversation then (the message events only those whose history
+         *     includes the message); `membership.changed`, `announcement.acknowledged`,
+         *     `notification.created`, `conversation.membership.changed` and `message.own_reaction.changed`
+         *     reach only the person they're about; `resync`, `ready` and `heartbeat` belong to the socket.
          */
         RealtimeEvent: {
             /** @description A post was written. */
@@ -5308,12 +5514,37 @@ export interface components {
             type: "message.created";
         } | {
             /**
+             * @description A chat message's body was edited: update it, quotes of it and the list's preview. The same
+             *     for every reader.
+             */
+            data: components["schemas"]["MessageUpdatedData"];
+            /** @enum {string} */
+            type: "message.updated";
+        } | {
+            /**
              * @description A chat message was deleted for everyone: show a tombstone in its place ("Removed by a
-             *     moderator" when `removedByModerator`). The same for every reader.
+             *     moderator" when `removedByModerator`), and quotes of it as deleted. The same for every
+             *     reader.
              */
             data: components["schemas"]["MessageDeletedData"];
             /** @enum {string} */
             type: "message.deleted";
+        } | {
+            /**
+             * @description The reactions to a chat message changed: the counts now, without anyone's own (keep your
+             *     `viewerReaction`).
+             */
+            data: components["schemas"]["MessageReactionsChangedData"];
+            /** @enum {string} */
+            type: "message.reactions.changed";
+        } | {
+            /**
+             * @description The person set, changed or took back their reaction to a chat message on one device: show
+             *     it on the others.
+             */
+            data: components["schemas"]["MessageOwnReactionChangedData"];
+            /** @enum {string} */
+            type: "message.own_reaction.changed";
         } | {
             /** @description A group conversation was renamed, or its people or their roles changed: refetch it. */
             data: components["schemas"]["ConversationUpdatedData"];
@@ -5637,6 +5868,12 @@ export interface components {
              * @example Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?
              */
             body: string;
+            /**
+             * Format: uuid
+             * @description The message this one answers: one of this conversation's, in the caller's history, that
+             *     isn't deleted. It's quoted, as each reader may see it.
+             */
+            replyToId?: string;
         };
         /** @description A signed-in device. */
         Session: {
@@ -9141,7 +9378,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all. */
+            /** @description `validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all; `shareHistory` not a boolean. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -9422,7 +9659,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); or an `Idempotency-Key` that's malformed or was used for a different message. */
+            /** @description `validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); `replyToId` (not a message of this conversation in the caller's history, or deleted); or an `Idempotency-Key` that's malformed or was used for a different message. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -9433,6 +9670,333 @@ export interface operations {
             };
             /** @description `rate_limited`. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    deleteMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+                /** @description The message's ID. */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted (or already deleted). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: someone else's message. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in, or no such message in their history. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    editMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+                /** @description The message's ID. */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description The message, as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMessage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: someone else's message, a deleted one, one sent more than 24 hours ago, or a one-to-one with someone whose account is deactivated. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in, or no such message in their history. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: the body (empty without attachments, or the Markdown rules). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    setMessageReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+                /** @description The message's ID. */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetReactionRequest"];
+            };
+        };
+        responses: {
+            /** @description The message's reactions now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionSummary"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a deleted message, or a one-to-one with someone whose account is deactivated. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in, or no such message in their history. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `type`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    deleteMessageReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+                /** @description The message's ID. */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The message's reactions now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionSummary"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a deleted message, or a one-to-one with someone whose account is deactivated. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in, or no such message in their history. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listMessageReactions: {
+        parameters: {
+            query?: {
+                /** @description Only people who reacted with this. */
+                type?: "like" | "love" | "celebrate" | "thanks" | "insightful" | "funny" | "sad";
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+                /** @description The message's ID. */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of who reacted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactorsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in, or no such message in their history. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `type`, `limit` or `cursor`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

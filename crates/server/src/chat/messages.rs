@@ -17,11 +17,15 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{ConversationKind, ConversationMessage, Membership, lock, membership};
+use super::{
+    ConversationKind, ConversationMessage, ConversationMessageQuote, Membership, QuoteState, lock,
+    membership,
+};
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content::{self, Extracted};
+use crate::engagement::ReactionSummary;
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::media::{Attachment, AttachmentInput, attach};
 use crate::notifications::{self, UnreadCounts};
@@ -29,6 +33,7 @@ use crate::page::{self, Cursor};
 use crate::photos::PersonPhoto;
 use crate::policy;
 use crate::posts;
+use crate::reactions;
 use crate::realtime::{self, Change, Scope};
 use crate::users::UserSummary;
 
@@ -64,6 +69,11 @@ pub struct SendMessageRequest {
     #[serde(default, deserialize_with = "crate::groups::not_null")]
     #[schema(nullable = false, max_items = 10)]
     pub attachments: Option<Vec<AttachmentInput>>,
+    /// The message this one answers: one of this conversation's, in the caller's history, that
+    /// isn't deleted. It's quoted, as each reader may see it.
+    #[serde(default, deserialize_with = "crate::groups::not_null")]
+    #[schema(nullable = false)]
+    pub reply_to_id: Option<Uuid>,
 }
 
 /// Mark a conversation read.
@@ -98,14 +108,16 @@ struct MessageCursor {
 
 impl Cursor for MessageCursor {}
 
-/// A message as stored, with its author.
+/// A message as stored, with its author, and the message it quotes with its author (left-joined:
+/// all `None` when it isn't a reply, or once it's deleted).
 #[derive(Debug, sqlx::FromRow)]
-struct MessageRow {
+pub(crate) struct MessageRow {
     id: Uuid,
     conversation_id: Uuid,
     seq: i64,
     body: String,
     created_at: OffsetDateTime,
+    edited_at: Option<OffsetDateTime>,
     author_id: Uuid,
     author_display_name: String,
     author_job_title: Option<String>,
@@ -113,16 +125,70 @@ struct MessageRow {
     author_photo: Option<PersonPhoto>,
     deleted_at: Option<OffsetDateTime>,
     removed_by_moderator: bool,
+    reply_to_id: Option<Uuid>,
+    quote_seq: Option<i64>,
+    quote_deleted: Option<bool>,
+    quote_author_id: Option<Uuid>,
+    quote_author_display_name: Option<String>,
+    quote_author_job_title: Option<String>,
+    quote_author_department: Option<String>,
+    quote_author_photo: Option<PersonPhoto>,
+    quote_body_start: Option<String>,
+    quote_attachment_count: Option<i64>,
 }
 
 impl MessageRow {
-    /// The message with `attachments`, which a tombstone never shows.
-    fn into_message(self, attachments: Vec<Attachment>) -> ConversationMessage {
-        let attachments = if self.deleted_at.is_none() {
-            attachments
-        } else {
-            Vec::new()
+    /// The quote as a reader whose history starts after `history_from` sees it
+    /// ([`policy::quote_state`]); `None` when it isn't a reply, or the quoted message is gone.
+    fn quote(&self, history_from: i64) -> Option<ConversationMessageQuote> {
+        let (Some(id), Some(seq), Some(author_id), Some(display_name)) = (
+            self.reply_to_id,
+            self.quote_seq,
+            self.quote_author_id,
+            self.quote_author_display_name.clone(),
+        ) else {
+            return None;
         };
+        let state = policy::quote_state(history_from, seq, self.quote_deleted.unwrap_or(true));
+        let author = UserSummary {
+            id: author_id,
+            display_name,
+            job_title: self.quote_author_job_title.clone(),
+            department: self.quote_author_department.clone(),
+            photo: self.quote_author_photo.clone(),
+        };
+        Some(match state {
+            QuoteState::Unavailable => ConversationMessageQuote::unavailable(),
+            QuoteState::Deleted => ConversationMessageQuote {
+                state,
+                id: Some(id),
+                author: Some(author),
+                excerpt: None,
+                attachment_count: 0,
+            },
+            QuoteState::Visible => ConversationMessageQuote {
+                state,
+                id: Some(id),
+                author: Some(author),
+                excerpt: self
+                    .quote_body_start
+                    .as_deref()
+                    .and_then(notifications::excerpt),
+                attachment_count: self.quote_attachment_count.unwrap_or(0),
+            },
+        })
+    }
+
+    /// The message, for a reader whose history starts after `history_from`, with `attachments`
+    /// and `reactions`; a tombstone shows none of them, nor its quote.
+    fn into_message(
+        self,
+        history_from: i64,
+        attachments: Vec<Attachment>,
+        reactions: ReactionSummary,
+    ) -> ConversationMessage {
+        let live = self.deleted_at.is_none();
+        let reply_to = if live { self.quote(history_from) } else { None };
         ConversationMessage {
             id: self.id,
             conversation_id: self.conversation_id,
@@ -134,8 +200,15 @@ impl MessageRow {
                 photo: self.author_photo,
             },
             body: self.body,
-            attachments,
+            attachments: if live { attachments } else { Vec::new() },
+            reply_to,
+            reactions: if live {
+                reactions
+            } else {
+                ReactionSummary::default()
+            },
             created_at: self.created_at,
+            edited_at: self.edited_at,
             deleted_at: self.deleted_at,
             removed_by_moderator: self.removed_by_moderator,
         }
@@ -143,46 +216,126 @@ impl MessageRow {
 }
 
 /// Selects [`MessageRow`]s, followed by a `where` clause, as a literal for `concat!`. `msg` is
-/// the message and `a` its author. A deleted message's body is never read out: it's a tombstone.
+/// the message and `a` its author; `q` the message it quotes (in the same conversation) and `qa`
+/// its author. A deleted message's body, edit time and quote are never read out: it's a
+/// tombstone. Nor is a deleted quote's text; a live one's comes as its first 2,001 characters, one
+/// more than an excerpt uses (see [`crate::notifications::excerpt`]).
 macro_rules! select_messages {
     () => {
         "select msg.id, msg.conversation_id, msg.seq, \
                 case when msg.deleted_at is null then msg.body else '' end as body, \
-                msg.created_at, msg.author_id, \
+                msg.created_at, case when msg.deleted_at is null then msg.edited_at end as edited_at, \
+                msg.author_id, \
                 a.display_name as author_display_name, a.job_title as author_job_title, \
-                a.department as author_department, a.photo_media_id as author_photo, msg.deleted_at, msg.removed_by_moderator \
-         from chat_messages msg join users a on a.id = msg.author_id "
+                a.department as author_department, a.photo_media_id as author_photo, msg.deleted_at, msg.removed_by_moderator, \
+                q.id as reply_to_id, q.seq as quote_seq, q.deleted_at is not null as quote_deleted, \
+                q.author_id as quote_author_id, qa.display_name as quote_author_display_name, \
+                qa.job_title as quote_author_job_title, qa.department as quote_author_department, \
+                qa.photo_media_id as quote_author_photo, \
+                case when q.deleted_at is null then left(q.body, 2001) end as quote_body_start, \
+                case when q.deleted_at is null then (select count(*) from chat_message_attachments x \
+                    where x.message_id = q.id) end as quote_attachment_count \
+         from chat_messages msg join users a on a.id = msg.author_id \
+         left join chat_messages q on q.id = msg.reply_to_id and msg.deleted_at is null \
+             and q.conversation_id = msg.conversation_id \
+         left join users qa on qa.id = q.author_id "
     };
 }
 
-/// `rows` as messages, with their attachments, loaded in one query for all of them (none for
-/// tombstones).
-async fn present<'e>(
-    db: impl PgExecutor<'e>,
+/// Who messages are read for: their own reaction, and the history quotes are shown against.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Reader {
+    pub user: Uuid,
+    /// They see messages numbered above this.
+    pub history_from: i64,
+}
+
+impl Reader {
+    /// The caller, a member.
+    pub(crate) fn member(user: Uuid, member: &Membership) -> Self {
+        Self {
+            user,
+            history_from: member.history_from,
+        }
+    }
+
+    /// Nobody in particular, who sees every quote: what realtime events carry, nobody's own
+    /// reaction included (the nil ID never reacts). Delivery narrows quotes per recipient.
+    fn everyone() -> Self {
+        Self {
+            user: Uuid::nil(),
+            history_from: 0,
+        }
+    }
+}
+
+/// A message read for delivery: as everyone whose history includes its quote sees it, with what
+/// delivery needs to decide who gets which version.
+#[derive(Debug, Clone)]
+pub(crate) struct Delivered {
+    pub seq: i64,
+    /// The quoted message's number, for a reply whose quote is still there: recipients whose
+    /// history doesn't include it get the quote as `unavailable`.
+    pub quote_seq: Option<i64>,
+    /// Its plain-text excerpt, as quotes and the list's preview show it; `None` when it has no
+    /// text or is deleted.
+    pub excerpt: Option<String>,
+    pub message: ConversationMessage,
+}
+
+impl Delivered {
+    /// The message as a recipient whose history starts after `history_from` gets it.
+    pub(crate) fn for_recipient(
+        &self,
+        history_from: i64,
+    ) -> std::borrow::Cow<'_, ConversationMessage> {
+        match self.quote_seq {
+            Some(seq) if !policy::see_message(history_from, seq) => {
+                let mut message = self.message.clone();
+                message.reply_to = Some(ConversationMessageQuote::unavailable());
+                std::borrow::Cow::Owned(message)
+            }
+            _ => std::borrow::Cow::Borrowed(&self.message),
+        }
+    }
+}
+
+/// `rows` as messages for `reader`, with their attachments and reactions, loaded in one query
+/// each for all of them (none for tombstones): three queries for a page, however long.
+async fn present(
+    conn: &mut PgConnection,
     rows: Vec<MessageRow>,
-) -> Result<Vec<(i64, ConversationMessage)>, sqlx::Error> {
+    reader: Reader,
+) -> Result<Vec<(i64, Option<i64>, ConversationMessage)>, ApiError> {
     let live: Vec<Uuid> = rows
         .iter()
         .filter(|row| row.deleted_at.is_none())
         .map(|row| row.id)
         .collect();
-    let mut attachments = attach::of_messages(db, &live).await?;
+    let mut attachments = attach::of_messages(&mut *conn, &live).await?;
+    let mut reactions = reactions::for_messages(&mut *conn, &live, reader.user).await?;
     Ok(rows
         .into_iter()
         .map(|row| {
             let attached = attachments.remove(&row.id).unwrap_or_default();
-            (row.seq, row.into_message(attached))
+            let reacted = reactions.remove(&row.id).unwrap_or_default();
+            let quote_seq = row.quote_seq.filter(|_| row.deleted_at.is_none());
+            (
+                row.seq,
+                quote_seq,
+                row.into_message(reader.history_from, attached, reacted),
+            )
         })
         .collect())
 }
 
-/// The messages `ids`, with their conversations, numbers and attachments, in two queries: what
-/// the realtime stream delivers with `message.created`, the same for every recipient. Messages
-/// since removed come as their tombstones, without attachments.
+/// The messages `ids`, with their numbers, attachments and reactions (nobody's own), in four
+/// queries however many: what the realtime stream delivers with `message.created` and reads for
+/// the other message events. Messages since deleted come as their tombstones.
 pub(crate) async fn for_delivery(
     conn: &mut PgConnection,
     ids: &[Uuid],
-) -> Result<HashMap<Uuid, (i64, ConversationMessage)>, sqlx::Error> {
+) -> Result<HashMap<Uuid, Delivered>, ApiError> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -191,10 +344,25 @@ pub(crate) async fn for_delivery(
             .bind(ids)
             .fetch_all(&mut *conn)
             .await?;
-    Ok(present(&mut *conn, rows)
+    Ok(present(&mut *conn, rows, Reader::everyone())
         .await?
         .into_iter()
-        .map(|(seq, message)| (message.id, (seq, message)))
+        .map(|(seq, quote_seq, message)| {
+            let excerpt = if message.deleted_at.is_none() {
+                notifications::excerpt(&message.body)
+            } else {
+                None
+            };
+            (
+                message.id,
+                Delivered {
+                    seq,
+                    quote_seq,
+                    excerpt,
+                    message,
+                },
+            )
+        })
         .collect())
 }
 
@@ -218,7 +386,7 @@ async fn visible_seq<'e>(
 /// work; with `may_be_empty` (a message with attachments), an empty body is fine too. Handlers
 /// call it before taking any locks and report its verdict after the permission checks, so
 /// outsiders still get their 404 first.
-async fn check_body_in_background(
+pub(super) async fn check_body_in_background(
     raw: String,
     may_be_empty: bool,
 ) -> Result<Result<(String, Extracted), ApiError>, ApiError> {
@@ -238,45 +406,53 @@ async fn check_body_in_background(
 enum Earlier {
     Nothing,
     /// The same message: the same body (once line endings and the surrounding whitespace are
-    /// normalised) and the same attachments, in the same order, with the same descriptions (once
-    /// trimmed).
+    /// normalised; not compared once it's been edited, since the original isn't kept), the same
+    /// quoted message, and the same attachments, in the same order, with the same descriptions
+    /// (once trimmed).
     Same(Box<ConversationMessage>),
     /// A different message: the key was reused by mistake.
     Different,
 }
 
-/// What `author` sent to `conversation` with `key`, compared with sending `body` with the
-/// uploads and trimmed descriptions `attachments`, in order.
+/// What a send with an `Idempotency-Key` asks for, as a retry is compared with what was sent.
+struct Sending<'a> {
+    body: &'a str,
+    /// The uploads and their trimmed descriptions, in order.
+    attachments: &'a [(Uuid, String)],
+    reply_to: Option<Uuid>,
+}
+
+/// What `reader` sent to `member`'s conversation with `key`, compared with `sending`.
 async fn sent_with(
     conn: &mut PgConnection,
-    author: Uuid,
+    reader: Reader,
+    member: &Membership,
     key: &str,
-    conversation: Uuid,
-    body: &str,
-    attachments: &[(Uuid, String)],
+    sending: &Sending<'_>,
 ) -> Result<Earlier, ApiError> {
     let earlier: Option<MessageRow> = sqlx::query_as(concat!(
         select_messages!(),
         "where msg.conversation_id = $3 and msg.author_id = $1 and msg.idempotency_key = $2"
     ))
-    .bind(author)
+    .bind(reader.user)
     .bind(key)
-    .bind(conversation)
+    .bind(member.conversation)
     .fetch_optional(&mut *conn)
     .await?;
     let Some(row) = earlier else {
         return Ok(Earlier::Nothing);
     };
-    // Deleted since: it can't be compared, and sending again would bring back what a moderator
-    // removed, so the retry gets the tombstone.
+    // Deleted since: it can't be compared, and sending again would bring back what its author
+    // deleted or a moderator removed, so the retry gets the tombstone.
     if row.deleted_at.is_none()
-        && (row.body != posts::normalise_body(body)
-            || attach::listed_on_message(&mut *conn, row.id).await? != attachments)
+        && ((row.edited_at.is_none() && row.body != posts::normalise_body(sending.body))
+            || row.reply_to_id != sending.reply_to
+            || attach::listed_on_message(&mut *conn, row.id).await? != sending.attachments)
     {
         return Ok(Earlier::Different);
     }
-    let mut messages = present(&mut *conn, vec![row]).await?;
-    Ok(Earlier::Same(Box::new(messages.remove(0).1)))
+    let mut messages = present(&mut *conn, vec![row], reader).await?;
+    Ok(Earlier::Same(Box::new(messages.remove(0).2)))
 }
 
 fn reused_key() -> ApiError {
@@ -289,8 +465,8 @@ fn reused_key() -> ApiError {
 /// A conversation's messages
 ///
 /// The messages of one of the caller's conversations that they can see (those sent since they
-/// joined): the newest page first, oldest first within each page. `olderCursor` loads the page
-/// before.
+/// joined, or since where the history shared with them starts): the newest page first, oldest
+/// first within each page. `olderCursor` loads the page before.
 #[utoipa::path(
     get,
     path = "/v1/conversations/{id}/messages",
@@ -342,11 +518,13 @@ pub(crate) async fn list(
         message: oldest.id,
     });
     rows.reverse();
+    let mut conn = auth.db.acquire().await?;
+    let reader = Reader::member(auth.user.id, &member);
     Ok(Json(ConversationMessagesPage {
-        items: present(&auth.db, rows)
+        items: present(&mut conn, rows, reader)
             .await?
             .into_iter()
-            .map(|(_, message)| message)
+            .map(|(_, _, message)| message)
             .collect(),
         older_cursor,
     }))
@@ -359,10 +537,12 @@ pub(crate) async fn list(
 /// whose account is deactivated (`forbidden`). A message can carry up to 10 images and files:
 /// upload each with `POST /uploads`, then list them in `attachments`; with attachments the body
 /// may be empty. They're the members' whose history includes the message, and can't be changed
-/// afterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body,
-/// same attachments in the same order with the same descriptions) returns the message already
-/// sent with `200` instead of sending it again (a message deleted since comes back as its
-/// tombstone); reusing the key in the same conversation for a different message is
+/// afterwards. With `replyToId` it quotes an earlier message of the conversation, as each reader
+/// may see it (`replyTo`). With an `Idempotency-Key`, repeating the request (same conversation,
+/// same body, same `replyToId`, same attachments in the same order with the same descriptions)
+/// returns the message already sent with `200` instead of sending it again (a message deleted
+/// since comes back as its tombstone, and one edited since as it is now, its body no longer
+/// compared); reusing the key in the same conversation for a different message is
 /// `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
 /// person.
 #[utoipa::path(
@@ -382,7 +562,7 @@ pub(crate) async fn list(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: a one-to-one with someone whose account is deactivated.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such conversation the caller is in.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); or an `Idempotency-Key` that's malformed or was used for a different message.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); `replyToId` (not a message of this conversation in the caller's history, or deleted); or an `Idempotency-Key` that's malformed or was used for a different message.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -403,23 +583,19 @@ pub(crate) async fn send(
             (input.id, alt_text.to_owned())
         })
         .collect();
+    let sending = Sending {
+        body: &request.body,
+        attachments: &listed,
+        reply_to: request.reply_to_id,
+    };
     let wanted = attach::check_list(&inputs, false);
     let checked = check_body_in_background(request.body.clone(), !inputs.is_empty()).await?;
     let key = posts::idempotency_key(&headers);
     let mut tx = auth.db.begin().await?;
     let member = lock(&mut tx, &id, auth.user.id).await?;
+    let reader = Reader::member(auth.user.id, &member);
     let earlier = match &key {
-        Ok(Some(key)) => {
-            sent_with(
-                &mut tx,
-                auth.user.id,
-                key,
-                member.conversation,
-                &request.body,
-                &listed,
-            )
-            .await?
-        }
+        Ok(Some(key)) => sent_with(&mut tx, reader, &member, key, &sending).await?,
         _ => Earlier::Nothing,
     };
     if let Earlier::Same(message) = earlier {
@@ -430,12 +606,18 @@ pub(crate) async fn send(
     if matches!(earlier, Earlier::Different) {
         return Err(reused_key());
     }
-    // What's wrong with the body and the attachments, in one answer.
-    let ((body, _), wanted) = match (checked, wanted) {
-        (Ok(checked), Ok(wanted)) => (checked, wanted),
-        (checked, wanted) => {
+    let reply_to = match request.reply_to_id {
+        None => Ok(None),
+        Some(quoted) => quotable(&mut tx, &member, quoted).await?.map(Some),
+    };
+    // What's wrong with the body, the attachments and the quote, in one answer.
+    let ((body, _), wanted, reply_to) = match (checked, wanted, reply_to) {
+        (Ok(checked), Ok(wanted), Ok(reply_to)) => (checked, wanted, reply_to),
+        (checked, wanted, reply_to) => {
             return Err(posts::one_answer(
-                [checked.err(), wanted.err()].into_iter().flatten(),
+                [checked.err(), wanted.err(), reply_to.err()]
+                    .into_iter()
+                    .flatten(),
             ));
         }
     };
@@ -452,8 +634,10 @@ pub(crate) async fn send(
     .fetch_one(&mut *tx)
     .await?;
     let inserted: Option<Uuid> = sqlx::query_scalar(
-        "insert into chat_messages (id, conversation_id, seq, author_id, body, idempotency_key) \
-         values ($1, $2, $3, $4, $5, $6) on conflict (conversation_id, author_id, idempotency_key) do nothing \
+        "insert into chat_messages \
+             (id, conversation_id, seq, author_id, body, idempotency_key, reply_to_id) \
+         values ($1, $2, $3, $4, $5, $6, $7) \
+         on conflict (conversation_id, author_id, idempotency_key) do nothing \
          returning id",
     )
     .bind(Uuid::now_v7())
@@ -462,6 +646,7 @@ pub(crate) async fn send(
     .bind(auth.user.id)
     .bind(&body)
     .bind(key.as_deref())
+    .bind(reply_to)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(message_id) = inserted else {
@@ -469,15 +654,11 @@ pub(crate) async fn send(
         drop(tx);
         let key = key.as_deref().unwrap_or_default();
         let mut conn = auth.db.acquire().await?;
-        let earlier = sent_with(
-            &mut conn,
-            auth.user.id,
-            key,
-            member.conversation,
-            &body,
-            &listed,
-        )
-        .await?;
+        let sending = Sending {
+            body: &body,
+            ..sending
+        };
+        let earlier = sent_with(&mut conn, reader, &member, key, &sending).await?;
         return match earlier {
             Earlier::Same(message) => Ok((StatusCode::OK, Json(message)).into_response()),
             Earlier::Different => Err(reused_key()),
@@ -515,10 +696,35 @@ pub(crate) async fn send(
         )],
     )
     .await?;
-    let message = load(&mut tx, message_id).await?;
+    let message = load(&mut tx, message_id, reader).await?;
     tx.commit().await?;
     state.realtime().wake();
     Ok((StatusCode::CREATED, Json(message)).into_response())
+}
+
+/// Message `quoted`, checked as the one a reply of `member`'s quotes: in their conversation and
+/// history, and not deleted ([`policy::reply_to`]); otherwise `validation_failed` on `replyToId`.
+/// Deleted later, the quote says so.
+async fn quotable(
+    conn: &mut PgConnection,
+    member: &Membership,
+    quoted: Uuid,
+) -> Result<Result<Uuid, ApiError>, ApiError> {
+    let found: Option<(i64, bool)> = sqlx::query_as(
+        "select seq, deleted_at is not null from chat_messages \
+         where id = $1 and conversation_id = $2",
+    )
+    .bind(quoted)
+    .bind(member.conversation)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let (sees, deleted) = match found {
+        Some((seq, deleted)) => (policy::see_message(member.history_from, seq), deleted),
+        None => (false, false),
+    };
+    Ok(policy::reply_to(sees, deleted)
+        .map(|()| quoted)
+        .map_err(|why| ApiError::invalid("replyToId", why)))
 }
 
 /// Removes message `id` of `conversation` for everyone, as the moderator `by` (Eltanin): it stays
@@ -559,15 +765,19 @@ pub(crate) async fn remove_by_moderator(
     .await
 }
 
-/// Message `id`, as it is now, with its attachments.
-async fn load(conn: &mut PgConnection, id: Uuid) -> Result<ConversationMessage, ApiError> {
+/// Message `id`, as it is now, as `reader` sees it.
+pub(super) async fn load(
+    conn: &mut PgConnection,
+    id: Uuid,
+    reader: Reader,
+) -> Result<ConversationMessage, ApiError> {
     let row: MessageRow = sqlx::query_as(concat!(select_messages!(), "where msg.id = $1"))
         .bind(id)
         .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(|| anyhow::anyhow!("a message vanished"))?;
-    let mut messages = present(conn, vec![row]).await?;
-    Ok(messages.remove(0).1)
+    let mut messages = present(conn, vec![row], reader).await?;
+    Ok(messages.remove(0).2)
 }
 
 /// Mark a conversation read

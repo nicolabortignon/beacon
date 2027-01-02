@@ -18,10 +18,11 @@ import {
   messagesPageFixture,
   messageTime
 } from '../test/chatFixtures';
-import {member, owner} from '../test/fixtures';
+import {member, owner, summaryOf} from '../test/fixtures';
 import {
   applyRemoval,
   mayBeUnread,
+  messageArrived,
   type MessageRemoval,
   messagesWithRemoval,
   withRemovedPreview
@@ -232,5 +233,66 @@ describe('applyRemoval', () => {
 
     expect(queryClient.getQueryData(chatKeys.list())).toBe(list);
     expect(queryClient.getQueryData(chatKeys.messages(conversationId(9)))).toBeUndefined();
+  });
+});
+
+describe('messageArrived', () => {
+  /** A query client with an empty group chat, open, and in the list unless `inList` is false. */
+  function emptyGroup({inList = true}: {inList?: boolean} = {}) {
+    const queryClient = new QueryClient();
+    const empty = groupChatFixture(2, {lastMessage: null, lastReadMessageId: null});
+    if (inList) {
+      queryClient.setQueryData<ConversationsData>(chatKeys.list(), {
+        pages: [conversationsPageFixture([directFixture(1), empty])],
+        pageParams: [null]
+      });
+    }
+    queryClient.setQueryData<Conversation>(chatKeys.conversation(group), empty);
+    return queryClient;
+  }
+  const open = (queryClient: QueryClient) =>
+    queryClient.getQueryData<Conversation>(chatKeys.conversation(group));
+  const inGroup = (n: number, fields: Parameters<typeof messageFixture>[1] = {}) =>
+    messageFixture(n, {conversationId: group, ...fields});
+
+  it('gives the open conversation someone else’s message as its last, as the list has it', () => {
+    const queryClient = emptyGroup();
+
+    messageArrived(queryClient, inGroup(5), {isOwn: false, isShown: false, excerpt: 'Hello'});
+
+    const last = {id: messageId(5), excerpt: 'Hello', author: messageFixture(5).author};
+    expect(open(queryClient)).toMatchObject({
+      lastMessage: last,
+      lastActivityAt: messageTime(5),
+      unreadCount: 1,
+      lastReadMessageId: null
+    });
+    expect(listed(queryClient)[0]).toMatchObject({id: group, lastMessage: last, unreadCount: 1});
+  });
+
+  it('gives the open conversation the reader’s own message as its last, read', () => {
+    const queryClient = emptyGroup();
+    const own = inGroup(5, {author: summaryOf(owner)});
+
+    messageArrived(queryClient, own, {isOwn: true, isShown: true, excerpt: 'Hello'});
+
+    expect(open(queryClient)).toMatchObject({
+      lastMessage: {id: messageId(5), excerpt: 'Hello'},
+      lastActivityAt: messageTime(5),
+      unreadCount: 0,
+      lastReadMessageId: messageId(5)
+    });
+  });
+
+  it('keeps the open conversation up to date when the list isn’t loaded', () => {
+    const queryClient = emptyGroup({inList: false});
+
+    messageArrived(queryClient, inGroup(5), {isOwn: false, isShown: true, excerpt: 'Hello'});
+
+    // Shown, so it will be read: nothing more is unread.
+    expect(open(queryClient)).toMatchObject({
+      lastMessage: {id: messageId(5)},
+      unreadCount: 0
+    });
   });
 });

@@ -16,15 +16,19 @@
 //! so deleting them leaves everyone else's photo whole.
 //!
 //! Chats: sample conversations go whole, and so do one-to-ones with a sample person (both
-//! people's messages); sample people's memberships and messages leave other group
-//! conversations, a group left with nobody real in it goes, and one whose admin went gets the
-//! person there longest as admin (the one real row removal changes). Real people in chats that
-//! go or change are told over the realtime stream.
+//! people's messages, whose attachments a trigger marks for purging); sample people's
+//! memberships, messages and reactions leave other group conversations (real replies to their
+//! messages keep their text and lose the quote), a group left with nobody real in it goes, and one
+//! whose admin went gets the person there longest as admin (the one real row removal changes).
+//! Real people in chats that go or change are told over the realtime stream, with
+//! `message.deleted` for each sample message that leaves a chat that stays, and
+//! `message.reactions.changed` for each real message there that loses sample reactions.
 
 use anyhow::Context;
 use serde::Serialize;
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, Transaction};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{Progress, Requester, SampleDataCounts, photos};
@@ -89,8 +93,8 @@ pub(super) async fn remove(
     let mut tx = conn.begin().await?;
     let doomed = lock_what_goes(&mut tx).await?;
     refuse_real_reports(&mut tx, &doomed).await?;
-    let real_posts = real_ones(&mut tx, "posts", &doomed.posts).await?;
-    let real_comments = real_ones(&mut tx, "comments", &doomed.comments).await?;
+    let real_posts = real_ones(&mut tx, "posts", &doomed.posts, &doomed.people).await?;
+    let real_comments = real_ones(&mut tx, "comments", &doomed.comments, &doomed.people).await?;
     let hashtag_changes = hashtag_changes(&mut tx, &doomed).await?;
     progress.set(None, 10).await;
     let removed = delete_everything(&mut tx, &doomed, progress).await?;
@@ -216,18 +220,21 @@ fn len(items: &[Authored]) -> i64 {
 }
 
 /// The first of `ids` (rows of `table`, posts or comments) that real people wrote, up to
-/// [`NAMED`], in ID order.
+/// [`NAMED`], in ID order. Real people are everyone but the sample `people` (all of them), which
+/// needs no join to `users` (see [`counted`]).
 async fn real_ones(
     tx: &mut Transaction<'_, Postgres>,
     table: &'static str,
     ids: &[Uuid],
+    people: &[Uuid],
 ) -> Result<Vec<Authored>, sqlx::Error> {
     // `table` is one of two names written here, never input.
     sqlx::query_as(AssertSqlSafe(format!(
-        "select t.id, t.author_id from {table} t join users u on u.id = t.author_id \
-         where t.id = any($1) and not u.is_sample order by t.id limit $2"
+        "select t.id, t.author_id from {table} t \
+         where t.id = any($1) and not t.author_id = any($2) order by t.id limit $3"
     )))
     .bind(ids)
+    .bind(people)
     .bind(NAMED)
     .fetch_all(&mut **tx)
     .await
@@ -242,16 +249,26 @@ async fn delete_by(
     sql: &'static str,
 ) -> Result<(i64, i64), sqlx::Error> {
     // `sql` is one of the statements written here, never input.
-    sqlx::query_as(AssertSqlSafe(format!(
+    sqlx::query_as(AssertSqlSafe(counted(sql)))
+        .bind(&doomed.comments)
+        .bind(&doomed.posts)
+        .bind(&doomed.people)
+        .fetch_one(&mut **tx)
+        .await
+}
+
+/// [`delete_by`]'s statement: `sql`, then how many of the rows it deleted were by sample people
+/// and how many by real people. Told apart by `$3`, which holds every sample person, rather than
+/// by joining `users`: on statistics that take the tables for empty (see the test), Postgres
+/// estimates the delete at one row and makes that join a nested loop reading all of `users_pkey`
+/// for each row deleted, hundreds of millions of rows at 3,000 people.
+fn counted(sql: &str) -> String {
+    format!(
         "with gone as ({sql}) \
-         select count(*) filter (where u.is_sample), count(*) filter (where not u.is_sample) \
-         from gone join users u on u.id = gone.by"
-    )))
-    .bind(&doomed.comments)
-    .bind(&doomed.posts)
-    .bind(&doomed.people)
-    .fetch_one(&mut **tx)
-    .await
+         select count(*) filter (where gone.by = any($3)), \
+                count(*) filter (where not gone.by = any($3)) \
+         from gone"
+    )
 }
 
 /// Runs `sql` with `$1` the comments, `$2` the posts and `$3` the people going, returning how
@@ -463,25 +480,61 @@ async fn delete_chats(
     .bind(&doomed.people)
     .fetch_all(&mut **tx)
     .await?;
-    let (by_sample, by_real): (i64, i64) = sqlx::query_as(
+    // Sample people's reactions go wherever they are. Real messages that stay, in conversations
+    // that stay, change their counts, and their readers are told.
+    let recounted: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "with gone as (delete from chat_reactions where user_id = any($1) \
+             returning message_id) \
+         select distinct m.id, m.conversation_id from gone \
+         join chat_messages m on m.id = gone.message_id \
+         where m.conversation_id <> all($2) and m.author_id <> all($1) \
+         order by m.conversation_id, m.id",
+    )
+    .bind(&doomed.people)
+    .bind(&whole)
+    .fetch_all(&mut **tx)
+    .await?;
+    // Real replies to the messages that go keep their text and lose the quote (`set null`).
+    let gone: Vec<(Uuid, Uuid, i64, bool, OffsetDateTime)> = sqlx::query_as(
         "with gone as (delete from chat_messages \
-             where conversation_id = any($1) or author_id = any($2) returning author_id) \
-         select count(*) filter (where u.is_sample), count(*) filter (where not u.is_sample) \
-         from gone join users u on u.id = gone.author_id",
+             where conversation_id = any($1) or author_id = any($2) \
+             returning id, conversation_id, seq, author_id) \
+         select gone.id, gone.conversation_id, gone.seq, gone.author_id = any($2), now() \
+         from gone \
+         order by gone.conversation_id, gone.seq",
     )
     .bind(&whole)
     .bind(&doomed.people)
-    .fetch_one(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    (sample.messages, real.messages) = (by_sample, by_real);
+    let by_sample = gone.iter().filter(|message| message.3).count();
+    (sample.messages, real.messages) = (
+        i64::try_from(by_sample).unwrap_or(i64::MAX),
+        i64::try_from(gone.len() - by_sample).unwrap_or(i64::MAX),
+    );
+    // Sample people's messages in conversations that stay leave real people's open threads.
+    let messages_gone: Vec<(Scope, Change)> = gone
+        .iter()
+        .filter(|(_, conversation, ..)| !whole.contains(conversation))
+        .map(|&(message_id, conversation, seq, _, deleted_at)| {
+            (
+                Scope::Conversation(conversation),
+                Change::MessageDeleted {
+                    message_id,
+                    seq,
+                    deleted_at,
+                    removed_by_moderator: false,
+                },
+            )
+        })
+        .collect();
     // Real people whose conversations go are told, so their devices drop them.
     let dropped: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "with gone as (delete from conversation_members \
              where conversation_id = any($1) or user_id = any($2) \
              returning conversation_id, user_id) \
-         select gone.conversation_id, gone.user_id from gone \
-         join users u on u.id = gone.user_id \
-         where not u.is_sample and gone.conversation_id = any($1) \
+         select conversation_id, user_id from gone \
+         where not user_id = any($2) and conversation_id = any($1) \
          order by 1, 2",
     )
     .bind(&whole)
@@ -537,7 +590,18 @@ async fn delete_chats(
                 },
             )
         });
-    let events: Vec<(Scope, Change)> = told.chain(staying).collect();
+    let reactions_changed = recounted.into_iter().map(|(message_id, conversation)| {
+        (
+            Scope::Conversation(conversation),
+            Change::MessageReactionsChanged { message_id },
+        )
+    });
+    let events: Vec<(Scope, Change)> = messages_gone
+        .into_iter()
+        .chain(reactions_changed)
+        .chain(told)
+        .chain(staying)
+        .collect();
     realtime::emit(tx, events).await
 }
 
@@ -601,4 +665,141 @@ async fn uncount_hashtags(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+    use sqlx::PgPool;
+
+    use super::super::{Progress, SampleDataSize, write};
+    use super::*;
+
+    /// Every node of a plan from `explain (format json)`.
+    fn nodes(plan: &Value) -> Vec<&Value> {
+        let mut found = vec![plan];
+        for child in plan["Plans"].as_array().into_iter().flatten() {
+            found.extend(nodes(child));
+        }
+        found
+    }
+
+    async fn until_waiting_on(db: &PgPool, table: &str) {
+        let started = Instant::now();
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "select exists (select 1 from pg_locks \
+                                where relation = $1::regclass and not granted)",
+            )
+            .bind(table)
+            .fetch_one(db)
+            .await
+            .unwrap();
+            if waiting {
+                return;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(120),
+                "nothing waits for {table}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Removing right after adding can meet statistics that take the tables adding filled for
+    /// empty: autovacuum, set off by an earlier removal's deletes, may analyse them while adding's
+    /// transaction is still open, and an analyse counts none of another transaction's
+    /// uncommitted rows. Postgres then estimates every delete at one row, and a count that joined
+    /// the rows deleted to `users` became a nested loop reading people for each row
+    /// (`post_views`' delete alone took 100 s at 3,000 people). Counting by the IDs removal
+    /// already holds reads no people, whatever the statistics.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn counting_what_went_reads_no_people_however_stale_the_statistics(db: PgPool) {
+        let owner: Uuid = sqlx::query_scalar(
+            "insert into users (email, display_name, org_role) \
+             values ('olive@example.com', 'Olive', 'owner') returning id",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into groups (name, privacy, is_company, created_by) \
+             values ('Everyone', 'open', true, $1)",
+        )
+        .bind(owner)
+        .execute(&db)
+        .await
+        .unwrap();
+        // Only the test's own analyse, so the statistics stay as it leaves them.
+        for table in ["users", "post_views"] {
+            sqlx::query(AssertSqlSafe(format!(
+                "alter table {table} set (autovacuum_enabled = false)"
+            )))
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+
+        // Adding, held just before its commit (its audit entry is its last write), is analysed.
+        let mut held = db.begin().await.unwrap();
+        sqlx::query("lock table audit_log in share mode")
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        let mut conn = db.acquire().await.unwrap().detach();
+        let mut progress = Progress::new(db.clone());
+        let adding = tokio::spawn(async move {
+            let size = SampleDataSize::new(300).unwrap();
+            let requester = Requester {
+                user: owner,
+                ip: None,
+            };
+            write::add(&mut conn, &mut progress, size, requester, None).await
+        });
+        until_waiting_on(&db, "audit_log").await;
+        sqlx::raw_sql(write::ANALYSE).execute(&db).await.unwrap();
+        held.rollback().await.unwrap();
+        adding.await.unwrap().unwrap();
+
+        let views: i64 = sqlx::query_scalar("select count(*) from post_views")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        let mut tx = db.begin().await.unwrap();
+        let doomed = lock_what_goes(&mut tx).await.unwrap();
+        let sql = counted(
+            "delete from post_views where post_id = any($2) or user_id = any($3) \
+             returning user_id as by",
+        );
+        let plan: Value = sqlx::query_scalar(AssertSqlSafe(format!("explain (format json) {sql}")))
+            .bind(&doomed.comments)
+            .bind(&doomed.posts)
+            .bind(&doomed.people)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+
+        let plan = &plan[0]["Plan"];
+        let nodes = nodes(plan);
+        let deleting = nodes
+            .iter()
+            .find(|node| node["Node Type"] == "ModifyTable")
+            .expect("the plan deletes");
+        assert!(
+            views > 1_000 && deleting["Plan Rows"].as_f64() == Some(1.0),
+            "the statistics take {views} views for none: {plan:#}"
+        );
+        let reading_people: Vec<&&Value> = nodes
+            .iter()
+            .filter(|node| node["Relation Name"] == "users")
+            .collect();
+        assert!(
+            reading_people.is_empty(),
+            "the count reads people: {plan:#}"
+        );
+    }
 }

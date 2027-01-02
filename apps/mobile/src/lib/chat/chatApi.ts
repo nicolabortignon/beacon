@@ -5,10 +5,13 @@
 // messages go through the same parser (routing.ts).
 
 import {
+  CHAT_HISTORIES,
   CHAT_ROLES,
   CONVERSATION_KINDS,
   IDEMPOTENCY_KEY_HEADER,
+  QUOTE_STATES,
   type AttachmentInput,
+  type ChatHistory,
   type ChatRole,
   type Conversation,
   type ConversationKind,
@@ -16,14 +19,17 @@ import {
   type ConversationMembers,
   type ConversationMessage,
   type ConversationMessagePreview,
+  type ConversationMessageQuote,
   type ConversationMessagesPage,
   type ConversationViewer,
   type ConversationsPage,
+  type QuoteState,
   type UnreadCounts,
 } from '@beacon/core';
 import { parseUserSummary } from '../accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from '../api';
 import { contractPath, type QueryParams, type RequestJson } from '../contract';
+import { noReactions, parseReactionSummary } from '../engagementApi';
 import { parseUnreadCounts } from '../notificationsApi';
 import { parseAttachment } from '../mediaApi';
 import { nullableText, parseList, wholeNumber } from '../parsing';
@@ -70,14 +76,18 @@ export function createConversation(api: ApiClient, memberIds: readonly string[],
 
 /** `GET /conversations/{id}/members`: everyone in it, admins first, then by name. */
 export function listConversationMembers(api: ApiClient, id: string, signal?: AbortSignal): Promise<ApiResult<ConversationMembers>> {
-  return api.request('GET', contractPath('/conversations/{id}/members', { id }), {
-    signal,
-    parse: (data) => {
-      if (!isRecord(data)) return undefined;
-      const items = parseList(data.items, parseConversationMember);
-      return items === undefined ? undefined : { items };
-    },
-  });
+  return api.request('GET', contractPath('/conversations/{id}/members', { id }), { signal, parse: parseConversationMembers });
+}
+
+/**
+ * `POST /conversations/{id}/members`, for a group's admins: adds people, answering with everyone in
+ * it now (people already in it are skipped). `shareHistory` (Bellatrix) gives everyone added the
+ * chat's history, as far back as the caller can read; left out, as `false`, they read only new
+ * messages.
+ */
+export function addConversationMembers(api: ApiClient, id: string, userIds: readonly string[], shareHistory?: boolean): Promise<ApiResult<ConversationMembers>> {
+  const body: RequestJson<'/conversations/{id}/members', 'post'> = shareHistory === undefined ? { userIds: [...userIds] } : { userIds: [...userIds], shareHistory };
+  return api.request('POST', contractPath('/conversations/{id}/members', { id }), { body, parse: parseConversationMembers });
 }
 
 /** `DELETE /conversations/{id}/members/{userId}` with the caller's own ID: leaves a group. */
@@ -136,10 +146,29 @@ function isRole(value: unknown): value is ChatRole {
   return typeof value === 'string' && (CHAT_ROLES as readonly string[]).includes(value);
 }
 
+/**
+ * What someone can read (Bellatrix), read leniently: a word this version doesn't know, or none (an
+ * older server), reads as `from_start`, so a later value never drops a person.
+ */
+function parseHistory(value: unknown): ChatHistory {
+  return typeof value === 'string' && (CHAT_HISTORIES as readonly string[]).includes(value) ? (value as ChatHistory) : 'from_start';
+}
+
 export function parseConversationMember(data: unknown): ConversationMember | undefined {
   if (!isRecord(data) || !isRole(data.role) || typeof data.joinedAt !== 'string' || typeof data.active !== 'boolean') return undefined;
   const user = parseUserSummary(data.user);
-  return user === undefined ? undefined : { user, role: data.role, joinedAt: data.joinedAt, active: data.active };
+  // Who added them (Bellatrix): nobody known when it's missing or malformed.
+  const addedBy = data.addedBy === null || data.addedBy === undefined ? null : (parseUserSummary(data.addedBy) ?? null);
+  return user === undefined
+    ? undefined
+    : { user, role: data.role, joinedAt: data.joinedAt, active: data.active, history: parseHistory(data.history), addedBy };
+}
+
+/** Everyone in a conversation. Malformed people are dropped. */
+function parseConversationMembers(data: unknown): ConversationMembers | undefined {
+  if (!isRecord(data)) return undefined;
+  const items = parseList(data.items, parseConversationMember);
+  return items === undefined ? undefined : { items };
 }
 
 export function parseConversationMessage(data: unknown): ConversationMessage | undefined {
@@ -159,8 +188,47 @@ export function parseConversationMessage(data: unknown): ConversationMessage | u
   // Attachments (Bellatrix): a message without them has none. Read leniently: a malformed one is
   // dropped and the message kept, so its text and other attachments still show.
   const attachments = parseList(data.attachments, parseAttachment) ?? [];
+  // Replies, reactions and edits (Bellatrix part 4): a message without them is none of those, and
+  // a malformed quote or summary reads as none rather than dropping the message.
+  const replyTo = parseQuote(data.replyTo);
+  const reactions = parseReactionSummary(data.reactions) ?? noReactions();
+  const editedAt = nullableText(data.editedAt) ?? null;
   if (author === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
-  return { id: data.id, conversationId: data.conversationId, author, body: data.body, attachments, createdAt: data.createdAt, deletedAt, removedByModerator };
+  return {
+    id: data.id,
+    conversationId: data.conversationId,
+    author,
+    body: data.body,
+    attachments,
+    replyTo,
+    reactions,
+    createdAt: data.createdAt,
+    editedAt,
+    deletedAt,
+    removedByModerator,
+  };
+}
+
+function isQuoteState(value: unknown): value is QuoteState {
+  return typeof value === 'string' && (QUOTE_STATES as readonly string[]).includes(value);
+}
+
+/**
+ * A reply's quote, or `null` for none. A state this app doesn't know, or a malformed quote, reads
+ * as `unavailable`: it shows "Earlier message" and nothing about it.
+ */
+function parseQuote(data: unknown): ConversationMessageQuote | null {
+  if (data === null || data === undefined) return null;
+  const unavailable: ConversationMessageQuote = { state: 'unavailable', id: null, author: null, excerpt: null, attachmentCount: 0 };
+  if (!isRecord(data) || !isQuoteState(data.state) || data.state === 'unavailable') return unavailable;
+  const id = nullableText(data.id);
+  const author = parseUserSummary(data.author);
+  const excerpt = nullableText(data.excerpt);
+  const attachmentCount = wholeNumber(data.attachmentCount);
+  if (typeof id !== 'string' || author === undefined || excerpt === undefined || attachmentCount === undefined) return unavailable;
+  return data.state === 'deleted'
+    ? { state: 'deleted', id, author, excerpt: null, attachmentCount: 0 }
+    : { state: 'visible', id, author, excerpt, attachmentCount };
 }
 
 function parsePreview(data: unknown): ConversationMessagePreview | null | undefined {
@@ -185,7 +253,7 @@ function parseViewer(data: unknown): ConversationViewer | undefined {
   if (typeof canSend !== 'boolean' || typeof canRename !== 'boolean' || typeof canManageMembers !== 'boolean' || typeof canLeave !== 'boolean') {
     return undefined;
   }
-  return { canSend, canRename, canManageMembers, canLeave };
+  return { canSend, canRename, canManageMembers, canLeave, history: parseHistory(data.history) };
 }
 
 /** A conversation. Malformed members are dropped; anything else malformed drops the conversation. */

@@ -19,6 +19,89 @@ Peacock, part 2 of 4: owners and admins see every group. Your organisation's own
 - When an owner or admin opens a secret group they aren't in (its page, its posts, or a post or its comments by link), that's recorded in the audit log as "Read a secret group as an organisation admin", at most once an hour for each group. Search results, notifications and closed groups aren't recorded.
 - The API: the notification kind `org_admin_joined`, the audit action `group.read_as_org_admin`, and `privacy` in `group.joined_as_org_admin`'s details (with an automatic migration on upgrade). The words that say who can see a group changed first, in 0.0.76 (part 1); the web and mobile apps' own changes follow in parts 3 and 4.
 
+## [0.0.78] - 2027-01-02
+
+Beacon has had its 3,000-person load test, and two slow spots it found are fixed (Hadar).
+
+### Added
+- A load test for developers and operators, `beacon-devtools`' `load` tool: the morning rush, a steady day, an announcement to everyone and a 2,000-member group, against the 3,000-person sample organisation on a scratch database, reporting every endpoint's latencies, errors, realtime delivery and what the server and PostgreSQL did. How to run it and the first results are in `docs/ops/load-test.md`.
+
+### Fixed
+- Opening a post's comments no longer reads every comment in the organisation: comment lists and counts use indexes again (migration 0037). Over 11,000 comments a page took 18 ms and would have grown with every comment written; now it takes well under a millisecond.
+- A client's requests sent together with a session last used over a minute ago no longer wait on each other to refresh it.
+
+## [0.0.77] - 2027-01-02
+
+Chat messages on the server can get reactions, quote the message they answer, and be edited or deleted by their authors (Bellatrix, part 4 of 9: reactions, replies, edit and delete (server)).
+
+### Added
+- Reactions, replies, editing and deleting chat messages on the server (not yet in the apps). The seven reactions posts use, one per person on each message, for the people in the conversation who can write in it, with who reacted. A message can quote the one it answers: someone added to the conversation after the quoted message sees only that it quotes an earlier message, with nothing about it, not even who wrote it. Authors can edit their own messages for 24 hours ("Edited"; the earlier text isn't kept) and delete them at any time, which erases their text, quote, reactions and attachments for everyone and leaves "This message was deleted" in their place. Nobody else can edit or delete someone's message: not a group conversation's admins, nor the organisation's owners and admins. Nobody is notified, and none of it goes in the audit log.
+- A reported chat message edited since its last report gets a snapshot of its own, marked edited, so moderators see what each report was about.
+- Sample data: chats have reactions and the odd reply, and the owner's group has an edited message, a deleted one and a reply. Removing sample data takes sample people's reactions and their messages in chats that stay; real replies to those keep their text and lose the quote.
+- The API: `PATCH` and `DELETE /api/v1/conversations/{id}/messages/{messageId}`, `PUT` and `DELETE …/messages/{messageId}/reaction`, `GET …/messages/{messageId}/reactions`; `SendMessageRequest.replyToId`; `ConversationMessage.replyTo`, `reactions` and `editedAt`. Realtime: `message.updated` and `message.reactions.changed` for everyone in the conversation whose history includes the message, and `message.own_reaction.changed`, which shows your reaction on your other devices. Edits and deletions share the limit on editing (30 a minute); reactions share posts' (120 a minute).
+
+## [0.0.76] - 2027-01-02
+
+Groups say who can see them: secret and closed groups' descriptions now include the organisation's owners and admins (Peacock, part 1 of 4).
+
+### Changed
+- Group privacy descriptions say that your organisation's owners and admins, as well as a group's members, can read a closed group's posts, and find a secret group, see who's in it and read its posts. They show when creating a group, changing its privacy, on its About tab and in the composer's "who can see this post" line, on the web and in the mobile app. Where a group's posts are refused, the heading now says "You need to be a member to see posts in Board" (mobile: "…to read these posts", and "…to read this post" on a single post) instead of "Only members can…". Owners and admins start seeing these groups in a later release; until then nothing else changes.
+
+## [0.0.75] - 2027-01-02
+
+Filter the People directory by department and by location, on the web and in the mobile app (Canopus, part 2).
+
+### Added
+- Filter the People directory by department and by location, alone or together and with a search, on the web and in the mobile app. Each filter lists its choices with how many people have each, narrowed by the other filter, so no choice leads to an empty list. The filters in use show beside the search and clear in one go, and on the web they stay in the address, so a filtered list can be shared.
+- A profile's department and location open the directory filtered by them.
+- Choosing a department keeps the departments on offer while its locations load, and the other way round; in the mobile app, a filter says "Loading choices…" meanwhile. If the choices can't be loaded, both filters still work, offering everyone and the value in use, beside Try again. On the web, a search that finds nobody within the filters says so ("No one in Engines matches “zzz”"), and a filter typed into the address is spelt as its picker spells it.
+
+## [0.0.74] - 2027-01-02
+
+On the web, feeds show posts in one wide column again, without the side column beside them (Hadar).
+
+### Changed
+- Home, saved posts and hashtags show posts in one centred column up to 800px wide, with nothing beside them: announcements waiting for you stay pinned at the top of Home, and your groups and chats are in the Groups and Chat tabs. What's new uses the same column.
+- Lines of text can be a little longer, up to about 80 characters.
+- A group's posts, a post, a profile and a moderation case keep their side column from 1280px, narrower (a quarter of the page, at least 320px) and with its panels one above the other, never side by side. The posts or details beside it are up to 800px wide, like the feeds, and line up with the page's header.
+
+## [0.0.73] - 2027-01-02
+
+Removing sample data right after adding it no longer sometimes takes minutes, editing or pinning a post answers with faces that match its counts, and the pages of invite and reset links keep their address out of `Referer`.
+
+### Fixed
+- Removing sample data straight after adding it no longer sometimes takes minutes: adding brings the database's statistics up to date for what it added (under half a second at 3,000 people), and removing no longer depends on them.
+- The post that editing, pinning or unpinning answers with has its reaction and "Seen by" counts and faces read at one moment too, as everywhere else since 0.0.69.
+
+### Security
+- The pages of invite and password reset links send `Referrer-Policy: no-referrer`, so the requests they make (scripts, fonts, API calls) no longer carry the link, token and all, in `Referer`, where a reverse proxy's access log would record it. Every other page keeps `strict-origin-when-cross-origin`.
+
+## [0.0.72] - 2027-01-02
+
+Add people to a group chat in the mobile app, and choose whether they can read its history (Bellatrix, part 9 of 9).
+
+### Added
+- Group chat admins can add people in the app, with "Add people" in the conversation's menu: find them in the directory (people already in the chat aren't offered), then, once the chat has messages, choose "Only new messages", the default, or "Share the chat's history", which lets them read earlier messages too, as far back as you can, and tap Add. A toast says how many people were added, and how many of those chosen were already in it. A group chat can have up to 250 people: once it's full, Add people says so.
+- People shows who added each person and what they chose, such as "Added by Ada Lovelace · Chat history shared" or "Added by you · New messages only", and keeps up as people are added, removed or made admins, without pulling to refresh.
+- Someone added with only new messages sees "You can read messages sent since you joined" above the chat's oldest message, or under "No messages yet" while there are none.
+
+## [0.0.71] - 2027-01-02
+
+Add people to a group chat on the web, and choose whether they can read its history (Bellatrix, part 8 of 9).
+
+### Added
+- Group chat admins can add people on the web, with "Add people…" in the conversation's More actions: find them in the directory (people already in the chat aren't offered), then, once the chat has messages, choose "Only new messages", the default, or "Share the chat's history", which lets them read earlier messages too, as far back as you can. A toast says how many people were added, and how many of those chosen were already in it. A group chat can have up to 250 people: once it's full, Add people stays in the menu, turned off, saying so.
+- People shows who added each person and what they chose, such as "Added by Ada Lovelace · Chat history shared" or "Added by you · New messages only".
+- Someone added with only new messages sees "You can read messages sent since you joined" above the chat's oldest message.
+
+## [0.0.70] - 2027-01-02
+
+People added to a group chat can be given its history, on the server (Bellatrix, part 7 of 9: sharing a group chat's history (server)); nothing shows until the apps are updated.
+
+### Added
+- Sharing a group chat's history on the server (not yet in the apps): an admin adding people to a group chat can share the chat's history with them, as far back as the admin can read, or give them only new messages, as before and still the default. Shared messages arrive already read, deleted and removed ones stay deleted, their images and files open as for everyone else, and nothing from before is sent to the newcomers live or notified: they scroll back to it. Someone added back after leaving gets the same choice. Everyone in the chat can see who added each person and which was chosen, and it can't be changed afterwards.
+- The API: `shareHistory` on adding people to a conversation (left out, only new messages); `history` (`from_start`, `shared` or `since_joining`) and `addedBy` on each person in a conversation; `viewer.history` for the caller's own. A conversation shared with someone comes to the top of their list when they're added: `lastActivityAt` is the later of the last message they can see and when they joined.
+
 ## [0.0.69] - 2027-01-02
 
 A post's reaction count and faces always agree, and removing sample data is faster.

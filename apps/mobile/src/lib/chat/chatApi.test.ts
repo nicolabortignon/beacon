@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ada, directConversation, file, groupConversation, member, message, photo, withLastMessage } from '../../test/chatFixtures';
+import { ada, bo, directConversation, file, groupConversation, member, message, photo, withLastMessage } from '../../test/chatFixtures';
 import { createApiClient, type ApiFetch } from '../api';
 import {
   CONVERSATIONS_PAGE_SIZE,
   MESSAGES_PAGE_SIZE,
+  addConversationMembers,
   createConversation,
   getConversation,
   leaveConversation,
@@ -92,6 +93,30 @@ describe('conversations', () => {
   });
 });
 
+describe('addConversationMembers', () => {
+  it('adds people, sending the history choice as given, and answers with everyone in it', async () => {
+    const everyone = { items: [member(ada, { role: 'admin' }), member(bo, { history: 'shared', addedBy: ada })] };
+    const shared = clientAnswering(200, everyone);
+    expect(await addConversationMembers(shared.api, 'k-2', ['u-bo'], true)).toEqual({ ok: true, data: everyone });
+    expect(sent(shared.fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-2/members`, method: 'POST', body: { userIds: ['u-bo'], shareHistory: true } });
+
+    const newOnly = clientAnswering(200, everyone);
+    await addConversationMembers(newOnly.api, 'k-2', ['u-bo'], false);
+    expect(sent(newOnly.fetch).body).toEqual({ userIds: ['u-bo'], shareHistory: false });
+  });
+
+  it('leaves the choice out when there’s none to make, which shares nothing', async () => {
+    const { fetch, api } = clientAnswering(200, { items: [member(ada)] });
+    await addConversationMembers(api, 'k-2', ['u-ada']);
+    expect(sent(fetch).body).toEqual({ userIds: ['u-ada'] });
+  });
+
+  it('passes the server’s refusal on', async () => {
+    const { api } = clientAnswering(403, { code: 'forbidden', title: 'Forbidden', status: 403 });
+    expect(await addConversationMembers(api, 'k-2', ['u-bo'], false)).toMatchObject({ ok: false, error: { kind: 'http', status: 403, code: 'forbidden' } });
+  });
+});
+
 describe('messages', () => {
   it('asks for the newest page, then older ones', async () => {
     const page = { items: [message(1), message(2)], olderCursor: 'm1' };
@@ -120,6 +145,36 @@ describe('messages', () => {
     const { deletedAt: _deletedAt, removedByModerator: _removed, ...older } = message(1);
     const { api } = clientAnswering(200, { items: [older, { ...message(2), deletedAt: 5 }, { ...message(3), removedByModerator: 'yes' }], olderCursor: null });
     expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [message(1)], olderCursor: null } });
+  });
+
+  it('reads replies, reactions and edits, and takes a message without them as none of those', async () => {
+    const reply = message(2, ada, {
+      replyTo: { state: 'visible', id: 'm-1', author: ada, excerpt: 'Lunch?', attachmentCount: 1 },
+      reactions: {
+        counts: { like: 2, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 1 },
+        total: 3,
+        viewerReaction: 'like',
+      },
+      editedAt: '2027-01-01T10:05:00Z',
+    });
+    const gone = message(3, ada, { replyTo: { state: 'deleted', id: 'm-1', author: ada, excerpt: null, attachmentCount: 0 } });
+    const earlier = message(4, ada, { replyTo: { state: 'unavailable', id: null, author: null, excerpt: null, attachmentCount: 0 } });
+    const { replyTo: _replyTo, reactions: _reactions, editedAt: _editedAt, ...older } = message(5);
+    const { api } = clientAnswering(200, { items: [reply, gone, earlier, older], olderCursor: null });
+    expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [reply, gone, earlier, message(5)], olderCursor: null } });
+  });
+
+  it('reads a quote it can’t make sense of as an earlier message, telling nothing', async () => {
+    const unavailable = { state: 'unavailable', id: null, author: null, excerpt: null, attachmentCount: 0 };
+    const odd = [
+      { state: 'forwarded', id: 'm-1', author: ada, excerpt: 'x', attachmentCount: 0 },
+      { state: 'visible', id: 'm-1', author: null, excerpt: 'x', attachmentCount: 0 },
+      { state: 'unavailable', id: 'm-1', author: ada, excerpt: 'x', attachmentCount: 2 },
+      'quote',
+    ];
+    const { api } = clientAnswering(200, { items: odd.map((replyTo, n) => ({ ...message(n + 1), replyTo })), olderCursor: null });
+    const answer = await listMessages(api, 'k-1', {});
+    expect(answer.ok && answer.data.items.map((item) => item.replyTo)).toEqual(odd.map(() => unavailable));
   });
 
   it('reads messages’ attachments in order, and takes a message without them as having none', async () => {
@@ -181,6 +236,25 @@ describe('parseConversation', () => {
     const { deletedAt: _deletedAt, removedByModerator: _removed, ...older } = shown.lastMessage!;
     expect(parseConversation({ ...shown, lastMessage: older })).toEqual(shown);
     expect(parseConversation({ ...shown, lastMessage: { ...older, removedByModerator: 'yes' } })).toBeUndefined();
+  });
+
+  it('reads who added each person and what they can read, leniently', () => {
+    const added = groupConversation({
+      members: [member(ada), member(bo, { history: 'shared', addedBy: ada })],
+      viewer: { ...groupConversation().viewer, history: 'since_joining' },
+    });
+    expect(parseConversation(JSON.parse(JSON.stringify(added)))).toEqual(added);
+    // A history this version doesn't know, or none (an older server), reads as from the start; who
+    // added them, missing or malformed, as nobody known. Neither drops the person.
+    const [first, second] = added.members;
+    const { history: _history, addedBy: _addedBy, ...older } = first!;
+    const parsed = parseConversation({
+      ...added,
+      members: [older, { ...second, history: 'everything', addedBy: { id: 7 } }],
+      viewer: { ...added.viewer, history: 'later' },
+    });
+    expect(parsed?.members).toEqual([member(ada), member(bo)]);
+    expect(parsed?.viewer.history).toBe('from_start');
   });
 
   it('refuses an unknown kind, a missing viewer or a bad count', () => {

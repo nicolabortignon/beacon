@@ -11,15 +11,15 @@ function classes(styles: string): string[] {
 }
 
 describe('measure', () => {
-  it('caps a text block at 66ch', () => {
+  it('caps a text block at 72ch', () => {
     const shared = style({font: 'body', ...measure()});
-    const written = style({font: 'body', maxWidth: '[66ch]'});
+    const written = style({font: 'body', maxWidth: '[72ch]'});
     expect(classes(shared)).toEqual(classes(written));
   });
 
   it('takes the smaller of the measure and a width it is given', () => {
     const shared = style({...measure('85%')});
-    const written = style({maxWidth: '[min(85%, 66ch)]'});
+    const written = style({maxWidth: '[min(85%, 72ch)]'});
     expect(classes(shared)).toEqual(classes(written));
     expect(classes(shared)).not.toEqual(classes(style({...measure()})));
   });

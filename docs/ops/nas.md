@@ -248,6 +248,8 @@ location ~ ^/api/v1/(invites|password-resets)/ {
 
 With Caddy, only a site with `log` writes an access log; skip those paths with `log_skip` and a `path_regexp` matcher. See F3 in `docs/security/baseline.md`.
 
+The referrer is covered: the invite and reset pages send `Referrer-Policy: no-referrer`, so the requests they make (scripts, fonts, API calls) carry no `Referer` with the token in it, even in a log format that records it (nginx's default `combined` does). Only the paths above need keeping out of the log.
+
 `BEACON_PUBLIC_URL` and `BEACON_TRUSTED_PROXIES` are read by Beacon 0.0.2 and later; 0.0.1 ignores them. `BEACON_UPLOAD_MAX_MB`, `BEACON_LINK_PREVIEWS` and `BEACON_LINK_PREVIEW_DENY` are read by 0.0.4 and later, and `BEACON_SAMPLE_DATA` by 0.0.6 and later. After changing any of them, run `beaconctl start` to recreate the container with the new values. Beacon refuses to start with a value it can't use, and `beaconctl logs beacon` says which. After changing updater settings, run `beaconctl compose --profile updater up -d updater`. A new `UPDATER_BUILD_MEMORY` recreates the build container and keeps its cache. If NAS builds keep hitting the memory cap, raise `UPDATER_BUILD_MEMORY` (the memory builds wait for follows it), or deploy from the Mac. `scripts/deploy-nas.sh` reads `NAS_PORT` (default 22), `NAS_STACK_DIR` and `NAS_PLATFORM` (default `linux/amd64`) from `nas.env` when they're set.
 
 ## Build times

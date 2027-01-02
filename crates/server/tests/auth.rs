@@ -377,6 +377,53 @@ async fn using_a_session_slides_its_expiry_at_most_once_a_minute(db: PgPool) {
     assert_eq!(session["ip"], common::accounts::CLIENT_IP);
 }
 
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn requests_never_wait_while_another_slides_the_same_session(db: PgPool) {
+    // The web app opens Home with six requests at once: with a session last used over a minute
+    // ago, each would slide it, and all but one queued behind the first (the load test found
+    // them waiting on the session's row). One sliding it is enough.
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+    sqlx::query("update sessions set last_seen_at = now() - interval '2 minutes'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    // Another request is sliding it: its update holds the row until it commits.
+    let mut sliding = app.db.begin().await.unwrap();
+    sqlx::query("select 1 from sessions for update")
+        .execute(&mut *sliding)
+        .await
+        .unwrap();
+
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        app.send(Call::get("/api/v1/auth/session").bearer(&owner.token)),
+    )
+    .await
+    .expect("answered without waiting for the other request");
+
+    assert_eq!(response.status(), StatusCode::OK);
+    sliding.rollback().await.unwrap();
+    let stale: bool =
+        sqlx::query_scalar("select last_seen_at < now() - interval '1 minute' from sessions")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert!(stale, "left to the request holding it");
+    // With nobody holding it, the next request slides it.
+    let response = app
+        .send(Call::get("/api/v1/auth/session").bearer(&owner.token))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let fresh: bool =
+        sqlx::query_scalar("select last_seen_at > now() - interval '1 minute' from sessions")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert!(fresh);
+}
+
 fn forwarded(call: Call, header_name: &'static str, value: &str) -> Call {
     call.header(header::HeaderName::from_static(header_name), value)
 }

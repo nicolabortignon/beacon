@@ -23,7 +23,10 @@ type Expect<T extends true> = T;
 export type ChatMatchesTheContract = [
   Expect<Same<Chat.ConversationKind, Schemas['ConversationKind']>>,
   Expect<Same<Chat.ChatRole, Schemas['ChatRole']>>,
+  Expect<Same<Chat.ChatHistory, Schemas['ChatHistory']>>,
   Expect<Same<Chat.ConversationMember, Schemas['ConversationMember']>>,
+  Expect<Same<Chat.QuoteState, Schemas['QuoteState']>>,
+  Expect<Same<Chat.ConversationMessageQuote, Schemas['ConversationMessageQuote']>>,
   Expect<Same<Chat.ConversationMessage, Schemas['ConversationMessage']>>,
   Expect<Same<Chat.ConversationMessagePreview, Schemas['ConversationMessagePreview']>>,
   Expect<Same<Chat.ConversationViewer, Schemas['ConversationViewer']>>,
@@ -38,5 +41,7 @@ export type ChatMatchesTheContract = [
   Expect<Same<Chat.AddConversationMembersRequest, Schemas['AddConversationMembersRequest']>>,
   Expect<Same<Chat.ChangeConversationRoleRequest, Schemas['ChangeConversationRoleRequest']>>,
   Expect<Same<Chat.SendMessageRequest, Schemas['SendMessageRequest']>>,
+  Expect<Same<Chat.EditMessageRequest, Schemas['EditMessageRequest']>>,
+  Expect<Same<(typeof Chat.QUOTE_STATES)[number], Schemas['QuoteState']>>,
   Expect<Same<Chat.MarkConversationReadRequest, Schemas['MarkConversationReadRequest']>>,
 ];

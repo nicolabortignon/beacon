@@ -144,7 +144,7 @@ See `docs/research/spectrum-*.md`.
 
 | Platform | Layout |
 |---|---|
-| Desktop web | S2 SideNav (Home, Groups, Chat, People, Knowledge later, Admin) from 1024px, a top bar with global search and the user menu, and content that takes the whole width beside the navigation, with no page-wide cap. Pages are full width, a 640px reading column or a 560px form, text keeps a 66ch measure, and from 1280px pages can add a side column and chat shows the conversation list beside the open one (`docs/ui/layout-rules.md`) |
+| Desktop web | S2 SideNav (Home, Groups, Chat, People, Knowledge later, Admin) from 1024px, a top bar with global search and the user menu, and content that takes the whole width beside the navigation, with no page-wide cap. Pages are full width, a centred reading column of up to 800px (the feeds) or a 560px form, text keeps a 72ch measure, and from 1280px pages can add a narrow side column and chat shows the conversation list beside the open one (`docs/ui/layout-rules.md`) |
 | Mobile | Bottom tab bar (Home, Groups, Chat, Notifications, Me), native stack navigation, trays instead of popovers |
 
 **Core surfaces**

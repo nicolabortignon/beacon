@@ -1,3 +1,6 @@
+import {type DirectoryFilters, directoryFilters} from '@beacon/core';
+import {defaultStringifySearch} from '@tanstack/react-router';
+
 /** The address of a person's profile. */
 export type PersonHref = `/people/${string}`;
 /** The address of a group's page. */
@@ -43,4 +46,16 @@ export type ChatHref = `/chat/${string}`;
 
 export function chatHref(id: string): ChatHref {
   return `/chat/${encodeURIComponent(id)}`;
+}
+
+/** The People directory filtered by a department or a location (or both), or all of it. */
+export type DirectoryHref = '/people' | `/people?${string}`;
+
+/**
+ * The People directory filtered: `/people?department=Engines`. Written as the router writes its
+ * addresses, so a value that reads as JSON ("123") comes back as the same text.
+ */
+export function directoryHref(filters: DirectoryFilters): DirectoryHref {
+  const query = defaultStringifySearch(directoryFilters(filters)).replace(/^\?/, '');
+  return query === '' ? '/people' : `/people?${query}`;
 }

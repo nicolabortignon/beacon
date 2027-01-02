@@ -113,7 +113,9 @@ async fn a_one_to_one_is_started_once_and_then_returned_to_either_person(db: PgP
     assert_eq!(first["unreadCount"], 0);
     assert_eq!(
         first["viewer"],
-        json!({"canSend": true, "canRename": false, "canManageMembers": false, "canLeave": false})
+        json!(
+            {"canSend": true, "canRename": false, "canManageMembers": false, "canLeave": false, "history": "from_start"}
+        )
     );
 
     // Still empty, it's as good as new to whoever opens it.
@@ -223,7 +225,9 @@ async fn a_group_is_started_with_its_creator_as_admin(db: PgPool) {
     assert_eq!(group["memberCount"], 3);
     assert_eq!(
         group["viewer"],
-        json!({"canSend": true, "canRename": true, "canManageMembers": true, "canLeave": true})
+        json!(
+            {"canSend": true, "canRename": true, "canManageMembers": true, "canLeave": true, "history": "from_start"}
+        )
     );
     assert_eq!(
         members_of(&app, &bo, &group).await,
@@ -236,7 +240,9 @@ async fn a_group_is_started_with_its_creator_as_admin(db: PgPool) {
     let theirs = app.conversation(&bo, &group).await;
     assert_eq!(
         theirs["viewer"],
-        json!({"canSend": true, "canRename": false, "canManageMembers": false, "canLeave": true})
+        json!(
+            {"canSend": true, "canRename": false, "canManageMembers": false, "canLeave": true, "history": "from_start"}
+        )
     );
     // A group shows in the list at once, before anyone says anything.
     assert_eq!(app.conversations(&cy).await.len(), 1);
@@ -634,8 +640,11 @@ async fn messages_are_beacon_markdown_under_the_body_rules(db: PgPool) {
             "conversationId",
             "createdAt",
             "deletedAt",
+            "editedAt",
             "id",
-            "removedByModerator"
+            "reactions",
+            "removedByModerator",
+            "replyTo"
         ]
     );
     assert_eq!(message["deletedAt"], Value::Null);

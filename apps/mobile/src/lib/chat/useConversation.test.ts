@@ -203,7 +203,7 @@ describe('useConversation', () => {
     it('takes the conversation as it is now, and says when the reader is no longer in it', async () => {
       const { hook, signals, reads, answer } = setup();
       await answer(directConversation({ lastReadMessageId: messageId(2) }));
-      const disabled = directConversation({ viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false } });
+      const disabled = directConversation({ viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false, history: 'from_start' } });
       act(() => signals.emit({ type: 'conversation', conversation: disabled }));
       expect(hook.result.current.conversation).toEqual(disabled);
       act(() => signals.emit({ type: 'removed', conversationId: 'k-1' }));
