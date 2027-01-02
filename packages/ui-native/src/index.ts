@@ -10,8 +10,8 @@ export { Badge, type BadgeProps } from './Badge';
 export { formatBadgeCount, tabBarBadgeOptions, unreadLabel, type TabBarBadgeOptions, type TabPosition } from './badgeModel';
 export { Button, type ButtonProps } from './Button';
 export type { ButtonFillStyle, ButtonVariant } from './buttonStyle';
-export { ChatComposer, type ChatComposerProps } from './ChatComposer';
-export { TYPING_INTERVAL_MS } from './chatComposerModel';
+export { ChatComposer, type ChatComposerEdit, type ChatComposerProps, type ChatComposerReply } from './ChatComposer';
+export { TYPING_INTERVAL_MS, editHasChanges, replyingToText } from './chatComposerModel';
 export { ChatThread, type ChatAttachmentsContext, type ChatThreadProps } from './ChatThread';
 export {
   BUBBLE_MAX_WIDTH_RATIO,
@@ -22,9 +22,14 @@ export {
   receiptText,
   typingText,
   type ChatMessage,
+  type ChatMessageActionKey,
+  type ChatMessageActions,
   type ChatMessageDeletion,
   type ChatMessageGroup,
+  type ChatMessageQuote,
   type ChatMessageStatus,
+  type ChatQuoteState,
+  type ChatReaction,
 } from './chatThreadModel';
 export { initials, type IconRenderer, type StatusVariant } from './componentModel';
 export { ConversationAvatar, type ConversationAvatarProps } from './ConversationAvatar';
@@ -58,4 +63,5 @@ export type { Theme } from './themeModel';
 export { Tag, type TagProps } from './Tag';
 export { ScreenToastRegion, ToastProvider, useClearToasts, useShowToast, useToastBottomInset, type ScreenToastRegionProps, type ShowToast, type ToastProviderProps } from './Toast';
 export { TOAST_TIMEOUT_MS, presentationCoversToasts, toastAnnouncement, toastStays, type ToastOptions, type ToastVariant } from './toastModel';
+export { ToggleButton, type ToggleButtonProps } from './ToggleButton';
 export { Tray, type TrayProps } from './Tray';

@@ -105,3 +105,57 @@ export function sendButtonColors(c: ColorPalette, state: ButtonState): SendButto
   const { background, label } = buttonColors(c, 'accent', 'fill', state);
   return { background, icon: label };
 }
+
+// Replying and editing (Bellatrix)
+
+/** The reply bar's words: "Replying to Ada Lovelace". */
+export function replyingToText(authorName: string): string {
+  return `Replying to ${authorName}`;
+}
+
+/** The reply bar's close button. */
+export const CANCEL_REPLY_LABEL = 'Cancel reply';
+
+/** The edit bar's words. */
+export const EDITING_TEXT = 'Editing message';
+
+export const SAVE_LABEL = 'Save';
+export const CANCEL_LABEL = 'Cancel';
+
+export interface SaveConditions {
+  /** The message has attachments, so its text may be empty. */
+  readonly allowEmpty?: boolean;
+  /** The edit is on its way to the server. */
+  readonly isSaving?: boolean;
+  readonly isDisabled?: boolean;
+}
+
+/** Whether Save is on: there's text, or the message has attachments, and it isn't already saving. */
+export function canSave(text: string, { allowEmpty = false, isSaving = false, isDisabled = false }: SaveConditions): boolean {
+  return !isDisabled && !isSaving && (allowEmpty || text.trim() !== '');
+}
+
+/** Whether an edit changed the text, compared as it would be saved (trimmed). */
+export function editHasChanges(text: string, original: string): boolean {
+  return text.trim() !== original.trim();
+}
+
+/** The composer's field: its text, and while a message is edited, what was being written before. */
+export interface ComposerDraft {
+  readonly text: string;
+  /** What the field held before the edit started, given back when it ends; null while not editing. */
+  readonly stash: string | null;
+  /** The message being edited; null while writing a new one. */
+  readonly editingKey: string | null;
+}
+
+/**
+ * The field as the edit mode changes: starting to edit a message puts its text in the field and keeps
+ * what was being written; editing another straight after keeps that first draft; ending the edit
+ * (saved or cancelled) gives the draft back. The same draft while nothing changes.
+ */
+export function composerDraft(draft: ComposerDraft, edit: { readonly key: string; readonly text: string } | null): ComposerDraft {
+  if (edit === null) return draft.editingKey === null ? draft : { text: draft.stash ?? '', stash: null, editingKey: null };
+  if (edit.key === draft.editingKey) return draft;
+  return { text: edit.text, stash: draft.editingKey === null ? draft.text : draft.stash, editingKey: edit.key };
+}

@@ -35,6 +35,17 @@ import {
   BUBBLE_MAX_WIDTH_RATIO,
   messageParts,
   spokenContent,
+  isEdited,
+  messageActionItems,
+  messageActionsTitle,
+  quoteContent,
+  quoteLabel,
+  reactionChipLabel,
+  reactionChipText,
+  reactionsLabel,
+  quoteColors,
+  type ChatMessageQuote,
+  type ChatReaction,
 } from './chatThreadModel';
 
 const schemes = ['light', 'dark'] as const;
@@ -301,6 +312,11 @@ describe('messageParts', () => {
     expect(messageParts(photo, { groupStart: false, canDrawAttachments: false })).toEqual({ bubble: true, attachments: false, labelOnAttachments: false });
   });
 
+  it('keeps the bubble of a reply with only attachments, for its quote', () => {
+    const reply = { ...photo, quote: { state: 'unavailable' } as const };
+    expect(messageParts(reply, { groupStart: false, canDrawAttachments: true })).toEqual({ bubble: true, attachments: true, labelOnAttachments: false });
+  });
+
   it('shows a deleted message’s tombstone in the bubble’s place, with no attachments', () => {
     expect(messageParts({ ...photo, deletedAt: '2027-01-05T15:00:00Z' }, { groupStart: false, canDrawAttachments: true })).toEqual({
       bubble: true,
@@ -559,9 +575,22 @@ describe('tombstones', () => {
     expect(isTombstone(msg('1', at(2027, 1, 13, 9, 0)))).toBe(false);
   });
 
+  it('say "You deleted this message" for the reader’s own deletion', () => {
+    expect(tombstoneText({ ...deleted, isOwn: true })).toBe('You deleted this message');
+    expect(tombstoneText({ ...removed, isOwn: true })).toBe('Removed by a moderator');
+  });
+
   it('read as the author, the time and what the tombstone says', () => {
     expect(messageLabel(msg('1', at(2027, 1, 13, 9, 5), removed))).toBe('Ada Lovelace, 09:05: Removed by a moderator');
-    expect(messageLabel(msg('1', at(2027, 1, 13, 9, 5), { ...own, ...deleted, status: 'sent' }))).toBe('You, 09:05: This message was deleted');
+    expect(messageLabel(msg('1', at(2027, 1, 13, 9, 5), { ...own, ...deleted, status: 'sent' }))).toBe('You, 09:05: You deleted this message');
+  });
+
+  it('read nothing of an edit, a quote or reactions, which a deletion takes away', () => {
+    const quote = { state: 'visible', targetId: '0', authorName: 'Ben Carter', text: 'see you at 3' } as const;
+    const reactions = [{ type: 'like', emoji: '👍', label: 'Like', count: 3, isMine: true }];
+    const gone = msg('1', at(2027, 1, 13, 9, 5), { ...deleted, editedAt: at(2027, 1, 13, 9, 6), quote, reactions });
+    expect(messageLabel(gone)).toBe('Ada Lovelace, 09:05: This message was deleted');
+    expect(isEdited(gone)).toBe(false);
   });
 
   it('keep their place, group and time in the thread, in place of the bubble and with no receipt', () => {
@@ -843,5 +872,130 @@ describe('messageAvatar', () => {
     const photo = { uri: 'https://beacon.example.com/api/v1/media/m1/thumb', headers: { Authorization: 'Bearer t' } };
     expect(messageAvatar({ authorId: 'u-ada', authorName: 'Ada Lovelace', authorPhoto: photo })).toEqual({ name: 'Ada Lovelace', id: 'u-ada', photo });
     expect(messageAvatar({ authorId: 'u-ada', authorName: 'Ada Lovelace', authorPhoto: null }).photo).toBeNull();
+  });
+});
+
+describe('edits, quotes and reactions', () => {
+  const sent = at(2027, 1, 5, 14, 5);
+  const like: ChatReaction = { type: 'like', emoji: '👍', label: 'Like', count: 3, isMine: true };
+  const love: ChatReaction = { type: 'love', emoji: '❤️', label: 'Love', count: 1, isMine: false };
+  const visible: ChatMessageQuote = { state: 'visible', targetId: '0', authorName: 'Ben Carter', text: 'see you at 3' };
+
+  describe('quoteContent', () => {
+    it('shows who wrote the quoted message and what it said, with what its attachments are', () => {
+      expect(quoteContent(visible)).toEqual({ title: 'Ben Carter', text: 'see you at 3' });
+      expect(quoteContent({ ...visible, attachmentSummary: 'Photo' })).toEqual({ title: 'Ben Carter', text: 'see you at 3. Photo' });
+      expect(quoteContent({ ...visible, text: undefined, attachmentSummary: '2 attachments' })).toEqual({ title: 'Ben Carter', text: '2 attachments' });
+      expect(quoteContent({ ...visible, text: undefined })).toEqual({ title: 'Ben Carter', text: null });
+    });
+
+    it('says a deleted one was deleted, and names nothing of an earlier one', () => {
+      expect(quoteContent({ state: 'deleted', targetId: '0', authorName: 'Ben Carter' })).toEqual({ title: 'Ben Carter', text: 'Message deleted' });
+      expect(quoteContent({ state: 'unavailable' })).toEqual({ title: 'Earlier message', text: null });
+      // Whatever an unavailable quote carries, none of it shows.
+      expect(quoteContent({ state: 'unavailable', authorName: 'Ben Carter', text: 'secret' })).toEqual({ title: 'Earlier message', text: null });
+    });
+  });
+
+  describe('quoteLabel', () => {
+    it('reads who the reply answers, and what they said', () => {
+      expect(quoteLabel(visible)).toBe('replying to Ben Carter, ‘see you at 3’');
+      expect(quoteLabel({ ...visible, text: undefined })).toBe('replying to Ben Carter');
+      expect(quoteLabel({ state: 'deleted', targetId: '0', authorName: 'Ben Carter' })).toBe('replying to Ben Carter, message deleted');
+      expect(quoteLabel({ state: 'unavailable' })).toBe('replying to an earlier message');
+    });
+  });
+
+  describe('reactions', () => {
+    it('show each chip’s emoji and count, and read its name, how many and whether you’re one', () => {
+      expect(reactionChipText(like)).toBe('👍 3');
+      expect(reactionChipLabel(like)).toBe('Like, 3 people, including you');
+      expect(reactionChipLabel(love)).toBe('Love, 1 person');
+      expect(reactionChipLabel({ ...love, count: 2 })).toBe('Love, 2 people');
+      expect(reactionChipLabel({ ...love, isMine: true })).toBe('Love, you');
+      expect(reactionChipLabel({ ...like, count: 1200, isMine: false })).toBe('Like, 1,200 people');
+    });
+
+    it('sum up for the message’s label, or say nothing without any', () => {
+      expect(reactionsLabel([like])).toBe('Reactions: Like 3, including you');
+      expect(reactionsLabel([like, love])).toBe('Reactions: Like 3, including you; Love 1');
+      expect(reactionsLabel([])).toBeNull();
+      expect(reactionsLabel([{ ...love, count: 0 }])).toBeNull();
+    });
+  });
+
+  describe('messageLabel', () => {
+    it('reads everything in order: who, when, edited, the quote, the text, the attachments, the reactions', () => {
+      const message = msg('1', sent, { text: 'sounds good', editedAt: at(2027, 1, 5, 14, 9), quote: visible, attachmentSummary: '2 attachments', reactions: [like] });
+      expect(messageLabel(message)).toBe('Ada Lovelace, 14:05, edited, replying to Ben Carter, ‘see you at 3’: sounds good. 2 attachments. Reactions: Like 3, including you');
+    });
+
+    it('reads the same as before for a message with none of them', () => {
+      expect(messageLabel(msg('1', sent, { text: 'Lunch?', editedAt: null, quote: null, reactions: [] }))).toBe('Ada Lovelace, 14:05: Lunch?');
+    });
+
+    it('keeps "Not sent" last on the reader’s own failed reply', () => {
+      expect(messageLabel(msg('1', sent, { ...own, text: 'Yes!', quote: { state: 'unavailable' }, status: 'failed' }))).toBe(
+        'You, 14:05, replying to an earlier message: Yes!, Not sent',
+      );
+    });
+  });
+
+  describe('isEdited', () => {
+    it('is true once the message was edited', () => {
+      expect(isEdited(msg('1', sent, { editedAt: at(2027, 1, 5, 14, 6) }))).toBe(true);
+      expect(isEdited(msg('1', sent, { editedAt: null }))).toBe(false);
+      expect(isEdited(msg('1', sent))).toBe(false);
+    });
+  });
+
+  describe('messageActionItems', () => {
+    const every = { reply: true, react: true, edit: true, delete: true, copy: true, report: true };
+    const allowed = { canReply: true, canReact: true, canEdit: true, canDelete: true, canReport: true };
+
+    it('offers Reply, React, Edit, Delete, Copy text, then Report last, as the message allows', () => {
+      expect(messageActionItems(msg('1', sent), allowed, every).map((item) => item.label)).toEqual(['Reply', 'React', 'Edit', 'Delete', 'Copy text', 'Report']);
+      const theirs = { canReply: true, canReact: true, canEdit: false, canDelete: false, canReport: true };
+      expect(messageActionItems(msg('1', sent), theirs, every).map((item) => item.key)).toEqual(['reply', 'react', 'copy', 'report']);
+    });
+
+    it('marks Delete destructive, saying it asks first', () => {
+      const remove = messageActionItems(msg('1', sent), allowed, every).find((item) => item.key === 'delete');
+      expect(remove).toMatchObject({ destructive: true, hint: 'Asks you to confirm first' });
+    });
+
+    it('offers only what the app handles, and Report only when the message may be reported', () => {
+      const some = { reply: true, react: false, edit: false, delete: true, copy: false, report: true };
+      expect(messageActionItems(msg('1', sent), allowed, some).map((item) => item.key)).toEqual(['reply', 'delete', 'report']);
+      expect(messageActionItems(msg('1', sent), { ...allowed, canReport: undefined }, every).map((item) => item.key)).not.toContain('report');
+    });
+
+    it('offers Copy text only when there’s text, and nothing at all on a tombstone', () => {
+      expect(messageActionItems(msg('1', sent, { text: '  ', attachmentSummary: 'Photo' }), allowed, every).map((item) => item.key)).not.toContain('copy');
+      expect(messageActionItems(msg('1', sent, { text: '', deletedAt: sent }), allowed, every)).toEqual([]);
+    });
+  });
+
+  describe('messageActionsTitle', () => {
+    it('names whose message the actions are about', () => {
+      expect(messageActionsTitle(msg('1', sent))).toBe('Message from Ada Lovelace');
+      expect(messageActionsTitle(msg('1', sent, own))).toBe('Your message');
+    });
+  });
+});
+
+describe('quoteColors', () => {
+  it('draws a quote in both bubbles with a neutral rule and readable words, never a colour of its own', () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      const quote = quoteColors(c);
+      expect(quote).toEqual({ rule: c.gray[600], title: c.bodyText, text: c.neutralSubduedContent });
+      for (const isOwn of [false, true]) {
+        const { background } = bubbleColors(c, isOwn);
+        expect(contrast(quote.text, background), `${scheme} ${isOwn}`).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(quote.title, background), `${scheme} ${isOwn}`).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(quote.rule, background), `${scheme} ${isOwn}`).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 });

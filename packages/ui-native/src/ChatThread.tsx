@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ComponentRef,
   type ReactNode,
 } from 'react';
 import {
@@ -17,6 +18,8 @@ import {
   Pressable,
   StyleSheet,
   View,
+  type AccessibilityActionEvent,
+  type AccessibilityActionInfo,
   type FlatListProps,
   type LayoutChangeEvent,
   type ListRenderItemInfo,
@@ -25,6 +28,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { ActionSheet } from './ActionSheet';
 import { Avatar } from './Avatar';
 import { Button } from './Button';
 import { focusRingStyle, useFocusRing } from './focusRing';
@@ -32,10 +36,20 @@ import { ProgressCircle } from './ProgressCircle';
 import { boxShadow } from './shadow';
 import {
   BUBBLE_MAX_WIDTH_RATIO,
+  EDITED_TEXT,
   RETRY_LABEL,
   appendsOwnMessage,
   bubbleColors,
+  cutText,
   firstUnreadMessageId,
+  isEdited,
+  messageActionItems,
+  messageActionsTitle,
+  quoteColors,
+  quoteContent,
+  reactionChipLabel,
+  reactionChipText,
+  spokenContent,
   initialRowsToRender,
   isNearEnd,
   messageAvatar,
@@ -50,10 +64,15 @@ import {
   typingText,
   unreadLineColors,
   type ChatMessage,
+  type ChatMessageActionItem,
+  type ChatMessageActionKey,
+  type ChatMessageActions,
+  type ChatMessageQuote,
   type ChatThreadRow,
 } from './chatThreadModel';
 import { Text } from './Text';
 import { useTheme } from './theme';
+import { ToggleButton } from './ToggleButton';
 
 export interface ChatThreadProps {
   /** The conversation's messages, oldest first. */
@@ -95,6 +114,40 @@ export interface ChatThreadProps {
    * when it's left out, isn't among the loaded messages, or nobody else has written since.
    */
   lastReadMessageId?: string;
+  /**
+   * What the reader may do with each message (the app's `messageActions`, and Eltanin's rule for
+   * reporting). Each action shows in the message's actions sheet (a long press) and as one of its
+   * accessibility actions when its handler below is given too. Without it, messages have no actions.
+   * Keep it the same function while nothing it depends on changes: rows are drawn again when it does.
+   */
+  actionsFor?: (message: ChatMessage) => ChatMessageActions;
+  /** "Reply": the app puts the composer in reply mode. */
+  onReply?: (messageId: string) => void;
+  /** "React": the app shows the reactions to choose from (posts' picker). */
+  onAddReaction?: (messageId: string) => void;
+  /**
+   * A reaction chip pressed: the reader's reaction becomes `type`, or none (`null`) when the chip was
+   * theirs. Chips are off while `actionsFor` says the message can't be reacted to.
+   */
+  onReact?: (messageId: string, type: string | null) => void;
+  /** A long press on a reaction chip ("Show who reacted" to screen readers): the app shows who reacted. */
+  onShowReactions?: (messageId: string) => void;
+  /** "Edit": the app puts the composer in edit mode. */
+  onEdit?: (messageId: string) => void;
+  /** "Delete": the app asks first (the platform's alert), then deletes it. */
+  onDelete?: (messageId: string) => void;
+  /** "Copy text": the app copies its text. */
+  onCopy?: (messageId: string) => void;
+  /** "Report", last (Eltanin): shown only when given, for messages `actionsFor` says may be reported. */
+  onReport?: (messageId: string) => void;
+  /**
+   * A quote pressed whose message isn't loaded: load it (up to 5 older pages) and resolve whether it
+   * now is; the thread then goes to it. A loaded one the thread goes to by itself, and screen readers
+   * then land on it.
+   */
+  onOpenQuote?: (targetId: string) => Promise<boolean> | void;
+  /** The bottom safe-area inset, for the actions sheet (ui-native doesn't read it itself). */
+  sheetBottomInset?: number;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -106,7 +159,39 @@ export interface ChatAttachmentsContext {
    * when the message's own element says it.
    */
   readonly label: string | null;
+  /**
+   * Opens the message's actions sheet: give it to each attachment's long press, as a long press on
+   * the bubble does. Undefined when the message has no actions.
+   */
+  readonly onLongPress?: () => void;
+  /**
+   * The message's actions for screen readers, with `onAccessibilityAction`, when `label` is given:
+   * the first attachment then stands for the message, so it offers them. Undefined otherwise.
+   */
+  readonly accessibilityActions?: readonly AccessibilityActionInfo[];
+  readonly onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
 }
+
+/** The accessibility action for going to a reply's quoted message. */
+const OPEN_QUOTE_ACTION = { name: 'openQuote', label: 'Go to the quoted message' } as const;
+
+/** What each row is given to offer its message's actions. */
+interface RowActions {
+  /** The message's actions, in order; none for a tombstone, or when the app gave no `actionsFor`. */
+  readonly itemsFor: (message: ChatMessage) => ChatMessageActionItem[];
+  /** Whether the message may be reacted to: its chips are on. */
+  readonly canReact: (message: ChatMessage) => boolean;
+  readonly openSheet: (message: ChatMessage, items: readonly ChatMessageActionItem[]) => void;
+  readonly run: (messageId: string, key: ChatMessageActionKey) => void;
+  readonly react: ((messageId: string, type: string | null) => void) | undefined;
+  readonly showReactions: ((messageId: string) => void) | undefined;
+  readonly openQuote: (targetId: string) => void;
+  /** Each message's element, for moving screen-reader focus to it (after going to a quote, or a sheet). */
+  readonly register: (messageId: string, node: MessageNode | null) => void;
+}
+
+/** A message's element, for moving screen-reader focus to it. */
+type MessageNode = ComponentRef<typeof View>;
 
 const AVATAR_SIZE = 32;
 const BUBBLE_MAX_WIDTH = `${BUBBLE_MAX_WIDTH_RATIO * 100}%` as const;
@@ -143,6 +228,19 @@ const UnreadLineLayout = createContext<((y: number) => void) | null>(null);
  * unread messages start, and the thread opens with it 12 points below the top of the view, or at the
  * latest message when everything from the line down fits. After that it follows the latest message
  * as usual.
+ *
+ * Message actions (Bellatrix): a long press on a message (its bubble, header or attachments) opens an
+ * `ActionSheet` of what `actionsFor` allows and the app handles: Reply, React, Edit, Delete, Copy text,
+ * and Report last. Screen readers get the same items as the message's accessibility actions (VoiceOver
+ * and TalkBack custom actions), so nothing needs a long press. Focus goes back to the message when the
+ * sheet closes without an action, or after Copy text.
+ *
+ * A reply shows its quote at the top of its bubble: the quoted message's author and text, "Message
+ * deleted", or "Earlier message" (nothing about it). Pressing it (or the message's "Go to the quoted
+ * message" action) scrolls to the original and moves screen-reader focus there, asking the app to load
+ * it first if it isn't loaded. An edited message says "Edited" by its time. Reactions are chips under
+ * it (S2 toggle buttons, the reader's own on), which toggle the reader's reaction; a long press on one
+ * shows who reacted.
  */
 export function ChatThread({
   messages,
@@ -155,6 +253,17 @@ export function ChatThread({
   renderBody,
   renderAttachments,
   lastReadMessageId,
+  actionsFor,
+  onReply,
+  onAddReaction,
+  onReact,
+  onShowReactions,
+  onEdit,
+  onDelete,
+  onCopy,
+  onReport,
+  onOpenQuote,
+  sheetBottomInset,
   style,
 }: ChatThreadProps) {
   const theme = useTheme();
@@ -279,6 +388,96 @@ export function ChatThread({
     if (shouldLoadOlder({ hasOlder, isLoadingOlder, hasScrolled: hasScrolled.current, fitsViewport })) onLoadOlder();
   };
 
+  // Message actions. Handlers are read when they run, so rows needn't be drawn again when they change;
+  // only which of them were given, and `actionsFor`, decide which actions each row offers.
+  const handlers = useRef({ onReply, onAddReaction, onEdit, onDelete, onCopy, onReport, onOpenQuote });
+  useLayoutEffect(() => {
+    handlers.current = { onReply, onAddReaction, onEdit, onDelete, onCopy, onReport, onOpenQuote };
+  });
+  const [hasReply, hasReact, hasEdit, hasDelete, hasCopy, hasReport] = [onReply, onAddReaction, onEdit, onDelete, onCopy, onReport].map((handler) => handler !== undefined);
+  const handledFlags = useMemo(
+    () => ({ reply: hasReply === true, react: hasReact === true, edit: hasEdit === true, delete: hasDelete === true, copy: hasCopy === true, report: hasReport === true }),
+    [hasReply, hasReact, hasEdit, hasDelete, hasCopy, hasReport],
+  );
+  const itemsFor = useCallback(
+    (message: ChatMessage) => (actionsFor === undefined ? [] : messageActionItems(message, actionsFor(message), handledFlags)),
+    [actionsFor, handledFlags],
+  );
+  const canReact = useCallback((message: ChatMessage) => actionsFor?.(message).canReact === true, [actionsFor]);
+
+  // Each message's element, for moving screen-reader focus to it.
+  const nodes = useRef(new Map<string, MessageNode>());
+  const register = useCallback((messageId: string, node: MessageNode | null) => {
+    if (node === null) nodes.current.delete(messageId);
+    else nodes.current.set(messageId, node);
+  }, []);
+  const focusMessage = useCallback((messageId: string, delayMs = 0) => {
+    setTimeout(() => {
+      const node = nodes.current.get(messageId);
+      if (node !== undefined) AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
+    }, delayMs);
+  }, []);
+
+  const [sheet, setSheet] = useState<{ readonly message: ChatMessage; readonly items: readonly ChatMessageActionItem[] } | null>(null);
+  const [sheetVisible, setSheetVisible] = useState(false);
+  // Whether the sheet's choice moves focus elsewhere (the composer, a picker, an alert).
+  const sheetChoice = useRef<ChatMessageActionKey | null>(null);
+  const openSheet = useCallback((message: ChatMessage, items: readonly ChatMessageActionItem[]) => {
+    sheetChoice.current = null;
+    setSheet({ message, items });
+    setSheetVisible(true);
+  }, []);
+  const run = useCallback((messageId: string, key: ChatMessageActionKey) => {
+    const current = handlers.current;
+    const handler = { reply: current.onReply, react: current.onAddReaction, edit: current.onEdit, delete: current.onDelete, copy: current.onCopy, report: current.onReport }[key];
+    handler?.(messageId);
+  }, []);
+
+  // A quote whose message the app is loading: the thread goes to it once it's among the rows.
+  const pendingQuote = useRef<string | null>(null);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const scrollToMessage = useCallback(
+    (messageId: string) => {
+      const index = rowsRef.current.findIndex((row) => row.kind === 'message' && row.key === messageId);
+      if (index === -1) return false;
+      following.current = false;
+      list.current?.scrollToIndex({ index, viewPosition: 0.3, animated: true });
+      // Once the scroll has settled, screen readers land on the original.
+      focusMessage(messageId, 500);
+      return true;
+    },
+    [focusMessage],
+  );
+  const openQuote = useCallback(
+    (targetId: string) => {
+      if (scrollToMessage(targetId)) return;
+      const load = handlers.current.onOpenQuote;
+      if (load === undefined) return;
+      pendingQuote.current = targetId;
+      void Promise.resolve(load(targetId)).then((found) => {
+        // Not found: forget it, so it doesn't jump there whenever it's loaded later.
+        if (found !== true && pendingQuote.current === targetId) pendingQuote.current = null;
+      });
+    },
+    [scrollToMessage],
+  );
+  useLayoutEffect(() => {
+    const target = pendingQuote.current;
+    if (target !== null && scrollToMessage(target)) pendingQuote.current = null;
+  }, [rows, scrollToMessage]);
+
+  const handleScrollToIndexFailed = (info: { index: number; averageItemLength: number }) => {
+    // The row isn't measured yet: go near it, then try again once it's drawn.
+    list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+    setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: 0.3, animated: true }), 100);
+  };
+
+  const rowActions = useMemo<RowActions>(
+    () => ({ itemsFor, canReact, openSheet, run, react: onReact, showReactions: onShowReactions, openQuote, register }),
+    [itemsFor, canReact, openSheet, run, onReact, onShowReactions, openQuote, register],
+  );
+
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<ChatThreadRow>) =>
       item.kind === 'day' ? (
@@ -297,9 +496,10 @@ export function ChatThread({
           onRetry={onRetry}
           renderBody={renderBody}
           renderAttachments={renderAttachments}
+          actions={rowActions}
         />
       ),
-    [onRetry, renderBody, renderAttachments],
+    [onRetry, renderBody, renderAttachments, rowActions],
   );
 
   return (
@@ -329,6 +529,7 @@ export function ChatThread({
           onLayout={handleLayout}
           onContentSizeChange={handleContentSizeChange}
           onScroll={handleScroll}
+          onScrollToIndexFailed={handleScrollToIndexFailed}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         />
@@ -349,8 +550,38 @@ export function ChatThread({
           </View>
         </View>
       ) : null}
+      {actionsFor !== undefined ? (
+        <ActionSheet
+          visible={sheetVisible && sheet !== null}
+          title={sheet === null ? undefined : messageActionsTitle(sheet.message)}
+          message={sheet === null ? undefined : sheetExcerpt(sheet.message)}
+          actions={(sheet?.items ?? []).map((item) => ({
+            key: item.key,
+            label: item.label,
+            destructive: item.destructive,
+            accessibilityHint: item.hint,
+            onPress: () => {
+              sheetChoice.current = item.key;
+              if (sheet !== null) run(sheet.message.id, item.key);
+            },
+          }))}
+          onClose={() => setSheetVisible(false)}
+          onDismiss={() => {
+            // Back to the message, unless what was chosen took focus somewhere else.
+            const choice = sheetChoice.current;
+            if (sheet !== null && (choice === null || choice === 'copy')) focusMessage(sheet.message.id);
+          }}
+          bottomInset={sheetBottomInset}
+        />
+      ) : null}
     </View>
   );
+}
+
+/** What the actions sheet shows under its title: the message's text, cut to a line or two. */
+function sheetExcerpt(message: ChatMessage): string | undefined {
+  const text = spokenContent(message).replace(/\s+/g, ' ').trim();
+  return text === '' ? undefined : cutText(text, 100);
 }
 
 function keyOf(row: ChatThreadRow): string {
@@ -421,17 +652,21 @@ interface MessageRowProps {
   onRetry?: (messageId: string) => void;
   renderBody?: (message: ChatMessage) => ReactNode;
   renderAttachments?: (message: ChatMessage, context: ChatAttachmentsContext) => ReactNode;
+  actions: RowActions;
 }
 
 /**
- * One message: one element for screen readers, with the author, time and text in its label. The
- * receipt follows it; "Try again" is its own button. A deleted message draws its tombstone where the
- * bubble was: the same shape and padding, with a dashed 1pt outline and no fill, and its words in
- * Geist Mono `meta`. It's never pressable: no long-press actions, no body renderer, no receipt.
+ * One message: one element for screen readers, with the author, time, whether it was edited, its
+ * quote, text, attachments and reactions in its label. A long press on it opens its actions sheet,
+ * and it offers the same actions to screen readers. The receipt follows it; "Try again" is its own
+ * button. A deleted message draws its tombstone where the bubble was: the same shape and padding,
+ * with a dashed 1pt outline and no fill, and its words in Geist Mono `meta`. It takes no actions, and
+ * shows no quote, "Edited", reactions, body renderer or receipt.
  *
  * Attachments go under the bubble, in line with it, outside the message's element so each image and
  * file is one of its own; a message with only attachments has no bubble (see `messageParts`), and
- * when it continues its group the first attachment carries its label.
+ * when it continues its group the first attachment carries its label and actions. Reaction chips come
+ * last, each a toggle button of its own.
  */
 const MessageRow = memo(function MessageRow({
   message,
@@ -444,22 +679,59 @@ const MessageRow = memo(function MessageRow({
   onRetry,
   renderBody,
   renderAttachments,
+  actions,
 }: MessageRowProps) {
   const theme = useTheme();
   const { colors, spacing, cornerRadius } = theme;
   const bubble = bubbleColors(colors, message.isOwn);
   const thread = threadColors(colors);
-  const { isOwn } = message;
+  const { isOwn, id } = message;
   const parts = messageParts(message, { groupStart, canDrawAttachments: renderAttachments !== undefined });
+  const quote = tombstone === null ? (message.quote ?? null) : null;
+  const edited = isEdited(message);
+  const reactions = tombstone === null ? (message.reactions ?? []).filter((reaction) => reaction.count > 0 || reaction.isMine) : [];
   // With nothing to draw in it, the bubble says what the attachments are (the thread can't draw them).
   const fallbackText = message.text.trim() === '' && !parts.attachments ? (message.attachmentSummary ?? '') : '';
-  const attachments = parts.attachments ? renderAttachments?.(message, { label: parts.labelOnAttachments ? label : null }) : null;
+  // A reply with only attachments has a bubble for its quote and nothing under it.
+  const hasBody = message.text.trim() !== '' || fallbackText !== '' || quote === null;
+
+  const items = actions.itemsFor(message);
+  const quoteTarget = quote !== null && quote.state !== 'unavailable' && quote.targetId !== undefined ? quote.targetId : null;
+  const accessibilityActions: AccessibilityActionInfo[] = items.map((item) => ({ name: item.key, label: item.label }));
+  if (quoteTarget !== null) accessibilityActions.push(OPEN_QUOTE_ACTION);
+  const openSheet = items.length > 0 ? () => actions.openSheet(message, items) : undefined;
+  const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
+    const name = event.nativeEvent.actionName;
+    if (name === OPEN_QUOTE_ACTION.name) {
+      if (quoteTarget !== null) actions.openQuote(quoteTarget);
+    } else if (items.some((item) => item.key === name)) actions.run(id, name as ChatMessageActionKey);
+  };
+  const a11y =
+    accessibilityActions.length > 0 ? { accessibilityActions, onAccessibilityAction: handleAccessibilityAction } : { accessibilityActions: undefined, onAccessibilityAction: undefined };
+
+  const attachments = parts.attachments
+    ? renderAttachments?.(message, {
+        label: parts.labelOnAttachments ? label : null,
+        onLongPress: openSheet,
+        ...(parts.labelOnAttachments && accessibilityActions.length > 0 ? a11y : {}),
+      })
+    : null;
+  const register = actions.register;
+  const setNode = useCallback((node: MessageNode | null) => register(id, node), [register, id]);
+  const chipsOn = actions.react !== undefined && actions.canReact(message);
 
   return (
     // Groups are set apart; bubbles within a group stack tightly.
     <View style={{ paddingHorizontal: spacing[300], paddingTop: groupStart ? spacing[300] : spacing[50] }}>
       {groupStart || parts.bubble ? (
-        <View accessible accessibilityLabel={label} style={{ flexDirection: 'row', justifyContent: isOwn ? 'flex-end' : 'flex-start', gap: spacing[100] }}>
+        <Pressable
+          ref={setNode}
+          accessible
+          accessibilityLabel={label}
+          {...a11y}
+          onLongPress={openSheet}
+          style={{ flexDirection: 'row', justifyContent: isOwn ? 'flex-end' : 'flex-start', gap: spacing[100] }}
+        >
           {isOwn ? null : groupStart ? <Avatar {...messageAvatar(message)} size={AVATAR_SIZE} /> : <View style={{ width: AVATAR_SIZE }} />}
           <View style={{ flexShrink: 1, maxWidth: BUBBLE_MAX_WIDTH, alignItems: isOwn ? 'flex-end' : 'flex-start', gap: spacing[50] }}>
             {groupStart ? (
@@ -470,6 +742,7 @@ const MessageRow = memo(function MessageRow({
                   </Text>
                 )}
                 <Text variant="meta">{time}</Text>
+                {edited ? <Text variant="meta">{EDITED_TEXT}</Text> : null}
               </View>
             ) : null}
             {tombstone !== null ? (
@@ -482,9 +755,13 @@ const MessageRow = memo(function MessageRow({
                   borderCurve: 'continuous',
                   paddingHorizontal: spacing[200],
                   paddingVertical: spacing[100],
+                  gap: spacing[75],
                 }}
               >
-                {fallbackText !== '' ? (
+                {quote !== null ? (
+                  <Quote quote={quote} onPress={quoteTarget === null ? undefined : () => actions.openQuote(quoteTarget)} onLongPress={openSheet} />
+                ) : null}
+                {!hasBody ? null : fallbackText !== '' ? (
                   <Text style={{ color: bubble.text }}>{fallbackText}</Text>
                 ) : renderBody !== undefined ? (
                   renderBody(message)
@@ -493,8 +770,10 @@ const MessageRow = memo(function MessageRow({
                 )}
               </View>
             ) : null}
+            {/* "Edited" goes by the time; a message further down its group has no time, so it goes under it. */}
+            {edited && !groupStart ? <Text variant="meta">{EDITED_TEXT}</Text> : null}
           </View>
-        </View>
+        </Pressable>
       ) : null}
       {attachments !== null && attachments !== undefined ? (
         // In line with the bubble: past the avatar's column for someone else's, at the end for your own.
@@ -507,6 +786,32 @@ const MessageRow = memo(function MessageRow({
           }}
         >
           {attachments}
+        </View>
+      ) : null}
+      {reactions.length > 0 ? (
+        // In line with the bubble, as the attachments; the chips' touch targets reach above and below them.
+        <View
+          style={{
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            justifyContent: isOwn ? 'flex-end' : 'flex-start',
+            columnGap: spacing[75],
+            paddingLeft: isOwn ? 0 : AVATAR_SIZE + spacing[100],
+          }}
+        >
+          {reactions.map((reaction) => (
+            <ToggleButton
+              key={reaction.type}
+              isSelected={reaction.isMine}
+              isDisabled={!chipsOn}
+              onChange={() => actions.react?.(id, reaction.isMine ? null : reaction.type)}
+              onLongPress={actions.showReactions === undefined ? undefined : () => actions.showReactions?.(id)}
+              longPressLabel="Show who reacted"
+              accessibilityLabel={reactionChipLabel({ ...reaction, count: Math.max(reaction.count, reaction.isMine ? 1 : 0) })}
+            >
+              {reactionChipText({ ...reaction, count: Math.max(reaction.count, reaction.isMine ? 1 : 0) })}
+            </ToggleButton>
+          ))}
         </View>
       ) : null}
       {receipt !== null ? (
@@ -531,6 +836,41 @@ const MessageRow = memo(function MessageRow({
     </View>
   );
 });
+
+/**
+ * A reply's quote at the top of its bubble. S2 gap: S2 has no quote (`Card` is too heavy in a bubble,
+ * `InlineAlert` means an alert); composed from `Pressable` and `Text` with `quoteColors`: a 2pt rule,
+ * the quoted message's author (`titleSm`), and its text on up to two lines (`bodySm`, subdued), or
+ * "Message deleted"; "Earlier message" alone for one from before the reader's history began. Plain
+ * text, never Markdown. Pressing it goes to the original. It's inside the message's element, whose
+ * label reads it and whose "Go to the quoted message" action does the same for screen readers.
+ */
+function Quote({ quote, onPress, onLongPress }: { quote: ChatMessageQuote; onPress?: () => void; onLongPress?: () => void }) {
+  const { colors, spacing } = useTheme();
+  const { rule, title: titleColor, text: textColor } = quoteColors(colors);
+  const { title, text } = quoteContent(quote);
+  const unavailable = quote.state === 'unavailable';
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      disabled={onPress === undefined && onLongPress === undefined}
+      style={({ pressed }) => ({ flexDirection: 'row', gap: spacing[100], opacity: pressed && onPress !== undefined ? 0.7 : 1 })}
+    >
+      <View style={{ width: 2, borderRadius: 1, backgroundColor: rule }} />
+      <View style={{ flexShrink: 1, gap: spacing[25] }}>
+        <Text variant={unavailable ? 'bodySm' : 'titleSm'} numberOfLines={1} style={{ color: unavailable ? textColor : titleColor }}>
+          {title}
+        </Text>
+        {text !== null ? (
+          <Text variant="bodySm" numberOfLines={2} style={{ color: textColor }}>
+            {text}
+          </Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
 
 /**
  * Where a deleted message's bubble was: the bubble's shape as a dashed outline with no fill (the

@@ -35,6 +35,47 @@ export interface ChatMessage {
    * the bubble with `renderAttachments`, and a message with no text then has no bubble.
    */
   attachmentSummary?: string;
+  /** When its author last edited it (ISO 8601): "Edited" shows by its time. Null or left out when never. */
+  editedAt?: string | null;
+  /** The message it answers, at the top of its bubble (Bellatrix); null or left out when it isn't a reply. */
+  quote?: ChatMessageQuote | null;
+  /**
+   * Its reactions, as chips under the bubble, in the order given (only those someone used). Left out
+   * or empty for none.
+   */
+  reactions?: readonly ChatReaction[];
+}
+
+/** How a reply's quote shows: as it is, as deleted, or from before the reader's history began. */
+export type ChatQuoteState = 'visible' | 'deleted' | 'unavailable';
+
+/**
+ * The message a reply quotes, as the reader may see it. Plain text only: it's never drawn as Markdown.
+ * An `unavailable` one ("Earlier message") shows nothing it carries.
+ */
+export interface ChatMessageQuote {
+  readonly state: ChatQuoteState;
+  /** The quoted message's id, for going to it; left out when `unavailable`. */
+  readonly targetId?: string;
+  /** Who wrote it; left out when `unavailable`. */
+  readonly authorName?: string;
+  /** What it said, in plain text (at most 140 characters), when `visible` and it has text. */
+  readonly text?: string;
+  /** What its attachments are ("Photo", "2 attachments"), when `visible` and it has some. */
+  readonly attachmentSummary?: string;
+}
+
+/** One reaction people used on a message: a chip under its bubble. */
+export interface ChatReaction {
+  /** The app's name for it, given back when it's chosen, e.g. "like". */
+  readonly type: string;
+  /** Drawn with the platform's emoji font, e.g. "👍". */
+  readonly emoji: string;
+  /** Its name, e.g. "Like". */
+  readonly label: string;
+  readonly count: number;
+  /** The reader's own reaction: the chip is on. */
+  readonly isMine: boolean;
 }
 
 /** Whether, and how, a message was deleted. */
@@ -44,15 +85,17 @@ export type ChatMessageDeletion = Pick<ChatMessage, 'deletedAt' | 'removedByMode
 export const REMOVED_BY_MODERATOR_TEXT = 'Removed by a moderator';
 /** What an author's own deletion leaves in the message's place (Bellatrix). */
 export const DELETED_TEXT = 'This message was deleted';
+/** What the reader's own deletion leaves in its place, for them. */
+export const OWN_DELETED_TEXT = 'You deleted this message';
 
 /**
  * What a deleted message says in its place: "Removed by a moderator" when a moderator removed it,
- * otherwise "This message was deleted" (its author deleted it). Null for a message that's there. The
- * web thread says the same.
+ * otherwise "This message was deleted" (its author deleted it), or "You deleted this message" when
+ * it's the reader's own (`isOwn`). Null for a message that's there. The web thread says the same.
  */
-export function tombstoneText(message: ChatMessageDeletion): string | null {
+export function tombstoneText(message: ChatMessageDeletion & { readonly isOwn?: boolean }): string | null {
   if (message.removedByModerator === true) return REMOVED_BY_MODERATOR_TEXT;
-  if (typeof message.deletedAt === 'string' && message.deletedAt !== '') return DELETED_TEXT;
+  if (typeof message.deletedAt === 'string' && message.deletedAt !== '') return message.isOwn === true ? OWN_DELETED_TEXT : DELETED_TEXT;
   return null;
 }
 
@@ -71,10 +114,139 @@ export const BUBBLE_MAX_WIDTH_RATIO = 0.8;
  */
 export function spokenContent(message: Pick<ChatMessage, 'text' | 'attachmentSummary'>): string {
   const summary = message.attachmentSummary?.trim() ?? '';
-  const text = message.text.trimEnd();
   if (summary === '') return message.text;
-  if (text.trim() === '') return summary;
-  return /[.!?…]$/u.test(text) ? `${text} ${summary}` : `${text}. ${summary}`;
+  return sentences(message.text, summary);
+}
+
+/** `first` then `second` as two sentences ("Sounds good. 2 photos"); either alone when the other is blank. */
+function sentences(first: string, second: string): string {
+  const text = first.trimEnd();
+  if (text.trim() === '') return second;
+  if (second.trim() === '') return first;
+  return /[.!?…]$/u.test(text) ? `${text} ${second}` : `${text}. ${second}`;
+}
+
+/** What shows by a message's time once it's been edited. */
+export const EDITED_TEXT = 'Edited';
+/** A quote of a deleted message. */
+export const QUOTE_DELETED_TEXT = 'Message deleted';
+/** A quote of a message from before the reader's history began. */
+export const QUOTE_UNAVAILABLE_TEXT = 'Earlier message';
+
+/** Whether the message shows "Edited": its author edited it, and it's still there. */
+export function isEdited(message: ChatMessage): boolean {
+  return typeof message.editedAt === 'string' && message.editedAt !== '' && !isTombstone(message);
+}
+
+/**
+ * What a reply's quote shows: who wrote the quoted message (bold) and what it said with what its
+ * attachments are, or "Message deleted"; "Earlier message" alone, and nothing it carries, for one
+ * from before the reader's history began. `text` is null when there's nothing to say under the title.
+ */
+export function quoteContent(quote: ChatMessageQuote): { readonly title: string; readonly text: string | null } {
+  if (quote.state === 'unavailable') return { title: QUOTE_UNAVAILABLE_TEXT, text: null };
+  const title = quote.authorName ?? QUOTE_UNAVAILABLE_TEXT;
+  if (quote.state === 'deleted') return { title, text: QUOTE_DELETED_TEXT };
+  const text = spokenContent({ text: quote.text ?? '', attachmentSummary: quote.attachmentSummary }).trim();
+  return { title, text: text === '' ? null : text };
+}
+
+/**
+ * A reply's quote in its message's label: "replying to Ben Carter, ‘see you at 3’", "replying to Ben
+ * Carter, message deleted", or "replying to an earlier message".
+ */
+export function quoteLabel(quote: ChatMessageQuote): string {
+  if (quote.state === 'unavailable' || quote.authorName === undefined) return 'replying to an earlier message';
+  const who = `replying to ${quote.authorName}`;
+  if (quote.state === 'deleted') return `${who}, message deleted`;
+  const { text } = quoteContent(quote);
+  return text === null ? who : `${who}, ‘${text}’`;
+}
+
+const count = (value: number) => value.toLocaleString('en-GB');
+
+/** A reaction chip's text: its emoji and count, "👍 3". */
+export function reactionChipText(reaction: ChatReaction): string {
+  return `${reaction.emoji} ${count(reaction.count)}`;
+}
+
+/**
+ * A reaction chip's name for screen readers: "Like, 3 people, including you", "Love, 1 person", or
+ * "Love, you" when the reader is the only one. Its pressed state says whether it's on.
+ */
+export function reactionChipLabel(reaction: ChatReaction): string {
+  if (reaction.isMine && reaction.count <= 1) return `${reaction.label}, you`;
+  const people = reaction.count === 1 ? '1 person' : `${count(reaction.count)} people`;
+  return reaction.isMine ? `${reaction.label}, ${people}, including you` : `${reaction.label}, ${people}`;
+}
+
+/** The reactions in a message's label, "Reactions: Like 3, including you; Love 1"; null without any. */
+export function reactionsLabel(reactions: readonly ChatReaction[] | undefined): string | null {
+  const used = (reactions ?? []).filter((reaction) => reaction.count > 0);
+  if (used.length === 0) return null;
+  const parts = used.map((reaction) => `${reaction.label} ${count(reaction.count)}${reaction.isMine ? ', including you' : ''}`);
+  return `Reactions: ${parts.join('; ')}`;
+}
+
+/** What can be done with a message, from its actions sheet and as accessibility actions, in this order. */
+export type ChatMessageActionKey = 'reply' | 'react' | 'edit' | 'delete' | 'copy' | 'report';
+
+export const CHAT_MESSAGE_ACTION_KEYS: readonly ChatMessageActionKey[] = ['reply', 'react', 'edit', 'delete', 'copy', 'report'];
+
+/**
+ * What the reader may do with a message, as the app decides it (`messageActions` in @beacon/core, and
+ * Eltanin's rule for reporting). Left out is false.
+ */
+export interface ChatMessageActions {
+  readonly canReply?: boolean;
+  readonly canReact?: boolean;
+  readonly canEdit?: boolean;
+  readonly canDelete?: boolean;
+  readonly canReport?: boolean;
+}
+
+/** One item of a message's actions. */
+export interface ChatMessageActionItem {
+  readonly key: ChatMessageActionKey;
+  readonly label: string;
+  readonly hint?: string;
+  readonly destructive?: boolean;
+}
+
+const ACTION_COPY: Readonly<Record<ChatMessageActionKey, Omit<ChatMessageActionItem, 'key'>>> = {
+  reply: { label: 'Reply' },
+  react: { label: 'React', hint: 'Shows the reactions to choose from' },
+  edit: { label: 'Edit' },
+  delete: { label: 'Delete', hint: 'Asks you to confirm first', destructive: true },
+  copy: { label: 'Copy text' },
+  report: { label: 'Report', hint: 'Asks why, then tells the moderators' },
+};
+
+/**
+ * A message's actions, in order: Reply, React, Edit, Delete, Copy text, then Report last. Each shows
+ * when the app handles it (`handled`) and the message allows it (`allowed`); Copy text when it has
+ * text. A tombstone has none.
+ */
+export function messageActionItems(
+  message: ChatMessage,
+  allowed: ChatMessageActions,
+  handled: Readonly<Record<ChatMessageActionKey, boolean>>,
+): ChatMessageActionItem[] {
+  if (isTombstone(message)) return [];
+  const permitted: Readonly<Record<ChatMessageActionKey, boolean>> = {
+    reply: allowed.canReply === true,
+    react: allowed.canReact === true,
+    edit: allowed.canEdit === true,
+    delete: allowed.canDelete === true,
+    copy: message.text.trim() !== '',
+    report: allowed.canReport === true,
+  };
+  return CHAT_MESSAGE_ACTION_KEYS.filter((key) => handled[key] && permitted[key]).map((key) => ({ key, ...ACTION_COPY[key] }));
+}
+
+/** The title of a message's actions sheet: "Message from Ada Lovelace", or "Your message". */
+export function messageActionsTitle(message: Pick<ChatMessage, 'isOwn' | 'authorName'>): string {
+  return message.isOwn ? 'Your message' : `Message from ${message.authorName}`;
 }
 
 /** Which parts of a message the thread draws. */
@@ -99,12 +271,14 @@ export interface MessagePartsContext {
 
 /**
  * Which parts of a message show: a message with attachments has them under its bubble, and no bubble
- * when it has no text; a deleted one shows only its tombstone. When the thread can't draw
+ * when it has no text (nor a quote); a deleted one shows only its tombstone. When the thread can't draw
  * attachments, the bubble says what they are instead (its label does too).
  */
 export function messageParts(message: ChatMessage, { groupStart, canDrawAttachments }: MessagePartsContext): ChatMessageParts {
   const hasAttachments = !isTombstone(message) && (message.attachmentSummary?.trim() ?? '') !== '' && canDrawAttachments;
-  const bubble = !hasAttachments || isTombstone(message) || message.text.trim() !== '';
+  // A reply keeps its bubble for the quote, even with nothing else in it.
+  const hasQuote = message.quote !== null && message.quote !== undefined;
+  const bubble = !hasAttachments || isTombstone(message) || message.text.trim() !== '' || hasQuote;
   return { bubble, attachments: hasAttachments, labelOnAttachments: hasAttachments && !bubble && !groupStart };
 }
 
@@ -252,12 +426,24 @@ export function messageAvatar(message: Pick<ChatMessage, 'authorId' | 'authorNam
 /**
  * A message's accessible label: "Ada Lovelace, 14:05: text", with what its attachments are after the
  * text or in its place ("…: Sounds good. 2 photos"; see `spokenContent`); own ones are "You, …", plus
- * ", Not sent" when sending failed. A deleted one reads what its tombstone says: "Ada Lovelace,
- * 14:05: Removed by a moderator".
+ * ", Not sent" when sending failed. An edited one, a reply and one with reactions say so, in the order
+ * they show: "Ada Lovelace, 14:05, edited, replying to Ben Carter, ‘see you at 3’: sounds good. 2
+ * attachments. Reactions: Like 3, including you". A deleted one reads what its tombstone says, and
+ * nothing else: "Ada Lovelace, 14:05: Removed by a moderator".
  */
 export function messageLabel(message: ChatMessage): string {
   const who = message.isOwn ? 'You' : message.authorName;
-  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${tombstoneText(message) ?? spokenContent(message)}`;
+  const tombstone = tombstoneText(message);
+  const heading = [who, formatMessageTime(message.sentAt)];
+  let content: string;
+  if (tombstone !== null) content = tombstone;
+  else {
+    if (isEdited(message)) heading.push('edited');
+    if (message.quote !== null && message.quote !== undefined) heading.push(quoteLabel(message.quote));
+    const reactions = reactionsLabel(message.reactions);
+    content = reactions === null ? spokenContent(message) : sentences(spokenContent(message), reactions);
+  }
+  const label = `${heading.join(', ')}: ${content}`;
   return message.isOwn && message.status === 'failed' ? combinedLabel([label, receiptText('failed')]) : label;
 }
 
@@ -505,6 +691,24 @@ export interface ChatTombstoneColors {
  */
 export function tombstoneColors(c: ColorPalette): ChatTombstoneColors {
   return { border: c.gray[400], text: c.neutralSubduedContent };
+}
+
+export interface ChatQuoteColors {
+  /** The rule down its leading edge. */
+  readonly rule: string;
+  /** Who wrote the quoted message. */
+  readonly title: string;
+  /** What it said, "Message deleted" or "Earlier message". */
+  readonly text: string;
+}
+
+/**
+ * A reply's quote, inside either bubble: a 2pt rule in gray-600 (at least 3:1 on both bubbles), the
+ * author in the body text colour and the excerpt in neutral-subdued (both at least 4.5:1). Neutral,
+ * never a colour of its own: which state it's in is said in words.
+ */
+export function quoteColors(c: ColorPalette): ChatQuoteColors {
+  return { rule: c.gray[600], title: c.bodyText, text: c.neutralSubduedContent };
 }
 
 export interface ChatThreadColors {

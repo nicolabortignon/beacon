@@ -9,6 +9,11 @@ import {
   createTypingThrottle,
   sendButtonColors,
   textToSend,
+  canSave,
+  composerDraft,
+  editHasChanges,
+  replyingToText,
+  type ComposerDraft,
 } from './chatComposerModel';
 
 const schemes = ['light', 'dark'] as const;
@@ -150,5 +155,57 @@ describe('sendButtonColors', () => {
         expect(contrast(icon, background), scheme).toBeGreaterThanOrEqual(3);
       }
     }
+  });
+});
+
+describe('replyingToText', () => {
+  it('names who the reply answers', () => {
+    expect(replyingToText('Ada Lovelace')).toBe('Replying to Ada Lovelace');
+  });
+});
+
+describe('canSave', () => {
+  it('lets an edit be saved with text, or empty when the message has attachments', () => {
+    expect(canSave('Fixed', {})).toBe(true);
+    expect(canSave('  ', {})).toBe(false);
+    expect(canSave('  ', { allowEmpty: true })).toBe(true);
+  });
+
+  it('waits while it saves, and not at all while the composer is disabled', () => {
+    expect(canSave('Fixed', { isSaving: true })).toBe(false);
+    expect(canSave('Fixed', { isDisabled: true })).toBe(false);
+  });
+});
+
+describe('editHasChanges', () => {
+  it('compares the text as it would be saved, trimmed', () => {
+    expect(editHasChanges('Lunch at one?', 'Lunch at one?')).toBe(false);
+    expect(editHasChanges(' Lunch at one? ', 'Lunch at one?')).toBe(false);
+    expect(editHasChanges('Lunch at two?', 'Lunch at one?')).toBe(true);
+  });
+});
+
+describe('composerDraft', () => {
+  const writing: ComposerDraft = { text: 'Half a thought', stash: null, editingKey: null };
+
+  it('puts the message’s text in the field to edit it, keeping what was being written', () => {
+    expect(composerDraft(writing, { key: 'm-1', text: 'Lunch at one?' })).toEqual({ text: 'Lunch at one?', stash: 'Half a thought', editingKey: 'm-1' });
+  });
+
+  it('gives back what was being written once the edit ends', () => {
+    const editing = composerDraft(writing, { key: 'm-1', text: 'Lunch at one?' });
+    expect(composerDraft({ ...editing, text: 'Lunch at two?' }, null)).toEqual({ text: 'Half a thought', stash: null, editingKey: null });
+  });
+
+  it('keeps the first draft when another message is edited straight after', () => {
+    const editing = composerDraft(writing, { key: 'm-1', text: 'One' });
+    expect(composerDraft(editing, { key: 'm-2', text: 'Two' })).toEqual({ text: 'Two', stash: 'Half a thought', editingKey: 'm-2' });
+  });
+
+  it('leaves the field alone while nothing changes', () => {
+    const editing = composerDraft(writing, { key: 'm-1', text: 'One' });
+    const typed = { ...editing, text: 'One more' };
+    expect(composerDraft(typed, { key: 'm-1', text: 'One' })).toBe(typed);
+    expect(composerDraft(writing, null)).toBe(writing);
   });
 });
