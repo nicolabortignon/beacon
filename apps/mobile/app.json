@@ -2,7 +2,7 @@
   "expo": {
     "name": "Beacon",
     "slug": "beacon",
-    "version": "0.0.43",
+    "version": "0.0.44",
     "scheme": "beacon",
     "platforms": [
       "ios",
@@ -21,7 +21,7 @@
         "NSLocalNetworkUsageDescription": "Beacon connects to your organisation's server on your local network.",
         "ITSAppUsesNonExemptEncryption": false
       },
-      "buildNumber": "43"
+      "buildNumber": "44"
     },
     "android": {
       "package": "com.beacon.app",
@@ -31,7 +31,7 @@
         "backgroundColor": "#131313"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 43
+      "versionCode": 44
     },
     "plugins": [
       "expo-router",

@@ -14,6 +14,13 @@ Admin › Groups: owners and admins delete groups nobody needs, after typing the
 - Moderation and deleted groups: owners and admins keep the cases about a deleted group's posts and comments, which say the group was deleted (and which one, if they could see it), and can still decide them. The group's own admins and moderators lose those cases while it's deleted and get them back when it's restored, with anything decided meanwhile: content removed while the group was deleted stays removed. The group's posts can't be reported while it's deleted, and a removed post there answers like any other post that doesn't exist.
 - Someone appointed as a group's admin from Admin › Groups is told: "Ana Lima made you an admin of Design", which opens the group, on the web and in the mobile app. Nobody is told about appointing themselves.
 
+## [0.0.44] - 2027-01-02
+
+Notification and chat previews keep their lines apart.
+
+### Fixed
+- The preview text of notifications and of conversations in the chat list is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line, as in announcement banners. A conversation's preview looks like this as soon as a new message arrives, on the web and in the mobile app, not only after the list reloads.
+
 ## [0.0.43] - 2027-01-02
 
 Chat messages a moderator removes show as removed on the web and in the app, the moment it happens (Eltanin, in chat).
