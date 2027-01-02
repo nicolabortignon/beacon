@@ -28,7 +28,7 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {PageSection} from '../app/PageLayout';
-import {conversationItem} from '../chat/conversationItem';
+import {useConversationItems} from '../chat/useChatPresence';
 import {PRIVACY_LABELS, PrivacyIcon} from '../groups/privacy';
 import {latestAnnouncementsQuery, pendingAnnouncementsQuery} from '../lib/announcements';
 import {CHAT_REFRESH_MS, conversationsQuery, listedConversations} from '../lib/chat';
@@ -243,6 +243,7 @@ function ChatsPanel() {
   const refetchInterval = useLivePollInterval(CHAT_REFRESH_MS);
   const conversations = useInfiniteQuery({...conversationsQuery, refetchInterval});
   const shown = listedConversations(conversations.data).slice(0, CHATS_SHOWN);
+  const items = useConversationItems(shown, readerId);
 
   if (conversations.isError && conversations.data === undefined) {
     return (
@@ -261,7 +262,7 @@ function ChatsPanel() {
     <PageSection heading="Chats">
       <ConversationList
         aria-label="Chats"
-        items={shown.map(conversation => conversationItem(conversation, readerId))}
+        items={items}
         loadingState={conversations.isPending ? 'loading' : 'idle'}
       />
       {conversations.data && (

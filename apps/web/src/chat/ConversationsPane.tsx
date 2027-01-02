@@ -25,8 +25,8 @@ import {useCurrentUser} from '../lib/session';
 import {useShowMore} from '../lib/useShowMore';
 import {useLivePollInterval} from '../live';
 import {ConversationList} from '../ui/chat';
-import {conversationItem} from './conversationItem';
 import {NewChatButton} from './NewChatDialog';
+import {useConversationItems} from './useChatPresence';
 
 // The list, then "Show more" under it; neither widens the page or the pane.
 const listArea = style({display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0});
@@ -55,7 +55,8 @@ interface ConversationsProps {
 /**
  * The reader's conversations, latest activity first, a page at a time, each with its unread
  * count; opening one goes to its page. It grows with its rows, and more load from "Show more"
- * under it (see useShowMore). New messages and conversations arrive live (chat/liveChat.ts);
+ * under it (see useShowMore). New messages and conversations arrive live (chat/liveChat.ts), and
+ * so do who is typing and whether a one-to-one's other person is active (Betelgeuse);
  * without the realtime stream, it checks every minute, and when the window regains focus.
  */
 export function Conversations({currentId, showsEmptyState = true}: ConversationsProps) {
@@ -66,6 +67,7 @@ export function Conversations({currentId, showsEmptyState = true}: Conversations
   const area = useRef<HTMLDivElement>(null);
   const {showMore, controls} = useShowMore(conversations, shown, area);
   const isEmpty = conversations.isSuccess && shown.length === 0;
+  const items = useConversationItems(shown, readerId);
 
   return (
     <div ref={area} className={listArea}>
@@ -81,7 +83,7 @@ export function Conversations({currentId, showsEmptyState = true}: Conversations
         </IllustratedMessage>
       ) : isEmpty && !showsEmptyState ? null : (
         <ConversationList
-          items={shown.map(conversation => conversationItem(conversation, readerId))}
+          items={items}
           loadingState={conversations.isPending ? 'loading' : 'idle'}
           currentId={currentId}
         />

@@ -14,6 +14,7 @@ import {
   ListView,
   ListViewItem,
   MenuItem,
+  StatusLight,
   Text
 } from '@react-spectrum/s2';
 import LeaveIcon from '@react-spectrum/s2/icons/Leave';
@@ -23,6 +24,7 @@ import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {ConversationAvatar} from '../ui/chat';
+import {PersonAvatar} from '../ui/PersonAvatar';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useNavigate} from '@tanstack/react-router';
 import {useState} from 'react';
@@ -39,6 +41,8 @@ import {useMediaQuery} from '../ui/useMediaQuery';
 import {AddPeopleDialog, CHAT_FULL_HELP, isChatFull} from './AddPeopleDialog';
 import {forgetConversation} from './chatCache';
 import {conversationAvatar, conversationSubtitle, otherPerson} from './conversationItem';
+import {WATCH_PRIORITY} from './presence';
+import {usePresence, useWatchPresence} from './useChatPresence';
 
 /*
  * The top of a conversation's page.
@@ -48,10 +52,17 @@ import {conversationAvatar, conversationSubtitle, otherPerson} from './conversat
  *   beside it, under their own "Chat" heading, see ChatLayout), Beacon's `PageHeading` (S2 `Heading`), the list's
  *   `ConversationAvatar` (the other person's photo or initials; a group's first three members
  *   overlapping, with "+N" under them), S2 `ActionMenu`, `Dialog`, `AlertDialog` and `ListView`.
+ *   Presence (Betelgeuse): in a one-to-one, the other person's avatar has the presence dot while
+ *   they're active, and an S2 `StatusLight` (positive) says "Active now" beside the line under
+ *   the title; People gives each person their avatar (with the dot) and "Active now" first in
+ *   their details. The people shown are watched while they're shown.
  * - Tokens: `title-lg` for the title, Geist Mono 12/16 in `gray-700` for the line under it, gaps
- *   of 4 and 12.
+ *   of 4, 8 and 12. The status light is S2's default size (M, 14px): at S it would be 12px in the
+ *   sans, below Beacon's Geist Mono line.
  * - Behaviour: the title is the page's h1, focused after navigating; More actions is S2's menu
- *   button (arrow keys, Escape); dialogs trap and return focus (S2).
+ *   button (arrow keys, Escape); dialogs trap and return focus (S2). "Active now" sits in a
+ *   `role="status"` region that's always there, so screen readers hear it come (one change at a
+ *   time in the header); the dot is decorative.
  * - Exit: an S2 page header.
  */
 const header = style({display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0});
@@ -59,6 +70,15 @@ const header = style({display: 'flex', flexDirection: 'column', gap: 4, minWidth
 const row = style({display: 'flex', alignItems: 'center', gap: 12, minWidth: 0});
 
 const titles = style({display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0});
+
+// The line under the title and, beside it, "Active now", wrapping under it when there's no room.
+const subtitleRow = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'baseline',
+  columnGap: 8,
+  minWidth: 0
+});
 
 const heading = style({font: 'title-lg', color: 'heading', margin: 0, overflowWrap: 'anywhere'});
 
@@ -85,6 +105,11 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
   const isFull = isChatFull(conversation);
   // From 1280px the conversations are beside this one (ChatLayout): they're the way back up.
   const isBesideList = useMediaQuery(SIDE_COLUMN, false);
+  // A one-to-one's other person (an active account): watched, and marked while active.
+  const isActive = usePresence();
+  const watched = other?.active ? other.user.id : null;
+  useWatchPresence(watched ? [watched] : [], WATCH_PRIORITY.conversation);
+  const isOtherActive = watched !== null && isActive(watched);
   return (
     <div className={header}>
       {!isBesideList && (
@@ -98,10 +123,21 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
         </nav>
       )}
       <div className={row}>
-        <ConversationAvatar name={title} {...conversationAvatar(conversation)} />
+        <ConversationAvatar
+          name={title}
+          {...conversationAvatar(conversation)}
+          isActive={isOtherActive}
+        />
         <div className={titles}>
           <PageHeading styles={heading}>{title}</PageHeading>
-          {line && <p className={subtitle}>{line}</p>}
+          <div className={subtitleRow}>
+            {line && <p className={subtitle}>{line}</p>}
+            {other && (
+              <div role="status">
+                {isOtherActive && <StatusLight variant="positive">Active now</StatusLight>}
+              </div>
+            )}
+          </div>
         </div>
         <ActionMenu
           aria-label="More actions"
@@ -150,14 +186,32 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
   );
 }
 
+// A person's avatar in People: in the row's leading cell, as the chat list places its avatars
+// (S2 1.9.0's ListView has no Avatar slot), decorative: the name beside it says who, and the
+// details say "Active now".
+const memberAvatar = style({
+  gridArea: 'icon',
+  gridRowEnd: 'span 2',
+  alignSelf: 'center',
+  display: 'flex',
+  marginEnd: 12
+});
+
 /**
- * Everyone in a group, admins first, each linking to their profile. S2's Dialog renders its
+ * Everyone in a group, admins first, each linking to their profile, with their avatar; those
+ * active now say so. S2's Dialog renders its
  * children more than once, so the query lives here, in the component that renders it.
  */
 function PeopleDialog({conversation, close}: {conversation: Conversation; close: () => void}) {
   const readerId = useCurrentUser()?.id;
   const members = useQuery(conversationMembersQuery(conversation.id));
   const items = members.data?.items ?? [];
+  // Everyone listed, while it's open (never the reader, nor someone deactivated).
+  const isActive = usePresence();
+  useWatchPresence(
+    items.filter(member => member.active).map(member => member.user.id),
+    WATCH_PRIORITY.conversation
+  );
   return (
     <Dialog size="M">
       <Heading slot="title">{`People (${conversation.memberCount})`}</Heading>
@@ -179,7 +233,10 @@ function PeopleDialog({conversation, close}: {conversation: Conversation; close:
                 member.user.id === readerId
                   ? `${member.user.displayName} (you)`
                   : member.user.displayName;
+              const isMemberActive =
+                member.active && member.user.id !== readerId && isActive(member.user.id);
               const details = [
+                isMemberActive ? 'Active now' : null,
                 member.role === 'admin' ? 'Admin' : null,
                 member.active ? null : 'Deactivated',
                 roleLine(member.user) || null,
@@ -193,6 +250,14 @@ function PeopleDialog({conversation, close}: {conversation: Conversation; close:
                   id={member.user.id}
                   textValue={name}
                   href={personHref(member.user.id)}>
+                  <span className={memberAvatar}>
+                    <PersonAvatar
+                      name={member.user.displayName}
+                      id={member.user.id}
+                      photo={member.user.photo}
+                      isActive={isMemberActive}
+                    />
+                  </span>
                   <Text slot="label">{name}</Text>
                   {details && <Text slot="description">{details}</Text>}
                 </ListViewItem>

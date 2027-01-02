@@ -15,6 +15,7 @@ import {
   owner
 } from '../test/chatFixtures';
 import {colleagues, summaryOf} from '../test/fixtures';
+import {latestSocket} from '../test/fakeWebSocket';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
@@ -111,6 +112,42 @@ const comesBefore = (first: Node, second: Node) =>
   Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 const pageWidth = () => document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+// Betelgeuse, part 5: presence and typing in the list.
+describe('the chat list, live', () => {
+  it('watches the one-to-ones’ other people, and marks who is active', async () => {
+    renderChat([groupChatFixture(), directFixture()]);
+    await list();
+    const socket = latestSocket();
+    socket.ready();
+
+    await waitFor(() =>
+      expect(socket.sentMessages.filter(message => message.type === 'presence.watch')).toEqual([
+        {type: 'presence.watch', data: {userIds: [member.id]}}
+      ])
+    );
+    socket.send('presence', {people: [{userId: member.id, active: true}]});
+
+    const [, direct] = within(await list()).getAllByRole('row');
+    await waitFor(() =>
+      expect(direct!.getAttribute('aria-label')).toMatch(/^Theo Mensah, active now, /)
+    );
+    expect(direct!.querySelector('[data-presence]')).not.toBeNull();
+  });
+
+  it('says who is typing in place of the last message', async () => {
+    renderChat([groupChatFixture(), directFixture()]);
+    await list();
+    const socket = latestSocket();
+    socket.ready();
+
+    socket.send('typing.started', {conversationId: conversationId(2), userId: admin.id});
+
+    const [group] = within(await list()).getAllByRole('row');
+    expect(await within(group!).findByText('Priya Raman is typing…')).toBeDefined();
+    expect(group!.getAttribute('aria-label')).toMatch(/\. Priya Raman is typing…$/);
+  });
+});
 
 describe('the chat page below 1280px', () => {
   it.each([390, 1024])('is a page of its own at %ipx, growing with the list', async width => {

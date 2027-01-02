@@ -909,3 +909,125 @@ describe('a group conversation', () => {
     ]);
   });
 });
+
+// Betelgeuse, part 5: typing and presence on the conversation page.
+describe('typing and presence', () => {
+  /** What the page sent on the realtime stream, of `type`. */
+  const sentOf = (type: string) =>
+    latestSocket()
+      .sentMessages.filter(message => message.type === type)
+      .map(message => message.data);
+
+  async function openLive(conversation: Conversation, routes: MockRoutes = {}) {
+    const rendered = renderConversation(conversation, [messageFixture(1)], routes);
+    await screen.findByRole('region', {name: /^Messages in /});
+    latestSocket().ready();
+    return rendered;
+  }
+
+  it('says the reader is typing as they write, and stops when they send', async () => {
+    const {user} = await openLive(directFixture(), {[SEND]: sent(2)});
+    const data = {conversationId: conversationId(1)};
+
+    await user.type(composer(), 'Lunch?');
+    expect(sentOf('typing.start')).toEqual([data]);
+
+    await user.keyboard('{Enter}');
+    expect(sentOf('typing.stop')).toEqual([data]);
+  });
+
+  it('stops saying the reader is typing when they leave the conversation', async () => {
+    const {user, router} = await openLive(directFixture(), {
+      'GET /api/v1/conversations': () => json(conversationsPageFixture([directFixture()]))
+    });
+
+    await user.type(composer(), 'Half a thought');
+    expect(sentOf('typing.stop')).toEqual([]);
+    await act(() => router.navigate({to: '/chat'}));
+
+    expect(sentOf('typing.stop')).toEqual([{conversationId: conversationId(1)}]);
+  });
+
+  it('says nothing about typing while the connection is down', async () => {
+    const {user} = renderConversation(directFixture(), [messageFixture(1)]);
+    await screen.findByRole('region', {name: 'Messages in Theo Mensah'});
+
+    await user.type(composer(), 'Lunch?');
+    expect(latestSocket().clientMessages).toEqual([]);
+  });
+
+  it('shows who is typing under the messages, until they stop or their message arrives', async () => {
+    await openLive(groupChatFixture());
+    const line = within(thread()).getByRole('status');
+    const typing = (userId: string) => ({conversationId: conversationId(2), userId});
+
+    latestSocket().send('typing.started', typing(admin.id));
+    expect(line.textContent).toBe('Priya Raman is typing…');
+    latestSocket().send('typing.started', typing(member.id));
+    expect(line.textContent).toBe('Priya Raman and Theo Mensah are typing…');
+
+    latestSocket().send('typing.stopped', typing(admin.id));
+    expect(line.textContent).toBe('Theo Mensah is typing…');
+    latestSocket().send('message.created', {
+      conversationId: conversationId(2),
+      message: messageFixture(3, {conversationId: conversationId(2), author: summaryOf(member)})
+    });
+    await waitFor(() => expect(line.textContent).toBe(''));
+  });
+
+  it('names someone typing in a big group once its people have loaded', async () => {
+    const [ada] = colleagues(1);
+    await openLive(groupChatFixture(), {
+      [MEMBERS]: () => json({items: [memberOf(owner), memberOf(admin), memberOf(ada!)]})
+    });
+
+    latestSocket().send('typing.started', {conversationId: conversationId(2), userId: ada!.id});
+
+    const line = within(thread()).getByRole('status');
+    await waitFor(() => expect(line.textContent).toBe('Colleague 100 is typing…'));
+  });
+
+  it('watches the other person in a one-to-one, and says when they’re active', async () => {
+    await openLive(directFixture());
+    await waitFor(() => expect(sentOf('presence.watch')).toEqual([{userIds: [member.id]}]));
+    expect(screen.queryByText('Active now')).toBeNull();
+
+    latestSocket().send('presence', {people: [{userId: member.id, active: true}]});
+    const header = screen.getByRole('heading', {level: 1, name: 'Theo Mensah'}).parentElement!
+      .parentElement!;
+    expect(within(header).getByText('Active now').closest('[role="status"]')).not.toBeNull();
+    expect(header.querySelector('[data-presence]')).not.toBeNull();
+
+    latestSocket().send('presence.changed', {userId: member.id, active: false});
+    expect(screen.queryByText('Active now')).toBeNull();
+    expect(header.querySelector('[data-presence]')).toBeNull();
+  });
+
+  it('watches the people in a group while they’re listed, and says who is active', async () => {
+    const {user} = await openLive(groupChatFixture(), {
+      [MEMBERS]: () =>
+        json({
+          items: [
+            memberOf(owner, {role: 'admin'}),
+            memberOf(admin),
+            memberOf(member, {active: false})
+          ]
+        })
+    });
+    // The header's avatars carry no presence in a group: nobody is watched yet.
+    expect(sentOf('presence.watch')).toEqual([]);
+
+    await user.click(screen.getByRole('button', {name: 'More actions'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'People'}));
+    const dialog = await screen.findByRole('dialog', {name: 'People (3)'});
+    await within(dialog).findAllByRole('row');
+    // Never the reader, nor someone deactivated.
+    await waitFor(() => expect(sentOf('presence.watch')).toEqual([{userIds: [admin.id]}]));
+
+    latestSocket().send('presence', {people: [{userId: admin.id, active: true}]});
+    const rows = within(dialog).getAllByRole('row');
+    expect(rows[1]!.textContent).toContain('Priya RamanActive now · People Partner · People');
+    expect(rows[1]!.querySelector('[data-presence]')).not.toBeNull();
+    expect(rows[0]!.querySelector('[data-presence]')).toBeNull();
+  });
+});

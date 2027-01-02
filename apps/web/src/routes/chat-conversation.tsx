@@ -25,6 +25,7 @@ import {PageLayout} from '../app/PageLayout';
 import {ConversationHeader} from '../chat/ConversationHeader';
 import {discardMessage, outboxQuery, retryMessage, sendMessage} from '../chat/outbox';
 import {threadContent} from '../chat/threadMessages';
+import {useTypingNames, useTypingSignals} from '../chat/useChatPresence';
 import {useMarkRead} from '../chat/useMarkRead';
 import {useMessageAttachments} from '../chat/useMessageAttachments';
 import {useThreadActions} from '../chat/useThreadActions';
@@ -104,8 +105,8 @@ const threadArea = style({
 });
 
 /**
- * One conversation: its messages, live, and the composer. It fills the window below the header,
- * the thread scrolling inside it. Only members can open it: anyone else, and anyone who has left
+ * One conversation: its messages, live, who is typing, and the composer, which says when the
+ * reader is typing. It fills the window below the header, the thread scrolling inside it. Only members can open it: anyone else, and anyone who has left
  * or been removed, is told it isn't available.
  */
 export function ConversationPage() {
@@ -211,6 +212,9 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
     lastReadMessageId: conversation.lastReadMessageId
   });
   const hasFiles = media.attachments.items.length > 0;
+  // Who is typing here, for the thread's line, and the reader's own signals (Betelgeuse).
+  const typingNames = useTypingNames(conversation);
+  const typing = useTypingSignals(id);
   const actions = useThreadActions({
     conversation,
     content,
@@ -249,6 +253,7 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
               onLoadOlder={messages.hasNextPage ? loadOlder : undefined}
               isLoadingOlder={messages.isFetchingNextPage}
               startNote={threadStartNote(conversation) ?? undefined}
+              typingNames={typingNames}
               onRetry={retry}
               onDiscard={discard}
               renderBody={renderBody}
@@ -284,6 +289,8 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
             media.attachments.reset();
             actions.replySent();
           }}
+          onTyping={canSend ? typing.start : undefined}
+          onTypingStop={typing.stop}
           maxLength={CHAT_LIMITS.messageMaxLength}
           isDisabled={!canSend}
           disabledReason={cannotSendReason(conversation) ?? undefined}

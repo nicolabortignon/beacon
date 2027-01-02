@@ -3,6 +3,9 @@ import {type QueryClient, useQuery, useQueryClient} from '@tanstack/react-query'
 import {useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore} from 'react';
 import {chatKeys, conversationMembersQuery, type MessagesData} from '../lib/chat';
 import {LiveContext} from '../live/context';
+import {type ConversationItem, typingText} from '../ui/chat';
+import {conversationItem, otherPerson} from './conversationItem';
+import {WATCH_PRIORITY} from './presence';
 
 // Typing and presence for chat's screens (Betelgeuse), from the stores the app frame's realtime
 // connection keeps (chat/typing.ts, chat/presence.ts; live/LiveUpdates.tsx). Outside the frame,
@@ -128,4 +131,38 @@ export function useTypingNames(conversation: Conversation): readonly string[] {
     // The names, not the arrays: a refresh with the same people keeps the same list.
     [key, members.data]
   );
+}
+
+/**
+ * Conversations as the chat list shows them (`conversationItem`), live: a one-to-one's other
+ * person marked while active, and who is typing in place of the last message. The one-to-ones'
+ * other people (active accounts) are watched while the list shows them. A row names only people
+ * the page knows (`knownName`): typing in a big group by someone it doesn't shows in the thread,
+ * not in the row, unless three or more are typing ("Several people are typing…").
+ */
+export function useConversationItems(
+  conversations: readonly Conversation[],
+  readerId: string
+): ConversationItem[] {
+  const queryClient = useQueryClient();
+  const isActive = usePresence();
+  const typistsOf = useTyping();
+  const others = conversations.flatMap(conversation => {
+    const other = otherPerson(conversation);
+    return other?.active ? [other.user.id] : [];
+  });
+  useWatchPresence(others, WATCH_PRIORITY.list);
+  return conversations.map(conversation => {
+    const item = conversationItem(conversation, readerId);
+    const other = otherPerson(conversation);
+    const names = typistsOf(conversation.id).map(id => knownName(queryClient, conversation, id));
+    // Three or more need no names ("Several people are typing…"); one or two, all known.
+    const isSayable = names.length > 2 || names.every(name => name !== undefined);
+    const typing = isSayable ? typingText(names.map(name => name ?? '')) : null;
+    return {
+      ...item,
+      ...(other?.active && isActive(other.user.id) && {isActive: true}),
+      ...(typing && {typingText: typing})
+    };
+  });
 }
