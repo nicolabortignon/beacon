@@ -2,7 +2,7 @@
 // and the realtime routing keeps up to date whether the tab has been opened or not. Pages load as in
 // other lists (pagedList.ts); on top of that, a first page checked quietly, messages arriving (the
 // conversation moves to the top with its new preview and unread count), a message removed (its
-// preview says so), marking read, a conversation fetched again, and one the reader left. Pure, so
+// preview says so) or edited (its preview follows), marking read, a conversation fetched again, and one the reader left. Pure, so
 // it can be unit-tested in Node.
 
 import { CHAT_LIMITS, chatExcerpt, type Conversation, type ConversationMessage, type Page } from '@beacon/core';
@@ -25,11 +25,16 @@ export type ConversationsAction =
    */
   | { readonly type: 'message'; readonly message: ConversationMessage; readonly own: boolean; readonly counts: boolean }
   /**
-   * A message in it was deleted (a moderator removed it): when it's the last message, its preview
+   * A message in it was deleted (by its author, or a moderator removed it): when it's the last message, its preview
    * loses its excerpt and says how, as the server's does. Nothing moves, and the unread count is left
    * to a fetch (the routing asks for one).
    */
   | { readonly type: 'removal'; readonly conversationId: string; readonly messageId: string; readonly removal: MessageRemoval }
+  /**
+   * A message in it was edited (Bellatrix): when it's the last message, its preview takes the new
+   * excerpt. Nothing moves, and nothing counts as unread.
+   */
+  | { readonly type: 'edited'; readonly conversationId: string; readonly messageId: string; readonly excerpt: string | null }
   /** Read up to this message, here or by replying. */
   | { readonly type: 'read'; readonly conversationId: string; readonly upTo: string }
   /** Fetched again (or made): put in its place by its last activity. */
@@ -122,6 +127,15 @@ export function conversationsReducer(state: ConversationsState, action: Conversa
       if (current === undefined || last === null || last === undefined || last.id !== action.messageId || last.deletedAt !== null) return state;
       const { deletedAt, removedByModerator } = action.removal;
       const next: Conversation = { ...current, lastMessage: { ...last, excerpt: null, attachmentCount: 0, deletedAt, removedByModerator } };
+      return { ...state, items: state.items.map((item) => (item === current ? next : item)) };
+    }
+    case 'edited': {
+      const current = state.items.find((item) => item.id === action.conversationId);
+      const last = current?.lastMessage;
+      if (current === undefined || last === null || last === undefined || last.id !== action.messageId || last.deletedAt !== null || last.excerpt === action.excerpt) {
+        return state;
+      }
+      const next: Conversation = { ...current, lastMessage: { ...last, excerpt: action.excerpt } };
       return { ...state, items: state.items.map((item) => (item === current ? next : item)) };
     }
     case 'read': {

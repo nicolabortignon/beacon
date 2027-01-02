@@ -172,6 +172,45 @@ describe('message.deleted', () => {
   });
 });
 
+describe('message.updated', () => {
+  const edit = { conversationId: 'k-1', messageId: messageId(5), body: 'Lunch at **two**?', excerpt: 'Lunch at two?', editedAt: '2027-01-01T10:20:00Z' };
+
+  it('hands the edit to an open conversation, and the list’s preview takes the new excerpt, without asking', async () => {
+    const { socket, store, received, requests, waits } = setup({ list: [withLastMessage(directConversation(), message(5)), groupConversation()] });
+    socket().send('message.updated', edit);
+    await waits();
+    expect(received).toEqual([
+      { type: 'edit', conversationId: 'k-1', edit: { messageId: messageId(5), body: 'Lunch at **two**?', excerpt: 'Lunch at two?', editedAt: '2027-01-01T10:20:00Z' } },
+    ]);
+    expect(store.find('k-1')!.lastMessage).toMatchObject({ id: messageId(5), excerpt: 'Lunch at two?' });
+    expect(store.snapshot().items.map((item) => item.id)).toEqual(['k-1', 'k-2']);
+    expect(requests).toEqual([]);
+  });
+});
+
+describe('reactions', () => {
+  const counts = { like: 2, love: 1, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 };
+
+  it('hands everyone’s counts to an open conversation, without asking', async () => {
+    const { socket, received, requests, waits } = setup();
+    socket().send('message.reactions.changed', { conversationId: 'k-1', messageId: messageId(5), counts, total: 3 });
+    await waits();
+    expect(received).toEqual([{ type: 'reactions', conversationId: 'k-1', messageId: messageId(5), counts, total: 3 }]);
+    expect(requests).toEqual([]);
+  });
+
+  it('hands the reader’s own reaction from another device to an open conversation', async () => {
+    const { socket, received, waits } = setup();
+    socket().send('message.own_reaction.changed', { conversationId: 'k-1', messageId: messageId(5), reaction: 'love' });
+    socket().send('message.own_reaction.changed', { conversationId: 'k-1', messageId: messageId(5), reaction: null });
+    await waits();
+    expect(received).toEqual([
+      { type: 'ownReaction', conversationId: 'k-1', messageId: messageId(5), reaction: 'love' },
+      { type: 'ownReaction', conversationId: 'k-1', messageId: messageId(5), reaction: null },
+    ]);
+  });
+});
+
 describe('conversation.updated', () => {
   it('fetches a conversation the list has or that’s open, for both', async () => {
     const { socket, store, received, requests, waits } = setup();

@@ -1,8 +1,10 @@
 // What each chat event on the realtime stream changes in the app (Avior): the conversations store,
 // an open conversation (through chat signals), and the Chat tab's unread count. `message.created`
 // carries the whole message, so the thread needs no fetch; the list's row moves to the top and counts
-// it as unread when it isn't on screen. `message.deleted` says a moderator removed a message
-// (Eltanin): it becomes a tombstone in its place, and stops counting as unread. Started next to the
+// it as unread when it isn't on screen. `message.deleted` says a message was deleted by its author
+// or removed by a moderator: it becomes a tombstone in its place, and stops counting as unread.
+// `message.updated` (an edit), `message.reactions.changed` and `message.own_reaction.changed`
+// (Bellatrix) go to an open conversation, and an edit to the list's preview, without a fetch. Started next to the
 // rest of the live routing (../live/routing.ts). Pure apart from the injected client and API, so it
 // can be unit-tested in Node.
 
@@ -110,7 +112,7 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
   }
 
   /**
-   * A message was deleted (so far only by a moderator, Eltanin's `message.deleted`): an open
+   * A message was deleted (`message.deleted`: by its author, or a moderator removed it): an open
    * conversation shows a tombstone in its place, and where it's the last message, the list's preview
    * says it was removed. Nothing moves. The server no longer counts it as unread, so when the reader
    * may not have read it, the conversation and the badge's counts are fetched again rather than
@@ -162,6 +164,20 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
 
     client.on('message.deleted', ({ conversationId, messageId, deletedAt, removedByModerator }) => {
       applyRemoval(conversationId, messageId, { deletedAt, removedByModerator });
+    }),
+
+    client.on('message.updated', ({ conversationId, messageId, body, excerpt, editedAt }) => {
+      // Only its text changed: nothing moves, nothing is unread, nothing to ask.
+      store.dispatch({ type: 'edited', conversationId, messageId, excerpt });
+      signals.emit({ type: 'edit', conversationId, edit: { messageId, body, excerpt, editedAt } });
+    }),
+
+    client.on('message.reactions.changed', ({ conversationId, messageId, counts, total }) => {
+      signals.emit({ type: 'reactions', conversationId, messageId, counts, total });
+    }),
+
+    client.on('message.own_reaction.changed', ({ conversationId, messageId, reaction }) => {
+      signals.emit({ type: 'ownReaction', conversationId, messageId, reaction });
     }),
 
     client.on('conversation.updated', ({ conversationId }) => {

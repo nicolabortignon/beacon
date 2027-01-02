@@ -95,6 +95,27 @@ describe('conversationsReducer', () => {
     });
   });
 
+  describe('an edited message', () => {
+    const list = () => loaded([withLastMessage(groupConversation(), message(8, ada, { conversationId: 'k-2' }), 3), withLastMessage(directConversation(), message(5), 1)]);
+
+    it('shows its new excerpt when it’s the last message, and moves nothing, the count included', () => {
+      const before = list();
+      const state = conversationsReducer(before, { type: 'edited', conversationId: 'k-1', messageId: messageId(5), excerpt: 'Lunch at two?' });
+      expect(ids(state)).toEqual(['k-2', 'k-1']);
+      expect(state.items[1]).toEqual({ ...before.items[1], lastMessage: { ...before.items[1]!.lastMessage, excerpt: 'Lunch at two?' } });
+      expect(state.items[0]).toBe(before.items[0]);
+    });
+
+    it('changes nothing for an older message, a conversation not loaded, or a deleted last message', () => {
+      const state = list();
+      expect(conversationsReducer(state, { type: 'edited', conversationId: 'k-1', messageId: messageId(4), excerpt: 'x' })).toBe(state);
+      expect(conversationsReducer(state, { type: 'edited', conversationId: 'k-9', messageId: messageId(5), excerpt: 'x' })).toBe(state);
+      const removal = { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: false };
+      const removed = conversationsReducer(state, { type: 'removal', conversationId: 'k-1', messageId: messageId(5), removal });
+      expect(conversationsReducer(removed, { type: 'edited', conversationId: 'k-1', messageId: messageId(5), excerpt: 'x' })).toBe(removed);
+    });
+  });
+
   describe('a removed message', () => {
     const list = () => loaded([withLastMessage(groupConversation(), message(8, ada, { conversationId: 'k-2' }), 3), withLastMessage(directConversation(), message(5), 1)]);
     const removal = { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true };

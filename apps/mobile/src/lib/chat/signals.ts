@@ -1,16 +1,22 @@
 // What the realtime stream's chat events mean for an open conversation, as the chat routing
-// (routing.ts) tells it: a message to add, a message removed, the conversation as it is now, that
-// the reader is no longer in it, and `resync`. And which conversations are on screen, so messages there aren't
+// (routing.ts) tells it: a message to add, a message removed or edited, reactions, the conversation
+// as it is now, that the reader is no longer in it, and `resync`. And which conversations are on screen, so messages there aren't
 // counted as unread. Pure, so it can be unit-tested in Node.
 
-import type { Conversation, ConversationMessage } from '@beacon/core';
-import type { MessageRemoval } from './model';
+import type { Conversation, ConversationMessage, ReactionSummary, ReactionType } from '@beacon/core';
+import type { MessageEdit, MessageRemoval } from './model';
 
 export type ChatSignal =
   /** A message was sent (by anyone, the reader included, from any device). */
   | { readonly type: 'message'; readonly message: ConversationMessage }
-  /** A message was deleted (a moderator removed it): it becomes a tombstone in its place. */
+  /** A message was deleted (by its author, or a moderator removed it): it becomes a tombstone in its place. */
   | { readonly type: 'removal'; readonly conversationId: string; readonly messageId: string; readonly removal: MessageRemoval }
+  /** A message's body was edited (Bellatrix): it, and quotes of it, show the new text. */
+  | { readonly type: 'edit'; readonly conversationId: string; readonly edit: MessageEdit }
+  /** The reactions to a message now, from everyone, without the reader's own. */
+  | { readonly type: 'reactions'; readonly conversationId: string; readonly messageId: string; readonly counts: ReactionSummary['counts']; readonly total: number }
+  /** The reader's own reaction to a message, set on another of their devices (null: taken back). */
+  | { readonly type: 'ownReaction'; readonly conversationId: string; readonly messageId: string; readonly reaction: ReactionType | null }
   /** The conversation was fetched again after it changed: its name, people or what the reader may do. */
   | { readonly type: 'conversation'; readonly conversation: Conversation }
   /** The reader left or was removed: nothing more of it reaches them. */
