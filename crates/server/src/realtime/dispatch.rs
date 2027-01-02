@@ -631,8 +631,11 @@ fn deliveries(facts: &Facts, event: &StoredEvent) -> Vec<(Audience, RealtimeEven
 }
 
 /// The members among the recipients who may receive an event about `conversation` that happened
-/// at `occurred_at`, with their memberships: nothing from before someone joined reaches them,
-/// even replayed, and an event about message number `seq` only those whose history includes it.
+/// at `occurred_at`, with their memberships. An event about message number `seq` reaches those
+/// whose history includes it ([`policy::see_message`]), whenever they joined: it carries only the
+/// message as it is now, which they can read anyway, so a removal or deletion begun before
+/// someone was added with the history shared still takes it off their screen. Any other event
+/// (a rename, say) reaches only those who had joined when it happened, even replayed.
 fn conversation_recipients<'f>(
     facts: &'f Facts,
     conversation: Uuid,
@@ -643,8 +646,10 @@ fn conversation_recipients<'f>(
         let member = facts.chat_members.get(&(conversation, *user));
         policy::receive_conversation_events(member.map(|member| member.role)).then_some(())?;
         let member = member?;
-        (occurred_at >= member.joined_at
-            && seq.is_none_or(|seq| policy::see_message(member.history_from, seq)))
+        match seq {
+            Some(seq) => policy::see_message(member.history_from, seq),
+            None => occurred_at >= member.joined_at,
+        }
         .then_some((*user, member))
     })
 }
@@ -748,8 +753,9 @@ fn audience(facts: &Facts, event: &StoredEvent) -> Option<Audience> {
             (!people.is_empty()).then_some(Audience::People(people))
         }
         Scope::Conversation(conversation) => {
-            // An event about a message goes only to those whose history includes it, and nothing
-            // from before someone joined (a rename, say) reaches them, even replayed.
+            // An event about a message goes to those whose history includes it, whenever they
+            // joined; nothing else from before someone joined (a rename, say) reaches them, even
+            // replayed (see `conversation_recipients`).
             let seq = match event.change {
                 // Decided by its number alone, in `message_created`.
                 Change::MessageCreated { .. } => return None,
@@ -1326,6 +1332,123 @@ mod tests {
             assert_eq!(once.len(), 1, "event {id}");
             assert_eq!(people(once[0]), sorted(vec![ada, bo, cy]), "event {id}");
         }
+    }
+
+    /// Who among `recipients` each event reaches, by its position, sorted.
+    async fn reached(
+        db: &PgPool,
+        events: Vec<StoredEvent>,
+        recipients: &[Uuid],
+    ) -> HashMap<i64, Vec<Uuid>> {
+        let key = CursorKey::new(&[7; 32]).unwrap();
+        let mut reached: HashMap<i64, Vec<Uuid>> = HashMap::new();
+        for prepared in prepare(db, &key, events, recipients).await.unwrap() {
+            let people = reached.entry(prepared.outgoing.position.id).or_default();
+            match prepared.audience {
+                Audience::People(found) => people.extend(found),
+                Audience::Person(person) => people.push(person),
+            }
+            people.sort();
+        }
+        reached
+    }
+
+    /// An event about a message reaches every member whose history includes it, even one added
+    /// (with the history shared) after it happened: it carries only the message as it is now,
+    /// which they can read, so a removal or deletion begun before they were added still takes the
+    /// message off their screen. Events about the conversation itself reach only those who were
+    /// in it then.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn message_events_reach_newcomers_whose_history_includes_the_message(db: PgPool) {
+        let (ada, nia, cy) = (
+            person(&db, "Ada").await,
+            person(&db, "Nia").await,
+            person(&db, "Cy").await,
+        );
+        let conversation = Uuid::now_v7();
+        sqlx::query("insert into conversations (id, kind, last_seq) values ($1, 'group', 3)")
+            .bind(conversation)
+            .execute(&db)
+            .await
+            .unwrap();
+        // Ada from the start; Nia added just now with the history shared; Cy just now, with only
+        // what comes after message 2.
+        for (user, history_from, joined_seq, history, joined) in [
+            (ada, 0_i64, 0_i64, "from_start", "1 hour"),
+            (nia, 0, 3, "shared", "0 seconds"),
+            (cy, 2, 2, "since_joining", "0 seconds"),
+        ] {
+            sqlx::query(
+                "insert into conversation_members \
+                     (conversation_id, user_id, role, history_from, joined_seq, history, \
+                      last_read_seq, joined_at) \
+                 values ($1, $2, 'member', $3, $4, $5, 3, now() - $6::interval)",
+            )
+            .bind(conversation)
+            .bind(user)
+            .bind(history_from)
+            .bind(joined_seq)
+            .bind(history)
+            .bind(joined)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        let messages = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
+        for (seq, id) in (1_i64..).zip(messages) {
+            sqlx::query(
+                "insert into chat_messages (id, conversation_id, seq, author_id, body, edited_at) \
+                 values ($1, $2, $3, $4, 'Hi', now())",
+            )
+            .bind(id)
+            .bind(conversation)
+            .bind(seq)
+            .bind(ada)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        // All of it happened ten minutes ago, before Nia and Cy were added.
+        let earlier = |id, change| StoredEvent {
+            occurred_at: OffsetDateTime::now_utc() - time::Duration::minutes(10),
+            ..stored(id, conversation, change)
+        };
+        let events = vec![
+            earlier(
+                1,
+                Change::MessageDeleted {
+                    message_id: messages[0],
+                    seq: 1,
+                    deleted_at: OffsetDateTime::now_utc(),
+                    removed_by_moderator: true,
+                },
+            ),
+            earlier(
+                2,
+                Change::MessageUpdated {
+                    message_id: messages[1],
+                },
+            ),
+            earlier(
+                3,
+                Change::MessageReactionsChanged {
+                    message_id: messages[2],
+                },
+            ),
+            earlier(4, Change::ConversationUpdated {}),
+        ];
+
+        let reached = reached(&db, events, &[ada, nia, cy]).await;
+
+        let sorted = |mut ids: Vec<Uuid>| {
+            ids.sort();
+            ids
+        };
+        assert_eq!(reached[&1], sorted(vec![ada, nia]), "the removal");
+        assert_eq!(reached[&2], sorted(vec![ada, nia]), "the edit");
+        assert_eq!(reached[&3], sorted(vec![ada, nia, cy]), "the reactions");
+        assert_eq!(reached[&4], vec![ada], "the conversation's change");
     }
 
     fn json(id: Uuid) -> serde_json::Value {
