@@ -15,6 +15,7 @@ import {
   chatReactions,
   locallyChanged,
   messagesWithEdit,
+  messagesWithHeardEdit,
   messagesWithMessage,
   messagesWithOwnReaction,
   messagesWithReactions,
@@ -410,6 +411,24 @@ describe('edited messages', () => {
     const answer = message(2, ada, { body: 'Fixed', editedAt: '2027-01-01T10:30:00Z' });
     expect(messagesWithMessage(messages, answer)).toEqual([message(1), answer]);
     expect(messagesWithMessage(messages, message(9))).toBe(messages);
+  });
+
+  it('take an edit heard before a page again, unless the page has it or a later one', () => {
+    // A page made before the edit: the message and quotes of it take it again.
+    const before = [message(1), message(2, bo, { replyTo: visibleQuote(1) })];
+    const again = messagesWithHeardEdit(before, edit);
+    expect(again[0]).toMatchObject({ body: 'Lunch at **two**?', editedAt: '2027-01-01T10:20:00Z' });
+    expect(again[1]?.replyTo?.excerpt).toBe('Lunch at two?');
+    const earlierEdit = [message(1, ada, { body: 'Lunch at one?', editedAt: '2027-01-01T10:10:00Z' })];
+    expect(messagesWithHeardEdit(earlierEdit, edit)[0]).toMatchObject({ body: 'Lunch at **two**?' });
+    // A page that has it, or a later edit it wasn't told of: left as it is.
+    const same = [message(1, ada, { body: 'Lunch at **two**?', editedAt: '2027-01-01T10:20:00Z' })];
+    expect(messagesWithHeardEdit(same, edit)).toBe(same);
+    const later = [message(1, ada, { body: 'Lunch at three?', editedAt: '2027-01-01T10:30:00.5Z' }), message(2, bo, { replyTo: visibleQuote(1, 'Lunch at three?') })];
+    expect(messagesWithHeardEdit(later, edit)).toBe(later);
+    // Not loaded: quotes of it take it.
+    const quoting = [message(5, bo, { replyTo: visibleQuote(1) })];
+    expect(messagesWithHeardEdit(quoting, edit)[0]?.replyTo?.excerpt).toBe('Lunch at two?');
   });
 
   it('keep a tombstone when an edit’s answer comes after the deletion', () => {

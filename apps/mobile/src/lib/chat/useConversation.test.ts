@@ -566,6 +566,32 @@ describe('message actions', () => {
       expect(server.hook.result.current.bodies.get(messageId(1))).toBe('');
     });
 
+    it('keeps a live edit when a check made before it brings the old text back', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1), message(2, bo, { replyTo: quoteOf(1) })], olderCursor: null });
+      act(() => server.signals.emit({ type: 'resync' }));
+      act(() =>
+        server.signals.emit({ type: 'edit', conversationId: 'k-1', edit: { messageId: messageId(1), body: 'Fixed', excerpt: 'Fixed', editedAt: '2027-01-01T10:20:00Z' } }),
+      );
+      await server.answer(directConversation(), { items: [message(1), message(2, bo, { replyTo: quoteOf(1) })], olderCursor: null });
+      expect(server.hook.result.current.messages[0]).toMatchObject({ text: 'Fixed', editedAt: '2027-01-01T10:20:00Z' });
+      expect(server.hook.result.current.messages[1]!.quote).toMatchObject({ text: 'Fixed' });
+      // A later check that has a newer edit takes it.
+      act(() => server.signals.emit({ type: 'resync' }));
+      await server.answer(directConversation(), { items: [message(1, ada, { body: 'Fixed again', editedAt: '2027-01-01T10:25:00Z' })], olderCursor: null });
+      expect(server.hook.result.current.messages[0]).toMatchObject({ text: 'Fixed again', editedAt: '2027-01-01T10:25:00Z' });
+    });
+
+    it('keeps the reader’s own edit when a check made before it brings the old text back', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1, me)], olderCursor: null });
+      act(() => server.signals.emit({ type: 'resync' }));
+      act(() => void server.hook.result.current.edit(messageId(1), 'Lunch at two?'));
+      await edits(server)[0]!.answer(200, message(1, me, { body: 'Lunch at two?', editedAt: '2027-01-01T10:20:00Z' }));
+      await server.answer(directConversation(), { items: [message(1, me)], olderCursor: null });
+      expect(server.hook.result.current.messages[0]).toMatchObject({ text: 'Lunch at two?', editedAt: '2027-01-01T10:20:00Z' });
+    });
+
     it('takes others’ edits live, in the message and quotes of it', async () => {
       const server = setup();
       await server.answer(directConversation(), { items: [message(1), message(2, bo, { replyTo: quoteOf(1) })], olderCursor: null });

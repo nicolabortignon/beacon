@@ -25,12 +25,14 @@ import {
   locallyChanged,
   mergeNewest,
   messagesWithEdit,
+  messagesWithHeardEdit,
   messagesWithMessage,
   messagesWithOwnReaction,
   messagesWithReactions,
   messagesWithRemoval,
   prependOlder,
   threadMessages,
+  type MessageEdit,
   type MessageRemoval,
   type Reader,
   type ThreadMessages,
@@ -162,6 +164,9 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
   const arrivedWhileLoading = useRef<ConversationMessage[]>([]);
   // Messages removed since it started loading, by id: a page made before a removal can't bring one back.
   const removals = useRef(new Map<string, MessageRemoval>());
+  // The latest edit of each message heard since it started loading (live, or the reader's own): a page
+  // made before an edit can't bring the old text back.
+  const edits = useRef(new Map<string, MessageEdit>());
 
   const track = useCallback(() => {
     const controller = new AbortController();
@@ -210,17 +215,31 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     [withLoaded],
   );
 
-  /** `thread` with every removal heard so far, in case a page was made before one. */
-  const withRemovals = useCallback((thread: ThreadMessages): ThreadMessages => {
-    let removed = thread;
-    for (const [messageId, removal] of removals.current) removed = removeMessage(removed, messageId, removal);
-    return removed;
+  /** An edit (live, or the server's answer to the reader's own): shown now, and kept for any page made before it. */
+  const applyEdit = useCallback(
+    (edit: MessageEdit) => {
+      edits.current.set(edit.messageId, edit);
+      withLoaded((loaded) => ({ ...loaded, thread: changed(loaded.thread, (messages) => messagesWithEdit(messages, edit)) }));
+    },
+    [withLoaded],
+  );
+
+  /**
+   * `thread` with every removal and edit heard so far, in case a page was made before one: a removal
+   * is final; an edit holds unless the page has a later one.
+   */
+  const withHeard = useCallback((thread: ThreadMessages): ThreadMessages => {
+    let heard = thread;
+    for (const [messageId, removal] of removals.current) heard = removeMessage(heard, messageId, removal);
+    for (const edit of edits.current.values()) heard = changed(heard, (messages) => messagesWithHeardEdit(messages, edit));
+    return heard;
   }, []);
 
   const firstLoad = useCallback(async () => {
     update(() => ({ status: 'loading' }));
     arrivedWhileLoading.current = [];
     removals.current = new Map();
+    edits.current = new Map();
     const { signal, done } = track();
     const [conversation, page] = await Promise.all([getConversation(api, id, signal), listMessages(api, id, {}, signal)]);
     done();
@@ -250,9 +269,9 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     }
     const arrived = arrivedWhileLoading.current;
     arrivedWhileLoading.current = [];
-    const thread = withRemovals(arrived.reduce(addMessage, { messages: page.data.items, olderCursor: page.data.olderCursor }));
+    const thread = withHeard(arrived.reduce(addMessage, { messages: page.data.items, olderCursor: page.data.olderCursor }));
     update(() => ({ status: 'loaded', conversation: conversation.data, thread }));
-  }, [api, id, track, update, counts, store, withRemovals]);
+  }, [api, id, track, update, counts, store, withHeard]);
 
   /** The conversation and its newest page, fetched quietly and merged in; failures are ignored. */
   const check = useCallback(async () => {
@@ -270,9 +289,9 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     }
     withLoaded((loaded) => ({
       conversation: conversation.ok ? conversation.data : loaded.conversation,
-      thread: page.ok ? withRemovals(mergeNewest(loaded.thread, page.data)) : loaded.thread,
+      thread: page.ok ? withHeard(mergeNewest(loaded.thread, page.data)) : loaded.thread,
     }));
-  }, [api, id, track, withLoaded, firstLoad, withRemovals]);
+  }, [api, id, track, withLoaded, firstLoad, withHeard]);
 
   useEffect(() => {
     void firstLoad();
@@ -298,7 +317,7 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
             if (signal.conversationId === id) remove(signal.messageId, signal.removal);
             break;
           case 'edit':
-            if (signal.conversationId === id) withLoaded((loaded) => ({ ...loaded, thread: changed(loaded.thread, (messages) => messagesWithEdit(messages, signal.edit)) }));
+            if (signal.conversationId === id) applyEdit(signal.edit);
             break;
           case 'reactions':
             if (signal.conversationId !== id) break;
@@ -321,7 +340,7 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
             break;
         }
       }),
-    [signals, id, withLoaded, check, receive, remove, setReactions, setOwnReaction],
+    [signals, id, withLoaded, check, receive, remove, applyEdit, setReactions, setOwnReaction],
   );
 
   // The reader's own messages: the server's takes the pending one's place, even without the stream.
@@ -399,12 +418,12 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     if (signal.aborted) return false;
     setLoadingOlder(false);
     if (result.ok) {
-      withLoaded((loaded) => ({ ...loaded, thread: withRemovals(prependOlder(loaded.thread, result.data)) }));
+      withLoaded((loaded) => ({ ...loaded, thread: withHeard(prependOlder(loaded.thread, result.data)) }));
       return true;
     }
     setOlderError(result.error);
     return false;
-  }, [api, id, track, withLoaded, withRemovals]);
+  }, [api, id, track, withLoaded, withHeard]);
 
   const findMessage = useCallback(
     async (messageId: string): Promise<boolean> => {
@@ -478,17 +497,12 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
       if (!result.ok) return result;
       const saved = result.data;
       const excerpt = chatExcerpt(saved.body);
-      withLoaded((loaded) => ({
-        ...loaded,
-        thread: changed(loaded.thread, (messages) => {
-          const replaced = messagesWithMessage(messages, saved);
-          return saved.editedAt === null ? replaced : messagesWithEdit(replaced, { messageId, body: saved.body, excerpt, editedAt: saved.editedAt });
-        }),
-      }));
+      withLoaded((loaded) => ({ ...loaded, thread: changed(loaded.thread, (messages) => messagesWithMessage(messages, saved)) }));
+      if (saved.editedAt !== null) applyEdit({ messageId, body: saved.body, excerpt, editedAt: saved.editedAt });
       store.dispatch({ type: 'edited', conversationId: id, messageId, excerpt });
       return result;
     },
-    [api, id, withLoaded, store],
+    [api, id, withLoaded, applyEdit, store],
   );
 
   const removeOwn = useCallback(

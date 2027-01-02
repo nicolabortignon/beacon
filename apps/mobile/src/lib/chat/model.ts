@@ -372,6 +372,25 @@ export function messagesWithEdit(messages: readonly ConversationMessage[], edit:
   });
 }
 
+/** Whether a message's `editedAt` (null: never edited) is older than an edit's. */
+function isOlderEdit(current: string | null, editedAt: string): boolean {
+  if (current === null) return true;
+  const [was, now] = [Date.parse(current), Date.parse(editedAt)];
+  return Number.isNaN(was) || Number.isNaN(now) ? current < editedAt : was < now;
+}
+
+/**
+ * An edit heard earlier (live, or the answer to the reader's own), taken again by messages from a
+ * page that may have been made before it: the message takes it when what the page has is older (not
+ * edited, or edited earlier), and quotes of it with it; a page that has it already, or a later edit,
+ * stays as it is. Quotes of a message that isn't loaded take it. The same list when nothing changes.
+ */
+export function messagesWithHeardEdit(messages: readonly ConversationMessage[], edit: MessageEdit): readonly ConversationMessage[] {
+  const shown = messages.find((message) => message.id === edit.messageId);
+  if (shown !== undefined && !isOlderEdit(shown.editedAt, edit.editedAt)) return messages;
+  return messagesWithEdit(messages, edit);
+}
+
 /**
  * The server's copy of a message (the answer to an edit) in its place; the same list when it isn't
  * loaded, or is a tombstone by now (deleted, or removed by a moderator, while the edit was on its
