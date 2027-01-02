@@ -3680,7 +3680,9 @@ export interface components {
             databaseBytes: number | null;
             /**
              * Format: int64
-             * @description The photos and files stored, each at its stored size (without an image's smaller copies).
+             * @description The photos and files stored: the sum of their stored sizes (without an image's smaller
+             *     copies). Not the disk space they take: a file stored once for several media rows (sample
+             *     people's photos) counts once for each.
              */
             mediaBytes: number | null;
             /**

@@ -50,7 +50,10 @@ export interface DeploymentServer {
 /** What's stored; `null` where it can't be read. */
 export interface DeploymentDisk {
   databaseBytes: number | null;
-  /** Each photo and file at its stored size, without an image's smaller copies. */
+  /**
+   * The sum of the photos' and files' stored sizes, without an image's smaller copies: not the
+   * disk they take, since a file stored once for several (sample people's photos) counts for each.
+   */
   mediaBytes: number | null;
   mediaFiles: number | null;
   volumeFreeBytes: number | null;
