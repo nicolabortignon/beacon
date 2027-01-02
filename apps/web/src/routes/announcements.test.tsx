@@ -1,10 +1,12 @@
 import type {Announcement} from '@beacon/core';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {announcementFixture, authorsAnnouncementFixture} from '../test/announcementFixtures';
 import {admin, member, postId} from '../test/fixtures';
 import {json, type MockRoutes} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {autoColumns} from '../ui/layout' with {type: 'macro'};
 
 const LIST = 'GET /api/v1/announcements';
 
@@ -44,6 +46,19 @@ describe('the list of announcements', () => {
     ).toBe(`/announcements/${authorsAnnouncementFixture(3).id}`);
     expect(screen.getByRole('heading', {level: 1, name: 'Announcements'})).toBeDefined();
     await waitFor(() => expect(document.title).toBe('Announcements · Northwind'));
+  });
+
+  it('takes the whole width, its cards in as many columns of 360px as fit', async () => {
+    renderList([authorsAnnouncementFixture(2), authorsAnnouncementFixture(1)]);
+
+    const announcements = await list();
+    expect(
+      document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth
+    ).toBe('full');
+    const columns = style({...autoColumns(360)})
+      .split(/\s+/)
+      .filter(name => name !== '' && !name.startsWith('-macro'));
+    expect([...announcements.classList]).toEqual(expect.arrayContaining(columns));
   });
 
   it('is one of the Admin pages, for owners and admins', async () => {

@@ -165,7 +165,9 @@ pub struct DeploymentDisk {
     /// The database's size on disk.
     #[schema(required = true)]
     pub database_bytes: Option<i64>,
-    /// The photos and files stored, each at its stored size (without an image's smaller copies).
+    /// The photos and files stored: the sum of their stored sizes (without an image's smaller
+    /// copies). Not the disk space they take: a file stored once for several media rows (sample
+    /// people's photos) counts once for each.
     #[schema(required = true)]
     pub media_bytes: Option<i64>,
     /// How many photos and files are stored.

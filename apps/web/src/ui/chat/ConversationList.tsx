@@ -156,6 +156,21 @@ const time = style({
   color: {default: 'gray-700', forcedColors: 'ButtonText'}
 });
 
+// The open conversation's mark, as S2's SideNav marks its current item: a 2px gray-800 bar at the
+// row's start edge (Highlight in forced colours), a shape rather than a colour alone. S2 1.9.0's
+// ListView marks the open item only through selection, and its highlight selection takes a click
+// on a link row as selecting it, opening the link on a double click; so the mark is drawn here,
+// decorative, and screen readers hear "current conversation" in the row's name.
+const currentMark = style({
+  position: 'absolute',
+  insetStart: 0,
+  top: 8,
+  bottom: 8,
+  width: '[2px]',
+  borderRadius: 'full',
+  backgroundColor: {default: 'gray-800', forcedColors: 'Highlight'}
+});
+
 /** The last message as the row shows it: what its tombstone says when it was deleted. */
 function previewOf(conversation: ConversationItem): {text?: string; isTombstone: boolean} {
   const tombstone =
@@ -166,16 +181,18 @@ function previewOf(conversation: ConversationItem): {text?: string; isTombstone:
 }
 
 /**
- * The row's accessible name, which is also what typeahead matches: the conversation, its unread
- * count as the badge shows it, when, then the last message (or what its tombstone says).
+ * The row's accessible name, which is also what typeahead matches: the conversation, whether it's
+ * the one open, its unread count as the badge shows it, when, then the last message (or what its
+ * tombstone says).
  */
-function labelOf(conversation: ConversationItem, when: string): string {
+function labelOf(conversation: ConversationItem, when: string, isCurrent = false): string {
   // A group's size follows its name ("All hands, 20 people, 2 unread"), as the app reads it: the
   // overlapping avatars that show it are hidden from screen readers.
-  const name =
+  const sized =
     conversation.memberCount === undefined
       ? conversation.name
       : `${conversation.name}, ${plural(conversation.memberCount, 'person', 'people')}`;
+  const name = isCurrent ? `${sized}, current conversation` : sized;
   const summary = `${unreadLabel(name, conversation.unreadCount)}, ${when}`;
   const {text} = previewOf(conversation);
   return text ? `${summary}. ${text}` : summary;
@@ -184,6 +201,8 @@ function labelOf(conversation: ConversationItem, when: string): string {
 export type ConversationListItemProps = ConversationItem & {
   /** The time relative times count from; the list passes its own, updated every minute. */
   now?: number;
+  /** Whether it's the conversation open beside the list (the chat split view, from 1280px). */
+  isCurrent?: boolean;
 };
 
 /**
@@ -203,13 +222,15 @@ export function ConversationListItem(props: ConversationListItemProps) {
     memberCount,
     lastActivityAt,
     unreadCount: count,
-    href
+    href,
+    isCurrent = false
   } = props;
   const when = formatRelativeTime(lastActivityAt, props.now);
   const isUnread = unreadCount(count) > 0;
   const preview = previewOf(props);
   return (
-    <ListViewItem id={id} href={href} textValue={labelOf(props, when)}>
+    <ListViewItem id={id} href={href} textValue={labelOf(props, when, isCurrent)}>
+      {isCurrent && <span className={currentMark} aria-hidden="true" data-current-mark="" />}
       <span className={avatarCell}>
         <ConversationAvatar
           name={name}
@@ -246,6 +267,8 @@ export interface ConversationListProps {
   onAction?: (id: string) => void;
   /** 'loading' shows a spinner in place of the list while the first page loads. */
   loadingState?: 'loading' | 'idle';
+  /** The conversation open beside the list, marked in it (the chat split view, from 1280px). */
+  currentId?: string;
   /** S2 style macro styles for the list, such as its margins. */
   styles?: ListViewProps<ConversationItem>['styles'];
 }
@@ -253,13 +276,15 @@ export interface ConversationListProps {
 /**
  * The reader's conversations, in the order given (most recent activity first): an S2 ListView, so
  * the list is a single tab stop, the arrow keys move between rows, and Enter (or a click) opens
- * one. It grows with its items and the page scrolls; the page adds more with "Show more".
+ * one. It grows with its items and the page scrolls; the page adds more with "Show more". With
+ * `currentId`, the open conversation's row is marked.
  */
 export function ConversationList({
   items,
   'aria-label': ariaLabel = 'Conversations',
   onAction,
   loadingState,
+  currentId,
   styles
 }: ConversationListProps) {
   const now = useNow();
@@ -267,7 +292,7 @@ export function ConversationList({
     <ListView
       aria-label={ariaLabel}
       items={items}
-      dependencies={[now]}
+      dependencies={[now, currentId]}
       overflowMode="wrap"
       selectionMode="none"
       onAction={onAction && (key => onAction(String(key)))}
@@ -281,7 +306,7 @@ export function ConversationList({
           </Content>
         </IllustratedMessage>
       )}>
-      {item => <ConversationListItem {...item} now={now} />}
+      {item => <ConversationListItem {...item} now={now} isCurrent={item.id === currentId} />}
     </ListView>
   );
 }

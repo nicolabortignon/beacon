@@ -55,6 +55,12 @@ export interface ComposerAttachments {
    * then leaves them alone. False again when sending fails.
    */
   keepUploads(keep: boolean): void;
+  /**
+   * A chat message took the finished uploads (its outbox sends them): the composer starts empty
+   * again, for the next message. Those uploads stay on the server, and the device copies go.
+   * Anything unfinished is cancelled, as if removed.
+   */
+  clearSent(): void;
 }
 
 const PREPARE_FAILED_PHOTO = 'This photo couldn’t be converted to JPEG. Try another one.';
@@ -145,6 +151,18 @@ export function useComposerAttachments(api: ApiClient, deps: AttachmentDeps): Co
     keep.current = value;
   }, []);
 
+  const clearSent = useCallback(() => {
+    const { deps: current, items } = latest.current;
+    // Gone now, so a preparation finishing before the next render knows.
+    latest.current = { ...latest.current, items: [] };
+    for (const item of items) {
+      uploads.current.get(item.key)?.abort();
+      uploads.current.delete(item.key);
+      if (item.file !== null && !(item.status === 'done' && item.existing)) current.discard(item.file);
+    }
+    dispatch({ type: 'cleared' });
+  }, []);
+
   // Closing the composer: stop what's running, tidy the device, and delete uploads nobody will use.
   useEffect(() => {
     unmounted.current = false;
@@ -165,5 +183,5 @@ export function useComposerAttachments(api: ApiClient, deps: AttachmentDeps): Co
   const inputs = useMemo(() => attachmentInputs(state.items), [state.items]);
   const remaining = slotsFor(state.items, Number.MAX_SAFE_INTEGER).accepted;
 
-  return { items: state.items, summary, remaining, inputs, add, remove, retry, setAltText, load, keepUploads };
+  return { items: state.items, summary, remaining, inputs, add, remove, retry, setAltText, load, keepUploads, clearSent };
 }

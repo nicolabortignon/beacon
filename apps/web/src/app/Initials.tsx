@@ -16,6 +16,8 @@ const circle = style<{size: InitialsSize; hue?: InitialsHue}>({
     size: {
       S: 20,
       M: 32,
+      'card-S': 48,
+      'card-M': 64,
       L: 80
     }
   },
@@ -46,6 +48,8 @@ const circle = style<{size: InitialsSize; hue?: InitialsHue}>({
     size: {
       S: 'ui',
       M: 'ui',
+      'card-S': 'title',
+      'card-M': 'title-lg',
       L: 'title-xl'
     }
   },
@@ -85,6 +89,8 @@ const genericIcon = style<{size: InitialsSize}>({
     size: {
       S: 12,
       M: 20,
+      'card-S': 28,
+      'card-M': 40,
       L: 48
     }
   }
@@ -113,9 +119,10 @@ export function initialsOf(name: string): string | null {
 
 /**
  * S (20px) is for groups of people overlapping in a small space (`ui/PersonAvatarGroup`), M (32px)
- * for list rows and headers, L (80px) for a profile.
+ * for list rows and headers, L (80px) for a profile. `card-S` (48px) and `card-M` (64px) are the
+ * sizes S2's `UserCard` gives its avatar at card sizes S, and M and L (at XL it's 80px, L).
  */
-export type InitialsSize = 'S' | 'M' | 'L';
+export type InitialsSize = 'S' | 'M' | 'card-S' | 'card-M' | 'L';
 
 interface InitialsProps {
   name: string;

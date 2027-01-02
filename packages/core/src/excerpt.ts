@@ -4,6 +4,7 @@
 // contracts/beacon-markdown/excerpts.json holds the cases both sides test.
 
 import { CHAT_LIMITS } from './chat';
+import type { AttachmentKind } from './media';
 import { beaconMarkdownBlockTexts } from './markdown/extract';
 import { parseBeaconMarkdown } from './markdown/parse';
 import { codePointLength, isWhiteSpace } from './markdown/text';
@@ -46,6 +47,22 @@ export function chatExcerpt(body: string): string | null {
   // one still ends its line.
   const blocks = beaconMarkdownBlockTexts(parseBeaconMarkdown(excerptSource(body))).map(withoutHidden);
   return shorten(excerptLines(blocks, max), max);
+}
+
+/**
+ * What stands in for a chat message's text when it has attachments and no text: in the list's
+ * preview, labels and announcements. "Photo" or "3 photos" when they're all images, "File" or
+ * "2 files" when they're all files, otherwise "Attachment" or "4 attachments": for a mix, and when
+ * only the count is known (a list preview has `attachmentCount` alone). `kinds`, the attachments'
+ * kinds in any order, counts only when it has `count` of them. Null for no attachments.
+ */
+export function attachmentSummary(count: number, kinds?: readonly AttachmentKind[]): string | null {
+  if (!Number.isInteger(count) || count <= 0) return null;
+  const known = kinds !== undefined && kinds.length === count ? kinds : [];
+  const allAre = (kind: AttachmentKind) => known.length > 0 && known.every((each) => each === kind);
+  if (allAre('image')) return count === 1 ? 'Photo' : `${count} photos`;
+  if (allAre('file')) return count === 1 ? 'File' : `${count} files`;
+  return count === 1 ? 'Attachment' : `${count} attachments`;
 }
 
 /** The start of `body` an excerpt reads: its first 2,000 code points, cut at a line break if any. */

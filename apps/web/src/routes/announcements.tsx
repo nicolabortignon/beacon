@@ -23,14 +23,15 @@ import {errorMessage} from '../lib/errors';
 import {formatRelativeTime} from '../lib/format';
 import {postHref} from '../lib/links';
 import {useListShowMore} from '../lib/useListShowMore';
+import {autoColumns, measure} from '../ui/layout' with {type: 'macro'};
 import {useNow} from '../ui/useNow';
 
 // The list, then "Show more" under it; neither widens the page.
 const area = style({display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0});
 
+// As many columns of cards, at least 360px wide, as fit: one at 1024px, four at 1920px.
 const list = style({
-  display: 'flex',
-  flexDirection: 'column',
+  ...autoColumns(360),
   gap: 12,
   margin: 0,
   padding: 0,
@@ -99,7 +100,8 @@ export function AnnouncementsPage() {
           </ul>
         )}
         {announcements.hasNextPage && (
-          <div ref={controls}>
+          // Its sentence keeps a readable length on the wide page.
+          <div ref={controls} className={style({...measure()})}>
             {announcements.isFetchNextPageError ? (
               <InlineAlert variant="negative">
                 <Heading>More announcements couldn’t be loaded</Heading>

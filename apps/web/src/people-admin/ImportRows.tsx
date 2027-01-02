@@ -40,7 +40,10 @@ const details = style({
 });
 const problemLine = style({font: 'body', color: 'negative'});
 const detailLine = style({font: 'body', color: 'body'});
-const region = style({minWidth: 0, width: 'full'});
+// The table scrolls sideways inside its own region where its columns don't fit (at 1024px and
+// on phones), never the page. Inline-size containment keeps the region's width from depending on
+// the table's, whatever sizes the boxes around it.
+const region = style({minWidth: 0, width: 'full', contain: 'inline-size'});
 const more = style({marginTop: 16});
 
 /**
@@ -78,16 +81,21 @@ export function ImportRows({rows, label}: {rows: ImportRow[]; label: string}) {
   return (
     <div className={region}>
       <TableView aria-label={label} overflowMode="wrap">
+        {/* Weighted, so a wide page's extra width goes to what happens to each row, then to the
+            addresses; a name stops at 320px, and the line and result keep their own widths. */}
         <TableHeader>
-          <Column width={64}>Line</Column>
+          {/* Its minimum too: React Aria's columns are at least 75px unless told otherwise. */}
+          <Column width={64} minWidth={64}>
+            Line
+          </Column>
           <Column isRowHeader minWidth={200} defaultWidth="2fr">
             Email
           </Column>
-          <Column minWidth={140} defaultWidth="1fr">
+          <Column minWidth={140} defaultWidth="1fr" maxWidth={320}>
             Name
           </Column>
           <Column width={128}>Result</Column>
-          <Column minWidth={240} defaultWidth="2fr">
+          <Column minWidth={240} defaultWidth="3fr">
             Details
           </Column>
         </TableHeader>

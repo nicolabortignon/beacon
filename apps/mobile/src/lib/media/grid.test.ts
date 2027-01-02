@@ -1,6 +1,6 @@
 import type { Attachment } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
-import { GRID_GAP, gridLayout, imageLabel, initialGridWidth, MAX_SINGLE_HEIGHT, splitAttachments } from './grid';
+import { GRID_GAP, gridLayout, imageLabel, initialGridWidth, MAX_SINGLE_HEIGHT, prefixedLabel, splitAttachments } from './grid';
 
 const size = (width: number | null, height: number | null) => ({ width, height });
 const rounded = (layout: ReturnType<typeof gridLayout>) => ({
@@ -101,6 +101,15 @@ describe('imageLabel', () => {
   it('reads the description, or says which image it is', () => {
     expect(imageLabel(image('a', { altText: '  The team at the offsite ' }), 0, 3)).toBe('The team at the offsite');
     expect(imageLabel(image('a'), 1, 5)).toBe('Image 2 of 5');
+  });
+});
+
+describe('prefixedLabel', () => {
+  it('says a chat message’s label before its first attachment’s, when nothing else says it', () => {
+    expect(prefixedLabel('Ada Lovelace, 14:05: 2 photos', 'The team at the offsite')).toBe('Ada Lovelace, 14:05: 2 photos. The team at the offsite');
+    expect(prefixedLabel(null, 'Image 1 of 2')).toBe('Image 1 of 2');
+    expect(prefixedLabel(undefined, 'Image 1 of 2')).toBe('Image 1 of 2');
+    expect(prefixedLabel(' ', 'Image 1 of 2')).toBe('Image 1 of 2');
   });
 });
 

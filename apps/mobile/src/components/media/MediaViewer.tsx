@@ -1,6 +1,7 @@
 // The full-screen image viewer (the design's "media lightbox" gap component, for mobile): the `full`
-// variant of each image on black, swiping between them, with Previous and Next buttons as the
-// single-pointer way to do the same (WCAG 2.5.7). "Image 2 of 5" is announced as the person moves.
+// variant of each image on black (`large` for chat's memory-only images, lib/media/imageCache.ts),
+// swiping between them, with Previous and Next buttons as the single-pointer way to do the same
+// (WCAG 2.5.7). "Image 2 of 5" is announced as the person moves.
 // Animated GIFs play here only, start paused with Reduce Motion, and can always be paused.
 //
 // Zoom: on iOS each page is a native zooming scroll view, so pinching and double-tapping zoom in and
@@ -27,6 +28,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { imageLabel } from '@/lib/media/grid';
+import { imageCachePolicy, viewerImagePath, viewerPlaceholder } from '@/lib/media/imageCache';
 import { clampIndex, isDoubleTap, MAX_ZOOM, positionLabel, zoomRectAt, type Tap } from '@/lib/media/viewer';
 import { useMediaSource, useReduceMotion } from './hooks';
 import { MediaIcon, type MediaIconName } from './MediaIcon';
@@ -35,6 +37,8 @@ export interface MediaViewerProps {
   images: readonly Attachment[];
   /** The image it opens on. */
   initialIndex: number;
+  /** Chat images: kept in memory only, never on disk (lib/media/imageCache.ts). */
+  memoryOnly?: boolean;
   onClose: () => void;
 }
 
@@ -42,7 +46,7 @@ export interface MediaViewerProps {
 const ON_BLACK = 'rgb(255, 255, 255)';
 const SCRIM = 'rgba(0, 0, 0, 0.55)';
 
-export function MediaViewer({ images, initialIndex, onClose }: MediaViewerProps) {
+export function MediaViewer({ images, initialIndex, memoryOnly = false, onClose }: MediaViewerProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -152,6 +156,7 @@ export function MediaViewer({ images, initialIndex, onClose }: MediaViewerProps)
               height={height}
               active={itemIndex === index}
               playing={playing}
+              memoryOnly={memoryOnly}
               onZoomChange={itemIndex === index ? setZoomed : undefined}
             />
           )}
@@ -202,13 +207,16 @@ interface ViewerPageProps {
   /** The page on screen: only it animates, and it resets its zoom when it leaves. */
   active: boolean;
   playing: boolean;
+  memoryOnly: boolean;
   onZoomChange?: (zoomed: boolean) => void;
 }
 
-function ViewerPage({ image, label, width, height, active, playing, onZoomChange }: ViewerPageProps) {
-  const full = useMediaSource(image.urls.full);
-  // The `large` variant is usually cached from the post already: it stands in while `full` loads.
-  const large = useMediaSource(image.urls.large);
+function ViewerPage({ image, label, width, height, active, playing, memoryOnly, onZoomChange }: ViewerPageProps) {
+  // A post image's `full`; a chat image's `large`, so no 4,096 px decode stays in the memory-only cache.
+  const shown = useMediaSource(viewerImagePath(image, memoryOnly));
+  // The `large` variant is usually cached from the post already: it stands in while `full` loads
+  // (not for chat images, whose placeholder would be kept on disk).
+  const large = useMediaSource(memoryOnly ? null : image.urls.large);
   const zoomer = useRef<ComponentRef<typeof ScrollView>>(null);
   const lastTap = useRef<Tap | null>(null);
   const zoomed = useRef(false);
@@ -241,12 +249,13 @@ function ViewerPage({ image, label, width, height, active, playing, onZoomChange
   };
 
   const picture =
-    full === null ? null : (
+    shown === null ? null : (
       <Image
-        source={full}
-        placeholder={large ?? (image.placeholder !== null ? { thumbhash: image.placeholder } : undefined)}
+        source={shown}
+        placeholder={viewerPlaceholder(large, image.placeholder, memoryOnly)}
         placeholderContentFit="contain"
         contentFit="contain"
+        cachePolicy={imageCachePolicy(memoryOnly)}
         autoplay={active && playing}
         // Zooming on iOS scales the view, so the page on screen keeps every pixel to stay sharp.
         allowDownscaling={Platform.OS !== 'ios' || !active}

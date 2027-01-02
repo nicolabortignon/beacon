@@ -25,6 +25,17 @@ describe('Initials', () => {
     expect(circle(small.container).className).not.toBe(circle(medium.container).className);
   });
 
+  it('has the sizes of S2’s UserCard avatars, 48 and 64px, with both initials', () => {
+    const sizes = (['S', 'M', 'card-S', 'card-M', 'L'] as const).map(
+      size => render(<Initials name="Maya Lindqvist" id={MAYA} size={size} />).container
+    );
+
+    expect(new Set(sizes.map(container => circle(container).className)).size).toBe(5);
+    for (const container of sizes.slice(1)) expect(circle(container).textContent).toBe('ML');
+    const generic = render(<Initials name="李小龍" size="card-M" />).container;
+    expect(circle(generic).querySelector('svg')).not.toBeNull();
+  });
+
   it('sets them on the Spectrum hue picked from the person’s ID', () => {
     const {container} = render(<Initials name="Maya Lindqvist" id={MAYA} />);
 

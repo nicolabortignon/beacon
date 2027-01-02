@@ -1,11 +1,14 @@
 import {ActionButton, Button, ProgressCircle, Text} from '@react-spectrum/s2';
 import ChevronDownIcon from '@react-spectrum/s2/icons/ChevronDown';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {measure} from '../layout' with {type: 'macro'};
 import {metaFont} from '../meta' with {type: 'macro'};
 import {
   Fragment,
+  memo,
   type ReactNode,
   type UIEvent,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -48,6 +51,11 @@ export interface ChatThreadProps {
   typingNames?: readonly string[];
   /** "Try again" on a message that wasn't sent. */
   onRetry?: (messageId: string) => void;
+  /**
+   * "Discard" on a message that wasn't sent, to take it out for good (one the server refused
+   * would be refused again). Focus goes to the thread, as the message goes.
+   */
+  onDiscard?: (messageId: string) => void;
   /** Called near the top, for older messages. Leave it out when there are none. */
   onLoadOlder?: () => void;
   /** Older messages are on their way: progress shows at the top. */
@@ -57,6 +65,13 @@ export interface ChatThreadProps {
    * Never raw HTML. Not asked for a deleted message, which shows its tombstone instead.
    */
   renderBody?: (message: ChatMessage) => ReactNode;
+  /**
+   * A message's images and files (Atria gives posts' image grid, with its viewer, and file rows),
+   * shown in its bubble above its text, at most `CHAT_MEDIA_WIDTH` wide. Asked only for a message
+   * that has some (`attachmentSummary`) and isn't deleted; a message with no text shows them
+   * alone.
+   */
+  renderAttachments?: (message: ChatMessage) => ReactNode;
   /**
    * The reader's last read message as it was when the conversation opened: an "Unread messages"
    * line goes before the first message from someone else after it, and the thread opens there.
@@ -84,8 +99,12 @@ const frame = style({
   minHeight: 0
 });
 
-// The focus ring is drawn inside, where the scroll area can't clip it.
+// The focus ring is drawn inside, where the scroll area can't clip it. Positioned, so it's the
+// containing block of each message's VisuallyHidden words (absolutely positioned at their place in
+// the thread) and scrolls them with it; unpositioned, they escaped to the frame and a long thread
+// stretched the window's scroll far below the app frame.
 const scrollArea = style({
+  position: 'relative',
   flexGrow: 1,
   minHeight: 0,
   overflowY: 'auto',
@@ -203,8 +222,9 @@ const metadata = style({
 // 10:1, light or dark. Not the accent, which the Send button has to itself. In forced colours,
 // where backgrounds go, a border keeps each bubble's shape. A deleted message keeps the bubble's
 // shape as a quiet dashed gray-400 outline with no fill, so it reads as something that was there.
+// At most 85% of the thread, and the readable measure on a wide one.
 const bubble = style<{isOwn: boolean; isRemoved: boolean}>({
-  maxWidth: '[85%]',
+  ...measure('85%'),
   minWidth: 0,
   boxSizing: 'border-box',
   paddingX: 12,
@@ -220,6 +240,18 @@ const bubble = style<{isOwn: boolean; isRemoved: boolean}>({
 });
 
 const plainText = style({whiteSpace: 'pre-wrap'});
+
+/** The widest a message's images and files show, in pixels: a bubble's, well short of a post's. */
+export const CHAT_MEDIA_WIDTH = 320;
+
+// A message's images and files, above its text: as wide as CHAT_MEDIA_WIDTH where the bubble has
+// room (the bubble fits itself to them), narrower where it hasn't. (The macro takes the number
+// itself, not the constant.)
+const media = style<{isAboveText: boolean}>({
+  width: 320,
+  maxWidth: 'full',
+  marginBottom: {default: 0, isAboveText: 8}
+});
 
 // What a deleted message says in its place: metadata, so Geist Mono at a fixed 12px, upright, in
 // neutral-subdued.
@@ -274,10 +306,12 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   virtualised in a box of fixed height, with no bubbles, no grouping by author and day, and no
  *   "stay at the latest message" scrolling; the playbook counts chat bubbles among the patterns
  *   S2 doesn't have (§5.1).
- * - Composes: S2 `Button` ("New messages"), `ActionButton` ("Try again"), `ProgressCircle` and
- *   `Text`; React Aria `Heading` (day separators and the unread line, so screen readers can jump
- *   to them) and `VisuallyHidden`; Beacon's `PersonAvatar` (photo or initials); an ordered list per
- *   day.
+ * - Composes: S2 `Button` ("New messages"), `ActionButton`s ("Try again", "Discard"),
+ *   `ProgressCircle` and `Text`; React Aria `Heading` (day separators and the unread line, so
+ *   screen readers can jump to them) and `VisuallyHidden`; Beacon's `PersonAvatar` (photo or
+ *   initials); an ordered list per day; a message's images and files from `renderAttachments`
+ *   (posts' image grid, viewer and file rows, in Atria), up to 320px wide in the bubble, above its
+ *   text.
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
  *   `lg` radius, a `ButtonBorder` outline in forced colours; a deleted message's bubble a dashed
  *   1px `gray-400` outline with no fill; names in `ui` bold; times, day separators, receipts, the
@@ -289,7 +323,7 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   and reads "Ada Lovelace, 14:05: Removed by a moderator" (or "This message was deleted" when
  *   its author deleted it), with no receipt; the first line is text before the lists, read before
  *   the first message and never one of them; others' new messages are announced through the
- *   shared announcer, once; "New messages" takes focus back to the region.
+ *   shared announcer, once; "New messages" and "Discard" take focus back to the region.
  * - Exit: an S2 chat or message-list component.
  */
 
@@ -310,9 +344,11 @@ export function ChatThread({
   'aria-label': label,
   typingNames = [],
   onRetry,
+  onDiscard,
   onLoadOlder,
   isLoadingOlder = false,
   renderBody,
+  renderAttachments,
   lastReadMessageId,
   headingLevel = 2,
   now,
@@ -415,6 +451,20 @@ export function ChatThread({
     requestOlder(metrics);
   }
 
+  // The messages' buttons call the handlers given last, through functions that stay the same:
+  // each message is drawn again only when it changes, not whenever the page around the thread
+  // does (as a file uploads), even if that passes new handlers each time.
+  const handlers = useRef({onRetry, onDiscard});
+  useLayoutEffect(() => {
+    handlers.current = {onRetry, onDiscard};
+  });
+  const retry = useCallback((messageId: string) => handlers.current.onRetry?.(messageId), []);
+  const discard = useCallback((messageId: string) => {
+    handlers.current.onDiscard?.(messageId);
+    // The message and its button go: focus stays in the thread, where the reader was.
+    scroller.current?.focus({preventScroll: true});
+  }, []);
+
   function showLatest() {
     const element = scroller.current;
     if (!element) return;
@@ -462,8 +512,10 @@ export function ChatThread({
                           isGroupStart={index === 0}
                           isFirstInDay={groupIndex === 0 && index === 0}
                           receipt={receiptFor(message, lastOwnId)}
-                          onRetry={onRetry}
+                          onRetry={onRetry && retry}
+                          onDiscard={onDiscard && discard}
                           renderBody={renderBody}
+                          renderAttachments={renderAttachments}
                         />
                       ))
                     )}
@@ -495,26 +547,38 @@ interface MessageItemProps {
   isFirstInDay: boolean;
   receipt: ChatReceipt | null;
   onRetry?: (messageId: string) => void;
+  onDiscard?: (messageId: string) => void;
   renderBody?: (message: ChatMessage) => ReactNode;
+  renderAttachments?: (message: ChatMessage) => ReactNode;
 }
 
 /**
  * One message, as a list item that reads "Ada Lovelace, 14:05: Lunch?" (or "You, …", with
  * ", Not sent" when it failed). The visible group header repeats that, so it's hidden from
- * screen readers. A deleted message shows what its tombstone says in place of its body.
+ * screen readers. Its images and files come first in the bubble, then its text, if it has any. A
+ * deleted message shows what its tombstone says in place of both. Drawn again only when its props
+ * change.
  */
-function MessageItem({
+const MessageItem = memo(function MessageItem({
   message,
   isGroupStart,
   isFirstInDay,
   receipt,
   onRetry,
-  renderBody
+  onDiscard,
+  renderBody,
+  renderAttachments
 }: MessageItemProps) {
   const bubbleId = useId();
   const {isOwn} = message;
   const time = formatMessageTime(message.sentAt);
   const tombstone = tombstoneText(message);
+  const showsMedia =
+    tombstone === null &&
+    (message.attachmentSummary ?? '') !== '' &&
+    renderAttachments !== undefined;
+  // A message of only images and files has no text to show: no empty line under them.
+  const showsText = message.text !== '' || !showsMedia;
 
   const visibleHeader = isGroupStart && (
     <div aria-hidden="true" className={header}>
@@ -534,10 +598,18 @@ function MessageItem({
       </VisuallyHidden>
       {tombstone !== null ? (
         <span className={tombstoneLine}>{tombstone}</span>
-      ) : renderBody ? (
-        renderBody(message)
       ) : (
-        <span className={plainText}>{message.text}</span>
+        <>
+          {showsMedia && (
+            <div className={media({isAboveText: showsText})}>{renderAttachments(message)}</div>
+          )}
+          {showsText &&
+            (renderBody ? (
+              renderBody(message)
+            ) : (
+              <span className={plainText}>{message.text}</span>
+            ))}
+        </>
       )}
     </div>
   );
@@ -554,6 +626,14 @@ function MessageItem({
           aria-describedby={bubbleId}
           onPress={() => onRetry(message.id)}>
           <Text>Try again</Text>
+        </ActionButton>
+      )}
+      {receipt.canRetry && onDiscard && (
+        <ActionButton
+          isQuiet
+          aria-describedby={bubbleId}
+          onPress={() => onDiscard(message.id)}>
+          <Text>Discard</Text>
         </ActionButton>
       )}
     </div>
@@ -584,4 +664,4 @@ function MessageItem({
       {receiptRow}
     </li>
   );
-}
+});

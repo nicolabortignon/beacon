@@ -4,13 +4,14 @@
 // checks of the newest page when the app comes back from the background, on `resync`, and every 15
 // seconds while the stream isn't live (every five minutes while it is).
 
-import type { Conversation, ConversationMessage } from '@beacon/core';
+import type { Attachment, Conversation, ConversationMessage } from '@beacon/core';
 import type { ChatMessage } from '@beacon/ui-native';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { isProblem, type ApiClient, type ApiError } from '../api';
 import { useLivePollInterval } from '../live/context';
+import { deleteUpload } from '../mediaApi';
 import type { PhotoSource } from '../media/urls';
 import { notificationsStore, type NotificationsStore } from '../notifications';
 import { getConversation, listMessages, markConversationRead } from './chatApi';
@@ -60,6 +61,11 @@ export interface ConversationThread {
   readonly messages: readonly ChatMessage[];
   /** Each message's Beacon Markdown by its id in the thread, for drawing its body. */
   readonly bodies: ReadonlyMap<string, string>;
+  /**
+   * The attachments of each message that has some, by its id in the thread: none once it's deleted,
+   * and none at all once the reader is `removed`.
+   */
+  readonly attachments: ReadonlyMap<string, readonly Attachment[]>;
   readonly hasOlder: boolean;
   readonly isLoadingOlder: boolean;
   /** Why the last page of older messages didn't load; null otherwise. Cleared by trying again. */
@@ -69,10 +75,12 @@ export interface ConversationThread {
   readonly lastReadMessageId: string | undefined;
   /** The reader left or was removed while it was open. */
   readonly removed: boolean;
-  readonly send: (text: string) => void;
+  /** Sends a message: its text (`''` with attachments only) and its finished uploads, in order. */
+  readonly send: (text: string, attachments?: readonly Attachment[]) => void;
   /** A failed message's failure, by its id in the thread. */
   readonly failureOf: (localId: string) => ChatSendFailure | null;
   readonly retry: (localId: string) => void;
+  /** Deletes a failed message, and its uploads with it. */
   readonly discard: (localId: string) => void;
   /** Loads it again after it failed to load. */
   readonly reload: () => void;
@@ -314,10 +322,27 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     for (const entry of pending) map.set(entry.localId, entry.body);
     return map;
   }, [thread?.messages, pending]);
+  const attachments = useMemo(() => {
+    const map = new Map<string, readonly Attachment[]>();
+    // No longer in it: its attachments stop showing (their messages still say what they had).
+    if (removed) return map;
+    for (const message of thread?.messages ?? []) {
+      if (message.attachments.length > 0 && message.deletedAt === null && !message.removedByModerator) map.set(message.id, message.attachments);
+    }
+    for (const entry of pending) if (entry.attachments.length > 0) map.set(entry.localId, entry.attachments);
+    return map;
+  }, [thread?.messages, pending, removed]);
 
-  const send = useCallback((text: string) => void outbox.send(api, id, text), [outbox, api, id]);
+  const send = useCallback((text: string, files: readonly Attachment[] = []) => void outbox.send(api, id, text, files), [outbox, api, id]);
   const retry = useCallback((localId: string) => outbox.retry(api, localId), [outbox, api]);
-  const discard = useCallback((localId: string) => outbox.discard(localId), [outbox]);
+  const discard = useCallback(
+    (localId: string) => {
+      // A message that wasn't sent: its uploads will never be attached, so they go now rather than in 24 hours.
+      const discarded = outbox.discard(localId);
+      for (const attachment of discarded?.attachments ?? []) void deleteUpload(api, attachment.id).catch(() => undefined);
+    },
+    [outbox, api],
+  );
   const failureOf = useCallback((localId: string) => pending.find((entry) => entry.localId === localId)?.failure ?? null, [pending]);
 
   return {
@@ -326,6 +351,7 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     isLoading: load.status === 'loading',
     messages,
     bodies,
+    attachments,
     hasOlder: thread?.olderCursor != null,
     isLoadingOlder,
     olderError,

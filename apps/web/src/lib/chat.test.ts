@@ -80,7 +80,7 @@ describe('chatApi', () => {
   it('sends a message with its idempotency key', async () => {
     const requests = answerWith(() => json(messageFixture(1), {status: 201}));
 
-    await chatApi.send('c1', 'Hello', 'key-1');
+    await chatApi.send('c1', {body: 'Hello'}, 'key-1');
 
     const [send] = requests;
     expect(send?.method).toBe('POST');
@@ -88,6 +88,15 @@ describe('chatApi', () => {
     expect(send?.headers.get(IDEMPOTENCY_KEY_HEADER)).toBe('key-1');
     expect(send?.headers.get(CLIENT_HEADER)).toBe('web');
     expect(await send?.json()).toEqual({body: 'Hello'});
+  });
+
+  it('sends a message’s attachments, in order, with no text if need be', async () => {
+    const requests = answerWith(() => json(messageFixture(1), {status: 201}));
+    const attachments = [{id: 'up-1', altText: 'The new office'}, {id: 'up-2'}];
+
+    await chatApi.send('c1', {body: '', attachments}, 'key-2');
+
+    expect(await requests[0]?.json()).toEqual({body: '', attachments});
   });
 
   it('marks read up to a message, and leaves a group', async () => {

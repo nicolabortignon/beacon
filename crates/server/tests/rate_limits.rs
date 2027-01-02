@@ -1,7 +1,7 @@
 //! Rate limits on the writes and searches that had none before Hadar: group settings and
 //! membership, comment edits, deletions, pins, closing polls, ending and unpublishing
-//! announcements, profiles and preferences, marking the feed seen, directory searches and the
-//! public invite preview. Each test uses up a limit, then shows the endpoint refusing with
+//! announcements, profiles and preferences, marking the feed seen, directory searches, filters
+//! and facets, and the public invite preview. Each test uses up a limit, then shows the endpoint refusing with
 //! `429 rate_limited` and changing nothing.
 //!
 //! Needs Postgres: with `deploy/compose.dev.yaml` running, set
@@ -344,6 +344,46 @@ async fn directory_searches_share_the_typeahead_limit(db: PgPool) {
     // Paging through the directory without a search costs little and stays open.
     let (status, page) = answer(app.send(owner.get("/api/v1/users")).await).await;
     assert_eq!(status, StatusCode::OK, "{page}");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn directory_filters_and_facets_share_the_typeahead_limit(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+
+    use_up_for(&app, Limit::Typeahead, &owner);
+
+    assert_limited(
+        &app,
+        "filtering by department",
+        owner.get("/api/v1/users?department=Engines"),
+    )
+    .await;
+    assert_limited(
+        &app,
+        "filtering by location",
+        owner.get("/api/v1/users?location=London"),
+    )
+    .await;
+    assert_limited(&app, "the facets", owner.get("/api/v1/users/facets")).await;
+    // Empty filters are no filters: the plain directory stays open.
+    let (status, page) = answer(
+        app.send(owner.get("/api/v1/users?department=&location="))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    // What's wrong is still answered as such.
+    let long = "a".repeat(101);
+    assert_eq!(
+        code(
+            app.send(owner.get(&format!("/api/v1/users/facets?department={long}")))
+                .await
+        )
+        .await,
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("validation_failed"))
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

@@ -1,8 +1,15 @@
 import {Provider} from '@react-spectrum/s2';
-import {render, screen} from '@testing-library/react';
+import {fireEvent, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {describe, expect, it, vi} from 'vitest';
+import {createRef} from 'react';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {announce} from '../announce';
 import {ChatComposer, type ChatComposerProps} from './ChatComposer';
+
+// What it says is the announcer's business (see announce.test.ts); here, only that it asks.
+vi.mock('../announce', () => ({announce: vi.fn()}));
+
+beforeEach(() => vi.mocked(announce).mockClear());
 
 function renderComposer(props: Partial<ChatComposerProps> = {}) {
   const onSend = vi.fn();
@@ -131,6 +138,70 @@ describe('ChatComposer', () => {
     await user.type(field(), 'a');
     expect(screen.getByText('2 characters left')).toBeDefined();
     expect(descriptionOf(field())).toEqual(['2 characters left']);
+  });
+
+  it('puts the attach button before the field, and what’s attached above it', () => {
+    renderComposer({
+      attach: <button type="button">Attach images or files</button>,
+      tray: <ul aria-label="Attachments" />
+    });
+
+    const attach = screen.getByRole('button', {name: 'Attach images or files'});
+    const tray = screen.getByRole('list', {name: 'Attachments'});
+    const follows = (a: Element, b: Element) =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(tray, attach)).toBe(true);
+    expect(follows(attach, field())).toBe(true);
+    expect(follows(field(), sendButton())).toBe(true);
+  });
+
+  it('sends with no text once something is attached', async () => {
+    const {user, onSend} = renderComposer({hasAttachments: true});
+    expect(sendButton().disabled).toBe(false);
+
+    await user.type(field(), '   {Enter}');
+
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('');
+    expect(field().value).toBe('');
+  });
+
+  it('holds Send back while files upload, saying why, and says it again on Enter', async () => {
+    const reason = 'You can send once your files have uploaded.';
+    const {user, onSend} = renderComposer({hasAttachments: true, sendBlockedReason: reason});
+
+    await user.type(field(), 'The plans{Enter}');
+
+    expect(sendButton().disabled).toBe(true);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field().value).toBe('The plans');
+    expect(screen.getByText(reason)).toBeDefined();
+    expect(descriptionOf(field())).toEqual([reason]);
+    expect(announce).toHaveBeenCalledExactlyOnceWith(reason);
+  });
+
+  it('takes pasted files, unless the clipboard has text too', () => {
+    const onPasteFiles = vi.fn();
+    renderComposer({onPasteFiles});
+    const screenshot = new File(['png'], 'screenshot.png', {type: 'image/png'});
+    const clipboard = (text: string) => ({
+      files: [screenshot],
+      types: text ? ['Files', 'text/plain'] : ['Files'],
+      getData: (type: string) => (type === 'text/plain' ? text : '')
+    });
+
+    expect(fireEvent.paste(field(), {clipboardData: clipboard('')})).toBe(false);
+    expect(onPasteFiles).toHaveBeenCalledExactlyOnceWith([screenshot]);
+
+    // Office apps copy a picture of the text along with it: the text is what was meant.
+    expect(fireEvent.paste(field(), {clipboardData: clipboard('Q3 numbers')})).toBe(true);
+    expect(onPasteFiles).toHaveBeenCalledOnce();
+  });
+
+  it('gives its field to a ref, for focus to come back to', () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    renderComposer({ref});
+
+    expect(ref.current).toBe(field());
   });
 
   it('can be disabled, saying why', () => {
