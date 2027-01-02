@@ -1,4 +1,4 @@
-import { CHAT_LIMITS, cannotSendReason, conversationTitle, type Conversation } from '@beacon/core';
+import { CHAT_LIMITS, cannotSendReason, conversationTitle, type Conversation, type ReactionType } from '@beacon/core';
 import {
   ActionButton,
   Button,
@@ -7,13 +7,15 @@ import {
   InlineAlert,
   ProgressCircle,
   Text,
+  useShowToast,
   useTheme,
   type ChatAttachmentsContext,
   type ChatMessage,
 } from '@beacon/ui-native';
+import * as Clipboard from 'expo-clipboard';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
@@ -22,28 +24,53 @@ import { ChatBody } from '@/components/chat/ChatBody';
 import { ConversationTitle } from '@/components/chat/ConversationTitle';
 import { AttachButton } from '@/components/composer/AttachButton';
 import { ComposerAttachments } from '@/components/composer/ComposerAttachments';
+import { ReactionPicker } from '@/components/engagement/ReactionPicker';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Icon } from '@/components/Icon';
+import { useReportSheet } from '@/components/moderation/ReportSheet';
 import { usePhotoSource } from '@/components/PersonAvatar';
-import { endsSession, isProblem } from '@/lib/api';
+import { endsSession, isProblem, type ApiError } from '@/lib/api';
 import { nativeAttachmentDeps } from '@/lib/attachments/native';
 import { useComposerAttachments } from '@/lib/attachments/useComposerAttachments';
+import {
+  ACTION_ANNOUNCEMENTS,
+  DELETE_MESSAGE_COPY,
+  DISCARD_EDIT_COPY,
+  actionFailure,
+  chatMessageActions,
+  reactionAnnouncement,
+  reactionsRoute,
+  type MessageAction,
+} from '@/lib/chat/actions';
 import { outgoingAttachments, sendBlockedReason } from '@/lib/chat/attachments';
 import { leaveConversation } from '@/lib/chat/chatApi';
+import { checkedComposeMode, composeModeReducer, composerEdit, composerReply, pendingReplyOf } from '@/lib/chat/composeMode';
 import { conversationsStore } from '@/lib/chat/conversations';
-import { conversationAvatar } from '@/lib/chat/model';
+import { conversationAvatar, messageText } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
 import { useConversation } from '@/lib/chat/useConversation';
 import { announce, showFailure } from '@/lib/feedback';
 import { apiErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
+import { systemConfirmsCopy } from '@/lib/toast';
 import { useDockedToastInset } from '@/lib/useDockedToastInset';
 import { useKeyboardVisible } from '@/lib/useKeyboardVisible';
 import { useNow } from '@/lib/useNow';
 
 /** Said under the composer, and read out, once the reader has left or been removed while it was open. */
 const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
+
+/** Read out when a reply's quoted message isn't in the pages looked through. */
+const QUOTE_NOT_FOUND = 'The quoted message is further back than the messages loaded.';
+
+/** An action's failure, in the platform's alert (as a send's), with the server's reason. */
+function alertFailure(action: MessageAction, error: ApiError) {
+  const failure = actionFailure(action, error);
+  if (failure === null) return;
+  announce(`${failure.title}. ${failure.message}`);
+  Alert.alert(failure.title, failure.message, undefined, { cancelable: true });
+}
 
 /**
  * A conversation: its messages, oldest at the top and the latest by the composer, opening at the
@@ -54,6 +81,13 @@ const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
  * and a message may be only attachments. The header shows who it's with (the other person's avatar,
  * or a group's first three members') and its name; its menu has "View profile" in a one-to-one, and
  * "People" and "Leave conversation…" in a group.
+ *
+ * Message actions (Bellatrix): a long press on a message, or its accessibility actions, offers Reply,
+ * React, Edit, Delete, Copy text and Report, as the message allows. Reply puts the composer in reply
+ * mode; React opens posts' reaction picker, and reaction chips toggle the reader's reaction (a long
+ * press on one shows who reacted); Edit puts the message's text in the composer to save; Delete asks
+ * first, then shows the tombstone at once. Failures are explained in the platform's alert, and the
+ * reader's own actions are read out.
  */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -71,9 +105,26 @@ export default function ConversationScreen() {
   const userName = user?.displayName;
   const reader = useMemo(() => (userId === undefined || userName === undefined ? null : { id: userId, displayName: userName }), [userId, userName]);
   const photoSource = usePhotoSource();
-  const thread = useConversation(api, id, reader, { photoSource });
-  const { conversation, removed } = thread;
+  const showToast = useShowToast();
+  const openReport = useReportSheet();
+  const thread = useConversation(api, id, reader, {
+    photoSource,
+    onReacted: (reaction) => announce(reactionAnnouncement(reaction)),
+    onReactionFailed: (error) => alertFailure('react', error),
+  });
+  const { conversation, removed, messageById } = thread;
   const title = conversation === null ? 'Chat' : conversationTitle(conversation);
+
+  // Replying to a message or editing one: the composer's mode, ended when its message goes.
+  const [storedMode, dispatchMode] = useReducer(composeModeReducer, { kind: 'new' });
+  const mode = checkedComposeMode(storedMode, messageById);
+  useEffect(() => {
+    if (mode !== storedMode) dispatchMode({ type: 'done' });
+  }, [mode, storedMode]);
+  // The message whose reaction is being chosen in the picker; kept while the picker slides away,
+  // since the choice is passed on once it has gone.
+  const [reactingTo, setReactingTo] = useState<string | null>(null);
+  const [pickerVisible, setPickerVisible] = useState(false);
 
   // Bodies never change for an id, so the renderer can stay the same function and rows aren't redrawn.
   const bodies = useRef(thread.bodies);
@@ -91,15 +142,132 @@ export default function ConversationScreen() {
   const composerAttachments = useComposerAttachments(api, nativeAttachmentDeps);
   const { items: attachmentItems, summary: uploads, clearSent } = composerAttachments;
   const { send: sendMessage } = thread;
+  const replyTo = pendingReplyOf(mode, messageById);
   const send = useCallback(
     (text: string) => {
       // Send waits until every upload has finished, so all of them go; the outbox has them now.
       const outgoing = outgoingAttachments(attachmentItems);
-      sendMessage(text, outgoing);
+      sendMessage(text, outgoing, replyTo);
       if (attachmentItems.length > 0) clearSent();
+      if (replyTo !== null) dispatchMode({ type: 'done' });
     },
-    [attachmentItems, clearSent, sendMessage],
+    [attachmentItems, clearSent, sendMessage, replyTo],
   );
+
+  // Message actions. What each message offers follows the clock (editing stops after 24 hours).
+  const canAct = conversation !== null && userId !== undefined;
+  const actionsFor = useCallback(
+    (message: ChatMessage) => (conversation === null || userId === undefined ? {} : chatMessageActions(messageById.get(message.id), conversation, userId, now, { removed })),
+    [conversation, userId, messageById, now, removed],
+  );
+  const onReply = useCallback((messageId: string) => dispatchMode({ type: 'reply', messageId }), []);
+  const onEdit = useCallback((messageId: string) => dispatchMode({ type: 'edit', messageId }), []);
+  const { react, remove, edit, findMessage } = thread;
+  const onReact = useCallback((messageId: string, type: string | null) => react(messageId, type as ReactionType | null), [react]);
+  const onAddReaction = useCallback((messageId: string) => {
+    setReactingTo(messageId);
+    setPickerVisible(true);
+  }, []);
+  const onShowReactions = useCallback(
+    (messageId: string) => {
+      const message = messageById.get(messageId);
+      if (message !== undefined) router.push(reactionsRoute(id, message));
+    },
+    [messageById, router, id],
+  );
+  const onDelete = useCallback(
+    (messageId: string) =>
+      Alert.alert(
+        DELETE_MESSAGE_COPY.title,
+        DELETE_MESSAGE_COPY.message,
+        [
+          { text: DELETE_MESSAGE_COPY.cancel, style: 'cancel' },
+          {
+            text: DELETE_MESSAGE_COPY.confirm,
+            style: 'destructive',
+            onPress: () => {
+              void remove(messageId).then((result) => {
+                if (result.ok) announce(ACTION_ANNOUNCEMENTS.deleted);
+                else alertFailure('delete', result.error);
+              });
+            },
+          },
+        ],
+        { cancelable: true },
+      ),
+    [remove],
+  );
+  const onCopy = useCallback(
+    (messageId: string) => {
+      const message = messageById.get(messageId);
+      if (message === undefined) return;
+      Clipboard.setStringAsync(messageText(message.body)).then(
+        // Android 13 and later show what was copied themselves.
+        () => (systemConfirmsCopy(Platform.OS, Platform.Version) ? announce(ACTION_ANNOUNCEMENTS.copied) : showToast('positive', ACTION_ANNOUNCEMENTS.copied)),
+        () => showToast('negative', 'Couldn’t copy the text'),
+      );
+    },
+    [messageById, showToast],
+  );
+  const onReport = useCallback((messageId: string) => openReport({ kind: 'message', conversationId: id, id: messageId }), [openReport, id]);
+  const onOpenQuote = useCallback(
+    async (targetId: string) => {
+      const found = await findMessage(targetId);
+      if (!found) {
+        announce(QUOTE_NOT_FOUND);
+        showToast('neutral', QUOTE_NOT_FOUND);
+      }
+      return found;
+    },
+    [findMessage, showToast],
+  );
+
+  // The composer's reply and edit modes.
+  const reply = useMemo(() => {
+    const bar = composerReply(mode, messageById, userId ?? null);
+    return bar === null ? null : { ...bar, onCancel: () => dispatchMode({ type: 'done' }) };
+  }, [mode, messageById, userId]);
+  const editing = composerEdit(mode, messageById);
+  const editMessageId = mode.kind === 'edit' ? mode.messageId : null;
+  const saveEdit = useCallback(
+    (text: string) => {
+      if (editMessageId === null) return;
+      const original = messageById.get(editMessageId);
+      // The same text again changes nothing: there's nothing to send.
+      if (original !== undefined && original.body.trim() === text) {
+        dispatchMode({ type: 'done' });
+        return;
+      }
+      dispatchMode({ type: 'saving' });
+      void edit(editMessageId, text).then((result) => {
+        if (result.ok) {
+          dispatchMode({ type: 'done' });
+          announce(ACTION_ANNOUNCEMENTS.edited);
+        } else {
+          dispatchMode({ type: 'save-failed' });
+          alertFailure('edit', result.error);
+        }
+      });
+    },
+    [editMessageId, messageById, edit],
+  );
+  const cancelEdit = useCallback((hasChanges: boolean) => {
+    if (!hasChanges) {
+      dispatchMode({ type: 'done' });
+      return;
+    }
+    Alert.alert(
+      DISCARD_EDIT_COPY.title,
+      undefined,
+      [
+        { text: DISCARD_EDIT_COPY.cancel, style: 'cancel' },
+        { text: DISCARD_EDIT_COPY.confirm, style: 'destructive', onPress: () => dispatchMode({ type: 'done' }) },
+      ],
+      { cancelable: true },
+    );
+  }, []);
+  const editMode = useMemo(() => (editing === null ? null : { ...editing, onSave: saveEdit, onCancel: cancelEdit }), [editing, saveEdit, cancelEdit]);
+  const reactingMessage = reactingTo === null ? undefined : messageById.get(reactingTo);
 
   // A message that wasn't sent is read out, with why; one the server turned down is explained too.
   useEffect(
@@ -280,8 +448,28 @@ export default function ConversationScreen() {
           renderBody={renderBody}
           renderAttachments={renderAttachments}
           lastReadMessageId={thread.lastReadMessageId}
+          actionsFor={canAct ? actionsFor : undefined}
+          onReply={onReply}
+          onAddReaction={onAddReaction}
+          onReact={onReact}
+          onShowReactions={onShowReactions}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          onCopy={onCopy}
+          onReport={onReport}
+          onOpenQuote={onOpenQuote}
+          sheetBottomInset={insets.bottom}
         />
       )}
+      <ReactionPicker
+        visible={pickerVisible && reactingMessage !== undefined}
+        current={reactingMessage?.reactions.viewerReaction ?? null}
+        onChoose={(reaction) => {
+          if (reactingTo !== null) react(reactingTo, reaction);
+        }}
+        onClose={() => setPickerVisible(false)}
+        subject={reactingMessage === undefined ? 'Message' : reactingMessage.author.id === userId ? 'Your message' : `Message from ${reactingMessage.author.displayName}`}
+      />
       <ToastsAbove>
         <ChatComposer
           accessibilityLabel={`Message ${title}`}
@@ -293,6 +481,8 @@ export default function ConversationScreen() {
           attachments={canCompose && attachmentItems.length > 0 ? <ComposerAttachments attachments={composerAttachments} target="message" /> : undefined}
           hasAttachments={uploads.done > 0}
           sendBlockedReason={sendBlockedReason(uploads)}
+          reply={canCompose ? reply : null}
+          edit={canCompose ? editMode : null}
           // Clear of the home indicator while the keyboard is down; above the keyboard it needn't be.
           style={{ paddingBottom: (keyboardVisible ? 0 : insets.bottom) + spacing[100] }}
         />

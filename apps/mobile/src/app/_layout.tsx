@@ -155,6 +155,7 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
           <Stack.Screen name="chat/new" options={{ ...pushed, title: 'New chat' }} />
           <Stack.Screen name="chat/[id]" options={{ ...pushed, title: 'Chat' }} />
           <Stack.Screen name="chat/[id]/people" options={{ ...pushed, title: 'People' }} />
+          <Stack.Screen name="chat/[id]/reactions" options={{ ...pushed, title: 'Reactions' }} />
           <Stack.Screen name="announcements/index" options={{ ...pushed, title: 'Announcements' }} />
           <Stack.Screen name="announcements/new" options={{ ...pushed, title: 'Make an announcement' }} />
           <Stack.Screen name="announcements/[id]" options={{ ...pushed, title: 'Announcement' }} />

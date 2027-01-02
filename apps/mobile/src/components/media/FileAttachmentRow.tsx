@@ -5,7 +5,7 @@
 import type { Attachment } from '@beacon/core';
 import { ProgressCircle, Text, useTheme } from '@beacon/ui-native';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import { Alert, Pressable, View, type AccessibilityActionEvent, type AccessibilityActionInfo } from 'react-native';
 import { fileTypeFor, formatFileSize, spokenFileSize } from '@/lib/attachments/files';
 import { prefixedLabel } from '@/lib/media/grid';
 import { shareAttachment, type ShareResult, type ShareStage } from '@/lib/media/download';
@@ -17,9 +17,14 @@ export interface FileAttachmentRowProps {
   file: Attachment;
   /** Said before the row's label: a chat message's label, when nothing else of it shows. */
   labelPrefix?: string | null;
+  /** A long press: a chat message's actions sheet. */
+  onLongPress?: () => void;
+  /** A chat message's actions, offered by the row when it stands for the message (with `labelPrefix`). */
+  accessibilityActions?: readonly AccessibilityActionInfo[];
+  onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
 }
 
-export function FileAttachmentRow({ file, labelPrefix = null }: FileAttachmentRowProps) {
+export function FileAttachmentRow({ file, labelPrefix = null, onLongPress, accessibilityActions, onAccessibilityAction }: FileAttachmentRowProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const api = useApi();
@@ -72,7 +77,10 @@ export function FileAttachmentRow({ file, labelPrefix = null }: FileAttachmentRo
       accessibilityHint="Downloads the file and opens the share sheet"
       accessibilityState={{ busy }}
       accessibilityValue={spokenStage !== null ? { text: spokenStage } : undefined}
+      accessibilityActions={accessibilityActions}
+      onAccessibilityAction={onAccessibilityAction}
       onPress={open}
+      onLongPress={onLongPress}
       style={({ pressed }) => ({
         flexDirection: 'row',
         alignItems: 'center',

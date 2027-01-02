@@ -2,13 +2,22 @@
 // Images come from the server with the session token and show their ThumbHash while they load.
 // Cells use `thumb` when it's sharp enough and `large` otherwise; animated GIFs are stills here
 // (the server's `large` and `thumb` are their first frame), marked "GIF", and play in the viewer.
-// A chat message's images use it too, at the thread's width and kept in memory only.
+// A chat message's images use it too, at the thread's width and kept in memory only; there a long
+// press opens the message's actions, and the first image can offer them to screen readers.
 
 import type { Attachment } from '@beacon/core';
 import { MAX_CONTENT_WIDTH, Text, useTheme } from '@beacon/ui-native';
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { PixelRatio, Pressable, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import {
+  PixelRatio,
+  Pressable,
+  View,
+  useWindowDimensions,
+  type AccessibilityActionEvent,
+  type AccessibilityActionInfo,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { gridLayout, imageLabel, initialGridWidth, prefixedLabel, type GridCell } from '@/lib/media/grid';
 import { imageCachePolicy, type ImageCachePolicy } from '@/lib/media/imageCache';
 import { imagePathFor } from '@/lib/media/urls';
@@ -24,9 +33,22 @@ export interface AttachmentGridProps {
   memoryOnly?: boolean;
   /** Said before the first image's label: a chat message's label, when nothing else of it shows. */
   labelPrefix?: string | null;
+  /** A long press on any image: a chat message's actions sheet. */
+  onLongPress?: () => void;
+  /** A chat message's actions, offered by the first image when it stands for the message (with `labelPrefix`). */
+  accessibilityActions?: readonly AccessibilityActionInfo[];
+  onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
 }
 
-export function AttachmentGrid({ images, fixedWidth, memoryOnly = false, labelPrefix = null }: AttachmentGridProps) {
+export function AttachmentGrid({
+  images,
+  fixedWidth,
+  memoryOnly = false,
+  labelPrefix = null,
+  onLongPress,
+  accessibilityActions,
+  onAccessibilityAction,
+}: AttachmentGridProps) {
   const theme = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   // Measured on layout; until then, the width a post card (padding spacing-300) gives it.
@@ -64,6 +86,9 @@ export function AttachmentGrid({ images, fixedWidth, memoryOnly = false, labelPr
             cachePolicy={cachePolicy}
             labelPrefix={cell.index === 0 ? labelPrefix : null}
             onPress={() => setViewing(cell.index)}
+            onLongPress={onLongPress}
+            accessibilityActions={cell.index === 0 ? accessibilityActions : undefined}
+            onAccessibilityAction={cell.index === 0 ? onAccessibilityAction : undefined}
           />
         ))}
       </View>
@@ -79,9 +104,12 @@ interface GridImageProps {
   cachePolicy: ImageCachePolicy;
   labelPrefix: string | null;
   onPress: () => void;
+  onLongPress?: () => void;
+  accessibilityActions?: readonly AccessibilityActionInfo[];
+  onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
 }
 
-function GridImage({ image, cell, count, cachePolicy, labelPrefix, onPress }: GridImageProps) {
+function GridImage({ image, cell, count, cachePolicy, labelPrefix, onPress, onLongPress, accessibilityActions, onAccessibilityAction }: GridImageProps) {
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
   const source = useMediaSource(imagePathFor(image.urls, Math.max(cell.width, cell.height) * PixelRatio.get()));
@@ -99,7 +127,10 @@ function GridImage({ image, cell, count, cachePolicy, labelPrefix, onPress }: Gr
       accessibilityRole="imagebutton"
       accessibilityLabel={spoken}
       accessibilityHint={count > 1 ? 'Opens the images full screen' : 'Opens the image full screen'}
+      accessibilityActions={accessibilityActions}
+      onAccessibilityAction={onAccessibilityAction}
       onPress={onPress}
+      onLongPress={onLongPress}
       style={({ pressed }) => ({ position: 'absolute', left: cell.x, top: cell.y, width: cell.width, height: cell.height, opacity: pressed ? 0.85 : 1 })}
     >
       {source !== null && !failed ? (

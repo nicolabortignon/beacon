@@ -9,13 +9,14 @@
 //   row for the reader's own messages.
 // - Behaviour: each image and file is its own element for screen readers, after the message's,
 //   labelled with its description (or "Image 1 of 2"), or its type, name and size; `label`, the
-//   message's own, is said before the first when nothing else of the message shows.
+//   message's own, is said before the first when nothing else of the message shows, and then the
+//   first offers the message's actions too. A long press on any of them opens the message's actions.
 // - Exit: the same pieces as posts, so it follows them wherever they go.
 
 import type { Attachment } from '@beacon/core';
 import { BUBBLE_MAX_WIDTH_RATIO, useTheme } from '@beacon/ui-native';
 import { memo, useMemo } from 'react';
-import { useWindowDimensions, View } from 'react-native';
+import { useWindowDimensions, View, type AccessibilityActionEvent, type AccessibilityActionInfo } from 'react-native';
 import { AttachmentGrid } from '@/components/media/AttachmentGrid';
 import { FileAttachmentRow } from '@/components/media/FileAttachmentRow';
 import { chatMediaWidth } from '@/lib/chat/attachments';
@@ -26,9 +27,14 @@ export interface ChatAttachmentsProps {
   /** The message's label, for the first attachment to say, when nothing else of the message shows. */
   label: string | null;
   isOwn: boolean;
+  /** Opens the message's actions sheet, from a long press on any attachment (Bellatrix). */
+  onLongPress?: () => void;
+  /** The message's actions, for the first attachment to offer when it carries `label`. */
+  accessibilityActions?: readonly AccessibilityActionInfo[];
+  onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
 }
 
-export const ChatAttachments = memo(function ChatAttachments({ attachments, label, isOwn }: ChatAttachmentsProps) {
+export const ChatAttachments = memo(function ChatAttachments({ attachments, label, isOwn, onLongPress, accessibilityActions, onAccessibilityAction }: ChatAttachmentsProps) {
   const { spacing } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   // The thread's rows are padded by spacing-300 on each side.
@@ -36,12 +42,32 @@ export const ChatAttachments = memo(function ChatAttachments({ attachments, labe
   const { images, files } = useMemo(() => splitAttachments(attachments), [attachments]);
   return (
     <View style={{ width, gap: spacing[100], alignItems: isOwn ? 'flex-end' : 'flex-start' }}>
-      {images.length > 0 ? <AttachmentGrid images={images} fixedWidth={width} memoryOnly labelPrefix={label} /> : null}
-      {files.map((file, index) => (
-        <View key={file.id} style={{ alignSelf: 'stretch' }}>
-          <FileAttachmentRow file={file} labelPrefix={images.length === 0 && index === 0 ? label : null} />
-        </View>
-      ))}
+      {images.length > 0 ? (
+        <AttachmentGrid
+          images={images}
+          fixedWidth={width}
+          memoryOnly
+          labelPrefix={label}
+          onLongPress={onLongPress}
+          accessibilityActions={accessibilityActions}
+          onAccessibilityAction={onAccessibilityAction}
+        />
+      ) : null}
+      {files.map((file, index) => {
+        // The first attachment stands for the message when nothing else of it shows.
+        const first = images.length === 0 && index === 0;
+        return (
+          <View key={file.id} style={{ alignSelf: 'stretch' }}>
+            <FileAttachmentRow
+              file={file}
+              labelPrefix={first ? label : null}
+              onLongPress={onLongPress}
+              accessibilityActions={first ? accessibilityActions : undefined}
+              onAccessibilityAction={first ? onAccessibilityAction : undefined}
+            />
+          </View>
+        );
+      })}
     </View>
   );
 });
