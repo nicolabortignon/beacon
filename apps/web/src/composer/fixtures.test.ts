@@ -71,7 +71,25 @@ const KNOWN_DIFFERENCES: Readonly<Record<string, string>> = {
   'a link with a user name renders as text':
     'URLs shown as text, such as https://good.com@evil.com/, are written as bare URLs, whose start becomes a link.',
   'a direction mark ends a URL before linkify-it reads what follows':
-    'A bare URL that a direction mark ends inside emphasis is written with an escaped colon, so it is text.'
+    'A bare URL that a direction mark ends inside emphasis is written with an escaped colon, so it is text.',
+  "an attachment image alone is an image block, which adds nothing to plain text":
+    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
+  "an image block's scheme and ID are matched case-insensitively, the ID reported in lowercase":
+    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
+  "a paragraph splits around an image block on a line of its own":
+    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
+  "image blocks on consecutive lines, with whitespace around them":
+    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
+  "a part that a split leaves with only whitespace goes":
+    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
+  "image blocks in a quote and in a list item":
+    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
+  "a reference image can be an image block":
+    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
+  "an image block's alt text: empty, or plain text from formatting, code and a line break":
+    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.',
+  "an image block's alt text is trimmed and holds no hashtags, mentions or links":
+    'Until the editor has an image node (Mirfak, task 5), an image block is written as its alt text.'
 };
 
 /** Opens a post's tree in the editor, as editing does, and writes it out again untouched. */

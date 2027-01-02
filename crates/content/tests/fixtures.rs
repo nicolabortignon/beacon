@@ -1,8 +1,8 @@
 //! Runs every case in `contracts/beacon-markdown/fixtures.json`, the contract shared with the
 //! TypeScript parser in `@beacon/core`.
 //!
-//! Mentions, hashtags and links must match exactly: this crate writes each link's `href` as the
-//! TypeScript tree has it. Plain text is compared after collapsing every run of whitespace to one
+//! Mentions, hashtags, links and image blocks must match exactly: this crate writes each link's
+//! `href` as the TypeScript tree has it. Plain text is compared after collapsing every run of whitespace to one
 //! space, so the two CommonMark engines may differ on where newlines fall. `too_deep` and `ambiguous_indent_line` must match too. For a
 //! post with an ambiguous indent only that line is compared, and for one that's too deep only the
 //! flag: the server rejects both, and markdown-it shows content there differently, which this
@@ -22,9 +22,18 @@ struct Fixture {
     links: Vec<String>,
     plain_text: String,
     #[serde(default)]
+    images: Vec<FixtureImage>,
+    #[serde(default)]
     too_deep: bool,
     #[serde(default)]
     ambiguous_indent_line: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FixtureImage {
+    attachment_id: String,
+    alt: String,
 }
 
 fn fixtures() -> Vec<Fixture> {
@@ -93,6 +102,22 @@ fn extract_matches_every_fixture() {
             failures.push(format!(
                 "{}: links {:?}, expected {:?}",
                 fixture.name, extracted.links, fixture.links
+            ));
+        }
+        let images: Vec<(String, &str)> = extracted
+            .images
+            .iter()
+            .map(|image| (image.attachment.to_string(), image.alt.as_str()))
+            .collect();
+        let expected_images: Vec<(String, &str)> = fixture
+            .images
+            .iter()
+            .map(|image| (image.attachment_id.clone(), image.alt.as_str()))
+            .collect();
+        if images != expected_images {
+            failures.push(format!(
+                "{}: images {images:?}, expected {expected_images:?}",
+                fixture.name
             ));
         }
         let (actual, expected) = (

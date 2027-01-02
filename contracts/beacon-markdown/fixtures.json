@@ -9136,5 +9136,473 @@
     "hashtags": [],
     "links": [],
     "plainText": ""
+  },
+  {
+    "name": "an attachment image alone is an image block, which adds nothing to plain text",
+    "input": "![The new office](attachment:01940000-0000-7000-8000-00000000000a)",
+    "ast": [
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "The new office"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "",
+    "images": [
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "The new office"
+      }
+    ]
+  },
+  {
+    "name": "an image block's scheme and ID are matched case-insensitively, the ID reported in lowercase",
+    "input": "![a](ATTACHMENT:01940000-0000-7000-8000-00000000000A)",
+    "ast": [
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "a"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "",
+    "images": [
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "a"
+      }
+    ]
+  },
+  {
+    "name": "a paragraph splits around an image block on a line of its own",
+    "input": "Look at this:\n![The office](attachment:01940000-0000-7000-8000-00000000000a)\nMore #text here\nand here",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Look at this:"
+          }
+        ]
+      },
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "The office"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "More "
+          },
+          {
+            "type": "hashtag",
+            "tag": "text",
+            "text": "text"
+          },
+          {
+            "type": "text",
+            "text": " here"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "and here"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "text"
+    ],
+    "links": [],
+    "plainText": "Look at this:\nMore #text here\nand here",
+    "images": [
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "The office"
+      }
+    ]
+  },
+  {
+    "name": "image blocks on consecutive lines, with whitespace around them",
+    "input": "  ![one](attachment:01940000-0000-7000-8000-00000000000a) \t\n![two](attachment:01940000-0000-7000-8000-00000000000b)  \n![one again](attachment:01940000-0000-7000-8000-00000000000a)\t\n\nText",
+    "ast": [
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "one"
+      },
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000b",
+        "alt": "two"
+      },
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "one again"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Text"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Text",
+    "images": [
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "one"
+      },
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000b",
+        "alt": "two"
+      },
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "one again"
+      }
+    ]
+  },
+  {
+    "name": "a part that a split leaves with only whitespace goes",
+    "input": "![a](attachment:01940000-0000-7000-8000-00000000000a)\n&#32;\n![b](attachment:01940000-0000-7000-8000-00000000000b)",
+    "ast": [
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "a"
+      },
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000b",
+        "alt": "b"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "",
+    "images": [
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "a"
+      },
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000b",
+        "alt": "b"
+      }
+    ]
+  },
+  {
+    "name": "image blocks in a quote and in a list item",
+    "input": "> ![q](attachment:01940000-0000-7000-8000-00000000000a)\n\n- ![l](attachment:01940000-0000-7000-8000-00000000000b)\n- item",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "image",
+            "attachmentId": "01940000-0000-7000-8000-00000000000a",
+            "alt": "q"
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "image",
+              "attachmentId": "01940000-0000-7000-8000-00000000000b",
+              "alt": "l"
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "item"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "item",
+    "images": [
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "q"
+      },
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000b",
+        "alt": "l"
+      }
+    ]
+  },
+  {
+    "name": "an attachment image with text on its line is its alt text, which can hold hashtags",
+    "input": "See ![#launch photo](attachment:01940000-0000-7000-8000-00000000000a) above\n![b](attachment:01940000-0000-7000-8000-00000000000b) and more",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "See "
+          },
+          {
+            "type": "hashtag",
+            "tag": "launch",
+            "text": "launch"
+          },
+          {
+            "type": "text",
+            "text": " photo above"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "b and more"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "launch"
+    ],
+    "links": [],
+    "plainText": "See #launch photo above\nb and more",
+    "images": []
+  },
+  {
+    "name": "an attachment image in a heading or inside emphasis is its alt text",
+    "input": "# ![Title](attachment:01940000-0000-7000-8000-00000000000a)\n\n*![shot](attachment:01940000-0000-7000-8000-00000000000b)*",
+    "ast": [
+      {
+        "type": "heading",
+        "level": 1,
+        "children": [
+          {
+            "type": "text",
+            "text": "Title"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "em",
+            "children": [
+              {
+                "type": "text",
+                "text": "shot"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Title\nshot",
+    "images": []
+  },
+  {
+    "name": "an attachment image inside a link is its alt text, and a web image stays a link",
+    "input": "[![a](attachment:01940000-0000-7000-8000-00000000000a)](https://x.test/)\n\n![b](https://x.test/b.png)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/b.png",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/",
+      "https://x.test/b.png"
+    ],
+    "plainText": "a\nb",
+    "images": []
+  },
+  {
+    "name": "an attachment destination that isn't exactly a UUID is alt text",
+    "input": "![a](attachment:123)\n\n![b](attachment:{01940000-0000-7000-8000-00000000000a})\n\n![c](attachment:01940000-0000-7000-8000-00000000000a/x)\n\n![d](attachment:0194000000007000800000000000000a)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "b"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "c"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "d"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "a\nb\nc\nd",
+    "images": []
+  },
+  {
+    "name": "a reference image can be an image block",
+    "input": "![alt][r]\n\n[r]: attachment:01940000-0000-7000-8000-00000000000a \"title\"",
+    "ast": [
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "alt"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "",
+    "images": [
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "alt"
+      }
+    ]
+  },
+  {
+    "name": "an image block's alt text: empty, or plain text from formatting, code and a line break",
+    "input": "![](attachment:01940000-0000-7000-8000-00000000000a)\n\n![A *nice* `view`\nof it](attachment:01940000-0000-7000-8000-00000000000b)",
+    "ast": [
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": ""
+      },
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000b",
+        "alt": "A nice view of it"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "",
+    "images": [
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": ""
+      },
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000b",
+        "alt": "A nice view of it"
+      }
+    ]
+  },
+  {
+    "name": "an image block's alt text is trimmed and holds no hashtags, mentions or links",
+    "input": "![ #tag @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) https://x.test/ ](attachment:01940000-0000-7000-8000-00000000000a)",
+    "ast": [
+      {
+        "type": "image",
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "#tag @V https://x.test/"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "",
+    "images": [
+      {
+        "attachmentId": "01940000-0000-7000-8000-00000000000a",
+        "alt": "#tag @V https://x.test/"
+      }
+    ]
   }
 ]

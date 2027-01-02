@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeTokenAt, serializeMention } from './compose';
+import { activeTokenAt, cleanImageAlt, serializeImage, serializeMention } from './compose';
 import { extractBeaconMarkdown } from './extract';
 import { parseBeaconMarkdown } from './parse';
 
@@ -67,6 +67,7 @@ describe('serializeMention', () => {
       hashtags: [],
       links: [],
       plainText: `@${expected}`,
+      images: [],
       tooDeep: false,
       ambiguousIndentLine: null,
     });
@@ -170,6 +171,67 @@ describe('serializeMention', () => {
       if (length > 0) name += pick(PIECES);
       roundTrip(name);
     }
+  });
+});
+
+describe('serializeImage', () => {
+  const PHOTO = '01940000-0000-7000-8000-00000000000a';
+
+  /** `alt`, written as an image block between two paragraphs, reads back as one image block. */
+  const roundTrip = (alt: string, expected = alt) => {
+    const source = `Before\n${serializeImage(alt, PHOTO.toUpperCase())}\nAfter`;
+    expect(parseBeaconMarkdown(source)).toStrictEqual([
+      { type: 'paragraph', children: [{ type: 'text', text: 'Before' }] },
+      { type: 'image', attachmentId: PHOTO, alt: expected },
+      { type: 'paragraph', children: [{ type: 'text', text: 'After' }] },
+    ]);
+    const extracted = extractBeaconMarkdown(source);
+    expect(extracted.images).toStrictEqual([{ attachmentId: PHOTO, alt: expected }]);
+    expect(extracted.plainText).toBe('Before\nAfter');
+    expect(extracted.mentions).toStrictEqual([]);
+    expect(extracted.hashtags).toStrictEqual([]);
+  };
+
+  it('writes the image syntax with a lowercase UUID', () => {
+    expect(serializeImage('The new office', PHOTO.toUpperCase())).toBe(`![The new office](attachment:${PHOTO})`);
+    expect(serializeImage('', PHOTO)).toBe(`![](attachment:${PHOTO})`);
+  });
+
+  it.each([
+    ['a name', 'photo'],
+    ['an empty string', ''],
+    ['a UUID in braces', `{${PHOTO}}`],
+    ['a UUID without hyphens', PHOTO.replaceAll('-', '')],
+    ['an attachment destination', `attachment:${PHOTO}`],
+  ])('rejects %s as the attachment ID', (_name, attachmentId) => {
+    expect(() => serializeImage('x', attachmentId)).toThrow(TypeError);
+  });
+
+  it('escapes every ASCII punctuation character in the alt text', () => {
+    const escaped = [...ASCII_PUNCTUATION].map((char) => `\\${char}`).join('');
+    expect(serializeImage(ASCII_PUNCTUATION, PHOTO)).toBe(`![${escaped}](attachment:${PHOTO})`);
+    roundTrip(ASCII_PUNCTUATION);
+  });
+
+  it.each([
+    'A *nice* view',
+    '#launch day with @[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)',
+    'https://example.com/photo.png',
+    '![nested](attachment:01940000-0000-7000-8000-00000000000b)',
+    '`code` and <b>html</b> &amp; &#35;',
+    'Zo\u00eb \u05d3\u05e0\u05d4 \u{1f469}\u200d\u{1f4bb}',
+    'back\\slash at the end \\',
+  ])('round-trips the alt text %j', (alt) => {
+    roundTrip(alt);
+  });
+
+  it('keeps alt text on one line, without control characters or invisible formatting', () => {
+    expect(cleanImageAlt('  Two\r\nlines\nand\ta tab\u2028and more  ')).toBe('Two lines and a tab and more');
+    expect(cleanImageAlt('a\u0000b\u0007c\u007fd')).toBe('abcd');
+    expect(cleanImageAlt('left\u202eright\u2067iso\u2069\u200b\u200e\u200f\ufeff')).toBe('leftrightiso');
+    // Joiners stay: emoji sequences and Persian need them.
+    expect(cleanImageAlt('\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e')).toBe('\u{1f469}\u200d\u{1f4bb} \u0645\u06cc\u200c\u062e');
+    roundTrip('  Two\nlines\u202e  ', 'Two lines');
   });
 });
 

@@ -3,15 +3,15 @@
 `fixtures.json` is the shared contract for the two Beacon Markdown implementations:
 
 - **TypeScript:** `parseBeaconMarkdown` and `extractBeaconMarkdown` in `@beacon/core` (`packages/core/src/markdown/`), used by the web and mobile apps to render posts.
-- **Rust:** `beacon_content::extract` (`crates/content`), used by the server to store mentions and hashtags and to find a post's link preview.
+- **Rust:** `beacon_content::extract` (`crates/content`), used by the server to store mentions and hashtags, to find a post's link preview and to check the images a post places.
 
-The rules below are copied from the v0.0.3 plan (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`) and the v0.0.4 plan (`docs/plans/2026-12-31-v0.0.4-engagement-media.md`, for `links`), followed by the details the plans leave open and how they were settled. The fixtures were written by hand from these rules, never by recording what an implementation produced, except `links`: the TypeScript parser added it to every case, and the cases where it matters were checked by hand. When a parser disagrees with a fixture, check the rules first.
+The rules below are copied from the v0.0.3 plan (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`), the v0.0.4 plan (`docs/plans/2026-12-31-v0.0.4-engagement-media.md`, for `links`) and the Mirfak plan (`docs/plans/2027-01-02-mirfak-inline-images.md`, for image blocks), followed by the details the plans leave open and how they were settled. The fixtures were written by hand from these rules, never by recording what an implementation produced, except `links`: the TypeScript parser added it to every case, and the cases where it matters were checked by hand. When a parser disagrees with a fixture, check the rules first.
 
-`excerpts.json` is a second, smaller contract: what a notification or chat list preview shows for a body, `{name, input, excerpt}`, with `excerpt` `null` when no text is left. The server makes these with `notifications::excerpt` (`crates/server`), and the apps, for a message that arrives live, with `chatExcerpt` in `@beacon/core`. Both run every case exactly. The rule: the plain text of each block, or line after a line break, on one line, joined with " · ", or with a space after sentence punctuation or a comma (closing quotes and brackets aside); control characters and bidi embeddings, overrides and isolates removed; at most 140 characters, the last being "…" when cut, never after a dangling "·".
+`excerpts.json` is a second, smaller contract: what a notification or chat list preview shows for a body, `{name, input, excerpt}`, with `excerpt` `null` when no text is left. The server makes these with `notifications::excerpt` (`crates/server`), and the apps, for a message that arrives live, with `chatExcerpt` in `@beacon/core`. Both run every case exactly. Image blocks add nothing to it. The rule: the plain text of each block, or line after a line break, on one line, joined with " · ", or with a space after sentence punctuation or a comma (closing quotes and brackets aside); control characters and bidi embeddings, overrides and isolates removed; at most 140 characters, the last being "…" when cut, never after a dangling "·".
 
 ## Fixture format
 
-An array of `{name, input, ast, mentions, hashtags, links, plainText, tooDeep?, ambiguousIndentLine?}`:
+An array of `{name, input, ast, mentions, hashtags, links, plainText, images?, tooDeep?, ambiguousIndentLine?}`:
 
 | Field | Meaning |
 |---|---|
@@ -22,12 +22,13 @@ An array of `{name, input, ast, mentions, hashtags, links, plainText, tooDeep?, 
 | `hashtags` | Unique normalised tags, in order of first appearance |
 | `links` | Unique `http(s)` link destinations outside code, as their `href`s, in order of first appearance (see Links) |
 | `plainText` | What a reader sees |
+| `images` | Present only when the post has image blocks: each one's `{attachmentId, alt}`, in order, repeats kept (see Image blocks). Absent means `[]` |
 | `tooDeep` | Present, and `true`, only when blocks nest too deep (see Nesting). Absent means `false` |
 | `ambiguousIndentLine` | Present only when a line's indentation is ambiguous (see Ambiguous indents): its 1-based number. Absent means `null` |
 
 **Who must match what**
 - **TypeScript** matches every output exactly.
-- **Rust** matches `mentions`, `hashtags`, `links`, `tooDeep` and `ambiguousIndentLine` exactly, each link in the form the TypeScript tree writes its `href`. It compares `plainText` after collapsing every run of whitespace to one space (on both sides), so the two CommonMark engines don't fight over where newlines fall around HTML blocks and similar constructs. For a post with an ambiguous indent only `ambiguousIndentLine` is compared, and for a post that's too deep only `tooDeep`: the server rejects both.
+- **Rust** matches `mentions`, `hashtags`, `links`, `images`, `tooDeep` and `ambiguousIndentLine` exactly, each link in the form the TypeScript tree writes its `href`. It compares `plainText` after collapsing every run of whitespace to one space (on both sides), so the two CommonMark engines don't fight over where newlines fall around HTML blocks and similar constructs. For a post with an ambiguous indent only `ambiguousIndentLine` is compared, and for a post that's too deep only `tooDeep`: the server rejects both.
 
 ## Rules
 
@@ -35,7 +36,7 @@ CommonMark 0.31, with these changes.
 
 **Turned off**
 - Raw HTML: shown as literal text.
-- Images: `![alt](url)` becomes a link labelled with its alt text. Nothing loads remote images.
+- Images: `![alt](url)` becomes a link labelled with its alt text. Nothing loads remote images. The one exception is an **image block**: an image of one of the post's own attachments, `![alt](attachment:<uuid>)`, alone on a line (see Image blocks).
 - Tables and footnotes.
 - Heading levels 4–6: they render as level 3.
 
@@ -74,7 +75,8 @@ type Block =
   | { type: 'quote'; children: Block[] }
   | { type: 'list'; ordered: boolean; start: number | null; items: Block[][] }
   | { type: 'code'; lang: string | null; text: string }
-  | { type: 'divider' };
+  | { type: 'divider' }
+  | { type: 'image'; attachmentId: string; alt: string }; // attachmentId: lowercase; alt: plain text, trimmed
 type Inline =
   | { type: 'text'; text: string }
   | { type: 'strong' | 'em' | 'del'; children: Inline[] }
@@ -85,16 +87,17 @@ type Inline =
   | { type: 'break' };
 ```
 
-**Extraction.** Both languages produce the same six results:
+**Extraction.** Both languages produce the same seven results:
 - `mentions`: unique user IDs, in order of first appearance.
 - `hashtags`: unique normalised tags, in order of first appearance.
 - `links`: unique `http(s)` link destinations outside code, in order of first appearance. That covers explicit links, autolinks, bare URLs and image syntax, which renders as a link. Mentions and `mailto:` are left out, as are other schemes, which don't render as links anyway. A post's link preview is for the first one.
   - Each is the link's `href` as the tree has it, in both languages (see Links).
 - `plainText`: what a reader sees.
-  - Mentions appear as `@Name`, hashtags as `#text`, links as their text, and code as it is.
+  - Mentions appear as `@Name`, hashtags as `#text`, links as their text, and code as it is. Image blocks add nothing.
   - Blocks, list items and line breaks are separated by `\n`.
   - The result is trimmed.
   - TypeScript matches the fixtures exactly; Rust matches them once runs of whitespace are collapsed to one space.
+- `images`: every image block, `{attachmentId, alt}` (`PlacedImage {attachment, alt}` in Rust), in order, repeats kept: the server refuses a post that places an attachment twice, so it must see the second.
 - `tooDeep` (`too_deep` in Rust): whether lists or quotes nest 20 levels deep. The server rejects such a post (see Nesting).
 - `ambiguousIndentLine` (`ambiguous_indent_line` in Rust, an `Option<u32>`): the 1-based number of the first line whose indentation is ambiguous, or `null`. Both languages report the same line, and the server rejects such a post (see Ambiguous indents).
 
@@ -146,6 +149,18 @@ The plan doesn't spell these out. The fixtures pin each one.
 - An image with an allowed source becomes a link whose only child is its alt text, as plain text (formatting removed). An empty alt text gives a link with no children.
 - An image inside a link or a mention name is just its alt text, so links never nest.
 - An image with a disallowed source renders as its alt text, which is ordinary text again.
+
+**Image blocks**
+- An image whose destination is `attachment:` followed by a UUID in the 8-4-4-4-12 hexadecimal form (the scheme and the digits in any case, the ID reported in lowercase, exactly as a mention's `user:`) is an image block when it stands **alone on a line of a paragraph**: at the paragraph's top level (not inside emphasis, strikethrough, a link or a mention's name), with nothing between the line breaks around it, or the paragraph's start or end, but whitespace (`White_Space`, including whitespace written as a character reference).
+  - Beacon Markdown shows every line break in a paragraph, so a line is what the writer sees. `Look:\n![Office](attachment:…)\nMore` is a paragraph, an image block and a paragraph.
+  - Image blocks can be wherever a paragraph can: in block quotes and list items too. A heading is never one.
+  - A reference image (`![alt][r]` with `[r]: attachment:…`) counts: both engines resolve its destination.
+- **The paragraph splits there.** The lines before it and after it become paragraphs of their own, each the lines between two image blocks (or the paragraph's start or end) joined by their line breaks; the line breaks next to the image go with it, and a paragraph left with only whitespace and line breaks goes too. An empty line between (a line of only a hard break's `\`) stays, as a line break at the start or end of its paragraph.
+- Its `alt` is the image description as plain text, as for any image: formatting removed, code spans as their text, line breaks as spaces, links as their text. Then it's trimmed. It holds no hashtags, mentions or links, and adds nothing to `plainText`, `blocks` or excerpts.
+- **Anywhere else**, with text beside it on its line, in a heading, inside formatting or inside a link, an `attachment:` image is an image with a disallowed source: its alt text, ordinary text again (hashtags included), as it always was. A link to `attachment:…` renders as its text.
+- Whether a block places a real image is the server's business, not the parser's: it checks each one against the post's attachments (the Mirfak plan). Renderers show an image block whose attachment isn't one of the post's images as its alt text.
+- **How each language finds them.** TypeScript reads markdown-it's flat inline tokens line by line (at each `softbreak` and `hardbreak`), tracking their nesting: a line qualifies when it starts with nothing open and holds one `attachment:` `image` token and otherwise only `text` and `text_special` tokens of whitespace. Rust keeps an `attachment:` image found with nothing open, outside headings, as a placeholder among the paragraph's top-level nodes, and splits the paragraph when it ends; a placeholder that shares its line becomes its alt text there, merged with the text around it, and one right before a mention becomes alt text at once, so the mention can take its `@`. Both give the same results on the fixtures and on the cases in `crates/content/tests/images.rs` and `packages/core/src/markdown/images.test.ts`; the known differences below can make the two disagree on an alt text or a line's whitespace in the same rare constructs.
+- Composers write image blocks with `serializeImage(alt, attachmentId)`, which cleans the alt text (`cleanImageAlt`: one line, no control characters or invisible formatting, trimmed) and backslash-escapes every ASCII punctuation character in it, as `serializeMention` does for names. On a line of its own, the result reads back as one image block with exactly the cleaned alt text.
 
 **Mentions**
 - The destination must be exactly `user:` followed by a UUID in the 8-4-4-4-12 hexadecimal form. Nothing may follow it, and braces or a missing hyphen are not allowed. The scheme `user:` is case-insensitive too, like every URL scheme.

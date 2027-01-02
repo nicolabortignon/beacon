@@ -1,6 +1,7 @@
 //! Walks pulldown-cmark's events for a prepared post and builds, for each paragraph or heading, a
 //! small tree of the same shape as the TypeScript parser's: text nodes are merged, links with a
 //! disallowed destination disappear into their text, and mentions take the `@` before them.
+//! Attachment images alone on a line of a paragraph become image blocks, splitting it.
 //! Hashtags are then found in text outside links, exactly as in `@beacon/core`.
 
 use std::borrow::Cow;
@@ -42,12 +43,17 @@ pub struct Extracted {
     /// punycode (see `href.rs`).
     pub links: Vec<String>,
     /// What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed. It's
-    /// the text of [`blocks`](Self::blocks) joined by `\n`, then trimmed.
+    /// the text of [`blocks`](Self::blocks) joined by `\n`, then trimmed. Image blocks add nothing.
     pub plain_text: String,
     /// What a reader sees, block by block, in order: each paragraph, heading, tight list item and
     /// code block, wherever it is (block quotes and lists have no text of their own). For
-    /// excerpts, which separate blocks and may treat headings differently.
+    /// excerpts, which separate blocks and may treat headings differently. Image blocks aren't
+    /// among them.
     pub blocks: Vec<Block>,
+    /// Every image block, in order, repeats kept: an image whose destination is `attachment:`
+    /// and a UUID, alone on a line of a paragraph (see `contracts/beacon-markdown/README.md`). The
+    /// server checks that each places one of the post's own images, once.
+    pub images: Vec<PlacedImage>,
     /// Whether block quotes, lists and list items nest 20 levels deep, counting each of them.
     /// The clients' markdown-it hides content in such a post, so the server rejects it. The other
     /// fields then describe the post as written, including what markdown-it would hide.
@@ -73,6 +79,16 @@ pub struct Block {
     /// Its text as in [`Extracted::plain_text`], line breaks as `\n`. Never empty, though it can
     /// be only whitespace.
     pub text: String,
+}
+
+/// An image block: one of the post's attachments, placed in its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedImage {
+    /// The attachment, from the destination `attachment:<uuid>`.
+    pub attachment: Uuid,
+    /// Its description as plain text, as the alt text of any image: formatting removed, code
+    /// spans as their text, line breaks as spaces; then trimmed.
+    pub alt: String,
 }
 
 /// What kind of block a [`Block`] is.
@@ -191,6 +207,12 @@ enum Node {
     },
     Code(String),
     Break,
+    /// An image with an `attachment:` destination at a paragraph's top level: an image block if
+    /// it's alone on its line, or else its alt text (see [`place_images`]).
+    Attachment {
+        id: Uuid,
+        alt: Text,
+    },
 }
 
 enum Frame {
@@ -266,6 +288,9 @@ impl Inline {
                 plain_name(&children, &mut name);
                 let name = trim_white_space(&name);
                 let parent = self.children();
+                // An attachment image right before a mention shares its line, so it's its alt
+                // text, whose `@` can belong to the mention.
+                expand_last_attachment(parent);
                 if name.is_empty() {
                     // Not a mention, and `user:` isn't an allowed scheme: the link renders as its text.
                     for child in children {
@@ -316,6 +341,106 @@ fn append(children: &mut Vec<Node>, node: Node) {
     }
 }
 
+/// Turns an attachment image at the end of `children` into its alt text, merged with the text
+/// before it.
+fn expand_last_attachment(children: &mut Vec<Node>) {
+    if matches!(children.last(), Some(Node::Attachment { .. }))
+        && let Some(Node::Attachment { alt, .. }) = children.pop()
+    {
+        append(children, Node::Text(alt));
+    }
+}
+
+/// A part of a paragraph once its image blocks are taken out (see [`place_images`]).
+enum Part {
+    Text(Vec<Node>),
+    Image(PlacedImage),
+}
+
+/// Whether `node` is text of nothing but whitespace.
+fn is_blank(node: &Node) -> bool {
+    matches!(node, Node::Text(text) if trim_white_space(&text.text).is_empty())
+}
+
+/// The image block a line of a paragraph's top-level nodes is, if it's one attachment image and
+/// nothing else but whitespace.
+fn image_line(line: &[Node]) -> Option<PlacedImage> {
+    let mut image = None;
+    for node in line {
+        match node {
+            Node::Attachment { id, alt } if image.is_none() => {
+                image = Some(PlacedImage {
+                    attachment: *id,
+                    alt: trim_white_space(&alt.text).to_owned(),
+                });
+            }
+            node if is_blank(node) => {}
+            _ => return None,
+        }
+    }
+    image
+}
+
+/// Splits a paragraph's top-level nodes at its image blocks: attachment images alone on their
+/// line, with nothing else between the line breaks around them but whitespace. The lines between
+/// them become parts of their own, joined by their line breaks, and a part with only whitespace
+/// goes. An attachment image that shares its line becomes its alt text again, merged with the text
+/// around it. Without attachment images the nodes stay one part, as they are.
+fn place_images(root: Vec<Node>) -> Vec<Part> {
+    if !root
+        .iter()
+        .any(|node| matches!(node, Node::Attachment { .. }))
+    {
+        return vec![Part::Text(root)];
+    }
+    let mut parts = Vec::new();
+    let mut part: Vec<Node> = Vec::new();
+    let mut lines_in_part = 0;
+    let mut line: Vec<Node> = Vec::new();
+    let end_part = |part: &mut Vec<Node>, parts: &mut Vec<Part>| {
+        let nodes = std::mem::take(part);
+        if nodes
+            .iter()
+            .any(|node| !is_blank(node) && !matches!(node, Node::Break))
+        {
+            parts.push(Part::Text(nodes));
+        }
+    };
+    let mut nodes = root.into_iter();
+    loop {
+        let next = nodes.next();
+        match next {
+            Some(Node::Break) | None => {}
+            Some(node) => {
+                line.push(node);
+                continue;
+            }
+        }
+        if let Some(image) = image_line(&line) {
+            end_part(&mut part, &mut parts);
+            parts.push(Part::Image(image));
+            lines_in_part = 0;
+            line.clear();
+        } else {
+            if lines_in_part > 0 {
+                part.push(Node::Break);
+            }
+            for node in line.drain(..) {
+                match node {
+                    Node::Attachment { alt, .. } => append(&mut part, Node::Text(alt)),
+                    node => append(&mut part, node),
+                }
+            }
+            lines_in_part += 1;
+        }
+        if next.is_none() {
+            break;
+        }
+    }
+    end_part(&mut part, &mut parts);
+    parts
+}
+
 /// A mention's name: plain text, with line breaks as spaces.
 fn plain_name(nodes: &[Node], name: &mut String) {
     for node in nodes {
@@ -328,6 +453,7 @@ fn plain_name(nodes: &[Node], name: &mut String) {
                 name.push_str(inner);
             }
             Node::Group(children) | Node::Link(_, children) => plain_name(children, name),
+            Node::Attachment { alt, .. } => name.push_str(&alt.text),
         }
     }
 }
@@ -371,8 +497,28 @@ fn without_markers(text: &str, literal: Vec<usize>) -> (String, Vec<usize>) {
 
 enum Destination {
     Mention(Uuid),
+    /// One of the post's attachments: an image there can be an image block, and a link to it
+    /// renders as its text.
+    Attachment(Uuid),
     Link,
     Unwrap,
+}
+
+/// `text` as a UUID when it's exactly in the 8-4-4-4-12 hexadecimal form, in any case.
+fn shaped_uuid(text: &str) -> Option<Uuid> {
+    let shaped = text.len() == 36
+        && text.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        });
+    if shaped {
+        Uuid::parse_str(text).ok()
+    } else {
+        None
+    }
 }
 
 /// Checks a link destination after CommonMark has decoded its escapes and character references.
@@ -380,18 +526,17 @@ enum Destination {
 /// host URL parsers read differently renders as its text (see [`is_misleading`]).
 fn classify(destination: &str) -> Destination {
     let bytes = destination.as_bytes();
-    if bytes.len() == 41 && bytes[..5].eq_ignore_ascii_case(b"user:") {
-        let uuid = &destination[5..];
-        let shaped = uuid.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        });
-        if shaped && let Ok(user) = Uuid::parse_str(uuid) {
-            return Destination::Mention(user);
-        }
+    if bytes.len() == 41
+        && bytes[..5].eq_ignore_ascii_case(b"user:")
+        && let Some(user) = shaped_uuid(&destination[5..])
+    {
+        return Destination::Mention(user);
+    }
+    if bytes.len() == 47
+        && bytes[..11].eq_ignore_ascii_case(b"attachment:")
+        && let Some(attachment) = shaped_uuid(&destination[11..])
+    {
+        return Destination::Attachment(attachment);
     }
     let allowed = ["http:", "https:", "mailto:"].iter().any(|scheme| {
         bytes.len() >= scheme.len() && bytes[..scheme.len()].eq_ignore_ascii_case(scheme.as_bytes())
@@ -440,6 +585,7 @@ struct Extractor<'a> {
     ambiguous_indent_line: Option<u32>,
     /// Every block so far, empty ones included.
     blocks: Vec<Block>,
+    images: Vec<PlacedImage>,
     mentions: Vec<Uuid>,
     seen_mentions: HashSet<Uuid>,
     hashtags: Vec<String>,
@@ -471,6 +617,7 @@ impl<'a> Extractor<'a> {
             next_definition: 0,
             ambiguous_indent_line: None,
             blocks: Vec::new(),
+            images: Vec::new(),
             mentions: Vec::new(),
             seen_mentions: HashSet::new(),
             hashtags: Vec::new(),
@@ -697,7 +844,9 @@ impl<'a> Extractor<'a> {
                     match classify(&dest_url) {
                         Destination::Mention(user) => Frame::Mention(user, Vec::new()),
                         Destination::Link => Frame::Link(web_href(&dest_url), Vec::new()),
-                        Destination::Unwrap => Frame::Unwrap(Vec::new()),
+                        Destination::Attachment(_) | Destination::Unwrap => {
+                            Frame::Unwrap(Vec::new())
+                        }
                     }
                 };
                 inline.frames.push(frame);
@@ -972,8 +1121,22 @@ impl<'a> Extractor<'a> {
         let Some(image) = self.image.take() else {
             return;
         };
+        let destination = classify(&image.destination);
+        // At a paragraph's top level it may be alone on its line: that's decided once the
+        // paragraph ends (see `place_images`).
+        let in_heading = self.in_heading;
+        if let Destination::Attachment(id) = destination
+            && !image.inside_link
+            && !in_heading
+            && self.inline().frames.is_empty()
+        {
+            self.inline()
+                .root
+                .push(Node::Attachment { id, alt: image.alt });
+            return;
+        }
         let alt = Node::Text(image.alt);
-        if !image.inside_link && matches!(classify(&image.destination), Destination::Link) {
+        if !image.inside_link && matches!(destination, Destination::Link) {
             let mut children = Vec::new();
             append(&mut children, alt);
             let href = web_href(&image.destination);
@@ -991,14 +1154,21 @@ impl<'a> Extractor<'a> {
         while !inline.frames.is_empty() {
             inline.close();
         }
-        let mut plain = String::new();
-        self.walk(&inline.root, false, &mut plain);
         let kind = if self.in_heading {
             BlockKind::Heading
         } else {
             BlockKind::Paragraph
         };
-        self.push_block(kind, plain);
+        for part in place_images(inline.root) {
+            match part {
+                Part::Text(nodes) => {
+                    let mut plain = String::new();
+                    self.walk(&nodes, false, &mut plain);
+                    self.push_block(kind, plain);
+                }
+                Part::Image(image) => self.images.push(image),
+            }
+        }
     }
 
     fn push_block(&mut self, kind: BlockKind, text: String) {
@@ -1008,7 +1178,8 @@ impl<'a> Extractor<'a> {
     fn walk(&mut self, nodes: &[Node], in_link: bool, plain: &mut String) {
         for node in nodes {
             match node {
-                Node::Text(text) => {
+                // `place_images` leaves none in a part; as text, in case.
+                Node::Text(text) | Node::Attachment { alt: text, .. } => {
                     plain.push_str(&text.text);
                     if !in_link {
                         scan_hashtags(&text.text, &text.literal, |tag| {
@@ -1062,6 +1233,7 @@ impl<'a> Extractor<'a> {
             links: self.links,
             plain_text: trim_white_space(&joined).to_owned(),
             blocks: self.blocks,
+            images: self.images,
             too_deep: self.too_deep,
             ambiguous_indent_line: self.ambiguous_indent_line,
         }

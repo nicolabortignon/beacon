@@ -55,6 +55,9 @@ function $blockNodes(block: Block): LexicalNode[] {
       ];
     case 'divider':
       return [$createHorizontalRuleNode()];
+    case 'image':
+      // Until the editor has an image node: the alt text, as readers without the image see it.
+      return block.alt === '' ? [] : [$createParagraphNode().append($createTextNode(block.alt))];
   }
 }
 
@@ -105,6 +108,8 @@ function $inlineContentOf(block: Block): LexicalNode[] {
       ]);
     case 'divider':
       return [];
+    case 'image':
+      return block.alt === '' ? [] : [$createTextNode(block.alt)];
   }
 }
 

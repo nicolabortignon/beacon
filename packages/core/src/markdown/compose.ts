@@ -1,5 +1,5 @@
-// Helpers for composers: writing mentions as Beacon Markdown, and finding the mention or hashtag
-// being typed at the caret so a composer can offer suggestions.
+// Helpers for composers: writing mentions and image blocks as Beacon Markdown, and finding the
+// mention or hashtag being typed at the caret so a composer can offer suggestions.
 
 import { MAX_HASHTAG_LENGTH } from './hashtags';
 import { codePointLength, isTokenBoundary, trimWhiteSpace } from './text';
@@ -34,6 +34,43 @@ export function serializeMention(name: string, userId: string): string {
   }
   const clean = trimWhiteSpace(name.replace(LINE_BREAK, ' ').replace(CONTROL, ''));
   return `@[${clean.replace(ASCII_PUNCTUATION, '\\$&')}](user:${userId.toLowerCase()})`;
+}
+
+// Characters that break a line without being control characters (U+2028, U+2029), and invisible
+// formatting the server refuses in an image's description: the zero-width space, bidi marks,
+// embeddings, overrides and isolates, and the byte order mark. Joiners stay: emoji need them.
+const SEPARATORS = /[\u2028\u2029\t]/g;
+const INVISIBLE_FORMATTING = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+/** The longest description of an image placed in a post, in code points (the server's limit). */
+export const MAX_IMAGE_ALT_LENGTH = 300;
+
+/**
+ * An image's description as a placed image keeps it, and as the server accepts it: one line
+ * (line breaks and tabs become spaces), without control characters or invisible formatting, and
+ * trimmed. Composers clean what's typed with this, and keep the attachment's description the same.
+ */
+export function cleanImageAlt(alt: string): string {
+  return trimWhiteSpace(
+    alt.replace(LINE_BREAK, ' ').replace(SEPARATORS, ' ').replace(CONTROL, '').replace(INVISIBLE_FORMATTING, ''),
+  );
+}
+
+/**
+ * Writes an image block as Beacon Markdown: `![alt](attachment:<uuid>)`, with the alt text cleaned
+ * (see cleanImageAlt), every ASCII punctuation character in it backslash-escaped, and the UUID in
+ * lowercase. On a line of its own, parsing the result gives one image block with exactly the
+ * cleaned alt text, whatever characters it holds.
+ *
+ * @throws TypeError when `attachmentId` isn't a UUID in the 8-4-4-4-12 hexadecimal form (in any
+ * case). Attachment IDs come from the server, so that's a bug in the caller; written anyway, the
+ * image would show as its alt text.
+ */
+export function serializeImage(alt: string, attachmentId: string): string {
+  if (typeof attachmentId !== 'string' || !USER_ID.test(attachmentId)) {
+    throw new TypeError('serializeImage needs a UUID as the attachment ID');
+  }
+  return `![${cleanImageAlt(alt).replace(ASCII_PUNCTUATION, '\\$&')}](attachment:${attachmentId.toLowerCase()})`;
 }
 
 /** The mention or hashtag being typed at the caret. Indices are UTF-16 offsets into the text. */
