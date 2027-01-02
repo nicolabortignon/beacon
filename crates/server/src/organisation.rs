@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
 use tokio::io::AsyncReadExt;
+use tokio_util::io::ReaderStream;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -500,19 +501,23 @@ pub(crate) async fn logo(
     let Some(len) = store.size(&key).await.map_err(anyhow::Error::new)? else {
         return Err(ApiError::NotFound);
     };
-    let mut reader = store
+    let reader = store
         .read(&key, 0..len)
         .await
         .map_err(anyhow::Error::new)?
         .ok_or(ApiError::NotFound)?;
-    let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
-    reader
-        .read_to_end(&mut bytes)
-        .await
-        .map_err(anyhow::Error::new)?;
-    let mut response = Response::new(Body::from(bytes));
+    // Streamed from the store, as media is: never read whole for a request anyone can make.
+    let mut response = Response::new(Body::from_stream(ReaderStream::new(reader)));
     let response_headers = response.headers_mut();
     logo_caching(response_headers, etag);
+    response_headers.insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from_str(&len.to_string()).expect("digits"),
+    );
+    response_headers.insert(
+        header::CONTENT_DISPOSITION,
+        serve::content_disposition("inline", &row.served_name(variant)),
+    );
     response_headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(row.content_type_of(variant))

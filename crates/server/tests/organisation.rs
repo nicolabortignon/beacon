@@ -17,7 +17,7 @@ use beacon_server::media::sandbox::{WORKER_NAME, Worker};
 use common::accounts::{Call, TestApp, test_media};
 use common::body_bytes;
 use common::groups::{Person, answer, send_in_background, until_waiting_for_locks};
-use common::media::{PDF, SVG, claims_to_be, media_uri, phone_photo};
+use common::media::{PDF, SVG, claims_to_be, inline, media_uri, phone_photo};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -314,6 +314,14 @@ async fn a_logo_is_two_transparent_squares_served_to_anyone(db: PgPool) {
         assert_eq!(
             headers[header::CONTENT_SECURITY_POLICY],
             "default-src 'none'; sandbox"
+        );
+        assert_eq!(
+            headers[header::CONTENT_DISPOSITION],
+            inline("logo.webp").as_str()
+        );
+        assert_eq!(
+            headers[header::CONTENT_LENGTH],
+            bytes.len().to_string().as_str()
         );
         let square = decode_webp(&bytes);
         assert_eq!((square.width, square.height), (side, side), "{key}");

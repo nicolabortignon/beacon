@@ -280,7 +280,7 @@ fn content_range_unsatisfied(len: u64) -> HeaderValue {
 
 /// `inline` or `attachment` with the name twice (RFC 6266): an ASCII stand-in for old clients,
 /// and the exact name, percent-encoded as UTF-8 (RFC 8187), which browsers prefer.
-fn content_disposition(kind: &str, name: &str) -> HeaderValue {
+pub(crate) fn content_disposition(kind: &str, name: &str) -> HeaderValue {
     let ascii: String = name
         .chars()
         .map(|c| {
