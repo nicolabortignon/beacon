@@ -370,6 +370,7 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         Action::GroupMemberRemoved => &["userId", "role"],
         Action::GroupJoinedAsOrgAdmin => &["orgRole", "role", "requestId", "privacy"],
         Action::GroupRoleChanged => &["userId", "from", "to"],
+        Action::GroupReadAsOrgAdmin => &["orgRole", "privacy"],
         Action::GroupRequestApproved | Action::GroupRequestDeclined => &["requestId", "userId"],
         Action::GroupAdminAppointed => &["userId", "from", "automatic"],
         // Their only detail is the name.

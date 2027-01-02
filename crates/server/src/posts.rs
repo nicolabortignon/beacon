@@ -1140,8 +1140,10 @@ pub(crate) async fn create(
 /// A post
 ///
 /// A post the caller may read: any in open groups, and in closed and secret groups they're a
-/// member of; the organisation's owners and admins read them in every group. One a moderator removed answers `410 content_removed` to those who could read it,
-/// so they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
+/// member of; the organisation's owners and admins read them in every group (opening one in a
+/// secret group they aren't in is audited: `group.read_as_org_admin`, at most once an hour per
+/// group). One a moderator removed answers `410 content_removed` to those who could read it, so
+/// they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
 #[utoipa::path(
     get,
     path = "/v1/posts/{id}",

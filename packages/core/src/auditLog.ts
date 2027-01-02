@@ -33,6 +33,8 @@ export type AuditAction =
   | 'group.unarchived'
   | 'group.member_added'
   | 'group.joined_as_org_admin'
+  // Peacock: an owner or admin opened a secret group they aren't in (at most once an hour)
+  | 'group.read_as_org_admin'
   | 'group.member_removed'
   | 'group.role_changed'
   | 'group.request_approved'
@@ -84,6 +86,7 @@ export const AUDIT_ACTIONS = [
   'group.unarchived',
   'group.member_added',
   'group.joined_as_org_admin',
+  'group.read_as_org_admin',
   'group.member_removed',
   'group.role_changed',
   'group.request_approved',

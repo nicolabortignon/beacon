@@ -863,7 +863,8 @@ export interface paths {
          * A comment's replies
          * @description The replies to a comment the caller can read, oldest first, tombstones included in their
          *     place. A comment a moderator removed still lists its replies. Replies have no replies of
-         *     their own, so for a reply the list is empty.
+         *     their own, so for a reply the list is empty. An owner or admin reading a secret group they
+         *     aren't in is audited (`group.read_as_org_admin`, at most once an hour per group).
          */
         get: operations["listReplies"];
         put?: never;
@@ -1199,7 +1200,8 @@ export interface paths {
         /**
          * A group
          * @description A group the caller can see, with what they may do in it. The organisation's owners and
-         *     admins see every group, secret ones included.
+         *     admins see every group, secret ones included; an owner or admin opening a secret group they
+         *     aren't in is audited (`group.read_as_org_admin`, at most once an hour per group).
          */
         get: operations["getGroup"];
         put?: never;
@@ -1416,7 +1418,8 @@ export interface paths {
         /**
          * A group's posts
          * @description Posts in a group the caller may read. The first page (without `cursor`) also carries the
-         *     pinned posts, which `items` leaves out.
+         *     pinned posts, which `items` leaves out. An owner or admin reading a secret group they aren't
+         *     in is audited (`group.read_as_org_admin`, at most once an hour per group).
          */
         get: operations["listGroupPosts"];
         put?: never;
@@ -2171,8 +2174,10 @@ export interface paths {
         /**
          * A post
          * @description A post the caller may read: any in open groups, and in closed and secret groups they're a
-         *     member of; the organisation's owners and admins read them in every group. One a moderator removed answers `410 content_removed` to those who could read it,
-         *     so they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
+         *     member of; the organisation's owners and admins read them in every group (opening one in a
+         *     secret group they aren't in is audited: `group.read_as_org_admin`, at most once an hour per
+         *     group). One a moderator removed answers `410 content_removed` to those who could read it, so
+         *     they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
          */
         get: operations["getPost"];
         put?: never;
@@ -2211,7 +2216,9 @@ export interface paths {
          * @description The top-level comments of a post the caller can read: the newest page first, oldest first
          *     within each page. `olderCursor` loads the page before. Replies are loaded per comment with
          *     `GET /comments/{id}/replies`. A comment a moderator removed is listed in its place as a
-         *     tombstone (`removedByModerator`), with its replies still under it.
+         *     tombstone (`removedByModerator`), with its replies still under it. An owner or admin reading
+         *     a secret group they aren't in is audited (`group.read_as_org_admin`, at most once an hour per
+         *     group).
          */
         get: operations["listComments"];
         put?: never;
@@ -3211,7 +3218,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.photo_removed" | "user.password_changed" | "user.password_reset_link_created" | "user.password_reset_link_revoked" | "user.password_reset" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.photo_removed" | "user.password_changed" | "user.password_reset_link_created" | "user.password_reset_link_revoked" | "user.password_reset" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.read_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;

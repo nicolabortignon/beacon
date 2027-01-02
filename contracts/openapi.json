@@ -3809,7 +3809,7 @@
           "comments"
         ],
         "summary": "A comment's replies",
-        "description": "The replies to a comment the caller can read, oldest first, tombstones included in their\nplace. A comment a moderator removed still lists its replies. Replies have no replies of\ntheir own, so for a reply the list is empty.",
+        "description": "The replies to a comment the caller can read, oldest first, tombstones included in their\nplace. A comment a moderator removed still lists its replies. Replies have no replies of\ntheir own, so for a reply the list is empty. An owner or admin reading a secret group they\naren't in is audited (`group.read_as_org_admin`, at most once an hour per group).",
         "operationId": "listReplies",
         "parameters": [
           {
@@ -5514,7 +5514,7 @@
           "groups"
         ],
         "summary": "A group",
-        "description": "A group the caller can see, with what they may do in it. The organisation's owners and\nadmins see every group, secret ones included.",
+        "description": "A group the caller can see, with what they may do in it. The organisation's owners and\nadmins see every group, secret ones included; an owner or admin opening a secret group they\naren't in is audited (`group.read_as_org_admin`, at most once an hour per group).",
         "operationId": "getGroup",
         "parameters": [
           {
@@ -6595,7 +6595,7 @@
           "feeds"
         ],
         "summary": "A group's posts",
-        "description": "Posts in a group the caller may read. The first page (without `cursor`) also carries the\npinned posts, which `items` leaves out.",
+        "description": "Posts in a group the caller may read. The first page (without `cursor`) also carries the\npinned posts, which `items` leaves out. An owner or admin reading a secret group they aren't\nin is audited (`group.read_as_org_admin`, at most once an hour per group).",
         "operationId": "listGroupPosts",
         "parameters": [
           {
@@ -9175,7 +9175,7 @@
           "posts"
         ],
         "summary": "A post",
-        "description": "A post the caller may read: any in open groups, and in closed and secret groups they're a\nmember of; the organisation's owners and admins read them in every group. One a moderator removed answers `410 content_removed` to those who could read it,\nso they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.",
+        "description": "A post the caller may read: any in open groups, and in closed and secret groups they're a\nmember of; the organisation's owners and admins read them in every group (opening one in a\nsecret group they aren't in is audited: `group.read_as_org_admin`, at most once an hour per\ngroup). One a moderator removed answers `410 content_removed` to those who could read it, so\nthey can show that it was removed; to everyone else it's `not_found`, as a deleted post is.",
         "operationId": "getPost",
         "parameters": [
           {
@@ -9440,7 +9440,7 @@
           "comments"
         ],
         "summary": "A post's comments",
-        "description": "The top-level comments of a post the caller can read: the newest page first, oldest first\nwithin each page. `olderCursor` loads the page before. Replies are loaded per comment with\n`GET /comments/{id}/replies`. A comment a moderator removed is listed in its place as a\ntombstone (`removedByModerator`), with its replies still under it.",
+        "description": "The top-level comments of a post the caller can read: the newest page first, oldest first\nwithin each page. `olderCursor` loads the page before. Replies are loaded per comment with\n`GET /comments/{id}/replies`. A comment a moderator removed is listed in its place as a\ntombstone (`removedByModerator`), with its replies still under it. An owner or admin reading\na secret group they aren't in is audited (`group.read_as_org_admin`, at most once an hour per\ngroup).",
         "operationId": "listComments",
         "parameters": [
           {
@@ -13324,6 +13324,7 @@
           "group.unarchived",
           "group.member_added",
           "group.joined_as_org_admin",
+          "group.read_as_org_admin",
           "group.member_removed",
           "group.role_changed",
           "group.request_approved",

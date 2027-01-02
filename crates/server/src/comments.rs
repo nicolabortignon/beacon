@@ -463,7 +463,9 @@ fn reused_key() -> ApiError {
 /// The top-level comments of a post the caller can read: the newest page first, oldest first
 /// within each page. `olderCursor` loads the page before. Replies are loaded per comment with
 /// `GET /comments/{id}/replies`. A comment a moderator removed is listed in its place as a
-/// tombstone (`removedByModerator`), with its replies still under it.
+/// tombstone (`removedByModerator`), with its replies still under it. An owner or admin reading
+/// a secret group they aren't in is audited (`group.read_as_org_admin`, at most once an hour per
+/// group).
 #[utoipa::path(
     get,
     path = "/v1/posts/{id}/comments",
@@ -655,7 +657,8 @@ pub(crate) async fn create(
 ///
 /// The replies to a comment the caller can read, oldest first, tombstones included in their
 /// place. A comment a moderator removed still lists its replies. Replies have no replies of
-/// their own, so for a reply the list is empty.
+/// their own, so for a reply the list is empty. An owner or admin reading a secret group they
+/// aren't in is audited (`group.read_as_org_admin`, at most once an hour per group).
 #[utoipa::path(
     get,
     path = "/v1/comments/{id}/replies",

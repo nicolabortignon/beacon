@@ -196,7 +196,8 @@ pub struct GroupPostsPage {
 /// A group's posts
 ///
 /// Posts in a group the caller may read. The first page (without `cursor`) also carries the
-/// pinned posts, which `items` leaves out.
+/// pinned posts, which `items` leaves out. An owner or admin reading a secret group they aren't
+/// in is audited (`group.read_as_org_admin`, at most once an hour per group).
 #[utoipa::path(
     get,
     path = "/v1/groups/{id}/posts",

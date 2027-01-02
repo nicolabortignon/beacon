@@ -423,8 +423,8 @@ pub(crate) async fn load(
     Ok(Some(group))
 }
 
-/// The groups `ids` that `viewer` can see, as listed, in no particular order. Search loads its
-/// results with it.
+/// The groups `ids` that `viewer` can see (every live group, when they read every group), as
+/// listed, in no particular order. Search loads its results with it.
 pub(crate) async fn visible_summaries(
     conn: &mut PgConnection,
     viewer: &User,
@@ -875,7 +875,8 @@ pub(crate) async fn create(
 /// A group
 ///
 /// A group the caller can see, with what they may do in it. The organisation's owners and
-/// admins see every group, secret ones included.
+/// admins see every group, secret ones included; an owner or admin opening a secret group they
+/// aren't in is audited (`group.read_as_org_admin`, at most once an hour per group).
 #[utoipa::path(
     get,
     path = "/v1/groups/{id}",
