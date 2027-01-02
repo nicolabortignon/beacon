@@ -47,7 +47,7 @@ export type Upload = Attachment;
 /** One entry of `attachments` in post create and edit: display order is array order. */
 export interface AttachmentInput {
   id: string;
-  /** Images only: 0–1,000 code points on one line (300 for an image the body places). */
+  /** Images only: 0–1,000 code points on one line. */
   altText?: string;
 }
 
