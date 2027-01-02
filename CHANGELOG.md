@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Group, post and profile pages show their shape while they load, instead of a spinner.
+
+### Changed
+- While a group, a post or a profile loads in the web app, the page shows grey placeholders where its heading, details, tabs and posts will be, in place of a spinner in the middle of the page, so the content arrives where you're already looking. Screen readers hear "Loading group…" (or "Loading post…", "Loading profile…") once, as the page's heading, and on a post's page the heading keeps focus when the post arrives. Other pages keep the spinner while they load.
+
 ## [0.0.31] - 2027-01-01
 
 Chat on the web: your conversations, live, with unread counts on the Chat tab.
