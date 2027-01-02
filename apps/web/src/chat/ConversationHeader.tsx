@@ -21,10 +21,10 @@ import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {PersonAvatar} from '../ui/PersonAvatar';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useNavigate} from '@tanstack/react-router';
 import {useState} from 'react';
-import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {chatApi, conversationMembersQuery} from '../lib/chat';
 import {errorMessage} from '../lib/errors';
@@ -40,14 +40,14 @@ import {conversationSubtitle, otherPerson} from './conversationItem';
  * The top of a conversation's page.
  * - S2 gap (S2 1.9.0): no page header pattern to take whole; composed of S2 parts instead.
  * - Composes: S2 `Breadcrumbs` (Chat › the conversation, the way back up, as the playbook's §4.5
- *   has for pages below a section root), Beacon's `PageHeading` (S2 `Heading`), `Initials` (the
- *   person avatar until Canopus's shared one replaces it), S2 `ActionMenu`, `Dialog`,
+ *   has for pages below a section root), Beacon's `PageHeading` (S2 `Heading`), `PersonAvatar`
+ *   (the other person's photo or initials; a group's initials in grey), S2 `ActionMenu`, `Dialog`,
  *   `AlertDialog` and `ListView`.
  * - Tokens: `title-lg` for the title, Geist Mono 12/16 in `gray-700` for the line under it, gaps
  *   of 4 and 12.
  * - Behaviour: the title is the page's h1, focused after navigating; More actions is S2's menu
  *   button (arrow keys, Escape); dialogs trap and return focus (S2).
- * - Exit: an S2 page header or `PersonAvatar` in its slot.
+ * - Exit: an S2 page header.
  */
 const header = style({display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0});
 
@@ -87,7 +87,7 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
         </Breadcrumbs>
       </nav>
       <div className={row}>
-        <Initials name={title} id={other?.user.id} />
+        <PersonAvatar name={title} id={other?.user.id} photo={other?.user.photo ?? null} />
         <div className={titles}>
           <PageHeading styles={heading}>{title}</PageHeading>
           {line && <p className={subtitle}>{line}</p>}

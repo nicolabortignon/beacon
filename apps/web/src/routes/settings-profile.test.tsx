@@ -1,8 +1,18 @@
-import type {ProfileUpdate} from '@beacon/core';
-import {screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import type {ProfileUpdate, Upload, User} from '@beacon/core';
+import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {closeAllToasts} from '../lib/toast';
 import {member} from '../test/fixtures';
-import {json, type MockRoutes, problem} from '../test/mockApi';
+import {
+  json,
+  type MockRoutes,
+  NEXT_PHOTO,
+  noContent,
+  personPhoto,
+  problem,
+  withPhoto
+} from '../test/mockApi';
+import {type MockXhr, mockXhr} from '../test/mockXhr';
 import {renderApp} from '../test/renderApp';
 
 function renderProfileSettings(routes: MockRoutes = {}) {
@@ -113,5 +123,218 @@ describe('profile settings', () => {
     expect((await screen.findByRole('alert')).textContent).toContain(
       'Your profile wasn’t saved. Beacon ran into a problem.'
     );
+  });
+});
+
+describe('profile settings: your photo', () => {
+  let xhr: MockXhr;
+  beforeEach(() => {
+    closeAllToasts();
+    xhr = mockXhr();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  function renderPhotoSettings({you = member, routes = {}}: {you?: User; routes?: MockRoutes} = {}) {
+    return renderApp('/settings/profile', {
+      user: you,
+      routes: {'DELETE /api/v1/uploads/:id': () => noContent(), ...routes}
+    });
+  }
+
+  /** The section's file picker, once the page is there. */
+  async function filePicker(): Promise<HTMLInputElement> {
+    await screen.findByRole('heading', {level: 2, name: 'Profile photo'});
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error('no file picker');
+    return input;
+  }
+
+  function jpeg(name = 'me.jpg', size?: number): File {
+    const file = new File([new Uint8Array([0xff, 0xd8, 0xff])], name, {type: 'image/jpeg'});
+    if (size !== undefined) Object.defineProperty(file, 'size', {value: size});
+    return file;
+  }
+
+  /** The answer to `POST /uploads` for an image of `width` × `height`. */
+  function uploaded(width: number, height: number): Upload {
+    const id = '0192f1e4-0000-7000-8000-000000000001';
+    return {
+      id,
+      kind: 'image',
+      name: 'me.jpg',
+      contentType: 'image/jpeg',
+      size: 1234,
+      width,
+      height,
+      animated: false,
+      placeholder: null,
+      altText: '',
+      urls: {
+        full: `/api/v1/media/${id}/full`,
+        large: `/api/v1/media/${id}/large`,
+        thumb: `/api/v1/media/${id}/thumb`
+      }
+    };
+  }
+
+  const section = () =>
+    screen.getByRole('heading', {level: 2, name: 'Profile photo'}).closest('section') as HTMLElement;
+  const accountButton = () => screen.getByRole('button', {name: 'Account'});
+
+  it('shows your initials, what a photo can be, and Upload photo, above your details', async () => {
+    renderPhotoSettings();
+
+    await filePicker();
+    expect(within(section()).getByText('TM')).toBeDefined();
+    expect(
+      within(section()).getByText(
+        'JPEG, PNG, GIF or WebP, at least 128 pixels square, up to 20 MB. Photos are cropped to a square from the centre.'
+      )
+    ).toBeDefined();
+    expect(within(section()).getByRole('button', {name: 'Upload photo'})).toBeDefined();
+    expect(within(section()).queryByRole('button', {name: 'Remove photo…'})).toBeNull();
+    // Only the photo types are offered.
+    expect((await filePicker()).getAttribute('accept')).toBe(
+      'image/jpeg,image/png,image/gif,image/webp'
+    );
+    // Above the form's fields.
+    expect(
+      section().compareDocumentPosition(field('Name')) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('uploads a photo, makes it yours, and shows it at once, the header included', async () => {
+    const {user, api} = renderPhotoSettings();
+
+    await user.upload(await filePicker(), jpeg());
+    const upload = xhr.latest();
+    expect(upload.url).toMatch(/\/api\/v1\/uploads$/);
+    expect(upload.file?.name).toBe('me.jpg');
+    upload.progress(40, 100);
+    const progress = await screen.findByRole('progressbar', {name: 'Uploading your photo'});
+    expect(progress.getAttribute('aria-valuenow')).toBe('40');
+    // The button stays pending until the photo is set.
+    expect(
+      within(section()).getByRole('button', {name: 'Upload photo'}).getAttribute('data-pending')
+    ).toBe('true');
+    upload.respond(201, uploaded(800, 600));
+
+    expect(await screen.findByText('Photo updated')).toBeDefined();
+    expect(api.calls('PUT /api/v1/users/me/photo')[0]?.body).toEqual({
+      uploadId: uploaded(800, 600).id
+    });
+    await waitFor(() =>
+      expect(accountButton().querySelector('img')?.getAttribute('src')).toBe(NEXT_PHOTO.thumb)
+    );
+    expect(section().querySelector('img')?.getAttribute('src')).toBe(NEXT_PHOTO.large);
+    expect(within(section()).getByRole('button', {name: 'Change photo'})).toBeDefined();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('refuses files that can’t be photos before uploading them', async () => {
+    renderPhotoSettings();
+
+    fireEvent.change(await filePicker(), {
+      target: {files: [new File(['<svg/>'], 'me.svg', {type: 'image/svg+xml'})]}
+    });
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Choose a JPEG, PNG, GIF or WebP image.'
+    );
+    fireEvent.change(await filePicker(), {target: {files: [jpeg('big.jpg', 21 * 1024 * 1024)]}});
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain('Choose a photo of 20 MB or less.')
+    );
+    expect(xhr.requests).toHaveLength(0);
+  });
+
+  it('refuses an image too small once uploaded, and takes the upload back', async () => {
+    const {user, api} = renderPhotoSettings();
+
+    await user.upload(await filePicker(), jpeg());
+    xhr.latest().respond(201, uploaded(120, 400));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Choose a photo at least 128 pixels wide and tall.'
+    );
+    await waitFor(() => expect(api.calls('DELETE /api/v1/uploads/:id')).toHaveLength(1));
+    expect(api.calls('PUT /api/v1/users/me/photo')).toHaveLength(0);
+  });
+
+  it('shows the server’s reason when the photo is refused, and takes the upload back', async () => {
+    const {user, api} = renderPhotoSettings({
+      routes: {
+        'PUT /api/v1/users/me/photo': () =>
+          problem(422, 'validation_failed', {
+            errors: [{field: 'uploadId', message: 'This image couldn’t be processed.'}]
+          })
+      }
+    });
+
+    await user.upload(await filePicker(), jpeg());
+    xhr.latest().respond(201, uploaded(800, 600));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'This image couldn’t be processed.'
+    );
+    await waitFor(() => expect(api.calls('DELETE /api/v1/uploads/:id')).toHaveLength(1));
+    expect(accountButton().querySelector('img')).toBeNull();
+  });
+
+  it('says why the upload itself failed', async () => {
+    const {user} = renderPhotoSettings();
+
+    await user.upload(await filePicker(), jpeg());
+    xhr.latest().respond(413, {
+      type: 'about:blank',
+      title: 'upload_too_large',
+      status: 413,
+      code: 'upload_too_large'
+    });
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Choose a photo of 20 MB or less.'
+    );
+  });
+
+  it('removes your photo after asking, and your initials come back everywhere', async () => {
+    const {user, api} = renderPhotoSettings({you: withPhoto(member, 1)});
+
+    await filePicker();
+    expect(section().querySelector('img')?.getAttribute('src')).toBe(personPhoto(1).large);
+    expect(within(section()).getByRole('button', {name: 'Change photo'})).toBeDefined();
+    await user.click(within(section()).getByRole('button', {name: 'Remove photo…'}));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('Remove your photo?')).toBeDefined();
+    expect(within(dialog).getByText('Your initials show instead.')).toBeDefined();
+    await user.click(within(dialog).getByRole('button', {name: 'Remove photo'}));
+
+    expect(await screen.findByText('Photo removed')).toBeDefined();
+    expect(api.calls('DELETE /api/v1/users/me/photo')).toHaveLength(1);
+    await waitFor(() => expect(accountButton().querySelector('img')).toBeNull());
+    expect(within(section()).getByText('TM')).toBeDefined();
+    // Remove photo… is gone: focus moves to the way to add one again.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(section()).getByRole('button', {name: 'Upload photo'})
+      )
+    );
+  });
+
+  it('says when your photo couldn’t be removed', async () => {
+    const {user} = renderPhotoSettings({
+      you: withPhoto(member, 1),
+      routes: {'DELETE /api/v1/users/me/photo': () => new Response('Bad gateway', {status: 502})}
+    });
+
+    await filePicker();
+    await user.click(within(section()).getByRole('button', {name: 'Remove photo…'}));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Remove photo'})
+    );
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Your photo wasn’t removed. Beacon ran into a problem.'
+    );
+    expect(section().querySelector('img')?.getAttribute('src')).toBe(personPhoto(1).large);
   });
 });
