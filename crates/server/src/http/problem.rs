@@ -1,10 +1,13 @@
 //! Errors as RFC 9457 problem details (`application/problem+json`), with Beacon's `code`
 //! extension: a stable, machine-readable snake_case string that clients switch on.
 
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Serialize, Serializer};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 /// An RFC 9457 problem details response.
@@ -449,18 +452,97 @@ impl ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(error: sqlx::Error) -> Self {
-        Self::Internal(anyhow::Error::new(error))
+        match error {
+            sqlx::Error::PoolTimedOut => Self::pool_ran_dry(),
+            error => Self::Internal(anyhow::Error::new(error)),
+        }
     }
+}
+
+/// Seconds between warnings about a database pool that ran dry.
+const DRY_POOL_LOG_EVERY: i64 = 10;
+
+/// Counts the requests refused because the database pool ran dry, so an episode is logged once,
+/// then at most every [`DRY_POOL_LOG_EVERY`] seconds with how many were refused, rather than once
+/// per request while it lasts.
+struct DryPool {
+    /// When it was last logged, in Unix seconds.
+    logged_at: AtomicI64,
+    /// Refused since then.
+    refused: AtomicU64,
+}
+
+impl DryPool {
+    const fn new() -> Self {
+        Self {
+            logged_at: AtomicI64::new(0),
+            refused: AtomicU64::new(0),
+        }
+    }
+
+    /// Counts a refusal at `now` (Unix seconds). Returns how many to report when it's time to
+    /// log, this one included.
+    fn refused(&self, now: i64) -> Option<u64> {
+        self.refused.fetch_add(1, Ordering::Relaxed);
+        let logged_at = self.logged_at.load(Ordering::Relaxed);
+        if now.saturating_sub(logged_at) < DRY_POOL_LOG_EVERY {
+            return None;
+        }
+        self.logged_at
+            .compare_exchange(logged_at, now, Ordering::Relaxed, Ordering::Relaxed)
+            .ok()?;
+        Some(self.refused.swap(0, Ordering::Relaxed))
+    }
+}
+
+impl Default for DryPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+static DRY_POOL: DryPool = DryPool::new();
+
+impl ApiError {
+    /// `503 busy`: every database connection stayed busy for as long as the pool waits for one
+    /// (B4 of the load test). Clients come back after `Retry-After`; the episode is logged once.
+    fn pool_ran_dry() -> Self {
+        if let Some(refused) = DRY_POOL.refused(OffsetDateTime::now_utc().unix_timestamp()) {
+            tracing::warn!(
+                refused,
+                "the database pool ran dry: requests answer 503 busy until connections free up"
+            );
+        }
+        Self::Busy {
+            detail: "The server is busy. Try again in a few seconds.",
+            retry_after_secs: 5,
+        }
+    }
+}
+
+/// Whether `error` comes from the database pool running dry (`PoolTimedOut`) anywhere in its
+/// chain.
+fn ran_dry(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<sqlx::Error>(),
+            Some(sqlx::Error::PoolTimedOut)
+        )
+    })
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        if let Self::Internal(error) = &self {
+        let this = match self {
+            Self::Internal(error) if ran_dry(&error) => Self::pool_ran_dry(),
+            other => other,
+        };
+        if let Self::Internal(error) = &this {
             tracing::error!(error = format!("{error:#}"), "request failed");
         }
-        let mut response = self.problem().into_response();
+        let mut response = this.problem().into_response();
         let headers = response.headers_mut();
-        match self {
+        match this {
             Self::RateLimited { retry_after_secs }
             | Self::Throttled {
                 retry_after_secs, ..
@@ -599,6 +681,38 @@ mod tests {
         let body = json(response).await;
         assert_eq!(body["detail"], "Too busy.");
         assert_eq!(body["code"], "busy");
+    }
+
+    /// A database pool that ran dry (B4 of the load test) is `503 busy` with `Retry-After`,
+    /// whether it arrives as the `sqlx::Error` itself or inside another error's chain.
+    #[tokio::test]
+    async fn a_pool_that_ran_dry_is_busy_not_a_failure() {
+        let direct = ApiError::from(sqlx::Error::PoolTimedOut).into_response();
+        let wrapped = ApiError::Internal(
+            anyhow::Error::new(sqlx::Error::PoolTimedOut).context("loading the feed"),
+        )
+        .into_response();
+
+        for response in [direct, wrapped] {
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()[header::RETRY_AFTER], "5");
+            let body = json(response).await;
+            assert_eq!(body["code"], "busy");
+            assert!(!body["detail"].as_str().unwrap().is_empty(), "{body}");
+        }
+    }
+
+    /// Only the first refusal of an episode is logged, then at most one every 10 seconds,
+    /// saying how many there were.
+    #[test]
+    fn a_dry_pool_is_logged_once_per_episode() {
+        let dry = DryPool::default();
+
+        assert_eq!(dry.refused(1_000), Some(1));
+        assert_eq!(dry.refused(1_001), None);
+        assert_eq!(dry.refused(1_009), None);
+        assert_eq!(dry.refused(1_010), Some(3));
+        assert_eq!(dry.refused(1_011), None);
     }
 
     #[tokio::test]

@@ -1,4 +1,5 @@
-//! `GET /api/ready`: the database is reachable and migrated.
+//! `GET /api/ready`: the database is reachable and migrated. And what requests answer when the
+//! database's pool has run dry.
 //!
 //! The `#[sqlx::test]` tests need Postgres: with `deploy/compose.dev.yaml` running, set
 //! `DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon`. Each test gets a fresh database;
@@ -197,6 +198,38 @@ async fn ready_once_connected_and_migrated(pool: PgPool) {
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(body_json(response).await, json!({"status": "ready"}));
+}
+
+/// When every connection of the pool stays busy for longer than the pool waits (B4 of the load
+/// test), a request answers `503 busy` with `Retry-After`, in the usual problem shape, rather
+/// than failing with `500`.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_pool_that_runs_dry_answers_busy_with_retry_after(
+    _options: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_millis(200))
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let state = AppState::for_tests();
+    state.set_db(pool.clone()).unwrap();
+    let _busy = pool.acquire().await.unwrap();
+
+    let response = get(app(state), "/api/v1/setup").await;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "5");
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/problem+json"
+    );
+    let problem = body_json(response).await;
+    assert_eq!(problem["code"], "busy", "{problem}");
+    assert_eq!(problem["status"], 503);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
