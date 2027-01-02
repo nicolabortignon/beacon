@@ -18,12 +18,18 @@ const layout = style({
   gap: {default: 0, lg: 8}
 });
 
+// Above the page (below lg), the navigation's rows line up with the page's content edge, as the
+// page's fields and tables do: PageLayout's padding, 16 and 32 from md, and its 960px maximum.
+// Beside the page, it keeps 16 from the frame. Each side is written out at every breakpoint: a
+// `paddingStart` after `paddingX` replaces paddingX's start everywhere, and one with only an `lg`
+// value once left the rows flush with the frame below lg, 20px outside the content.
 const nav = style({
   width: {default: 'full', lg: 200},
+  maxWidth: 960,
   boxSizing: 'border-box',
-  paddingTop: {default: 16, lg: 32},
-  paddingX: {default: 16, lg: 0},
-  paddingStart: {lg: 16}
+  paddingTop: {default: 16, md: 32},
+  paddingStart: {default: 16, md: 32, lg: 16},
+  paddingEnd: {default: 16, md: 32, lg: 0}
 });
 
 /** Your own settings: a page per area, with their navigation beside them. */

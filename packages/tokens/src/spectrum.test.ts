@@ -13,6 +13,7 @@ import {
   radioSelectionIndicator,
   shadows,
   spacing,
+  switchControlWidth,
 } from './generated/spectrum';
 
 const CSS_COLOR = /^rgba?\(\d{1,3}, \d{1,3}, \d{1,3}(, (0|1|0?\.\d+))?\)$/;
@@ -41,6 +42,12 @@ describe('generated Spectrum tokens', () => {
     expect(controlSize.desktop).toEqual({ extraSmall: 12, small: 14, medium: 16, large: 18, extraLarge: 20 });
     expect(controlSize.mobile).toEqual({ extraSmall: 12, small: 18, medium: 20, large: 23, extraLarge: 25 });
     expect(radioSelectionIndicator).toBe(4);
+  });
+
+  it('has the switch track widths for both scales, wider than the track is tall', () => {
+    expect(switchControlWidth.desktop).toEqual({ small: 22, medium: 26, large: 30, extraLarge: 34 });
+    expect(switchControlWidth.mobile).toEqual({ small: 30, medium: 34, large: 38, extraLarge: 46 });
+    expect(switchControlWidth.mobile.medium).toBeGreaterThan(controlSize.mobile.medium);
   });
 
   it('has the opacity for disabled content that isn’t text', () => {

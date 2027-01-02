@@ -41,8 +41,13 @@ pub struct Extracted {
     /// lowercase scheme and a host mapped as URL parsers map it (NFKC, lowercase) and converted to
     /// punycode (see `href.rs`).
     pub links: Vec<String>,
-    /// What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed.
+    /// What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed. It's
+    /// the text of [`blocks`](Self::blocks) joined by `\n`, then trimmed.
     pub plain_text: String,
+    /// What a reader sees, block by block, in order: each paragraph, heading, tight list item and
+    /// code block, wherever it is (block quotes and lists have no text of their own). For
+    /// excerpts, which separate blocks and may treat headings differently.
+    pub blocks: Vec<Block>,
     /// Whether block quotes, lists and list items nest 20 levels deep, counting each of them.
     /// The clients' markdown-it hides content in such a post, so the server rejects it. The other
     /// fields then describe the post as written, including what markdown-it would hide.
@@ -59,6 +64,26 @@ pub struct Extracted {
     /// likely meant a new block, so the server rejects such a post. `extractBeaconMarkdown` reports
     /// the same line as `ambiguousIndentLine`.
     pub ambiguous_indent_line: Option<u32>,
+}
+
+/// One block of what a reader sees (see [`Extracted::blocks`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub kind: BlockKind,
+    /// Its text as in [`Extracted::plain_text`], line breaks as `\n`. Never empty, though it can
+    /// be only whitespace.
+    pub text: String,
+}
+
+/// What kind of block a [`Block`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockKind {
+    /// An ATX (`# Title`) or setext heading.
+    Heading,
+    /// A paragraph, the text of a tight list item, or raw HTML shown as text.
+    Paragraph,
+    /// A fenced or indented code block: its lines as written.
+    Code,
 }
 
 /// Extracts the mentions, hashtags and plain text of a Beacon Markdown post body, and whether its
@@ -396,6 +421,7 @@ struct Extractor<'a> {
     image: Option<Image>,
     code: Option<String>,
     in_html_block: bool,
+    in_heading: bool,
     /// Block quotes, lists and list items open around the current event.
     depth: usize,
     too_deep: bool,
@@ -412,7 +438,8 @@ struct Extractor<'a> {
     definitions: Vec<Definition>,
     next_definition: usize,
     ambiguous_indent_line: Option<u32>,
-    parts: Vec<String>,
+    /// Every block so far, empty ones included.
+    blocks: Vec<Block>,
     mentions: Vec<Uuid>,
     seen_mentions: HashSet<Uuid>,
     hashtags: Vec<String>,
@@ -432,6 +459,7 @@ impl<'a> Extractor<'a> {
             image: None,
             code: None,
             in_html_block: false,
+            in_heading: false,
             depth: 0,
             too_deep: false,
             quotes: 0,
@@ -442,7 +470,7 @@ impl<'a> Extractor<'a> {
             definitions,
             next_definition: 0,
             ambiguous_indent_line: None,
-            parts: Vec::new(),
+            blocks: Vec::new(),
             mentions: Vec::new(),
             seen_mentions: HashSet::new(),
             hashtags: Vec::new(),
@@ -694,6 +722,10 @@ impl<'a> Extractor<'a> {
                 self.flush();
                 self.in_html_block = true;
             }
+            Tag::Heading { .. } => {
+                self.flush();
+                self.in_heading = true;
+            }
             _ => self.flush(),
         }
     }
@@ -719,11 +751,15 @@ impl<'a> Extractor<'a> {
                 if code.ends_with('\n') {
                     code.pop();
                 }
-                self.parts.push(code);
+                self.push_block(BlockKind::Code, code);
             }
             TagEnd::HtmlBlock => {
                 self.flush();
                 self.in_html_block = false;
+            }
+            TagEnd::Heading(_) => {
+                self.flush();
+                self.in_heading = false;
             }
             _ => self.flush(),
         }
@@ -957,7 +993,16 @@ impl<'a> Extractor<'a> {
         }
         let mut plain = String::new();
         self.walk(&inline.root, false, &mut plain);
-        self.parts.push(plain);
+        let kind = if self.in_heading {
+            BlockKind::Heading
+        } else {
+            BlockKind::Paragraph
+        };
+        self.push_block(kind, plain);
+    }
+
+    fn push_block(&mut self, kind: BlockKind, text: String) {
+        self.blocks.push(Block { kind, text });
     }
 
     fn walk(&mut self, nodes: &[Node], in_link: bool, plain: &mut String) {
@@ -1002,13 +1047,13 @@ impl<'a> Extractor<'a> {
         self.check_definitions(usize::MAX);
         self.flush();
         if let Some(code) = self.code.take() {
-            self.parts.push(code);
+            self.push_block(BlockKind::Code, code);
         }
+        self.blocks.retain(|block| !block.text.is_empty());
         let joined = self
-            .parts
+            .blocks
             .iter()
-            .filter(|part| !part.is_empty())
-            .map(String::as_str)
+            .map(|block| block.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
         Extracted {
@@ -1016,6 +1061,7 @@ impl<'a> Extractor<'a> {
             hashtags: self.hashtags,
             links: self.links,
             plain_text: trim_white_space(&joined).to_owned(),
+            blocks: self.blocks,
             too_deep: self.too_deep,
             ambiguous_indent_line: self.ambiguous_indent_line,
         }

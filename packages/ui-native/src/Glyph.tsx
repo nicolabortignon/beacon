@@ -4,7 +4,7 @@
 import type { ColorValue } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-export type GlyphName = 'chevronRight' | 'search' | 'clear' | 'alert' | 'notice' | 'info' | 'checkCircle' | 'check' | 'asterisk';
+export type GlyphName = 'chevronRight' | 'search' | 'clear' | 'alert' | 'notice' | 'info' | 'checkCircle' | 'check' | 'send' | 'asterisk';
 
 export interface GlyphProps {
   name: GlyphName;
@@ -63,6 +63,8 @@ export function Glyph({ name, color, size = 20 }: GlyphProps) {
         </>
       )}
       {name === 'check' && <Path d="m5 10.5 3.25 3.25 6.75-7.5" />}
+      {/* An arrow pointing up, as the app's send icon. */}
+      {name === 'send' && <Path d="M10 16.25V3.75M4.75 9 10 3.75 15.25 9" />}
       {/* S2's necessity indicator (the `Asterisk` UI icon) after a required field's label. */}
       {name === 'asterisk' && <Path d="M10 4.5v11M5.24 7.25l9.52 5.5M5.24 12.75l9.52-5.5" />}
     </Svg>
