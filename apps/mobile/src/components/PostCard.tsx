@@ -14,11 +14,13 @@ import { PollView } from '@/components/engagement/PollView';
 import { PostEngagement } from '@/components/engagement/PostEngagement';
 import { Icon } from '@/components/Icon';
 import { PostMedia } from '@/components/media/PostMedia';
+import { useReportSheet } from '@/components/moderation/ReportSheet';
 import { announcementsStore, mayPublishAnnouncement } from '@/lib/announcements';
 import { appEvents } from '@/lib/events';
 import { postMenuActions, type PostMenuAction } from '@/lib/groups';
 import { deletePost, pinPost, unpinPost } from '@/lib/groupsApi';
 import { POST_SETTINGS_COPY, changePostSetting, postSettingsMarker, type PostSettingsAction } from '@/lib/postSettings';
+import { mayReport } from '@/lib/reports';
 import { useApi, useSession } from '@/lib/session';
 import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
 import { useShowFailure } from '@/lib/toast';
@@ -30,6 +32,7 @@ const MANAGE_LABELS: Readonly<Record<ManageAction, string>> = {
   pin: 'Pin post',
   unpin: 'Unpin post',
   announce: 'Make an announcement…',
+  report: 'Report post',
   delete: 'Delete post',
 };
 
@@ -38,6 +41,7 @@ const MANAGE_HINTS: Readonly<Record<ManageAction, string>> = {
   pin: 'Shows it at the top of the group’s posts',
   unpin: 'Returns it to its place among the group’s posts',
   announce: 'Pins it at the top of everyone’s Home until they acknowledge it',
+  report: 'Asks why, then tells the moderators',
   delete: 'Asks you to confirm first',
 };
 
@@ -56,13 +60,14 @@ function actionHint(action: PostMenuAction): string {
 
 /**
  * Opens a post's action sheet: the person's own settings (save, follow, mute, or their opposites),
- * then edit, pin or unpin and delete, as its viewer flags allow, and "Make an announcement…" on the
- * reader's own posts in the company group when they may publish.
+ * then edit, pin or unpin and delete, as its viewer flags allow, "Make an announcement…" on the
+ * reader's own posts in the company group when they may publish, and "Report post" on others' posts.
  */
 export function usePostMenu(): (post: Post) => void {
   const api = useApi();
   const router = useRouter();
   const showSheet = useActionSheet();
+  const openReport = useReportSheet();
   const userId = useSession().user?.id ?? null;
   const showToast = useShowToast();
   const showFailure = useShowFailure();
@@ -105,6 +110,9 @@ export function usePostMenu(): (post: Post) => void {
           case 'announce':
             router.push({ pathname: '/announcements/new', params: { postId: post.id } });
             return;
+          case 'report':
+            openReport({ kind: 'post', id: post.id });
+            return;
           case 'delete':
             Alert.alert(
               'Delete this post?',
@@ -123,7 +131,7 @@ export function usePostMenu(): (post: Post) => void {
       const mayAnnounce = mayPublishAnnouncement(post, userId, announcementsStore.snapshot());
       showSheet({
         title: `Post by ${post.author.displayName}`,
-        actions: postMenuActions(post, { mayAnnounce }).map((action) => ({
+        actions: postMenuActions(post, { mayAnnounce, mayReport: mayReport({ authorId: post.author.id }, userId) }).map((action) => ({
           key: action,
           label: actionLabel(action),
           destructive: action === 'delete',
@@ -132,7 +140,7 @@ export function usePostMenu(): (post: Post) => void {
         })),
       });
     },
-    [api, router, showSheet, userId, showToast, showFailure],
+    [api, router, showSheet, openReport, userId, showToast, showFailure],
   );
 }
 
