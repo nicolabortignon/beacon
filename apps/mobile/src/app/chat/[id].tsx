@@ -19,10 +19,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { ChatAttachments } from '@/components/chat/ChatAttachments';
 import { ChatBody } from '@/components/chat/ChatBody';
+import { AttachButton } from '@/components/composer/AttachButton';
+import { ComposerAttachments } from '@/components/composer/ComposerAttachments';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Icon } from '@/components/Icon';
 import { endsSession, isProblem } from '@/lib/api';
+import { nativeAttachmentDeps } from '@/lib/attachments/native';
+import { useComposerAttachments } from '@/lib/attachments/useComposerAttachments';
+import { outgoingAttachments, sendBlockedReason } from '@/lib/chat/attachments';
 import { leaveConversation } from '@/lib/chat/chatApi';
 import { conversationsStore } from '@/lib/chat/conversations';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
@@ -41,8 +46,10 @@ const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
  * A conversation: its messages, oldest at the top and the latest by the composer, opening at the
  * first unread one; new ones arrive live and older ones load as the reader scrolls up. Messages show
  * at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" and "Try again". Their
- * images and files show under them (images kept in memory only). The header's menu has "View
- * profile" in a one-to-one, and "People" and "Leave conversation…" in a group.
+ * images and files show under them (images kept in memory only). The composer attaches up to 10
+ * photos and files, as the post composer does: they upload as they're picked, Send waits for them,
+ * and a message may be only attachments. The header's menu has "View profile" in a one-to-one, and
+ * "People" and "Leave conversation…" in a group.
  */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -74,6 +81,20 @@ export default function ConversationScreen() {
     const attachments = attachmentsById.current.get(message.id);
     return attachments === undefined ? null : <ChatAttachments attachments={attachments} label={context.label} isOwn={message.isOwn} />;
   }, []);
+
+  // Photos and files for the next message, uploaded as they're picked, as the post composer does.
+  const attachments = useComposerAttachments(api, nativeAttachmentDeps);
+  const { items: attachmentItems, clearSent } = attachments;
+  const { send: sendMessage } = thread;
+  const send = useCallback(
+    (text: string) => {
+      // Send waits until every upload has finished, so all of them go; the outbox has them now.
+      const outgoing = outgoingAttachments(attachmentItems);
+      sendMessage(text, outgoing);
+      if (attachmentItems.length > 0) clearSent();
+    },
+    [attachmentItems, clearSent, sendMessage],
+  );
 
   // A message that wasn't sent is read out, with why; one the server turned down is explained too.
   useEffect(
@@ -213,6 +234,7 @@ export default function ConversationScreen() {
   }
 
   const disabledReason = removed ? NO_LONGER_IN_IT : (cannotSendReason(conversation) ?? undefined);
+  const canCompose = !removed && conversation.viewer.canSend;
   const olderFailure = thread.olderError === null ? null : apiErrorMessage(thread.olderError);
 
   return (
@@ -256,10 +278,14 @@ export default function ConversationScreen() {
       <ToastsAbove>
         <ChatComposer
           accessibilityLabel={`Message ${title}`}
-          onSend={thread.send}
+          onSend={send}
           maxLength={CHAT_LIMITS.messageMaxLength}
-          isDisabled={removed || !conversation.viewer.canSend}
+          isDisabled={!canCompose}
           disabledReason={disabledReason}
+          leadingAction={canCompose ? <AttachButton attachments={attachments} target="message" /> : undefined}
+          attachments={canCompose && attachmentItems.length > 0 ? <ComposerAttachments attachments={attachments} target="message" /> : undefined}
+          hasAttachments={attachments.summary.done > 0}
+          sendBlockedReason={sendBlockedReason(attachments.summary)}
           // Clear of the home indicator while the keyboard is down; above the keyboard it needn't be.
           style={{ paddingBottom: (keyboardVisible ? 0 : insets.bottom) + spacing[100] }}
         />
