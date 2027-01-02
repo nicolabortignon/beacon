@@ -2,9 +2,10 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {formatDateTime} from '../lib/format';
+import {sessionQueryKey} from '../lib/session';
 import {EDITOR_LOADS} from '../test/editorLoads';
 import {design, groupRefOf, owner, postFixture, summaryOf} from '../test/fixtures';
-import {json, noContent, problem} from '../test/mockApi';
+import {json, noContent, problem, reportRoutes} from '../test/mockApi';
 import {renderComponent} from '../test/renderComponent';
 import {PostCard} from './PostCard';
 
@@ -79,9 +80,12 @@ describe('PostCard', () => {
   });
 
   it('has only the reader’s own settings in its menu when the server allows nothing else', async () => {
-    const {user} = renderComponent(<PostCard post={postFixture(1)} />);
+    const {user, queryClient} = renderComponent(
+      <PostCard post={postFixture(1, {author: summaryOf(owner)})} />
+    );
+    await waitFor(() => expect(queryClient.getQueryData(sessionQueryKey)).toBeDefined());
 
-    await user.click(screen.getByRole('button', {name: 'Actions for the post by Theo Mensah'}));
+    await user.click(screen.getByRole('button', {name: 'Actions for the post by Maya Lindqvist'}));
 
     const menu = await screen.findByRole('menu');
     expect(within(menu).getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(
@@ -107,6 +111,62 @@ describe('PostCard', () => {
     await user.click(screen.getByRole('button', {name: /Actions/}));
 
     expect(manageItems(await screen.findByRole('menu'))).toEqual(['Edit', 'Pin', 'Delete…']);
+  });
+
+  it('offers Report… on someone else’s post, after the rest, and reports it', async () => {
+    const post = postFixture(1, {viewer: {canDelete: true}});
+    const {user, api} = renderComponent(<PostCard post={post} />, {routes: reportRoutes()});
+
+    await user.click(screen.getByRole('button', {name: 'Actions for the post by Theo Mensah'}));
+    const report = await screen.findByRole('menuitem', {name: 'Report…'});
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(
+      ['Your settings for this post', 'Manage the post', 'Report the post']
+    );
+    expect(manageItems(menu)).toEqual(['Delete…']);
+    await user.click(report);
+    const dialog = await screen.findByRole('dialog', {name: 'Report this post?'});
+    await user.click(within(dialog).getByRole('radio', {name: 'Spam'}));
+    await user.click(within(dialog).getByRole('button', {name: 'Report'}));
+
+    expect(await screen.findByText('Report sent')).toBeDefined();
+    expect(api.calls('POST /api/v1/posts/:id/report').map(call => call.params.id)).toEqual([
+      post.id
+    ]);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', {name: /Actions/}))
+    );
+  });
+
+  it('offers a fresh report dialog each time', async () => {
+    const {user} = renderComponent(<PostCard post={postFixture(1)} />);
+    const openReport = async () => {
+      await user.click(screen.getByRole('button', {name: /Actions/}));
+      await user.click(await screen.findByRole('menuitem', {name: 'Report…'}));
+      return screen.findByRole('dialog', {name: 'Report this post?'});
+    };
+
+    const first = await openReport();
+    await user.click(within(first).getByRole('radio', {name: 'Hate'}));
+    await user.click(within(first).getByRole('button', {name: 'Cancel'}));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const second = await openReport();
+
+    expect(
+      (within(second).getByRole('radio', {name: 'Hate'}) as HTMLInputElement).checked
+    ).toBe(false);
+  });
+
+  it('never offers Report on the reader’s own post', async () => {
+    const {user, queryClient} = renderComponent(
+      <PostCard post={postFixture(1, {author: summaryOf(owner), viewer: {canEdit: true}})} />
+    );
+    await waitFor(() => expect(queryClient.getQueryData(sessionQueryKey)).toBeDefined());
+
+    await user.click(screen.getByRole('button', {name: /Actions/}));
+
+    await screen.findByRole('menuitem', {name: 'Edit'});
+    expect(screen.queryByRole('menuitem', {name: 'Report…'})).toBeNull();
   });
 
   it('edits in place, then returns to the actions menu', async () => {
