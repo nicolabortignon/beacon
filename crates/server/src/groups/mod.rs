@@ -26,9 +26,7 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
-use crate::policy::{
-    self, Actor, GroupFacts, sql_can_see_group, sql_group_live, sql_required_for,
-};
+use crate::policy::{self, Actor, GroupFacts, sql_can_see_group, sql_group_live, sql_required_for};
 use crate::realtime::{self, Change, Scope};
 use crate::users::{self, OrgRole, User};
 use crate::{AppState, validate};

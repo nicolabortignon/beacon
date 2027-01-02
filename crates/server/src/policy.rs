@@ -477,8 +477,10 @@ pub fn restore_group(group: &GroupFacts, actor: &Actor) -> Decision {
 /// Making `group` required, changing who it's required for, or previewing either, from the
 /// console: owners and admins, on a group they can see. A secret group they aren't in is
 /// `NotFound`, as everywhere: its members are its own, and adding people would reveal it to them
-/// on an outsider's say-so. Never the company group, which everyone is in, nor an archived group
-/// (and a required group can't be archived: [`archive_required_group`]).
+/// on an outsider's say-so; so is a deleted group, as everywhere ([`see_group`]). Never the
+/// company group, which everyone is in, nor an archived group (and a required group can't be
+/// archived: [`archive_required_group`]). Deleting a required group is allowed: its requirement
+/// stays, inert (nobody joins a deleted group), and applies again once it's restored.
 pub fn require_group(group: &GroupFacts, actor: &Actor) -> Decision {
     allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
     see_group(group, actor)?;
@@ -493,9 +495,11 @@ pub fn require_group(group: &GroupFacts, actor: &Actor) -> Decision {
 /// Stopping a group's requirement from the console: owners and admins, on any group, a secret
 /// group they aren't in included. That reveals nothing (the console already shows that it's
 /// required, and nothing about whom), only relaxes a rule, and is the way out when no owner or
-/// admin is left in the group. Stopping a requirement there isn't changes nothing.
-pub fn stop_requiring(_group: &GroupFacts, actor: &Actor) -> Decision {
-    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)
+/// admin is left in the group. Stopping a requirement there isn't changes nothing. Not a deleted
+/// group, where every action but restoring is `NotFound`: its requirement waits for a restore.
+pub fn stop_requiring(group: &GroupFacts, actor: &Actor) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    unless_deleted(group)
 }
 
 /// Whether a group's requirement (`None`: it has none) covers a person: everyone, or only the
@@ -2504,6 +2508,8 @@ mod group_tests {
             "show_group_notification".into(),
             Box::new(|g, a| yes_or_no(show_group_notification(g, a))),
         );
+        add("require_group".into(), Box::new(require_group));
+        add("stop_requiring".into(), Box::new(stop_requiring));
         for flag in bools {
             add(
                 format!("edit_post {flag}"),
@@ -2583,7 +2589,9 @@ mod group_tests {
                                 group_role,
                             };
                             let console = label.starts_with("appoint_group_admin")
-                                || label.starts_with("oversee_privacy");
+                                || label.starts_with("oversee_privacy")
+                                || label == "require_group"
+                                || label == "stop_requiring";
                             let expected = if console && org_role == OrgRole::Member {
                                 'F'
                             } else {

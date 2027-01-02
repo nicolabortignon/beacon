@@ -188,17 +188,19 @@ export interface paths {
          *     or for a list of people, replacing the requirement it
          *     had. Everyone it covers who isn't a member is added as a member, now; they can't leave, and
          *     the group's admins can't remove them, until it's no longer required. Memberships are never
-         *     taken away: people taken off a list stay in the group. Not the company group, an archived
-         *     group, or a secret group the caller isn't in. Setting the requirement a group has, with
-         *     nobody to add, changes nothing.
+         *     taken away: people taken off a list stay in the group. Everyone added is told
+         *     (`required_group_added`). Not the company group, an archived group, a secret group the caller
+         *     isn't in, or a deleted group. Setting the requirement a group has, with nobody to add, changes
+         *     nothing.
          */
         put: operations["setGroupRequirement"];
         post?: never;
         /**
          * Stop requiring a group
          * @description The group is no longer required. Everyone stays in it, and can leave if they want. Also for a
-         *     secret group the caller isn't in, which reveals nothing. Stopping the requirement of a group
-         *     that isn't required changes nothing.
+         *     secret group the caller isn't in, which reveals nothing; not for a deleted group, whose
+         *     requirement waits for it to be restored. Stopping the requirement of a group that isn't
+         *     required changes nothing.
          */
         delete: operations["stopRequiringGroup"];
         options?: never;
@@ -240,7 +242,9 @@ export interface paths {
          * Restore a group
          * @description Brings a deleted group back exactly as it was: its members and their roles, posts, comments,
          *     saves, requests to join and announcements, archived if it was archived. Members are told
-         *     (`membership.changed` with their role). A deleted secret group the caller isn't in is
+         *     (`membership.changed` with their role). A required group's requirement applies again, so
+         *     whoever it covers who became active meanwhile is added, told and audited, as when they join
+         *     it by becoming active. A deleted secret group the caller isn't in is
          *     restored too, so it can't be stranded when whoever deleted it loses their role; the answer is
          *     its hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group
          *     that isn't deleted changes nothing. Audited (`group.restored`).
@@ -1515,7 +1519,8 @@ export interface paths {
          * Notifications
          * @description The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
          *     posts and comments, comments on their posts and on posts they follow, replies to their
-         *     comments, polls they voted in closing, and being made a group's admin. Only those they can
+         *     comments, polls they voted in closing, being made a group's admin, and being added to a
+         *     required group. Only those they can
          *     still read show: one about a deleted post or comment, in a group they can no longer read (or
          *     that's been deleted), or about a post they've muted, is left out (and not counted as unread).
          */
@@ -4034,7 +4039,7 @@ export interface components {
         Notification: {
             /**
              * @description Who did it: the author of the post or comment, whoever closed the poll (its author when it
-             *     closed by itself), or whoever appointed the recipient.
+             *     closed by itself), whoever appointed the recipient, or whoever required the group.
              */
             actor: components["schemas"]["UserSummary"];
             /**
@@ -4058,7 +4063,10 @@ export interface components {
              * @example Thanks @Ada Lovelace for the notes!
              */
             excerpt: string | null;
-            /** @description The group of the post it's about, or the group it's about (`group_admin_appointed`). */
+            /**
+             * @description The group of the post it's about, or the group it's about (`group_admin_appointed`,
+             *     `required_group_added`).
+             */
             group: components["schemas"]["GroupRef"];
             /** Format: uuid */
             id: string;
@@ -4066,7 +4074,7 @@ export interface components {
             /**
              * Format: uuid
              * @description The post it's about; `null` for a notification about the group itself
-             *     (`group_admin_appointed`), which leads to the group.
+             *     (`group_admin_appointed`, `required_group_added`), which leads to the group.
              */
             postId: string | null;
             /**
@@ -4085,7 +4093,7 @@ export interface components {
          * @description What a notification is about.
          * @enum {string}
          */
-        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment" | "group_admin_appointed";
+        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment" | "group_admin_appointed" | "required_group_added";
         /** @description A page of the caller's notifications. */
         NotificationsPage: {
             /** @description Newest first. */
@@ -5628,7 +5636,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            /** @description `not_found`: no such group, a secret group the caller isn't in, or a deleted group. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -5682,7 +5690,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            /** @description `not_found`: no such group, a secret group the caller isn't in, or a deleted group. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -5759,7 +5767,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`. */
+            /** @description `not_found`: no such group, or a deleted group. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -5822,7 +5830,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            /** @description `not_found`: no such group, a secret group the caller isn't in, or a deleted group. */
             404: {
                 headers: {
                     [name: string]: unknown;

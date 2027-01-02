@@ -133,7 +133,8 @@ export type NotificationKind =
   | 'comment_reply'
   | 'poll_closed'
   | 'followed_post_comment'
-  | 'group_admin_appointed';
+  | 'group_admin_appointed'
+  | 'required_group_added';
 
 /**
  * `notification.created`: you have a new notification. It carries nothing of its content:

@@ -721,7 +721,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "description": "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -745,7 +745,7 @@
           "admin"
         ],
         "summary": "Require a group",
-        "description": "Makes a group required, for everyone (every active person, and whoever becomes active later;\nnever across the sample line: real people for a real group, sample people for a sample group)\nor for a list of people, replacing the requirement it\nhad. Everyone it covers who isn't a member is added as a member, now; they can't leave, and\nthe group's admins can't remove them, until it's no longer required. Memberships are never\ntaken away: people taken off a list stay in the group. Not the company group, an archived\ngroup, or a secret group the caller isn't in. Setting the requirement a group has, with\nnobody to add, changes nothing.",
+        "description": "Makes a group required, for everyone (every active person, and whoever becomes active later;\nnever across the sample line: real people for a real group, sample people for a sample group)\nor for a list of people, replacing the requirement it\nhad. Everyone it covers who isn't a member is added as a member, now; they can't leave, and\nthe group's admins can't remove them, until it's no longer required. Memberships are never\ntaken away: people taken off a list stay in the group. Everyone added is told\n(`required_group_added`). Not the company group, an archived group, a secret group the caller\nisn't in, or a deleted group. Setting the requirement a group has, with nobody to add, changes\nnothing.",
         "operationId": "setGroupRequirement",
         "parameters": [
           {
@@ -801,7 +801,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "description": "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -855,7 +855,7 @@
           "admin"
         ],
         "summary": "Stop requiring a group",
-        "description": "The group is no longer required. Everyone stays in it, and can leave if they want. Also for a\nsecret group the caller isn't in, which reveals nothing. Stopping the requirement of a group\nthat isn't required changes nothing.",
+        "description": "The group is no longer required. Everyone stays in it, and can leave if they want. Also for a\nsecret group the caller isn't in, which reveals nothing; not for a deleted group, whose\nrequirement waits for it to be restored. Stopping the requirement of a group that isn't\nrequired changes nothing.",
         "operationId": "stopRequiringGroup",
         "parameters": [
           {
@@ -901,7 +901,7 @@
             }
           },
           "404": {
-            "description": "`not_found`.",
+            "description": "`not_found`: no such group, or a deleted group.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -993,7 +993,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "description": "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1039,7 +1039,7 @@
           "admin"
         ],
         "summary": "Restore a group",
-        "description": "Brings a deleted group back exactly as it was: its members and their roles, posts, comments,\nsaves, requests to join and announcements, archived if it was archived. Members are told\n(`membership.changed` with their role). A deleted secret group the caller isn't in is\nrestored too, so it can't be stranded when whoever deleted it loses their role; the answer is\nits hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group\nthat isn't deleted changes nothing. Audited (`group.restored`).",
+        "description": "Brings a deleted group back exactly as it was: its members and their roles, posts, comments,\nsaves, requests to join and announcements, archived if it was archived. Members are told\n(`membership.changed` with their role). A required group's requirement applies again, so\nwhoever it covers who became active meanwhile is added, told and audited, as when they join\nit by becoming active. A deleted secret group the caller isn't in is\nrestored too, so it can't be stranded when whoever deleted it loses their role; the answer is\nits hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group\nthat isn't deleted changes nothing. Audited (`group.restored`).",
         "operationId": "restoreGroup",
         "parameters": [
           {
@@ -6893,7 +6893,7 @@
           "notifications"
         ],
         "summary": "Notifications",
-        "description": "The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in\nposts and comments, comments on their posts and on posts they follow, replies to their\ncomments, polls they voted in closing, and being made a group's admin. Only those they can\nstill read show: one about a deleted post or comment, in a group they can no longer read (or\nthat's been deleted), or about a post they've muted, is left out (and not counted as unread).",
+        "description": "The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in\nposts and comments, comments on their posts and on posts they follow, replies to their\ncomments, polls they voted in closing, being made a group's admin, and being added to a\nrequired group. Only those they can\nstill read show: one about a deleted post or comment, in a group they can no longer read (or\nthat's been deleted), or about a post they've muted, is left out (and not counted as unread).",
         "operationId": "listNotifications",
         "parameters": [
           {
@@ -14739,7 +14739,7 @@
         "properties": {
           "actor": {
             "$ref": "#/components/schemas/UserSummary",
-            "description": "Who did it: the author of the post or comment, whoever closed the poll (its author when it\nclosed by itself), or whoever appointed the recipient."
+            "description": "Who did it: the author of the post or comment, whoever closed the poll (its author when it\nclosed by itself), whoever appointed the recipient, or whoever required the group."
           },
           "commentId": {
             "type": [
@@ -14771,7 +14771,7 @@
           },
           "group": {
             "$ref": "#/components/schemas/GroupRef",
-            "description": "The group of the post it's about, or the group it's about (`group_admin_appointed`)."
+            "description": "The group of the post it's about, or the group it's about (`group_admin_appointed`,\n`required_group_added`)."
           },
           "id": {
             "type": "string",
@@ -14786,7 +14786,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The post it's about; `null` for a notification about the group itself\n(`group_admin_appointed`), which leads to the group."
+            "description": "The post it's about; `null` for a notification about the group itself\n(`group_admin_appointed`, `required_group_added`), which leads to the group."
           },
           "readAt": {
             "type": [
@@ -14825,7 +14825,8 @@
           "comment_reply",
           "poll_closed",
           "followed_post_comment",
-          "group_admin_appointed"
+          "group_admin_appointed",
+          "required_group_added"
         ]
       },
       "NotificationsPage": {

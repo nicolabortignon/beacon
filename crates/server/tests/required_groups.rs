@@ -1,6 +1,7 @@
 //! Required groups (Gacrux): `GET`, `PUT` and `DELETE /admin/groups/{id}/requirement` and its
 //! preview; people it covers staying in the group; every path that makes someone active adding
-//! them to the groups required of them; and the races between them.
+//! them to the groups required of them; telling the people added; deleted groups; and the races
+//! between them.
 //!
 //! Needs Postgres: with `deploy/compose.dev.yaml` running, set
 //! `DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon`.
@@ -20,6 +21,9 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 const GROUPS: &str = "/api/v1/admin/groups";
+
+/// Nobody, as a list of people told.
+const NOBODY: [Uuid; 0] = [];
 
 fn requirement_uri(group: &Value) -> String {
     format!("{GROUPS}/{}/requirement", id_of(group))
@@ -168,6 +172,29 @@ async fn automatic_additions(app: &TestApp, group: &Value) -> Vec<(Option<Uuid>,
         })
         .map(|entry| (entry.actor_user_id, entry.details))
         .collect()
+}
+
+/// Who told `person` they'd been added to `group`, a required group: each notification's actor,
+/// oldest first.
+async fn told(app: &TestApp, person: Uuid, group: &Value) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "select actor_id from notifications where recipient_id = $1 and group_id = $2 \
+         and kind = 'required_group_added' order by created_at",
+    )
+    .bind(person)
+    .bind(id_of(group))
+    .fetch_all(&app.db)
+    .await
+    .unwrap()
+}
+
+fn delete_group(by: &Person, group: &Value) -> Call {
+    by.post(&format!("{GROUPS}/{}/delete", id_of(group)))
+        .json(json!({"confirmName": group["name"]}))
+}
+
+fn restore_group(by: &Person, group: &Value) -> Call {
+    by.post(&format!("{GROUPS}/{}/restore", id_of(group)))
 }
 
 /// Begins a transaction of the test's own holding an advisory lock (`class`, `key`) exclusively.
@@ -1291,6 +1318,202 @@ async fn sample_people_never_join_a_real_group_required_for_everyone(db: PgPool)
     );
 }
 
+// Telling the people added.
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn people_a_requirement_adds_are_told_and_nobody_else(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let cy = app.person("Cy Member", "member").await;
+    let sam = app.person("Sam Sample", "member").await;
+    make_sample(&app, sam.id).await;
+    let design = app.group(&cy, "Design", "open").await;
+
+    ok(&app, require_everyone(&ada, &design)).await;
+
+    // Everyone added, and only them: not Cy, a member already, nor Ada, who added herself.
+    assert_eq!(told(&app, mo.id, &design).await, [ada.id]);
+    assert_eq!(told(&app, owner.id, &design).await, [ada.id]);
+    assert_eq!(told(&app, cy.id, &design).await, NOBODY);
+    assert_eq!(told(&app, ada.id, &design).await, NOBODY);
+    assert_eq!(
+        role_in(&app, &design, ada.id).await.as_deref(),
+        Some("member")
+    );
+    let (_, page) = answer(app.send(mo.get("/api/v1/me/notifications")).await).await;
+    let item = &page["items"][0];
+    assert_eq!(item["kind"], "required_group_added", "{page}");
+    assert_eq!(item["actor"]["id"], json!(ada.id));
+    assert_eq!(
+        item["group"],
+        json!({"id": design["id"], "name": "Design", "privacy": "open"})
+    );
+    assert_eq!(
+        (&item["postId"], &item["commentId"], &item["excerpt"]),
+        (&Value::Null, &Value::Null, &Value::Null)
+    );
+    let (_, counts) = answer(app.send(mo.get("/api/v1/me/unread-counts")).await).await;
+    assert_eq!(counts["notifications"], 1);
+    let created: i64 = sqlx::query_scalar(
+        "select count(*) from realtime_outbox where user_id = $1 \
+         and kind = 'notification.created' and data->>'kind' = 'required_group_added'",
+    )
+    .bind(mo.id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(created, 1);
+
+    // A change that adds nobody tells nobody again.
+    ok(&app, require_people(&owner, &design, &[&mo, &cy])).await;
+    assert_eq!(told(&app, mo.id, &design).await, [ada.id]);
+
+    // Sample people added to a sample group aren't told.
+    let club = app.group(&owner, "Sample club", "open").await;
+    make_sample_group(&app, &club).await;
+    ok(&app, require_everyone(&owner, &club)).await;
+    assert_eq!(
+        role_in(&app, &club, sam.id).await.as_deref(),
+        Some("member")
+    );
+    assert_eq!(told(&app, sam.id, &club).await, NOBODY);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn people_who_join_a_required_group_later_are_told_who_required_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let dee = app.person("Dee Gone", "member").await;
+    let design = app.group(&mo, "Design", "open").await;
+    let crew = app.group(&mo, "Crew", "closed").await;
+    ok(&app, require_people(&owner, &crew, &[&dee])).await;
+    app.deactivate(&dee).await;
+    ok(&app, require_everyone(&ada, &design)).await;
+    let token = invite(&app, &owner, "grace@example.com").await;
+
+    let grace = accepted(&app, &token, "Grace Hopper").await;
+    reactivate(&app, &owner, dee.id).await;
+
+    // Whoever required each group, whoever made them active.
+    assert_eq!(told(&app, grace, &design).await, [ada.id]);
+    assert_eq!(told(&app, grace, &crew).await, NOBODY);
+    assert_eq!(told(&app, dee.id, &design).await, [ada.id]);
+    // Dee was told about Crew when it was required, and stayed in it while deactivated.
+    assert_eq!(told(&app, dee.id, &crew).await, [owner.id]);
+    let created: i64 = sqlx::query_scalar(
+        "select count(*) from realtime_outbox where user_id = $1 \
+         and kind = 'notification.created' and data->>'kind' = 'required_group_added'",
+    )
+    .bind(grace)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(created, 1);
+}
+
+// Deleted groups.
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_deleted_group_cant_be_required_and_its_requirement_waits_for_a_restore(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let mo = app.person("Mo Member", "member").await;
+    let dee = app.person("Dee Gone", "member").await;
+    let design = app.group(&mo, "Design", "open").await;
+    let old = app.group(&mo, "Old", "open").await;
+    app.deactivate(&dee).await;
+    ok(&app, require_everyone(&owner, &design)).await;
+    ok(&app, delete_group(&owner, &design)).await;
+    ok(&app, delete_group(&owner, &old)).await;
+
+    // Nothing about a requirement answers on a deleted group, as nothing else does.
+    for (group, call) in [
+        (&old, require_everyone(&owner, &old)),
+        (&design, require_everyone(&owner, &design)),
+        (
+            &design,
+            preview(&owner, &design, json!({"scope": "everyone"})),
+        ),
+        (&design, owner.get(&requirement_uri(&design))),
+        (&design, stop(&owner, &design)),
+        (&design, leave(&mo, &design)),
+    ] {
+        assert_eq!(
+            app.send(call).await.status(),
+            StatusCode::NOT_FOUND,
+            "{}",
+            group["name"]
+        );
+    }
+    // Its requirement stays, inert: the console says so, and offers only restoring.
+    assert_eq!(
+        stored(&app, &design).await,
+        Some(("everyone".to_owned(), vec![]))
+    );
+    let (_, page) = answer(
+        app.send(owner.get(&format!("{GROUPS}?state=deleted")))
+            .await,
+    )
+    .await;
+    let row = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == design["id"])
+        .unwrap();
+    assert_eq!(row["isRequired"], true, "{row}");
+    assert_eq!(row["viewer"]["canRequire"], false, "{row}");
+    assert_eq!(row["viewer"]["canStopRequiring"], false, "{row}");
+    // Nobody joins it meanwhile.
+    let token = invite(&app, &owner, "grace@example.com").await;
+    let grace = accepted(&app, &token, "Grace Hopper").await;
+    reactivate(&app, &owner, dee.id).await;
+    assert_eq!(role_in(&app, &design, grace).await, None);
+    assert_eq!(role_in(&app, &design, dee.id).await, None);
+    assert_eq!(told(&app, grace, &design).await, NOBODY);
+
+    // Restored, it's required again, of everyone: those who became active meanwhile join it,
+    // are told, and are recorded as added by the requirement.
+    ok(&app, restore_group(&owner, &design)).await;
+
+    assert_eq!(
+        role_in(&app, &design, grace).await.as_deref(),
+        Some("member")
+    );
+    assert_eq!(
+        role_in(&app, &design, dee.id).await.as_deref(),
+        Some("member")
+    );
+    assert_eq!(told(&app, grace, &design).await, [owner.id]);
+    assert_eq!(membership_events(&app, grace, &design).await, 1);
+    let mut added: Vec<Value> = automatic_additions(&app, &design)
+        .await
+        .into_iter()
+        .map(|(actor, details)| {
+            assert_eq!(actor, Some(owner.id));
+            details["userId"].clone()
+        })
+        .collect();
+    added.sort_by_key(|id| id.to_string());
+    let mut expected = vec![json!(grace), json!(dee.id)];
+    expected.sort_by_key(|id| id.to_string());
+    assert_eq!(added, expected);
+    assert_eq!(
+        code(app.send(leave(&mo, &design)).await).await,
+        (StatusCode::CONFLICT, json!("required_group"))
+    );
+    // Restoring a group that isn't required adds nobody.
+    ok(&app, restore_group(&owner, &old)).await;
+    assert_eq!(role_in(&app, &old, grace).await, None);
+}
+
 // Races: each queues requests behind a lock the test holds, then lets go.
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -1575,5 +1798,17 @@ async fn requiring_everyone_of_3000_people(db: PgPool) {
     .unwrap();
     assert_eq!(events, 2999);
     assert_eq!(app.audit("group.required_set").await.len(), 1);
+    // Everyone added is told, but the owner, who added themselves.
+    let (notified, announced): (i64, i64) = sqlx::query_as(
+        "select (select count(*) from notifications \
+                 where group_id = $1 and kind = 'required_group_added'), \
+                (select count(*) from realtime_outbox \
+                 where kind = 'notification.created' and data->>'kind' = 'required_group_added')",
+    )
+    .bind(id_of(&design))
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!((notified, announced), (2998, 2998));
     println!("preview {preview_took:?}, requiring everyone of 3,000 people {took:?}");
 }

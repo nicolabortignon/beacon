@@ -51,7 +51,7 @@ use crate::notifications;
 use crate::page::{self, Cursor};
 use crate::policy::{self, Actor, GroupFacts, sql_group_live, sql_privacy_shows_group};
 use crate::realtime::{self, Change, Scope};
-use crate::required_groups::RequiredScope;
+use crate::required_groups::{self, RequiredScope};
 use crate::users::{self, OrgRole, UserSummary};
 use crate::{AppState, search};
 
@@ -1149,7 +1149,9 @@ pub(crate) async fn delete(
 ///
 /// Brings a deleted group back exactly as it was: its members and their roles, posts, comments,
 /// saves, requests to join and announcements, archived if it was archived. Members are told
-/// (`membership.changed` with their role). A deleted secret group the caller isn't in is
+/// (`membership.changed` with their role). A required group's requirement applies again, so
+/// whoever it covers who became active meanwhile is added, told and audited, as when they join
+/// it by becoming active. A deleted secret group the caller isn't in is
 /// restored too, so it can't be stranded when whoever deleted it loses their role; the answer is
 /// its hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group
 /// that isn't deleted changes nothing. Audited (`group.restored`).
@@ -1206,6 +1208,8 @@ pub(crate) async fn restore(
         )
         .await?;
         tell_members(&mut tx, group.id, true).await?;
+        // A required group's requirement applies again: whoever became active meanwhile joins.
+        required_groups::restored(&mut tx, group.id, auth.user.id, auth.meta.ip).await?;
     }
     let shown = load(&mut tx, group.id, auth.user.id, org_role).await?;
     tx.commit().await?;
