@@ -1,6 +1,6 @@
 {
   "name": "@beacon/tokens",
-  "version": "0.0.57",
+  "version": "0.0.58",
   "private": true,
   "description": "Beacon design tokens: Spectrum 2 values resolved for light/dark and desktop/mobile, plus Beacon's type ramp.",
   "type": "module",

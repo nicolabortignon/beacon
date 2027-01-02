@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.58] - 2027-01-02
+
 Profile photos: add, change or remove yours from Edit profile on the web or in the mobile app, and it shows wherever your initials did; group chats show their members' faces (Canopus, part 4).
 
 ### Added
