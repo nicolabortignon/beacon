@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.53] - 2027-01-02
+
+Saved posts open from the account menu only, not from a button on your own profile.
+
+### Changed
+- Your own profile no longer has a Saved posts button beside Edit profile: Saved is in the account menu at the top right, as before, and on the Me page on narrow screens.
+
 ## [0.0.52] - 2027-01-02
 
 The mobile app is built with patched versions of three libraries that had known flaws (Hadar, security baseline).

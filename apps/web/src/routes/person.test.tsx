@@ -108,11 +108,11 @@ describe('person page', () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
-  it('offers to edit only your own profile, and your saved posts', async () => {
+  it('offers to edit only your own profile; saved posts are in the account menu, not here', async () => {
     renderPerson(owner.id);
     const edit = await screen.findByRole('link', {name: 'Edit profile'});
     expect(edit.getAttribute('href')).toBe('/settings/profile');
-    expect(screen.getByRole('link', {name: 'Saved posts'}).getAttribute('href')).toBe('/saved');
+    expect(screen.queryByRole('link', {name: 'Saved posts'})).toBeNull();
   });
 
   it('has no edit or saved posts link on someone else’s profile', async () => {
