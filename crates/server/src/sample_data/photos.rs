@@ -509,28 +509,130 @@ mod tests {
         assert!(total < 1024 * 1024, "{total} bytes");
     }
 
-    #[test]
-    fn the_credits_name_every_photo_and_who_it_may_go_to() {
-        let credits = include_str!("photos/CREDITS.md");
-        let rows: BTreeMap<String, String> = credits
-            .lines()
-            .filter_map(|line| {
-                let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-                let file = cells.get(1)?.strip_prefix('`')?.strip_suffix(".jpg`")?;
-                Some((file.to_owned(), (*cells.get(5)?).to_owned()))
-            })
+    /// The Picsum ID a bundled photo was downloaded as, which Picsum writes into its Exif
+    /// ("Picsum ID: 64").
+    fn picsum_id(jpeg: &[u8]) -> Option<String> {
+        const MARK: &[u8] = b"Picsum ID: ";
+        let at = jpeg.windows(MARK.len()).position(|window| window == MARK)? + MARK.len();
+        let digits: String = jpeg[at..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .map(|&byte| char::from(byte))
             .collect();
+        (!digits.is_empty()).then_some(digits)
+    }
 
-        assert_eq!(rows.len(), BUNDLED.len(), "{rows:?}");
-        for (n, photo) in BUNDLED.iter().enumerate() {
+    /// What's wrong with `credits` (the text of `photos/CREDITS.md`): every row of its table must
+    /// credit the bundled photo of its place, in order and once each, with five cells: the file,
+    /// the Picsum ID written into that file, the photographer, the photo's page on Unsplash (no
+    /// two the same), and who it may go to, as [`BUNDLED`] says.
+    fn credits_problems(credits: &str) -> Vec<String> {
+        let mut problems = Vec::new();
+        let rows: Vec<Vec<&str>> = credits
+            .lines()
+            .filter(|line| line.starts_with("| `"))
+            .map(|line| line.trim_matches('|').split('|').map(str::trim).collect())
+            .collect();
+        if rows.len() != BUNDLED.len() {
+            problems.push(format!("{} rows for {} photos", rows.len(), BUNDLED.len()));
+        }
+        let mut ids = BTreeSet::new();
+        let mut pages = BTreeSet::new();
+        for (n, (row, photo)) in rows.iter().zip(&BUNDLED).enumerate() {
+            let file = format!("`{:02}.jpg`", n + 1);
+            let &[named, id, photographer, source, shows] = row.as_slice() else {
+                problems.push(format!("row {}: not five cells: {row:?}", n + 1));
+                continue;
+            };
+            if named != file {
+                problems.push(format!("row {}: {named}, not {file}", n + 1));
+            }
+            if picsum_id(photo.bytes).as_deref() != Some(id) {
+                problems.push(format!("{file}: Picsum ID {id:?}, not the file's"));
+            }
+            if !ids.insert(id) {
+                problems.push(format!("{file}: Picsum ID {id} twice"));
+            }
+            if photographer.is_empty() || photographer.chars().any(char::is_control) {
+                problems.push(format!("{file}: photographer {photographer:?}"));
+            }
+            let page = source
+                .strip_prefix("<https://unsplash.com/photos/")
+                .and_then(|rest| rest.strip_suffix('>'))
+                .filter(|page| {
+                    !page.is_empty()
+                        && page
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                });
+            match page {
+                None => problems.push(format!("{file}: source {source:?}")),
+                Some(page) if !pages.insert(page) => {
+                    problems.push(format!("{file}: source {source} twice"));
+                }
+                Some(_) => {}
+            }
             let expected = match photo.shows {
                 Shows::Woman => "a woman",
                 Shows::Man => "a man",
                 Shows::Anyone => "anyone",
             };
-            assert_eq!(rows[&format!("{:02}", n + 1)], expected, "photo {}", n + 1);
+            if shows != expected {
+                problems.push(format!("{file}: for {shows:?}, not {expected:?}"));
+            }
         }
-        assert!(credits.contains("https://unsplash.com/license"));
+        if !credits.contains("https://unsplash.com/license") {
+            problems.push("no link to the Unsplash Licence".to_owned());
+        }
+        problems
+    }
+
+    #[test]
+    fn the_credits_name_every_photo_its_photographer_its_source_and_who_it_may_go_to() {
+        let credits = include_str!("photos/CREDITS.md");
+        assert_eq!(credits_problems(credits), Vec::<String>::new());
+
+        // And the check refuses credits with a row twice, or a cell wrong.
+        let row = |file: &str| {
+            credits
+                .lines()
+                .find(|line| line.starts_with(&format!("| `{file}.jpg`")))
+                .unwrap()
+        };
+        let (second, third) = (row("02"), row("03"));
+        let changed = |from: &str, to: &str| credits.replacen(from, to, 1);
+        for (what, wrong) in [
+            (
+                "a row twice",
+                changed(second, &format!("{second}\n{second}")),
+            ),
+            ("a row in place of another", changed(third, second)),
+            ("a row missing", changed(&format!("{second}\n"), "")),
+            ("another Picsum ID", changed("| 633 |", "| 634 |")),
+            ("no photographer", changed("| Doug Robichaud |", "|  |")),
+            (
+                "another site",
+                changed(
+                    "<https://unsplash.com/photos/C4ny6HRtBZI>",
+                    "<https://example.com/>",
+                ),
+            ),
+            (
+                "a source twice",
+                changed(
+                    "<https://unsplash.com/photos/C4ny6HRtBZI>",
+                    "<https://unsplash.com/photos/AHBiSKaENwc>",
+                ),
+            ),
+            ("a cell missing", changed("| Doug Robichaud ", "")),
+            (
+                "the wrong people",
+                changed("| a woman |\n| `03.jpg`", "| anyone |\n| `03.jpg`"),
+            ),
+        ] {
+            assert_ne!(wrong, credits, "{what}: the change applies");
+            assert!(!credits_problems(&wrong).is_empty(), "{what}");
+        }
     }
 
     /// What the media worker would make of a bundled photo, without the worker: two squares.
