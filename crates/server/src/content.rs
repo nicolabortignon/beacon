@@ -5,7 +5,9 @@
 //! Also the rule excerpts share for putting what a reader sees on one line ([`excerpt_lines`]):
 //! announcement banners, notifications and conversation previews.
 
-pub use beacon_content::{BlockKind, Extracted, extract, hashtag_spans, normalise_hashtag};
+pub use beacon_content::{
+    BlockKind, Extracted, PlacedImage, extract, hashtag_spans, normalise_hashtag,
+};
 
 /// What joins two lines of an excerpt when the first doesn't end in a [`PAUSES`] character.
 const SEPARATOR: &str = " · ";

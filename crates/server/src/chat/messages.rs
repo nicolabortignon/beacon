@@ -50,7 +50,9 @@ pub struct ConversationMessagesPage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SendMessageRequest {
     /// Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,
-    /// mentioning at most 50 people and using at most 30 hashtags.
+    /// mentioning at most 50 people and using at most 30 hashtags. Only posts place images in
+    /// their text: an image block (`![alt text](attachment:<id>)` on a line of its own) is
+    /// `validation_failed` on `body`.
     #[schema(
         example = "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
     )]

@@ -92,15 +92,16 @@ struct Candidate {
 
 /// Locks the items `wanted` names until the transaction ends, and checks that each can be on
 /// `post` (`None` while it's being created): an upload of `owner`'s that no post has, or one of
-/// `post`'s own attachments. Only images take a description.
+/// `post`'s own attachments. Only images take a description. Returns `wanted` with each one's
+/// kind, for the checks of the images a post's body places.
 pub(crate) async fn check_uploads(
     conn: &mut PgConnection,
     owner: Uuid,
     post: Option<Uuid>,
     wanted: &[Wanted],
-) -> Result<(), ApiError> {
+) -> Result<Vec<Listed>, ApiError> {
     if wanted.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let ids: Vec<Uuid> = wanted.iter().map(|wanted| wanted.id).collect();
     // In ID order, so two posts taking overlapping uploads can't wait for each other.
@@ -117,6 +118,7 @@ pub(crate) async fn check_uploads(
     .map(|candidate| (candidate.media.id, candidate))
     .collect();
     let mut errors = Vec::new();
+    let mut listed = Vec::with_capacity(wanted.len());
     for (n, wanted) in wanted.iter().enumerate() {
         let usable = candidates.get(&wanted.id).filter(|candidate| {
             let media = &candidate.media;
@@ -136,11 +138,15 @@ pub(crate) async fn check_uploads(
                     "Only images can have a description.",
                 ));
             }
-            Some(_) => {}
+            Some(candidate) => listed.push(Listed {
+                id: wanted.id,
+                kind: candidate.media.kind,
+                alt_text: wanted.alt_text.clone(),
+            }),
         }
     }
     if errors.is_empty() {
-        Ok(())
+        Ok(listed)
     } else {
         Err(ApiError::Validation(errors))
     }
@@ -241,6 +247,32 @@ pub(crate) async fn of_posts<'e>(
             .push(row.media.into_attachment(row.alt_text));
     }
     Ok(attachments)
+}
+
+/// One of a post's attachments, as the checks of the images its body places and its search text
+/// need it.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub(crate) struct Listed {
+    #[sqlx(rename = "media_id")]
+    pub id: Uuid,
+    #[sqlx(try_from = "String")]
+    pub kind: AttachmentKind,
+    pub alt_text: String,
+}
+
+/// `post`'s attachments, in display order.
+pub(crate) async fn listed<'e>(
+    db: impl PgExecutor<'e>,
+    post: Uuid,
+) -> Result<Vec<Listed>, sqlx::Error> {
+    sqlx::query_as(
+        "select pa.media_id, m.kind, pa.alt_text \
+         from post_attachments pa join media m on m.id = pa.media_id \
+         where pa.post_id = $1 order by pa.position",
+    )
+    .bind(post)
+    .fetch_all(db)
+    .await
 }
 
 /// The IDs of `post`'s attachments, in display order.
