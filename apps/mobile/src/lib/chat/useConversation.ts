@@ -1,25 +1,33 @@
 // One conversation against React and the network: the conversation and its newest messages, older
-// pages as the reader scrolls up, messages as they arrive and as moderators remove them (the realtime
-// routing's chat signals), the reader's own from the outbox, marking read while it's on screen, and
-// checks of the newest page when the app comes back from the background, on `resync`, and every 15
-// seconds while the stream isn't live (every five minutes while it is).
+// pages as the reader scrolls up, messages as they arrive and as they're edited, deleted or reacted
+// to (the realtime routing's chat signals), the reader's own from the outbox, marking read while it's
+// on screen, and checks of the newest page when the app comes back from the background, on `resync`,
+// and every 15 seconds while the stream isn't live (every five minutes while it is). The reader's own
+// actions (Bellatrix): reacting and deleting show at once and go back if the server refuses; editing
+// shows once the server has it; replies go through the outbox with the message they answer; a quoted
+// message is looked for in older pages.
 
-import type { Attachment, Conversation, ConversationMessage } from '@beacon/core';
+import { chatExcerpt, type Attachment, type Conversation, type ConversationMessage, type ReactionSummary, type ReactionType } from '@beacon/core';
 import type { ChatMessage } from '@beacon/ui-native';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import { isProblem, type ApiClient, type ApiError } from '../api';
+import { isProblem, type ApiClient, type ApiError, type ApiResult } from '../api';
 import { useLivePollInterval } from '../live/context';
 import { deleteUpload } from '../mediaApi';
 import type { PhotoSource } from '../media/urls';
 import { notificationsStore, type NotificationsStore } from '../notifications';
-import { getConversation, listMessages, markConversationRead } from './chatApi';
+import { deleteMessage, editMessage, getConversation, listMessages, markConversationRead, removeMessageReaction, setMessageReaction } from './chatApi';
 import { conversationsStore, type ConversationsStore } from './conversations';
 import {
   appendMessage,
   lastReadAtOpen,
+  locallyChanged,
   mergeNewest,
+  messagesWithEdit,
+  messagesWithMessage,
+  messagesWithOwnReaction,
+  messagesWithReactions,
   messagesWithRemoval,
   prependOlder,
   threadMessages,
@@ -27,12 +35,15 @@ import {
   type Reader,
   type ThreadMessages,
 } from './model';
-import { chatOutbox, pendingIn, type ChatSendFailure, type Outbox } from './outbox';
+import { chatOutbox, pendingIn, type ChatSendFailure, type Outbox, type PendingReply } from './outbox';
 import { createReadMarker, type ReadMarker } from './readMarker';
 import { chatSignals, openConversations, type ChatSignals, type OpenConversations } from './signals';
 
 /** How often an open conversation checks its newest messages while the stream isn't live. */
 export const CONVERSATION_REFRESH_MS = 15_000;
+
+/** The most older pages `findMessage` loads looking for a quoted message (250 messages at 50 a page). */
+export const FIND_MESSAGE_PAGES = 5;
 
 export interface ConversationDependencies {
   readonly store?: ConversationsStore;
@@ -42,6 +53,10 @@ export interface ConversationDependencies {
   readonly counts?: Pick<NotificationsStore, 'beginMutation' | 'setCounts'>;
   /** Loads the authors' photos for the avatars beside their messages (the app's `usePhotoSource`); initials without it. */
   readonly photoSource?: PhotoSource;
+  /** The reader's reaction went through, as it finally is (null: none), for screen readers. */
+  readonly onReacted?: (reaction: ReactionType | null) => void;
+  /** The reader's reaction didn't go through: it's back to the server's. */
+  readonly onReactionFailed?: (error: ApiError) => void;
 }
 
 type Loaded = { readonly conversation: Conversation; readonly thread: ThreadMessages };
@@ -63,6 +78,11 @@ export interface ConversationThread {
   readonly bodies: ReadonlyMap<string, string>;
   /** The attachments of each message that has some, by its id in the thread (none once it's deleted). */
   readonly attachments: ReadonlyMap<string, readonly Attachment[]>;
+  /**
+   * The server's messages by id, as the reader sees them (with their own deletions and reactions on
+   * their way): what the message actions work on. Messages still in the outbox aren't here.
+   */
+  readonly messageById: ReadonlyMap<string, ConversationMessage>;
   readonly hasOlder: boolean;
   readonly isLoadingOlder: boolean;
   /** Why the last page of older messages didn't load; null otherwise. Cleared by trying again. */
@@ -72,8 +92,25 @@ export interface ConversationThread {
   readonly lastReadMessageId: string | undefined;
   /** The reader left or was removed while it was open. */
   readonly removed: boolean;
-  /** Sends a message: its text (`''` with attachments only) and its finished uploads, in order. */
-  readonly send: (text: string, attachments?: readonly Attachment[]) => void;
+  /**
+   * Sends a message: its text (`''` with attachments only), its finished uploads in order, and the
+   * message it replies to.
+   */
+  readonly send: (text: string, attachments?: readonly Attachment[], replyTo?: PendingReply | null) => void;
+  /**
+   * The reader's reaction to a message (null takes it back): shown at once, sent one request at a
+   * time with the latest choice, and back to the server's if it fails (`onReactionFailed`).
+   */
+  readonly react: (messageId: string, reaction: ReactionType | null) => void;
+  /** Edits one of the reader's messages: shown once the server has it, which answers with why not otherwise. */
+  readonly edit: (messageId: string, body: string) => Promise<ApiResult<ConversationMessage>>;
+  /** Deletes one of the reader's messages: a tombstone at once, the message back if the server refuses. */
+  readonly remove: (messageId: string) => Promise<ApiResult<void>>;
+  /**
+   * Whether a message (a reply's quoted message) is loaded, loading up to 5 older pages to find it.
+   * Resolves once it's among the messages, or it isn't in those pages.
+   */
+  readonly findMessage: (messageId: string) => Promise<boolean>;
   /** A failed message's failure, by its id in the thread. */
   readonly failureOf: (localId: string) => ChatSendFailure | null;
   readonly retry: (localId: string) => void;
@@ -99,7 +136,17 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
   const [removed, setRemoved] = useState(false);
   const [lastReadMessageId, setLastReadMessageId] = useState<string | undefined>(undefined);
   const [isLoadingOlder, setLoadingOlder] = useState(false);
+  const loadingOlder = useRef(false);
   const [olderError, setOlderError] = useState<ApiError | null>(null);
+  // Messages the reader is deleting, with when they started: tombstones until the server answers.
+  const [deleting, setDeleting] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // The reader's latest reaction to each message while it differs from the server's, and whether a
+  // request for it is on its way; bumping the version shows a change.
+  const pendingReactions = useRef(new Map<string, { readonly desired: ReactionType | null; readonly sending: boolean }>());
+  const [reactionsVersion, setReactionsVersion] = useState(0);
+  // Everyone's counts heard while the reader's own reaction to that message was on its way: taken
+  // after its answer, so the reader's reaction isn't counted twice meanwhile.
+  const heldCounts = useRef(new Map<string, { readonly counts: ReactionSummary['counts']; readonly total: number }>());
   const requests = useRef(new Set<AbortController>());
   const marker = useRef<ReadMarker | null>(null);
   // Messages that arrive while it first loads: the page may have been made before them.
@@ -133,6 +180,17 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
       removals.current.set(messageId, removal);
       withLoaded((loaded) => ({ ...loaded, thread: removeMessage(loaded.thread, messageId, removal) }));
     },
+    [withLoaded],
+  );
+
+  /** The reactions to a message now (the server's answer, or everyone's counts heard live). */
+  const setReactions = useCallback(
+    (messageId: string, counts: ReactionSummary['counts'], total: number, viewerReaction?: ReactionType | null) =>
+      withLoaded((loaded) => {
+        let messages = messagesWithReactions(loaded.thread.messages, messageId, counts, total);
+        if (viewerReaction !== undefined) messages = messagesWithOwnReaction(messages, messageId, viewerReaction);
+        return messages === loaded.thread.messages ? loaded : { ...loaded, thread: { ...loaded.thread, messages } };
+      }),
     [withLoaded],
   );
 
@@ -223,6 +281,19 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
           case 'removal':
             if (signal.conversationId === id) remove(signal.messageId, signal.removal);
             break;
+          case 'edit':
+            if (signal.conversationId === id) withLoaded((loaded) => ({ ...loaded, thread: changed(loaded.thread, (messages) => messagesWithEdit(messages, signal.edit)) }));
+            break;
+          case 'reactions':
+            if (signal.conversationId !== id) break;
+            if (pendingReactions.current.get(signal.messageId)?.sending === true) heldCounts.current.set(signal.messageId, { counts: signal.counts, total: signal.total });
+            else setReactions(signal.messageId, signal.counts, signal.total);
+            break;
+          case 'ownReaction':
+            if (signal.conversationId === id) {
+              withLoaded((loaded) => ({ ...loaded, thread: changed(loaded.thread, (messages) => messagesWithOwnReaction(messages, signal.messageId, signal.reaction)) }));
+            }
+            break;
           case 'conversation':
             if (signal.conversation.id === id) withLoaded((loaded) => ({ ...loaded, conversation: signal.conversation }));
             break;
@@ -234,7 +305,7 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
             break;
         }
       }),
-    [signals, id, withLoaded, check, receive, remove],
+    [signals, id, withLoaded, check, receive, remove, setReactions],
   );
 
   // The reader's own messages: the server's takes the pending one's place, even without the stream.
@@ -295,40 +366,160 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     return () => clearInterval(timer);
   }, [focused, check, pollMs]);
 
-  const loadOlder = useCallback(async () => {
+  /** Loads the page of older messages; whether it did (not while one is on its way, nor at the first message). */
+  const loadOlderPage = useCallback(async (): Promise<boolean> => {
     const current = latest.current;
-    if (current.status !== 'loaded' || current.thread.olderCursor === null || isLoadingOlder) return;
+    if (current.status !== 'loaded' || current.thread.olderCursor === null || loadingOlder.current) return false;
+    loadingOlder.current = true;
     setLoadingOlder(true);
     setOlderError(null);
     const { signal, done } = track();
     const result = await listMessages(api, id, { before: current.thread.olderCursor }, signal);
     done();
-    if (signal.aborted) return;
+    loadingOlder.current = false;
+    if (signal.aborted) return false;
     setLoadingOlder(false);
-    if (result.ok) withLoaded((loaded) => ({ ...loaded, thread: withRemovals(prependOlder(loaded.thread, result.data)) }));
-    else setOlderError(result.error);
-  }, [api, id, isLoadingOlder, track, withLoaded, withRemovals]);
+    if (result.ok) {
+      withLoaded((loaded) => ({ ...loaded, thread: withRemovals(prependOlder(loaded.thread, result.data)) }));
+      return true;
+    }
+    setOlderError(result.error);
+    return false;
+  }, [api, id, track, withLoaded, withRemovals]);
+
+  const findMessage = useCallback(
+    async (messageId: string): Promise<boolean> => {
+      for (let pages = 0; ; pages += 1) {
+        const current = latest.current;
+        if (current.status !== 'loaded') return false;
+        if (current.thread.messages.some((message) => message.id === messageId)) return true;
+        if (pages >= FIND_MESSAGE_PAGES || !(await loadOlderPage())) return false;
+      }
+    },
+    [loadOlderPage],
+  );
+
+  // Reacting: one request at a time per message, always with the reader's latest choice.
+  const callbacks = useRef({ onReacted: dependencies.onReacted, onReactionFailed: dependencies.onReactionFailed });
+  callbacks.current = { onReacted: dependencies.onReacted, onReactionFailed: dependencies.onReactionFailed };
+  const showReactions = useCallback(() => setReactionsVersion((version) => version + 1), []);
+  const sendReaction = useCallback(
+    async (messageId: string): Promise<void> => {
+      const pending = pendingReactions.current.get(messageId);
+      if (pending === undefined || pending.sending) return;
+      const current = latest.current;
+      const confirmed = current.status === 'loaded' ? current.thread.messages.find((message) => message.id === messageId)?.reactions.viewerReaction : undefined;
+      if (confirmed === undefined || pending.desired === confirmed) {
+        pendingReactions.current.delete(messageId);
+        showReactions();
+        return;
+      }
+      const reaction = pending.desired;
+      pendingReactions.current.set(messageId, { desired: reaction, sending: true });
+      const result = reaction === null ? await removeMessageReaction(api, id, messageId) : await setMessageReaction(api, id, messageId, reaction);
+      const held = heldCounts.current.get(messageId);
+      heldCounts.current.delete(messageId);
+      const desired = pendingReactions.current.get(messageId)?.desired ?? reaction;
+      if (result.ok) setReactions(messageId, result.data.counts, result.data.total, result.data.viewerReaction);
+      if (held !== undefined) setReactions(messageId, held.counts, held.total);
+      if (!result.ok) {
+        pendingReactions.current.delete(messageId);
+        showReactions();
+        if (result.error.kind !== 'aborted') callbacks.current.onReactionFailed?.(result.error);
+        return;
+      }
+      if (desired !== result.data.viewerReaction) {
+        // The reader changed their mind meanwhile: send that, and tell only the final answer.
+        pendingReactions.current.set(messageId, { desired, sending: false });
+        void sendReaction(messageId);
+        return;
+      }
+      pendingReactions.current.delete(messageId);
+      showReactions();
+      callbacks.current.onReacted?.(result.data.viewerReaction);
+    },
+    [api, id, setReactions, showReactions],
+  );
+  const react = useCallback(
+    (messageId: string, reaction: ReactionType | null) => {
+      const current = pendingReactions.current.get(messageId);
+      pendingReactions.current.set(messageId, { desired: reaction, sending: current?.sending ?? false });
+      showReactions();
+      void sendReaction(messageId);
+    },
+    [sendReaction, showReactions],
+  );
+
+  const edit = useCallback(
+    async (messageId: string, body: string): Promise<ApiResult<ConversationMessage>> => {
+      const result = await editMessage(api, id, messageId, body);
+      if (!result.ok) return result;
+      const saved = result.data;
+      const excerpt = chatExcerpt(saved.body);
+      withLoaded((loaded) => ({
+        ...loaded,
+        thread: changed(loaded.thread, (messages) => {
+          const replaced = messagesWithMessage(messages, saved);
+          return saved.editedAt === null ? replaced : messagesWithEdit(replaced, { messageId, body: saved.body, excerpt, editedAt: saved.editedAt });
+        }),
+      }));
+      store.dispatch({ type: 'edited', conversationId: id, messageId, excerpt });
+      return result;
+    },
+    [api, id, withLoaded, store],
+  );
+
+  const removeOwn = useCallback(
+    async (messageId: string): Promise<ApiResult<void>> => {
+      const deletedAt = new Date().toISOString();
+      setDeleting((current) => new Map(current).set(messageId, deletedAt));
+      const result = await deleteMessage(api, id, messageId);
+      if (result.ok) {
+        const removal = { deletedAt, removedByModerator: false };
+        remove(messageId, removal);
+        store.dispatch({ type: 'removal', conversationId: id, messageId, removal });
+      }
+      setDeleting((current) => {
+        const next = new Map(current);
+        next.delete(messageId);
+        return next;
+      });
+      return result;
+    },
+    [api, id, remove, store],
+  );
 
   const entries = useSyncExternalStore(outbox.subscribe, outbox.snapshot, outbox.snapshot);
   const pending = useMemo(() => pendingIn(entries, id), [entries, id]);
   const photoSource = dependencies.photoSource;
-  const messages = useMemo(() => threadMessages(thread?.messages ?? [], pending, reader, photoSource), [thread?.messages, pending, reader, photoSource]);
+  // The server's messages with the reader's own changes on their way.
+  const shown = useMemo(() => {
+    const reactions = new Map<string, ReactionType | null>();
+    for (const [messageId, entry] of pendingReactions.current) reactions.set(messageId, entry.desired);
+    return locallyChanged(thread?.messages ?? [], { deleting, reactions });
+    // `reactionsVersion` says when the pending reactions (a ref) changed.
+  }, [thread?.messages, deleting, reactionsVersion]);
+  const messages = useMemo(() => threadMessages(shown, pending, reader, photoSource), [shown, pending, reader, photoSource]);
+  const messageById = useMemo(() => new Map(shown.map((message) => [message.id, message])), [shown]);
   const bodies = useMemo(() => {
     const map = new Map<string, string>();
-    for (const message of thread?.messages ?? []) map.set(message.id, message.body);
+    for (const message of shown) map.set(message.id, message.body);
     for (const entry of pending) map.set(entry.localId, entry.body);
     return map;
-  }, [thread?.messages, pending]);
+  }, [shown, pending]);
   const attachments = useMemo(() => {
     const map = new Map<string, readonly Attachment[]>();
-    for (const message of thread?.messages ?? []) {
+    for (const message of shown) {
       if (message.attachments.length > 0 && message.deletedAt === null && !message.removedByModerator) map.set(message.id, message.attachments);
     }
     for (const entry of pending) if (entry.attachments.length > 0) map.set(entry.localId, entry.attachments);
     return map;
-  }, [thread?.messages, pending]);
+  }, [shown, pending]);
 
-  const send = useCallback((text: string, files: readonly Attachment[] = []) => void outbox.send(api, id, text, files), [outbox, api, id]);
+  const send = useCallback(
+    (text: string, files: readonly Attachment[] = [], replyTo: PendingReply | null = null) => void outbox.send(api, id, text, files, replyTo),
+    [outbox, api, id],
+  );
   const retry = useCallback((localId: string) => outbox.retry(api, localId), [outbox, api]);
   const discard = useCallback(
     (localId: string) => {
@@ -347,13 +538,18 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     messages,
     bodies,
     attachments,
+    messageById,
     hasOlder: thread?.olderCursor != null,
     isLoadingOlder,
     olderError,
-    loadOlder: () => void loadOlder(),
+    loadOlder: () => void loadOlderPage(),
     lastReadMessageId,
     removed,
     send,
+    react,
+    edit,
+    remove: removeOwn,
+    findMessage,
     failureOf,
     retry,
     discard,
@@ -363,6 +559,12 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
 
 function addMessage(thread: ThreadMessages, message: ConversationMessage): ThreadMessages {
   const messages = appendMessage(thread.messages, message);
+  return messages === thread.messages ? thread : { ...thread, messages };
+}
+
+/** `thread` with its messages changed by `change`; the same thread when nothing changes. */
+function changed(thread: ThreadMessages, change: (messages: readonly ConversationMessage[]) => readonly ConversationMessage[]): ThreadMessages {
+  const messages = change(thread.messages);
   return messages === thread.messages ? thread : { ...thread, messages };
 }
 

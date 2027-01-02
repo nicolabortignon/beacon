@@ -5,7 +5,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ada, directConversation, file, me, message, messageId, photo } from '../../test/chatFixtures';
+import { ada, bo, directConversation, file, me, message, messageId, photo } from '../../test/chatFixtures';
 import { fakeServer } from '../../test/fakeServer';
 import { LiveContext } from '../live/context';
 import { createPhotoSource, type PhotoSource } from '../media/urls';
@@ -63,7 +63,7 @@ function setFocused(next: boolean) {
   });
 }
 
-function setup({ live = false, photos = false } = {}) {
+function setup({ live = false, photos = false, onReactionFailed = undefined as ((error: unknown) => void) | undefined, onReacted = undefined as ((reaction: string | null) => void) | undefined } = {}) {
   const server = fakeServer();
   const store = createConversationsStore();
   const outbox = createOutbox({ newKey: () => 'key-1' });
@@ -72,7 +72,7 @@ function setup({ live = false, photos = false } = {}) {
   const counts = createNotificationsStore();
   const wrapper = ({ children }: { children: ReactNode }) => createElement(LiveContext.Provider, { value: { client: null, status: live ? 'open' : 'idle' } }, children);
   const photoSource: PhotoSource | undefined = photos ? createPhotoSource(server.api, 3) : undefined;
-  const hook = renderHook(() => useConversation(server.api, 'k-1', me, { store, outbox, signals, open, counts, photoSource }), { wrapper });
+  const hook = renderHook(() => useConversation(server.api, 'k-1', me, { store, outbox, signals, open, counts, photoSource, onReactionFailed, onReacted }), { wrapper });
   const conversationRequests = () => server.to('/conversations/k-1');
   const pages = () => server.to('/conversations/k-1/messages');
   const reads = () => server.to('/conversations/k-1/read');
@@ -339,6 +339,215 @@ describe('useConversation', () => {
       expect(hook.result.current.failureOf('local-key-1')).toMatchObject({ retryable: false, reason: 'This upload isn’t available.' });
       act(() => hook.result.current.discard('local-key-1'));
       expect(requests.filter((request) => request.method === 'DELETE').map((request) => request.path)).toEqual(['/api/v1/uploads/m-1', '/api/v1/uploads/m-2']);
+    });
+  });
+});
+
+const reactions = (counts: Partial<Record<'like' | 'love', number>>, viewerReaction: 'like' | 'love' | null = null) => {
+  const all = { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0, ...counts };
+  return { counts: all, total: Object.values(all).reduce((sum, count) => sum + count, 0), viewerReaction };
+};
+const quoteOf = (n: number, excerpt = `Message ${n}`) => ({ state: 'visible' as const, id: messageId(n), author: ada, excerpt, attachmentCount: 0 });
+
+describe('message actions', () => {
+  const reactionRequests = (server: ReturnType<typeof setup>) => server.to(`/conversations/k-1/messages/${messageId(1)}/reaction`);
+
+  describe('reacting', () => {
+    it('shows the reader’s reaction at once, sends it, and takes the server’s answer', async () => {
+      const onReacted = vi.fn();
+      const server = setup({ onReacted });
+      await server.answer(directConversation(), { items: [message(1, ada, { reactions: reactions({ like: 1 }) }), message(2)], olderCursor: null });
+      act(() => server.hook.result.current.react(messageId(1), 'love'));
+      expect(server.hook.result.current.messages[0]!.reactions).toEqual([
+        { type: 'like', emoji: '👍', label: 'Like', count: 1, isMine: false },
+        { type: 'love', emoji: '❤️', label: 'Love', count: 1, isMine: true },
+      ]);
+      expect(reactionRequests(server).map((request) => [request.method, request.body])).toEqual([['PUT', { type: 'love' }]]);
+      await reactionRequests(server)[0]!.answer(200, reactions({ like: 1, love: 2 }, 'love'));
+      expect(server.hook.result.current.messages[0]!.reactions?.map((chip) => [chip.type, chip.count, chip.isMine])).toEqual([
+        ['like', 1, false],
+        ['love', 2, true],
+      ]);
+      expect(onReacted).toHaveBeenCalledWith('love');
+    });
+
+    it('takes the reaction back with a chip pressed again', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1, ada, { reactions: reactions({ like: 2 }, 'like') })], olderCursor: null });
+      act(() => server.hook.result.current.react(messageId(1), null));
+      expect(server.hook.result.current.messages[0]!.reactions).toEqual([{ type: 'like', emoji: '👍', label: 'Like', count: 1, isMine: false }]);
+      expect(reactionRequests(server)[0]!.method).toBe('DELETE');
+    });
+
+    it('goes back to the server’s reaction when it fails, and says so', async () => {
+      const onReactionFailed = vi.fn();
+      const server = setup({ onReactionFailed });
+      await server.answer(directConversation(), { items: [message(1, ada, { reactions: reactions({ like: 1 }) })], olderCursor: null });
+      act(() => server.hook.result.current.react(messageId(1), 'like'));
+      await reactionRequests(server)[0]!.answer(403, { code: 'forbidden', status: 403, title: 'Forbidden', detail: 'This message was deleted.' });
+      expect(server.hook.result.current.messages[0]!.reactions).toEqual([{ type: 'like', emoji: '👍', label: 'Like', count: 1, isMine: false }]);
+      expect(onReactionFailed).toHaveBeenCalledWith(expect.objectContaining({ status: 403, detail: 'This message was deleted.' }));
+    });
+
+    it('sends one request at a time, then the latest choice', async () => {
+      const onReacted = vi.fn();
+      const server = setup({ onReacted });
+      await server.answer(directConversation(), { items: [message(1)], olderCursor: null });
+      act(() => server.hook.result.current.react(messageId(1), 'like'));
+      act(() => server.hook.result.current.react(messageId(1), 'love'));
+      expect(reactionRequests(server)).toHaveLength(1);
+      expect(server.hook.result.current.messages[0]!.reactions?.map((chip) => chip.type)).toEqual(['love']);
+      await reactionRequests(server)[0]!.answer(200, reactions({ like: 1 }, 'like'));
+      expect(reactionRequests(server).map((request) => request.body)).toEqual([{ type: 'like' }, { type: 'love' }]);
+      expect(onReacted).not.toHaveBeenCalled();
+      await reactionRequests(server)[1]!.answer(200, reactions({ love: 1 }, 'love'));
+      expect(onReacted).toHaveBeenCalledWith('love');
+    });
+
+    it('takes everyone’s counts live, and the reader’s own reaction from another device', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1, ada, { reactions: reactions({ like: 1 }, 'like') })], olderCursor: null });
+      act(() => server.signals.emit({ type: 'reactions', conversationId: 'k-1', messageId: messageId(1), counts: reactions({ like: 3 }).counts, total: 3 }));
+      expect(server.hook.result.current.messages[0]!.reactions).toEqual([{ type: 'like', emoji: '👍', label: 'Like', count: 3, isMine: true }]);
+      act(() => server.signals.emit({ type: 'ownReaction', conversationId: 'k-1', messageId: messageId(1), reaction: null }));
+      act(() => server.signals.emit({ type: 'reactions', conversationId: 'k-9', messageId: messageId(1), counts: reactions({}).counts, total: 0 }));
+      expect(server.hook.result.current.messages[0]!.reactions).toEqual([{ type: 'like', emoji: '👍', label: 'Like', count: 3, isMine: false }]);
+    });
+
+    it('holds live counts while the reader’s own reaction is on its way, then takes the latest', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1)], olderCursor: null });
+      act(() => server.hook.result.current.react(messageId(1), 'like'));
+      // Already counting the reader's like: shown now, it would count it twice.
+      act(() => server.signals.emit({ type: 'reactions', conversationId: 'k-1', messageId: messageId(1), counts: reactions({ like: 2 }).counts, total: 2 }));
+      expect(server.hook.result.current.messages[0]!.reactions?.map((chip) => chip.count)).toEqual([1]);
+      await reactionRequests(server)[0]!.answer(200, reactions({ like: 1 }, 'like'));
+      expect(server.hook.result.current.messages[0]!.reactions).toEqual([{ type: 'like', emoji: '👍', label: 'Like', count: 2, isMine: true }]);
+    });
+  });
+
+  describe('deleting', () => {
+    const deletions = (server: ReturnType<typeof setup>) => server.to(`/conversations/k-1/messages/${messageId(1)}`).filter((request) => request.method === 'DELETE');
+
+    it('shows the message as a tombstone at once, and quotes of it as deleted once the server has it', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1, me, { reactions: reactions({ like: 1 }) }), message(2, ada, { replyTo: quoteOf(1) })], olderCursor: null });
+      let result: Promise<unknown> | undefined;
+      act(() => {
+        result = server.hook.result.current.remove(messageId(1));
+      });
+      expect(server.hook.result.current.messages[0]).toMatchObject({ text: '', removedByModerator: false });
+      expect(server.hook.result.current.messages[0]!.deletedAt).toEqual(expect.any(String));
+      expect(server.hook.result.current.messages[0]).not.toHaveProperty('reactions');
+      await deletions(server)[0]!.answer(204);
+      await expect(result).resolves.toEqual({ ok: true, data: undefined });
+      expect(server.hook.result.current.messages[0]).toMatchObject({ text: '', removedByModerator: false });
+      expect(server.hook.result.current.messages[1]!.quote).toEqual({ state: 'deleted', targetId: messageId(1), authorName: 'Ada Lovelace' });
+    });
+
+    it('brings the message back when deleting fails', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1, me)], olderCursor: null });
+      let result: Promise<unknown> | undefined;
+      act(() => {
+        result = server.hook.result.current.remove(messageId(1));
+      });
+      await deletions(server)[0]!.answer(503, {});
+      await expect(result).resolves.toMatchObject({ ok: false, error: { status: 503 } });
+      expect(server.hook.result.current.messages[0]).toMatchObject({ text: 'Message 1' });
+      expect(server.hook.result.current.messages[0]).not.toHaveProperty('deletedAt');
+    });
+
+    it('keeps it deleted when a check made before brings it back whole', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1, me)], olderCursor: null });
+      act(() => server.signals.emit({ type: 'resync' }));
+      act(() => void server.hook.result.current.remove(messageId(1)));
+      await deletions(server)[0]!.answer(204);
+      await server.answer(directConversation(), { items: [message(1, me)], olderCursor: null });
+      expect(server.hook.result.current.messages[0]).toMatchObject({ text: '' });
+    });
+  });
+
+  describe('editing', () => {
+    const edits = (server: ReturnType<typeof setup>) => server.to(`/conversations/k-1/messages/${messageId(1)}`).filter((request) => request.method === 'PATCH');
+
+    it('sends the new body, then takes the server’s copy and shows the new text in quotes of it', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1, me), message(2, ada, { replyTo: quoteOf(1) })], olderCursor: null });
+      let result: Promise<unknown> | undefined;
+      act(() => {
+        result = server.hook.result.current.edit(messageId(1), 'Lunch at **two**?');
+      });
+      expect(edits(server)[0]!.body).toEqual({ body: 'Lunch at **two**?' });
+      // Not shown until the server has it.
+      expect(server.hook.result.current.messages[0]!.text).toBe('Message 1');
+      const saved = message(1, me, { body: 'Lunch at **two**?', editedAt: '2027-01-01T10:20:00Z' });
+      await edits(server)[0]!.answer(200, saved);
+      await expect(result).resolves.toEqual({ ok: true, data: saved });
+      expect(server.hook.result.current.messages[0]).toMatchObject({ text: 'Lunch at two?', editedAt: '2027-01-01T10:20:00Z' });
+      expect(server.hook.result.current.bodies.get(messageId(1))).toBe('Lunch at **two**?');
+      expect(server.hook.result.current.messages[1]!.quote).toMatchObject({ text: 'Lunch at two?' });
+    });
+
+    it('says why the server refused, leaving the message as it was', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1, me)], olderCursor: null });
+      let result: Promise<unknown> | undefined;
+      act(() => {
+        result = server.hook.result.current.edit(messageId(1), 'Too late');
+      });
+      await edits(server)[0]!.answer(403, { code: 'forbidden', status: 403, title: 'Forbidden', detail: 'Messages can be edited for 24 hours after they’re sent.' });
+      await expect(result).resolves.toMatchObject({ ok: false, error: { detail: 'Messages can be edited for 24 hours after they’re sent.' } });
+      expect(server.hook.result.current.messages[0]!.text).toBe('Message 1');
+    });
+
+    it('takes others’ edits live, in the message and quotes of it', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1), message(2, bo, { replyTo: quoteOf(1) })], olderCursor: null });
+      act(() =>
+        server.signals.emit({ type: 'edit', conversationId: 'k-1', edit: { messageId: messageId(1), body: 'Fixed', excerpt: 'Fixed', editedAt: '2027-01-01T10:20:00Z' } }),
+      );
+      expect(server.hook.result.current.messages[0]).toMatchObject({ text: 'Fixed', editedAt: '2027-01-01T10:20:00Z' });
+      expect(server.hook.result.current.messages[1]!.quote).toMatchObject({ text: 'Fixed' });
+    });
+  });
+
+  describe('replying', () => {
+    it('sends the message a reply answers, showing its quote while it goes', async () => {
+      const server = setup();
+      await server.answer(directConversation({ lastReadMessageId: messageId(2) }));
+      act(() => server.hook.result.current.send('Yes', [], { id: messageId(1), quote: quoteOf(1, 'Lunch?') }));
+      expect(server.hook.result.current.messages.at(-1)).toMatchObject({ id: 'local-key-1', status: 'sending', quote: { state: 'visible', targetId: messageId(1), text: 'Lunch?' } });
+      expect(server.sends()[0]!.body).toEqual({ body: 'Yes', replyToId: messageId(1) });
+    });
+
+    it('finds a quoted message in older pages, at most five of them', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(20)], olderCursor: 'c20' });
+      let found: Promise<boolean> | undefined;
+      act(() => {
+        found = server.hook.result.current.findMessage(messageId(5));
+      });
+      await server.pages()[1]!.answer(200, { items: [message(10)], olderCursor: 'c10' });
+      await server.pages()[2]!.answer(200, { items: [message(5)], olderCursor: 'c5' });
+      await expect(found).resolves.toBe(true);
+      expect(server.ids()).toEqual([messageId(5), messageId(10), messageId(20)]);
+
+      let missing: Promise<boolean> | undefined;
+      act(() => {
+        missing = server.hook.result.current.findMessage(messageId(99));
+      });
+      for (let page = 0; page < 5; page += 1) await server.pages().at(-1)!.answer(200, { items: [message(4 - page)], olderCursor: `c${4 - page}` });
+      await expect(missing).resolves.toBe(false);
+      expect(server.pages()).toHaveLength(8);
+    });
+
+    it('knows a loaded message at once', async () => {
+      const server = setup();
+      await server.answer();
+      await expect(server.hook.result.current.findMessage(messageId(1))).resolves.toBe(true);
+      expect(server.pages()).toHaveLength(1);
     });
   });
 });
