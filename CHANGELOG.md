@@ -7,6 +7,9 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+### Fixed
+- Switches in the mobile app, "Ask everyone to acknowledge" on a new announcement and "Allow multiple answers" on a poll, now turn on and off when you tap anywhere on their row, label included, not just the small switch. They look like Spectrum 2's switch, with an outlined track when off that's easy to see in light and dark. Screen readers hear each as one switch, with its label, its explanation and whether it's on, and keyboard users reach it in one step and see the focus ring around it.
+
 ## [0.0.31] - 2027-01-01
 
 Chat on the web: your conversations, live, with unread counts on the Chat tab.
