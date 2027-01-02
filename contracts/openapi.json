@@ -3198,6 +3198,118 @@
         ]
       }
     },
+    "/api/v1/comments/{id}/report": {
+      "post": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Report a comment",
+        "description": "Reports a comment or reply to its moderators, as posts are reported: for anyone who can read\nit but didn't write it, while it and its thread show.",
+        "operationId": "reportComment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The comment's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Already reported by the caller, and still open: that report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Reported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller wrote it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such comment the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `reason` or `note`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/conversations": {
       "get": {
         "tags": [
@@ -4134,6 +4246,128 @@
           },
           "422": {
             "description": "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{id}/messages/{messageId}/report": {
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Report a chat message",
+        "description": "Reports one message to the organisation's owners and admins, who then see that message (its\nauthor, the conversation's kind and when it was sent) and nothing else of the conversation.\nFor members whose history includes it, but not its author.",
+        "operationId": "reportMessage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "description": "The message's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Already reported by the caller, and still open: that report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Reported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller wrote it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in, or no such message in their history.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `reason` or `note`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7151,6 +7385,404 @@
         ]
       }
     },
+    "/api/v1/moderation/cases": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Moderation cases",
+        "description": "The cases the caller moderates: reports gathered by the post, comment or chat message they're\nabout. Open cases come oldest first, so nothing waits forever; resolved ones most recently\ndecided first. Owners and admins see every case, a group's admins and moderators its posts'\nand comments'; nobody sees a case about what they wrote. A chat message's case lists no\nauthor or excerpt: open it to see the message (which is audited).",
+        "operationId": "listModerationCases",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`open` (the default): waiting for a decision, oldest first; or `resolved`, most recently\ndecided first.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CaseStatus"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of cases.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModerationCasesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller moderates nothing.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `status`, `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/moderation/cases/{id}": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "A moderation case",
+        "description": "A case in full: what was reported, as it was (a snapshot each time it was reported after an\nedit), the reports and who made them, and what became of the item. For those who moderate\nit; `not_found` for everyone else. Opening a chat message's case is audited every time, as\nis the answer to a decision about one.",
+        "operationId": "getModerationCase",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The case's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The case.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModerationCase"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such case the caller moderates.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/moderation/cases/{id}/dismiss": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Dismiss a case",
+        "description": "Decides that a case's reports need no action: the content stays, and the case is resolved\nwith who decided, when and the note. For the case's moderators; audited (for a chat message,\nthe answer shows it, so it's audited as a look too). A case decided already is\n`case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.",
+        "operationId": "dismissModerationCase",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The case's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveCaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Dismissed: the case as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModerationCase"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such case the caller moderates.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`case_resolved`: already decided.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `note`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/moderation/cases/{id}/remove": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Remove reported content",
+        "description": "Removes a case's post, comment or chat message for everyone and resolves the case. It's a\nsoft delete marked as a moderator's: posts and comments leave every feed, list, count and\nsearch (the post's address answers `410 content_removed`), a live announcement of the post\nends, and a chat message stays in its place as a tombstone (\"Removed by a moderator\").\nRealtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or\ngone is left as it is, and the case still resolves as removed. For the case's moderators;\naudited (for a chat message, the answer shows it, so it's audited as a look too). A case\ndecided already is `case_resolved`.",
+        "operationId": "removeModerationCaseContent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The case's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveCaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Removed: the case as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModerationCase"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such case the caller moderates.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`case_resolved`: already decided.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `note`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/moderation/overview": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Moderation overview",
+        "description": "Which cases the caller moderates (`organisation`, `groups` or `none`) and how many are open,\nup to 100 (\"99+\"): for a badge, and for deciding whether to offer the queue at all.",
+        "operationId": "getModerationOverview",
+        "responses": {
+          "200": {
+            "description": "The caller's moderation overview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModerationOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/org-chart": {
       "get": {
         "tags": [
@@ -7448,7 +8080,7 @@
           "posts"
         ],
         "summary": "A post",
-        "description": "A post the caller may read: any in open groups, and in closed and secret groups they're a\nmember of.",
+        "description": "A post the caller may read: any in open groups, and in closed and secret groups they're a\nmember of. One a moderator removed answers `410 content_removed` to those who could read it,\nso they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.",
         "operationId": "getPost",
         "parameters": [
           {
@@ -7495,6 +8127,16 @@
           },
           "404": {
             "description": "`not_found`: no such post, deleted, or in a secret group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`content_removed`: a moderator removed it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9030,6 +9672,118 @@
           },
           "422": {
             "description": "`validation_failed`: a bad `type`, `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/report": {
+      "post": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Report a post",
+        "description": "Reports a post to its moderators: the organisation's owners and admins, and the group's admins\nand moderators. For anyone who can read it but didn't write it. What it says now is kept\nwith the report, whatever happens to it next. Reporting it again while the report is open\nanswers `200` with that report, unchanged. At most 20 new reports an hour per person.",
+        "operationId": "reportPost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Already reported by the caller, and still open: that report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Reported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller wrote it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `reason` or `note`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10850,6 +11604,8 @@
           "announcement_ended",
           "last_owner",
           "saved_limit",
+          "content_removed",
+          "case_resolved",
           "required_group"
         ]
       },
@@ -11043,6 +11799,9 @@
           "announcement.published",
           "announcement.ended",
           "announcement.unpublished",
+          "moderation.removed",
+          "moderation.dismissed",
+          "moderation.message_viewed",
           "people.imported"
         ]
       },
@@ -11146,7 +11905,7 @@
       },
       "AuditTargetType": {
         "type": "string",
-        "description": "The kind of thing an entry is about. `instance` is the organisation itself (setup and sample data).",
+        "description": "The kind of thing an entry is about. `instance` is the organisation itself (setup and sample data); `moderation_case` is the reports about one post, comment or chat message.",
         "enum": [
           "instance",
           "invite",
@@ -11155,7 +11914,8 @@
           "group",
           "post",
           "comment",
-          "announcement"
+          "announcement",
+          "moderation_case"
         ]
       },
       "AuthResponse": {
@@ -11173,6 +11933,90 @@
             "$ref": "#/components/schemas/User"
           }
         }
+      },
+      "CaseOutcome": {
+        "type": "string",
+        "description": "What a moderator decided.",
+        "enum": [
+          "removed",
+          "dismissed"
+        ]
+      },
+      "CaseReport": {
+        "type": "object",
+        "description": "One report in a case.",
+        "required": [
+          "id",
+          "reporter",
+          "reason",
+          "note",
+          "createdAt",
+          "snapshotId"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "$ref": "#/components/schemas/ReportReason"
+          },
+          "reporter": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "snapshotId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The snapshot of what they reported."
+          }
+        }
+      },
+      "CaseResolution": {
+        "type": "object",
+        "description": "A moderator's decision.",
+        "required": [
+          "outcome",
+          "resolvedAt",
+          "resolvedBy",
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The moderator's note, or `null`."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/CaseOutcome"
+          },
+          "resolvedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resolvedBy": {
+            "$ref": "#/components/schemas/UserSummary"
+          }
+        }
+      },
+      "CaseStatus": {
+        "type": "string",
+        "description": "Whether a case waits for a decision.",
+        "enum": [
+          "open",
+          "resolved"
+        ]
       },
       "ChangeConversationRoleRequest": {
         "type": "object",
@@ -11482,6 +12326,63 @@
           }
         }
       },
+      "ContentSnapshot": {
+        "type": "object",
+        "description": "What was reported, as it was when it was reported.",
+        "required": [
+          "id",
+          "takenAt",
+          "body",
+          "attachments",
+          "pollOptions",
+          "createdAt",
+          "editedAt"
+        ],
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportedAttachment"
+            },
+            "description": "Its attachments then, in display order: what they were, never the files."
+          },
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown source, as it was. Parse it with `parseBeaconMarkdown`; never render it\nas HTML."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the content was written."
+          },
+          "editedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the content had last been edited, or `null`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pollOptions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "A poll's options, in order; `null` when it had no poll."
+          },
+          "takenAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Conversation": {
         "type": "object",
         "description": "A conversation the caller is in.",
@@ -11557,7 +12458,7 @@
           "unreadCount": {
             "type": "integer",
             "format": "int64",
-            "description": "Messages from others after the caller's last read one, up to 100: 100 stands for \"99+\".",
+            "description": "Messages from others after the caller's last read one, up to 100: 100 stands for \"99+\".\nDeleted messages don't count.",
             "maximum": 100
           },
           "viewer": {
@@ -11649,7 +12550,9 @@
           "conversationId",
           "author",
           "body",
-          "createdAt"
+          "createdAt",
+          "deletedAt",
+          "removedByModerator"
         ],
         "properties": {
           "author": {
@@ -11657,7 +12560,7 @@
           },
           "body": {
             "type": "string",
-            "description": "Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.",
+            "description": "Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.\nEmpty once the message is deleted.",
             "example": "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
           },
           "conversationId": {
@@ -11668,9 +12571,21 @@
             "type": "string",
             "format": "date-time"
           },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its\nauthor and time, with `body` empty."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "removedByModerator": {
+            "type": "boolean",
+            "description": "A moderator removed it (after someone reported it): show \"Removed by a moderator\"."
           }
         }
       },
@@ -11681,7 +12596,9 @@
           "id",
           "author",
           "excerpt",
-          "createdAt"
+          "createdAt",
+          "deletedAt",
+          "removedByModerator"
         ],
         "properties": {
           "author": {
@@ -11691,17 +12608,29 @@
             "type": "string",
             "format": "date-time"
           },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was deleted, or `null`: as on [`ConversationMessage`], it's still the last message,\nshown as removed."
+          },
           "excerpt": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Its plain text, at most 140 characters, never Markdown or HTML (the rules of notification\nexcerpts); `null` when there's no text.",
+            "description": "Its plain text, at most 140 characters, never Markdown or HTML (the rules of notification\nexcerpts); `null` when there's no text, or it was deleted.",
             "example": "Lunch at 12:30, @Ada Lovelace?"
           },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "removedByModerator": {
+            "type": "boolean",
+            "description": "A moderator removed it: \"Removed by a moderator\"."
           }
         }
       },
@@ -11942,6 +12871,27 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateReportRequest": {
+        "type": "object",
+        "description": "Report something to its moderators.",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What moderators should know: at most 500 characters after trimming, plain text (line\nbreaks allowed; no control characters, nor bidirectional embeddings, overrides or\nisolates). Left out, `null` or blank: no note. Only moderators see it.",
+            "example": "It links to a site asking for passwords."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/ReportReason"
           }
         },
         "additionalProperties": false
@@ -13037,6 +13987,65 @@
           }
         }
       },
+      "LiveContent": {
+        "type": "object",
+        "description": "A case's item as it is now.",
+        "required": [
+          "state",
+          "editedAt",
+          "postId",
+          "commentId",
+          "commentParentId"
+        ],
+        "properties": {
+          "commentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The comment, only when the caller could open it anyway."
+          },
+          "commentParentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "For a reply the caller could open, its thread's top-level comment."
+          },
+          "editedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last edited, while it shows; otherwise `null`."
+          },
+          "postId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The post (or the comment's post), only when the caller could open it anyway."
+          },
+          "state": {
+            "$ref": "#/components/schemas/LiveState"
+          }
+        }
+      },
+      "LiveState": {
+        "type": "string",
+        "description": "What became of a case's item.",
+        "enum": [
+          "visible",
+          "edited",
+          "deleted",
+          "removed",
+          "gone"
+        ]
+      },
       "LoginRequest": {
         "type": "object",
         "description": "Sign in with an email address and password.",
@@ -13151,6 +14160,294 @@
             "$ref": "#/components/schemas/ConversationMessage"
           }
         }
+      },
+      "MessageDeletedData": {
+        "type": "object",
+        "description": "`message.deleted`: which message, when, and whether a moderator removed it. It stays in its\nplace as a tombstone, as `GET /conversations/{id}/messages` now shows it.",
+        "required": [
+          "conversationId",
+          "messageId",
+          "deletedAt",
+          "removedByModerator"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deletedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "removedByModerator": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ModerationCase": {
+        "type": "object",
+        "description": "A case in full.",
+        "required": [
+          "id",
+          "contentKind",
+          "status",
+          "place",
+          "author",
+          "excerpt",
+          "reportCount",
+          "reasons",
+          "openedAt",
+          "lastReportedAt",
+          "resolution",
+          "snapshots",
+          "reports",
+          "live"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/UserSummary",
+            "description": "Who wrote the item."
+          },
+          "contentKind": {
+            "$ref": "#/components/schemas/ReportedContentKind"
+          },
+          "excerpt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text from the latest snapshot, at most 140 characters; `null` for chat messages\n(see `snapshots`), and when there's no text."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lastReportedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "live": {
+            "$ref": "#/components/schemas/LiveContent"
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "place": {
+            "$ref": "#/components/schemas/ModerationPlace"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReasonCount"
+            },
+            "description": "The reasons given, the most given first."
+          },
+          "reportCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CaseReport"
+            },
+            "description": "The reports, newest first, at most 200."
+          },
+          "resolution": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CaseResolution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContentSnapshot"
+            },
+            "description": "What was reported, as it was, oldest first: a new one each time it was reported after\nan edit."
+          },
+          "status": {
+            "$ref": "#/components/schemas/CaseStatus"
+          }
+        }
+      },
+      "ModerationCaseSummary": {
+        "type": "object",
+        "description": "A case as the queue lists it.",
+        "required": [
+          "id",
+          "contentKind",
+          "status",
+          "place",
+          "author",
+          "excerpt",
+          "reportCount",
+          "reasons",
+          "openedAt",
+          "lastReportedAt",
+          "resolution"
+        ],
+        "properties": {
+          "author": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserSummary",
+                "description": "Who wrote the item; `null` for chat messages, which show it only when opened (audited)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contentKind": {
+            "$ref": "#/components/schemas/ReportedContentKind"
+          },
+          "excerpt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text from the latest snapshot, at most 140 characters, never Markdown or HTML;\n`null` for chat messages, and when there's no text."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lastReportedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the latest report came."
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the first report came."
+          },
+          "place": {
+            "$ref": "#/components/schemas/ModerationPlace"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReasonCount"
+            },
+            "description": "The reasons given, the most given first."
+          },
+          "reportCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "resolution": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CaseResolution",
+                "description": "The decision, once there is one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/CaseStatus"
+          }
+        }
+      },
+      "ModerationCasesPage": {
+        "type": "object",
+        "description": "A page of cases.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModerationCaseSummary"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "ModerationOverview": {
+        "type": "object",
+        "description": "How much waits for the caller, for a badge and for deciding whether to offer the queue.",
+        "required": [
+          "scope",
+          "openCases"
+        ],
+        "properties": {
+          "openCases": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open cases the caller moderates, up to 100: 100 stands for \"99+\".",
+            "maximum": 100
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ModerationScope"
+          }
+        }
+      },
+      "ModerationPlace": {
+        "type": "object",
+        "description": "Where a case's item is.",
+        "required": [
+          "kind",
+          "group",
+          "conversationKind"
+        ],
+        "properties": {
+          "conversationKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConversationKind",
+                "description": "The conversation's kind, for `conversation`; otherwise `null`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "group": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupRef",
+                "description": "The group, for `group`; otherwise `null`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PlaceKind"
+          }
+        }
+      },
+      "ModerationScope": {
+        "type": "string",
+        "description": "Which cases someone moderates.",
+        "enum": [
+          "organisation",
+          "groups",
+          "none"
+        ]
       },
       "NotReady": {
         "type": "object",
@@ -13468,6 +14765,15 @@
             ]
           }
         }
+      },
+      "PlaceKind": {
+        "type": "string",
+        "description": "What kind of place a case's item is in.",
+        "enum": [
+          "group",
+          "secret_group",
+          "conversation"
+        ]
       },
       "Poll": {
         "type": "object",
@@ -14496,6 +15802,26 @@
           },
           {
             "type": "object",
+            "description": "A chat message was deleted for everyone: show a tombstone in its place (\"Removed by a\nmoderator\" when `removedByModerator`). The same for every reader.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/MessageDeletedData",
+                "description": "A chat message was deleted for everyone: show a tombstone in its place (\"Removed by a\nmoderator\" when `removedByModerator`). The same for every reader."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "message.deleted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A group conversation was renamed, or its people or their roles changed: refetch it.",
             "required": [
               "data",
@@ -14595,7 +15921,7 @@
             }
           }
         ],
-        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created` and\n`conversation.updated` reach whoever is in the conversation then (a message only those who\nwere there when it was sent); `membership.changed`, `announcement.acknowledged`,\n`notification.created` and `conversation.membership.changed` reach only the person they're\nabout; `resync`, `ready` and `heartbeat` belong to the socket."
+        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created`,\n`message.deleted` and `conversation.updated` reach whoever is in the conversation then (a\nmessage only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,\n`notification.created` and `conversation.membership.changed` reach only the person they're\nabout; `resync`, `ready` and `heartbeat` belong to the socket."
       },
       "RealtimeMessage": {
         "allOf": [
@@ -14624,6 +15950,23 @@
         ],
         "description": "One message on the realtime stream, a JSON text frame: `{id, type, data, at}`."
       },
+      "ReasonCount": {
+        "type": "object",
+        "description": "How many of a case's reports give a reason.",
+        "required": [
+          "reason",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/ReportReason"
+          }
+        }
+      },
       "RepliesPage": {
         "type": "object",
         "description": "A page of a comment's replies.",
@@ -14648,6 +15991,114 @@
           }
         }
       },
+      "Report": {
+        "type": "object",
+        "description": "One person's report, as they see it: nothing about the case or anyone else's reports.",
+        "required": [
+          "id",
+          "contentKind",
+          "reason",
+          "note",
+          "createdAt",
+          "status"
+        ],
+        "properties": {
+          "contentKind": {
+            "$ref": "#/components/schemas/ReportedContentKind"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "$ref": "#/components/schemas/ReportReason"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CaseStatus",
+            "description": "`open` until a moderator decides."
+          }
+        }
+      },
+      "ReportReason": {
+        "type": "string",
+        "description": "Why someone reported something.",
+        "enum": [
+          "spam",
+          "harassment",
+          "hate",
+          "violence",
+          "misinformation",
+          "other"
+        ]
+      },
+      "ReportedAttachment": {
+        "type": "object",
+        "description": "An attachment as it was reported: what it was, never the file.",
+        "required": [
+          "kind",
+          "name",
+          "contentType",
+          "size",
+          "width",
+          "height",
+          "altText"
+        ],
+        "properties": {
+          "altText": {
+            "type": "string",
+            "description": "The image's description; empty when there is none."
+          },
+          "contentType": {
+            "type": "string",
+            "description": "The type the server sniffed."
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AttachmentKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "The cleaned file name."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "ReportedContentKind": {
+        "type": "string",
+        "description": "What kind of thing was reported.",
+        "enum": [
+          "post",
+          "comment",
+          "message"
+        ]
+      },
       "RequiredScope": {
         "type": "string",
         "description": "Who a group is required for.",
@@ -14655,6 +16106,21 @@
           "everyone",
           "people"
         ]
+      },
+      "ResolveCaseRequest": {
+        "type": "object",
+        "description": "A moderator's decision.",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, for the record: at most 500 characters after trimming, plain text (line breaks\nallowed; no control characters, nor bidirectional embeddings, overrides or isolates).\nLeft out, `null` or blank: no note. Moderators see it on the case, and so does whoever\nreads the decision's audit entry: owners and admins, the content's author included when\nthey are one. Reporters never see it.",
+            "example": "Advertising, not a post for the group."
+          }
+        },
+        "additionalProperties": false
       },
       "RevokeOthersResponse": {
         "type": "object",
@@ -15879,6 +17345,10 @@
     {
       "name": "realtime",
       "description": "The realtime event stream: a WebSocket telling clients what changed, with resume."
+    },
+    {
+      "name": "moderation",
+      "description": "The moderation queue: reports about posts, comments and chat messages, gathered by what they're about, and the decisions on them. For organisation owners and admins, and a group's admins and moderators for its posts and comments."
     },
     {
       "name": "admin",

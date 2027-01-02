@@ -2,6 +2,7 @@
 
 import type { AvatarGroupSize } from './avatarGroupModel';
 import { formatBadgeCount, unreadLabel } from './badgeModel';
+import { tombstoneText, type ChatMessageDeletion } from './chatThreadModel';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -72,6 +73,25 @@ export function memberCountLabel(memberCount: number | undefined): string {
   return memberCount === 1 ? '1 person' : `${memberCount} people`;
 }
 
+/** What the row shows of the last message. */
+export interface ConversationPreview {
+  readonly text: string;
+  /** It was deleted: `text` is what its tombstone says, set as the thread sets it (Geist Mono). */
+  readonly isTombstone: boolean;
+}
+
+/**
+ * The last message as the row shows it: what its tombstone says when it was deleted ("Removed by a
+ * moderator", or "This message was deleted", as in the thread), otherwise its excerpt. Null when
+ * there's nothing to show.
+ */
+export function conversationPreview(excerpt: string | null | undefined, lastMessageDeletion?: ChatMessageDeletion): ConversationPreview | null {
+  const tombstone = lastMessageDeletion === undefined ? null : tombstoneText(lastMessageDeletion);
+  if (tombstone !== null) return { text: tombstone, isTombstone: true };
+  const text = excerpt?.trim() ?? '';
+  return text === '' ? null : { text, isTombstone: false };
+}
+
 export interface ConversationLabelParts {
   readonly name: string;
   /** A group's number of people, the reader included; left out for a one-to-one. */
@@ -80,17 +100,20 @@ export interface ConversationLabelParts {
   /** As `conversationTime` gives it; left out when empty. */
   readonly time: string;
   readonly excerpt?: string | null;
+  /** How the last message was deleted, when it was: the label says so in place of the excerpt. */
+  readonly lastMessageDeletion?: ChatMessageDeletion;
 }
 
 /**
  * One accessible name for the row: "Design team, 20 people, 3 unread, 5 minutes ago. Ada: see you
  * at 3". A group's size, which its avatars' "+N" shows the eye; the count as the badge shows it
- * ("99+ unread" from 100), and none when nothing is unread; the excerpt, when there is one, after a
- * full stop.
+ * ("99+ unread" from 100), and none when nothing is unread; the last message, when there is one,
+ * after a full stop: its excerpt, or what its tombstone says ("… 10 minutes ago. Removed by a
+ * moderator").
  */
-export function conversationLabel({ name, memberCount, unreadCount, time, excerpt }: ConversationLabelParts): string {
+export function conversationLabel({ name, memberCount, unreadCount, time, excerpt, lastMessageDeletion }: ConversationLabelParts): string {
   const people = memberCountLabel(memberCount);
   const summary = [unreadLabel(people === '' ? name : `${name}, ${people}`, unreadCount), time].filter((part) => part !== '').join(', ');
-  const text = excerpt?.trim() ?? '';
-  return text !== '' ? `${summary}. ${text}` : summary;
+  const preview = conversationPreview(excerpt, lastMessageDeletion);
+  return preview !== null ? `${summary}. ${preview.text}` : summary;
 }

@@ -9,7 +9,8 @@ import {
   chatKeys,
   type ConversationsData,
   listedConversations,
-  type MessagesData
+  type MessagesData,
+  messagesInOrder
 } from '../lib/chat';
 import {notificationKeys} from '../lib/notifications';
 
@@ -92,6 +93,107 @@ export function patchConversation(
   if (cached) queryClient.setQueryData<Conversation>(key, change(cached));
 }
 
+/** How a message was deleted: when, and whether a moderator removed it. */
+export interface MessageRemoval {
+  deletedAt: string;
+  removedByModerator: boolean;
+}
+
+/** `message` deleted: a tombstone in its place, its author and time kept and its body gone. */
+export function tombstoneOf(
+  message: ConversationMessage,
+  removal: MessageRemoval
+): ConversationMessage {
+  return {...message, body: '', ...removal};
+}
+
+/**
+ * The cached messages with `messageId` as a tombstone; the same data when it isn't there, or was
+ * deleted already.
+ */
+export function messagesWithRemoval(
+  data: MessagesData,
+  messageId: string,
+  removal: MessageRemoval
+): MessagesData {
+  const isLive = (item: ConversationMessage) => item.id === messageId && item.deletedAt === null;
+  const at = data.pages.findIndex(page => page.items.some(isLive));
+  const page = data.pages[at];
+  if (!page) return data;
+  const items = page.items.map(item => (isLive(item) ? tombstoneOf(item, removal) : item));
+  return {...data, pages: data.pages.with(at, {...page, items})};
+}
+
+/**
+ * The conversation with its last message's preview removed when that's the deleted message, as
+ * the server has it: no excerpt, and when and how it was deleted. The same conversation otherwise,
+ * or when the preview says so already.
+ */
+export function withRemovedPreview(
+  conversation: Conversation,
+  messageId: string,
+  removal: MessageRemoval
+): Conversation {
+  const last = conversation.lastMessage;
+  if (last?.id !== messageId || last.deletedAt !== null) return conversation;
+  return {...conversation, lastMessage: {...last, excerpt: null, ...removal}};
+}
+
+/**
+ * Whether `messageId` may be one the reader hadn't read in the cached conversation: it comes after
+ * their last read message, while the conversation has unread messages, and isn't known to be their
+ * own. Undefined when neither the list nor the conversation is cached.
+ */
+export function mayBeUnread(
+  queryClient: QueryClient,
+  conversationId: string,
+  messageId: string,
+  readerId: string
+): boolean | undefined {
+  const conversation =
+    listedConversation(queryClient, conversationId) ??
+    queryClient.getQueryData<Conversation>(chatKeys.conversation(conversationId));
+  if (!conversation) return undefined;
+  const {unreadCount, lastReadMessageId, lastMessage} = conversation;
+  if (unreadCount === 0 || (lastReadMessageId !== null && messageId <= lastReadMessageId)) {
+    return false;
+  }
+  const cached = queryClient.getQueryData<MessagesData>(chatKeys.messages(conversationId));
+  const author =
+    messagesInOrder(cached).find(message => message.id === messageId)?.author ??
+    (lastMessage?.id === messageId ? lastMessage.author : undefined);
+  return author?.id !== readerId;
+}
+
+/**
+ * A message was deleted (so far only by a moderator: Eltanin's `message.deleted`). It becomes a
+ * tombstone in its place in the conversation's cached messages, and where it's the conversation's
+ * last message, the cached list and conversation show its preview as removed. Nothing moves: not
+ * its place or the conversation's last activity. Unread counts aren't guessed at here: the server
+ * doesn't count deleted messages, so the routing has them fetched again when this one may have
+ * been unread (`mayBeUnread`). Only what's cached changes. Every way a deletion arrives comes
+ * through here.
+ */
+export function applyRemoval(
+  queryClient: QueryClient,
+  conversationId: string,
+  messageId: string,
+  removal: MessageRemoval
+): void {
+  const key = chatKeys.messages(conversationId);
+  const data = queryClient.getQueryData<MessagesData>(key);
+  const removed = data && messagesWithRemoval(data, messageId, removal);
+  const preview = (conversation: Conversation) =>
+    withRemovedPreview(conversation, messageId, removal);
+  const listed = listedConversation(queryClient, conversationId);
+  const open = queryClient.getQueryData<Conversation>(chatKeys.conversation(conversationId));
+  notifyManager.batch(() => {
+    if (removed !== data) queryClient.setQueryData<MessagesData>(key, removed);
+    if (listed && preview(listed) !== listed) patchListed(queryClient, conversationId, preview);
+    if (open && preview(open) !== open) patchConversation(queryClient, conversationId, preview);
+  });
+}
+
 export interface ArrivalOptions {
   /** Sent by the signed-in person (here or on another device). */
   isOwn: boolean;
@@ -113,9 +215,11 @@ export async function loadExcerpt(message: ConversationMessage): Promise<string 
 /**
  * A message was sent: the cached list gets it as its conversation's last message, with that
  * conversation first, one more unread for someone else's message while it isn't shown, or none
- * for the reader's own (sending marks read). Returns whether the Chat badge's count may have
- * changed: someone else's message where nothing was known to be unread, or the reader's own where
- * something was. A conversation the list doesn't have has it invalidated.
+ * for the reader's own (sending marks read). One that was deleted by the time it arrived (a
+ * replayed event brings the message as it is now) is its tombstone, with no excerpt, and isn't
+ * unread: the server doesn't count it. Returns whether the Chat badge's count may have changed:
+ * someone else's message where nothing was known to be unread, or the reader's own where something
+ * was. A conversation the list doesn't have has it invalidated.
  */
 export function messageArrived(
   queryClient: QueryClient,
@@ -123,13 +227,16 @@ export function messageArrived(
   {isOwn, isShown, excerpt}: ArrivalOptions
 ): boolean {
   const {conversationId} = message;
+  const isDeleted = message.deletedAt !== null;
   const lastMessage = {
     id: message.id,
     author: message.author,
-    excerpt,
-    createdAt: message.createdAt
+    excerpt: isDeleted ? null : excerpt,
+    createdAt: message.createdAt,
+    deletedAt: message.deletedAt,
+    removedByModerator: message.removedByModerator
   };
-  const counts = !isOwn && !isShown;
+  const counts = !isOwn && !isShown && !isDeleted;
   let before: Conversation | undefined;
   notifyManager.batch(() => {
     before = patchListed(

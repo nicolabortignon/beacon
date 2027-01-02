@@ -45,6 +45,9 @@ export type AuditAction =
   | 'announcement.published'
   | 'announcement.ended'
   | 'announcement.unpublished'
+  | 'moderation.removed'
+  | 'moderation.dismissed'
+  | 'moderation.message_viewed'
   // Enif: importing people
   | 'people.imported';
 
@@ -83,6 +86,9 @@ export const AUDIT_ACTIONS = [
   'announcement.published',
   'announcement.ended',
   'announcement.unpublished',
+  'moderation.removed',
+  'moderation.dismissed',
+  'moderation.message_viewed',
   'people.imported'
 ] as const satisfies readonly AuditAction[];
 
@@ -95,7 +101,8 @@ export type AuditTargetType =
   | 'group'
   | 'post'
   | 'comment'
-  | 'announcement';
+  | 'announcement'
+  | 'moderation_case';
 
 /** Facts about a change, as recorded, which differ by action. Shown as text, never as HTML. */
 export interface AuditDetails {

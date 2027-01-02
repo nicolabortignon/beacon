@@ -319,6 +319,9 @@ export type ApiErrorCode =
   | 'last_owner'
   // Alpheratz: saved posts
   | 'saved_limit'
+  // Eltanin: reporting content and moderation
+  | 'content_removed'
+  | 'case_resolved'
   // Gacrux: required groups
   | 'required_group';
 

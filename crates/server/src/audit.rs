@@ -76,6 +76,14 @@ pub enum Action {
     AnnouncementEnded,
     /// An announcement was un-published, taken back (with its report at that moment).
     AnnouncementUnpublished,
+    /// A moderator removed reported content, resolving its case (with what it was, where, who
+    /// wrote it, how many reports and the moderator's note).
+    ModerationRemoved,
+    /// A moderator dismissed a case's reports: no action (with the same facts).
+    ModerationDismissed,
+    /// An organisation owner or admin opened a reported chat message's case, the one message of
+    /// the conversation they see (with the message and its author). Every opening is logged.
+    ModerationMessageViewed,
     /// An owner or admin imported people from a file (with how many were created, updated and
     /// left unchanged, and how many invite links were sent).
     PeopleImported,
@@ -84,7 +92,7 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 37] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -118,6 +126,9 @@ impl Action {
         Self::AnnouncementPublished,
         Self::AnnouncementEnded,
         Self::AnnouncementUnpublished,
+        Self::ModerationRemoved,
+        Self::ModerationDismissed,
+        Self::ModerationMessageViewed,
         Self::PeopleImported,
     ];
 
@@ -128,7 +139,7 @@ impl Action {
 
     /// What the action's entries are about, their `target_type`: `instance` (the organisation
     /// itself, for setup and sample data), `invite`, `session`, `user`, `group`, `post`,
-    /// `comment` or `announcement`.
+    /// `comment`, `announcement` or `moderation_case`.
     pub fn target_type(self) -> &'static str {
         match self {
             Self::SetupCompleted
@@ -160,6 +171,9 @@ impl Action {
             Self::AnnouncementPublished
             | Self::AnnouncementEnded
             | Self::AnnouncementUnpublished => "announcement",
+            Self::ModerationRemoved | Self::ModerationDismissed | Self::ModerationMessageViewed => {
+                "moderation_case"
+            }
         }
     }
 
@@ -198,6 +212,9 @@ impl Action {
             Self::AnnouncementPublished => "announcement.published",
             Self::AnnouncementEnded => "announcement.ended",
             Self::AnnouncementUnpublished => "announcement.unpublished",
+            Self::ModerationRemoved => "moderation.removed",
+            Self::ModerationDismissed => "moderation.dismissed",
+            Self::ModerationMessageViewed => "moderation.message_viewed",
             Self::PeopleImported => "people.imported",
         }
     }
@@ -244,7 +261,8 @@ impl PartialSchema for TargetType {
             .enum_values(Some(target_types()))
             .description(Some(
                 "The kind of thing an entry is about. `instance` is the organisation itself \
-                 (setup and sample data).",
+                 (setup and sample data); `moderation_case` is the reports about one post, \
+                 comment or chat message.",
             ))
             .into()
     }
@@ -361,6 +379,7 @@ mod tests {
                 // About the organisation as a whole.
                 "setup" | "sample_data" | "people" => "instance",
                 "poll" => "post",
+                "moderation" => "moderation_case",
                 other => other,
             };
             assert_eq!(action.target_type(), expected, "{action:?}");
@@ -375,7 +394,8 @@ mod tests {
                 "group",
                 "post",
                 "comment",
-                "announcement"
+                "announcement",
+                "moderation_case"
             ]
         );
     }

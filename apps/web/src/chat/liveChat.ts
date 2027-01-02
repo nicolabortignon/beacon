@@ -6,9 +6,11 @@ import {LIVE_REFETCH_SPREAD_MS} from '../live/routing';
 import {writeOverFetches} from '../posts/engagement/cacheWrites';
 import {
   addMessage,
+  applyRemoval,
   forgetConversation,
   isConversationShown,
   loadExcerpt,
+  mayBeUnread,
   messageArrived
 } from './chatCache';
 
@@ -20,13 +22,16 @@ export interface ChatRoutingOptions {
 }
 
 /**
- * Keeps the chat caches in step with the realtime stream (Arcturus's three events), alongside
- * live/routing.ts. A new message, which the event carries whole, joins its conversation's cached
- * messages and moves it to the top of the cached list with its unread count: one more for someone
- * else's message while the conversation isn't on screen. The Chat badge's counts are asked for
- * again only when that can change them. Changes to a group, and being added, have what they're
- * about loaded again; leaving or being removed drops the conversation. After a `resync`, all of
- * chat is loaded again.
+ * Keeps the chat caches in step with the realtime stream (Arcturus's three events, and Eltanin's
+ * `message.deleted`), alongside live/routing.ts. A new message, which the event carries whole,
+ * joins its conversation's cached messages and moves it to the top of the cached list with its
+ * unread count: one more for someone else's message while the conversation isn't on screen, and
+ * not for one deleted by the time it arrived. The Chat badge's counts are asked for again only
+ * when that can change them. A message a moderator removed becomes a tombstone in its place
+ * (`applyRemoval`); when it may have been unread, the conversation, the list and the badge are
+ * loaded again, since the server no longer counts it. Changes to a group, and being added, have
+ * what they're about loaded again; leaving or being removed drops the conversation. After a
+ * `resync`, all of chat is loaded again.
  *
  * Returns a function that stops routing.
  */
@@ -57,6 +62,21 @@ export function routeChatEvents(
   const checkBadge = () =>
     invalidateSoon(notificationKeys.unreadCounts(), LIVE_REFETCH_SPREAD_MS.personal);
 
+  /**
+   * A message the reader may not have read was deleted, and the server no longer counts it.
+   * Rather than guess (a replayed event, a count that stopped at "99+"), the badge is asked again,
+   * and when the conversation is cached (`isCached`), it and the list are loaded again, spread out
+   * since every member hears it.
+   */
+  function unreadMayHaveChanged(conversationId: string, isCached: boolean) {
+    if (isCached) {
+      const spread = LIVE_REFETCH_SPREAD_MS.content;
+      invalidateSoon(chatKeys.list(), spread);
+      invalidateSoon(chatKeys.conversation(conversationId), spread);
+    }
+    checkBadge();
+  }
+
   const stops = [
     client.on('message.created', async ({conversationId, message}) => {
       const isOwn = message.author.id === readerId;
@@ -80,6 +100,27 @@ export function routeChatEvents(
             });
           });
           if (badgeMayChange) checkBadge();
+        },
+        {redoRefetches: true}
+      );
+    }),
+
+    client.on('message.deleted', ({conversationId, messageId, deletedAt, removedByModerator}) => {
+      const filters = [
+        {queryKey: chatKeys.messages(conversationId), exact: true},
+        {queryKey: chatKeys.list(), exact: true},
+        {queryKey: chatKeys.conversation(conversationId), exact: true}
+      ];
+      void writeOverFetches(
+        queryClient,
+        filters,
+        () => {
+          // Asked just before the tombstone goes in, after the writes ahead of it.
+          const wasUnread = mayBeUnread(queryClient, conversationId, messageId, readerId);
+          applyRemoval(queryClient, conversationId, messageId, {deletedAt, removedByModerator});
+          if (!isStopped && wasUnread !== false) {
+            unreadMayHaveChanged(conversationId, wasUnread === true);
+          }
         },
         {redoRefetches: true}
       );
