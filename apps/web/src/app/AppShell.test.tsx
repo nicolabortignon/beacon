@@ -138,7 +138,7 @@ describe('AppShell', () => {
     );
   });
 
-  it('lets the account button be pressed over 44px square on touch screens, past its circle', async () => {
+  it('lets the account button be pressed over 44px square on touch screens', async () => {
     renderApp('/');
 
     const account = await screen.findByRole('button', {name: 'Account'});

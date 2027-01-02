@@ -44,7 +44,7 @@ describe('ReactionSummaryButton', () => {
     expect(button.textContent).toBe('👍❤️🎉7');
   });
 
-  it('can be pressed over at least 24px square: 44px on touch screens, 40px beside a comment’s buttons', () => {
+  it('can be pressed over 24px square, 44px on touch (40px beside a comment’s buttons)', () => {
     renderComponent(
       <>
         <ReactionSummaryButton target={{kind: 'post', id: POST}} summary={mixed} />
