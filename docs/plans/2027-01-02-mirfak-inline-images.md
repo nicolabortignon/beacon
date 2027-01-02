@@ -125,6 +125,26 @@ type Block =
 
 ---
 
+## Settled while building
+
+Where the decisions above were silent, building them settled these (2027-01-02):
+
+- **Placed once.** An image placed twice (the server refuses it; an old post could hold it) shows at its first block only; later blocks read as their alt text, on the web and on mobile alike.
+- **The viewer names a placed image** by its block's alt text when it has one (the attachment's description otherwise), so the viewer and the post say the same.
+- **Order of refusals on create.** "Isn't attached" needs no database, so it joins the body, attachment and poll problems in the one answer before the group's lock (someone else's upload placed but not listed reads as "isn't attached"; listed, it's the usual unavailable upload); "is a file" is checked after `check_uploads`, under the lock. "Twice" and the alt text are part of `check_body`.
+- **Edits.** With a body sent, it's checked in full against the post's attachments as they will be. With only `attachments` sent, the edit is refused only when it drops an image the unchanged body places; an old body that places an unknown ID or a file doesn't block an edit of the list.
+- **`image_text`** holds every placed alt text (invalid placements in old posts included, since they show as text), then the attachments' descriptions. Tabs in alt text count as control characters.
+- **The web composer.**
+  - Only the post editors (new post, edit, a post that wasn't published) have image nodes (`POST_COMPOSER_NODES`); the comment editor keeps `COMPOSER_NODES`, and an image block opens there as its alt text.
+  - What's written: each uploaded image attachment once, at its first node; a node still uploading, failed, or whose attachment is gone writes nothing. Editing a post, a block that isn't one of its images, or a second placement, opens as its alt text, as readers see it.
+  - Images in quotes or list items (which Lexical can't hold) move to just after that quote or list.
+  - Inserting on an empty line puts the image before it and keeps the line for typing; inside a paragraph, quote or list, the block splits at the caret; a post ending with an image keeps an empty line after it.
+  - **Removing.** The Remove button, or Delete and Backspace on a selected image, removes its attachment too (decision 5). Other edits that take a node out (deleting or cutting a selection, undoing an insert) return the image to the tray instead, so cut and paste and undo lose nothing; a node brought back after its attachment was removed says so and writes nothing. Backspace or Delete beside an image selects it first; a second press removes it.
+  - A pasted copy of an image already in the text says it won't be posted twice; an upload the server says is a file leaves the text for the tray, announced.
+  - `inputs()` keeps the order attachments were added in, not body order, so an untouched edit stays unchanged.
+  - S2 1.9.0's `Dialog` renders its content once per slot, so state kept inside its render function is duplicated: the alt text draft lives outside the dialog.
+- **Mobile** has no report or snapshot view, so decision 8 is web-only; its announcement banner shows server excerpts, which skip image blocks. The mobile composer edits Markdown as text, so image blocks survive an edit there untouched. Mobile gained component tests (a Vitest config with the `@/` aliases and React Native stubs).
+
 ## Tests
 
 - **Contract (both languages):** the new fixtures and excerpts; Rust unit tests for `images` order, repeats and uppercase IDs; TypeScript robustness (random posts with image blocks never throw; `placedImages`).
