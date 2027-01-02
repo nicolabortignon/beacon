@@ -33,11 +33,19 @@ create index password_resets_issuer_idx on password_resets (issued_by)
     where used_at is null and revoked_at is null;
 
 -- Deactivating someone also revokes the reset links they issued, which carry their authority, and
--- the ones issued for them. The links go first: a password change locks a person's links before
--- their sessions, so this keeps the same order and the two queue rather than deadlock.
+-- the ones issued for them.
+--
+-- Locks: the deactivation has locked the person's row already (the console's `lock_target`), as a
+-- password change, signing out other devices and using a reset link do before touching their
+-- sessions or links, so those queue behind one another on that row. A link also concerns a
+-- second person (who issued it, or who it's for), who may be changing their own password at the
+-- same time: so links are locked in ID order first, as the server does everywhere.
 create or replace function revoke_access_of_deactivated_user() returns trigger
 language plpgsql as $$
 begin
+    perform 1 from password_resets
+        where (issued_by = new.id or user_id = new.id) and used_at is null and revoked_at is null
+        order by id for update;
     update password_resets set revoked_at = now()
         where (issued_by = new.id or user_id = new.id) and used_at is null and revoked_at is null;
     update sessions set revoked_at = now() where user_id = new.id and revoked_at is null;

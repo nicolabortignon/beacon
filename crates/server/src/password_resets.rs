@@ -385,6 +385,14 @@ pub(crate) async fn complete(
     // Changes to people one at a time: no role change, deactivation or other use of this link can
     // come between the checks below and the commit.
     people_admin::take_console_lock(&mut tx).await?;
+    // Then the person, as a password change and signing out their other devices lock them, and
+    // every open link issued by or for them, in the order everything locks links: this one among
+    // them, if it's still open.
+    sqlx::query("select 1 from users where id = $1 for no key update")
+        .bind(link.user_id)
+        .execute(&mut *tx)
+        .await?;
+    let open = lock_links_by_or_for(&mut tx, link.user_id).await?;
     let now =
         sqlx::query_as::<_, LinkRow>(concat!(select_link!(), "where r.id = $1 for update of r"))
             .bind(link.id)
@@ -393,13 +401,14 @@ pub(crate) async fn complete(
     if !now.usable() {
         return Err(ApiError::ResetLinkInvalid);
     }
-    // The links first, as a password change and deactivation lock them: this one is used, and the
-    // others issued by or for the person end (those they issued carry their authority).
+    // This one is used, and the others issued by or for the person end (those they issued carry
+    // their authority).
     sqlx::query("update password_resets set used_at = now() where id = $1")
         .bind(now.id)
         .execute(&mut *tx)
         .await?;
-    revoke_links_by_or_for(&mut tx, now.user_id).await?;
+    let others: Vec<Uuid> = open.into_iter().filter(|id| *id != now.id).collect();
+    revoke_links(&mut tx, &others).await?;
     // Then the password: a sign-in holding the old one (`for share`) finishes before this, and
     // its session is ended with the others below.
     sqlx::query(
@@ -468,14 +477,40 @@ pub(crate) async fn revoke_links_by_or_for(
     conn: &mut PgConnection,
     person: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::query(
-        "update password_resets set revoked_at = now() \
-         where (issued_by = $1 or user_id = $1) and used_at is null and revoked_at is null",
+    let open = lock_links_by_or_for(conn, person).await?;
+    revoke_links(conn, &open).await
+}
+
+/// Locks every unused reset link issued by or for `person` until the transaction ends, in ID
+/// order, returning their IDs. A link concerns two people (who issued it, who it's for), and each
+/// of them locks it with their own, so everything takes links in that one order (as 0032's
+/// trigger does) and two people's changes can't wait on each other's links.
+async fn lock_links_by_or_for(
+    conn: &mut PgConnection,
+    person: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select id from password_resets \
+         where (issued_by = $1 or user_id = $1) and used_at is null and revoked_at is null \
+         order by id for update",
     )
     .bind(person)
-    .execute(conn)
-    .await?
-    .rows_affected())
+    .fetch_all(conn)
+    .await
+}
+
+/// Revokes the links `ids`, already locked. Returns how many were revoked.
+async fn revoke_links(conn: &mut PgConnection, ids: &[Uuid]) -> Result<u64, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    Ok(
+        sqlx::query("update password_resets set revoked_at = now() where id = any($1)")
+            .bind(ids)
+            .execute(conn)
+            .await?
+            .rows_affected(),
+    )
 }
 
 /// Revokes the open reset links a role change leaves without their issuer's authority: those
@@ -486,13 +521,13 @@ pub(crate) async fn revoke_links_beyond(
     conn: &mut PgConnection,
     person: Uuid,
 ) -> Result<u64, ApiError> {
+    let locked = lock_links_by_or_for(conn, person).await?;
     let open: Vec<(Uuid, String, String)> = sqlx::query_as(
         "select r.id, b.org_role, u.org_role from password_resets r \
          join users b on b.id = r.issued_by join users u on u.id = r.user_id \
-         where (r.issued_by = $1 or r.user_id = $1) \
-           and r.used_at is null and r.revoked_at is null and r.expires_at > now()",
+         where r.id = any($1) and r.expires_at > now()",
     )
-    .bind(person)
+    .bind(&locked)
     .fetch_all(&mut *conn)
     .await?;
     let mut lost = Vec::new();
@@ -503,16 +538,7 @@ pub(crate) async fn revoke_links_beyond(
             lost.push(id);
         }
     }
-    if lost.is_empty() {
-        return Ok(0);
-    }
-    Ok(
-        sqlx::query("update password_resets set revoked_at = now() where id = any($1)")
-            .bind(&lost)
-            .execute(conn)
-            .await?
-            .rows_affected(),
-    )
+    Ok(revoke_links(conn, &lost).await?)
 }
 
 fn hex(bytes: &[u8]) -> String {

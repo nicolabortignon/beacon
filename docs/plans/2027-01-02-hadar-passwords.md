@@ -37,6 +37,7 @@
    - Two uses of one link at once: the use takes the console lock, then the link's row `for update`, and checks it's unused: exactly one wins; the other gets `reset_link_invalid`.
    - A sign-in that verified the old password while a change or reset commits: the session is created only if the password hash is still the one it verified (the credential row is held `for share`), so no session made with the old password survives.
    - Demoting or deactivating the issuer while a link is used: both hold the console lock, so one sees the other's result.
+   - A change, signing out other devices, using a reset link and deactivating someone all lock the person's row (`for no key update`) before their sessions and links, so they queue behind one another and never take the same sessions in different orders. A change that waited for a deactivation, or for its own session to be signed out, is refused (`401`) and records nothing. Links concern two people, so they're locked in ID order everywhere (the server and 0032's trigger).
 
 ## Contracts
 

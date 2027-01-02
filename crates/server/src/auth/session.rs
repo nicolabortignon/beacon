@@ -211,6 +211,46 @@ pub struct AuthSession {
     pub meta: RequestMeta,
 }
 
+impl AuthSession {
+    /// Locks the caller's row (`for no key update`, as the people console's `lock_target` does)
+    /// until `conn`'s transaction ends, then checks they're still active and this session still
+    /// live: `401` if they were deactivated, or the session ended, while the request waited
+    /// (`password_changed` if a password change or reset ended it).
+    ///
+    /// Everything that ends a person's sessions or reset links locks them first: a password
+    /// change, signing out their other devices, using a reset link and deactivation. So those
+    /// happen one at a time, and never take the same sessions in different orders.
+    pub(crate) async fn lock_person(&self, conn: &mut PgConnection) -> Result<(), ApiError> {
+        let clear_cookie = self.credential == Credential::Cookie;
+        let active: Option<i32> = sqlx::query_scalar(
+            "select 1 from users where id = $1 and status = 'active' for no key update",
+        )
+        .bind(self.user.id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if active.is_none() {
+            return Err(ApiError::Unauthorized { clear_cookie });
+        }
+        // A statement of its own, so it sees whatever committed while the lock was awaited.
+        let (live, reason): (bool, Option<String>) = sqlx::query_as(concat!(
+            "select ",
+            sql_session_live!("s"),
+            ", s.revoked_reason from sessions s where s.id = $1"
+        ))
+        .bind(self.session.id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .unwrap_or((false, None));
+        match (live, reason.as_deref()) {
+            (true, _) => Ok(()),
+            (false, Some("password_changed" | "password_reset")) => {
+                Err(ApiError::PasswordChanged { clear_cookie })
+            }
+            (false, _) => Err(ApiError::Unauthorized { clear_cookie }),
+        }
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct SessionLookup {
     #[sqlx(flatten)]

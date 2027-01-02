@@ -135,9 +135,12 @@ pub(crate) async fn change(
         .await?;
 
     let mut tx = auth.db.begin().await?;
-    // The reset links issued by or for them first (links they issued carry their authority, and
-    // end when they take their account back), then the password, then their sessions: the order
-    // using a link and deactivating them lock the same rows in.
+    // The person first, as deactivating them, signing out their other devices and using a reset
+    // link do: whichever of those commits first, the others see, so a change that waited for a
+    // deactivation (or for this session to be signed out) is refused rather than committed
+    // after it. Then the reset links issued by or for them (links they issued carry their
+    // authority, and end when they take their account back), the password and their sessions.
+    auth.lock_person(&mut tx).await?;
     password_resets::revoke_links_by_or_for(&mut tx, auth.user.id).await?;
     // Only over the password that was verified: a change or reset that committed meanwhile means
     // the current password given is no longer the current one.
@@ -162,11 +165,20 @@ pub(crate) async fn change(
     )
     .await?;
     let token = Token::generate();
-    sqlx::query("update sessions set token_hash = $2 where id = $1")
-        .bind(auth.session.id)
-        .bind(&token.hash()[..])
-        .execute(&mut *tx)
-        .await?;
+    // Signing out this one session doesn't lock the person: if it got here first, the change is
+    // refused.
+    let rotated: Option<Uuid> = sqlx::query_scalar(
+        "update sessions set token_hash = $2 where id = $1 and revoked_at is null returning id",
+    )
+    .bind(auth.session.id)
+    .bind(&token.hash()[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    if rotated.is_none() {
+        return Err(ApiError::Unauthorized {
+            clear_cookie: auth.credential == session::Credential::Cookie,
+        });
+    }
     audit::record(
         &mut tx,
         audit::Entry {

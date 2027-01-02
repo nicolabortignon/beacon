@@ -584,3 +584,129 @@ async fn a_sign_in_waiting_for_an_unrelated_lock_on_the_password_still_works(db:
     let (status, body) = signing_in.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+/// The ID of the only session of `user`'s.
+async fn only_session(app: &TestApp, user: uuid::Uuid) -> uuid::Uuid {
+    sqlx::query_scalar("select id from sessions where user_id = $1")
+        .bind(user)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+async fn password_hash(app: &TestApp, user: uuid::Uuid) -> String {
+    sqlx::query_scalar("select password_hash from password_credentials where user_id = $1")
+        .bind(user)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_change_waiting_while_the_person_is_deactivated_is_refused(db: PgPool) {
+    let app = TestApp::new(db);
+    let ada = ada(&app).await;
+    let before = password_hash(&app, ada.id()).await;
+    // A deactivation that has run (0032's trigger ending the sessions) but not committed yet:
+    // the change, past its session check, waits for it.
+    let mut deactivation = app.db.begin().await.unwrap();
+    sqlx::query(
+        "update users set status = 'deactivated', deactivated_at = now(), updated_at = now() \
+         where id = $1",
+    )
+    .bind(ada.id())
+    .execute(&mut *deactivation)
+    .await
+    .unwrap();
+
+    let changing = send_in_background(
+        &app,
+        Call::post(CHANGE)
+            .bearer(&ada.token)
+            .json(change(PASSWORD, NEW_PASSWORD)),
+    );
+    until_waiting_for_locks(&app, 1).await;
+    deactivation.commit().await.unwrap();
+
+    let (status, body) = changing.await.unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(password_hash(&app, ada.id()).await, before, "unchanged");
+    assert!(app.audit("user.password_changed").await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_change_waiting_while_its_session_is_signed_out_is_refused(db: PgPool) {
+    let app = TestApp::new(db);
+    let ada = ada(&app).await;
+    let before = password_hash(&app, ada.id()).await;
+    // Signed out from another device, not committed yet.
+    let mut sign_out = app.db.begin().await.unwrap();
+    sqlx::query("update sessions set revoked_at = now() where id = $1")
+        .bind(only_session(&app, ada.id()).await)
+        .execute(&mut *sign_out)
+        .await
+        .unwrap();
+
+    let changing = send_in_background(
+        &app,
+        Call::post(CHANGE)
+            .bearer(&ada.token)
+            .json(change(PASSWORD, NEW_PASSWORD)),
+    );
+    until_waiting_for_locks(&app, 1).await;
+    sign_out.commit().await.unwrap();
+
+    let (status, body) = changing.await.unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(password_hash(&app, ada.id()).await, before, "unchanged");
+    assert!(app.audit("user.password_changed").await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn signing_out_other_devices_and_changing_queue_on_the_person(db: PgPool) {
+    let app = TestApp::new(db);
+    let phone = ada(&app).await;
+    let tablet = app.sign_in("ada.lovelace@example.com").await;
+    app.sign_in_web("ada.lovelace@example.com").await;
+    // Both lock the person first (as deactivation does), so they can't take each other's
+    // sessions in opposite orders: held here, both queue.
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query("select 1 from users where id = $1 for no key update")
+        .bind(phone.id())
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    let changing = send_in_background(
+        &app,
+        Call::post(CHANGE)
+            .bearer(&phone.token)
+            .json(change(PASSWORD, NEW_PASSWORD)),
+    );
+    until_waiting_for_locks(&app, 1).await;
+    let signing_out = send_in_background(
+        &app,
+        Call::post("/api/v1/me/sessions/revoke-others").bearer(&tablet.token),
+    );
+    until_waiting_for_locks(&app, 2).await;
+    held.rollback().await.unwrap();
+
+    // The change went first and ended the tablet's session: its sign-out of the others, queued
+    // behind, finds its own session gone.
+    let (status, changed) = changing.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["sessionsEnded"], 2);
+    let (status, body) = signing_out.await.unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    let new_token = changed["token"].as_str().unwrap();
+    assert_eq!(
+        app.send(Call::get("/api/v1/auth/session").bearer(new_token))
+            .await
+            .status(),
+        StatusCode::OK,
+        "the phone's new token still works"
+    );
+}

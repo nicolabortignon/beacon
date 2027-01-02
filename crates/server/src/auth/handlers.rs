@@ -297,8 +297,9 @@ pub(crate) async fn revoke_other_sessions(
     auth: AuthSession,
 ) -> Result<Json<RevokeOthersResponse>, ApiError> {
     let mut tx = auth.db.begin().await?;
-    // Back in control: reset links issued by or for them end too (links first, as a password
-    // change and deactivation lock them).
+    // The person first, as a password change and deactivation lock them (refused if one of those
+    // ended this session meanwhile). Back in control: reset links issued by or for them end too.
+    auth.lock_person(&mut tx).await?;
     password_resets::revoke_links_by_or_for(&mut tx, auth.user.id).await?;
     let revoked: Vec<(Uuid, String)> = sqlx::query_as(concat!(
         "update sessions s set revoked_at = now() where s.user_id = $1 and s.id <> $2 and ",
