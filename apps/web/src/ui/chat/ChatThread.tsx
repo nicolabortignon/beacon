@@ -1,6 +1,7 @@
 import {ActionButton, Button, ProgressCircle, Text} from '@react-spectrum/s2';
 import ChevronDownIcon from '@react-spectrum/s2/icons/ChevronDown';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {measure} from '../layout' with {type: 'macro'};
 import {metaFont} from '../meta' with {type: 'macro'};
 import {
   Fragment,
@@ -93,8 +94,12 @@ const frame = style({
   minHeight: 0
 });
 
-// The focus ring is drawn inside, where the scroll area can't clip it.
+// The focus ring is drawn inside, where the scroll area can't clip it. Positioned, so it's the
+// containing block of each message's VisuallyHidden words (absolutely positioned at their place in
+// the thread) and scrolls them with it; unpositioned, they escaped to the frame and a long thread
+// stretched the window's scroll far below the app frame.
 const scrollArea = style({
+  position: 'relative',
   flexGrow: 1,
   minHeight: 0,
   overflowY: 'auto',
@@ -212,8 +217,9 @@ const metadata = style({
 // 10:1, light or dark. Not the accent, which the Send button has to itself. In forced colours,
 // where backgrounds go, a border keeps each bubble's shape. A deleted message keeps the bubble's
 // shape as a quiet dashed gray-400 outline with no fill, so it reads as something that was there.
+// At most 85% of the thread, and the readable measure on a wide one.
 const bubble = style<{isOwn: boolean; isRemoved: boolean}>({
-  maxWidth: '[85%]',
+  ...measure('85%'),
   minWidth: 0,
   boxSizing: 'border-box',
   paddingX: 12,

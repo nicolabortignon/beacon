@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { components } from '@beacon/api';
 import contract from '../../../contracts/openapi.json?raw';
 import {
+  CHAT_HISTORIES,
   CHAT_LIMITS,
   CHAT_ROLES,
   CONVERSATION_KINDS,
@@ -19,6 +20,8 @@ const person = (displayName: string, active = true): ConversationMember => ({
   role: 'member',
   joinedAt: '2027-01-01T09:00:00Z',
   active,
+  history: 'from_start',
+  addedBy: null,
 });
 
 const conversation = (overrides: Partial<Conversation> = {}): Conversation => ({
@@ -32,7 +35,7 @@ const conversation = (overrides: Partial<Conversation> = {}): Conversation => ({
   lastReadMessageId: null,
   createdAt: '2027-01-01T09:00:00Z',
   lastActivityAt: '2027-01-01T09:00:00Z',
-  viewer: { canSend: true, canRename: true, canManageMembers: true, canLeave: true },
+  viewer: { canSend: true, canRename: true, canManageMembers: true, canLeave: true, history: 'from_start' },
   ...overrides,
 });
 
@@ -51,6 +54,17 @@ describe('chat', () => {
     const roles: Record<components['schemas']['ChatRole'], true> = { admin: true, member: true };
     expect([...CONVERSATION_KINDS].sort()).toEqual(Object.keys(kinds).sort());
     expect([...CHAT_ROLES].sort()).toEqual(Object.keys(roles).sort());
+  });
+
+  it('lists every history of the contract once', () => {
+    // A history added to the contract and not here fails to compile.
+    const histories: Record<components['schemas']['ChatHistory'], true> = {
+      from_start: true,
+      shared: true,
+      since_joining: true,
+    };
+    expect([...CHAT_HISTORIES].sort()).toEqual(Object.keys(histories).sort());
+    expect(new Set(CHAT_HISTORIES).size).toBe(CHAT_HISTORIES.length);
   });
 
   it('takes as many attachments on a message as on a post, as the contract states', () => {
@@ -143,7 +157,7 @@ describe('chat', () => {
         kind: 'direct',
         members: [person('Bo Diddley', false)],
         memberCount: 2,
-        viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false },
+        viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false, history: 'from_start' },
       });
       expect(cannotSendReason(direct)).toBe(
         'Bo Diddley’s account is deactivated, so they can’t receive messages.',
@@ -152,7 +166,7 @@ describe('chat', () => {
 
     it('falls back to a general reason', () => {
       const group = conversation({
-        viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: true },
+        viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: true, history: 'from_start' },
       });
       expect(cannotSendReason(group)).toBe('You can’t send messages in this conversation.');
     });

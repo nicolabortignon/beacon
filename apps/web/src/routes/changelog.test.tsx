@@ -21,6 +21,15 @@ describe("What's new page", () => {
     expect(newest?.textContent).toBe(`Beacon ${appVersion} Your version build ${health.commit}`);
   });
 
+  it('keeps release notes to a reading column', async () => {
+    renderApp('/changelog');
+
+    await screen.findByRole('heading', {level: 1, name: "What's new"});
+    expect(
+      document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth
+    ).toBe('reading');
+  });
+
   it('lists every release in CHANGELOG.md, with its date and highlights', async () => {
     renderApp('/changelog');
     await screen.findByRole('heading', {level: 1, name: "What's new"});

@@ -1,7 +1,7 @@
 //! Who may do what. Every permission check is a pure function here, tested exhaustively, so
 //! the rules can be read (and reviewed) in one place.
 
-use crate::chat::{ChatRole, ConversationKind, QuoteState};
+use crate::chat::{ChatHistory, ChatRole, ConversationKind, QuoteState};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::ApiError;
 use crate::invites::InviteRole;
@@ -1149,6 +1149,31 @@ pub fn receive_conversation_events(member: Option<ChatRole>) -> bool {
 /// messages sent since they joined, in lists, previews, counts and events alike.
 pub fn see_message(history_from: i64, seq: i64) -> bool {
     seq > history_from
+}
+
+/// Where the history of someone added to a group starts, and what it's called, when the
+/// conversation's last message is number `last_seq` and whoever adds them reads from
+/// `adder_history_from` (Bellatrix, "Sharing a group chat's history"). Sharing gives them the
+/// adder's own history, never more: nobody shares what they can't read themselves. Otherwise
+/// they read from now on, as before. Either way they join at `last_seq`, with everything up to it
+/// read. Adding people needs nothing more than [`manage_conversation_members`]: whoever may add
+/// someone chooses, and everyone in the conversation sees the choice.
+pub fn newcomer_history(share: bool, adder_history_from: i64, last_seq: i64) -> (i64, ChatHistory) {
+    if share {
+        (adder_history_from.min(last_seq), ChatHistory::Shared)
+    } else {
+        (last_seq, ChatHistory::SinceJoining)
+    }
+}
+
+/// Whether `message.created` for message `seq` is delivered (live or replayed) to a member whose
+/// history starts after `history_from` and who joined when the last message was `joined_seq`:
+/// only messages they see and that were sent after they joined. Shared history is never sent
+/// live, not even a message committed in the instant between their addition starting and taking
+/// the conversation's lock; they load it in pages. Every other event about a conversation's
+/// messages follows [`see_message`] alone, since they may have those messages loaded.
+pub fn deliver_new_message(history_from: i64, joined_seq: i64, seq: i64) -> bool {
+    see_message(history_from, seq) && seq > joined_seq
 }
 
 /// Fetching a chat message's image or file (Bellatrix): a member (`member`) whose history
@@ -3815,6 +3840,52 @@ mod group_tests {
     }
 
     #[test]
+    fn sharing_gives_newcomers_the_adders_history_and_only_new_messages_is_from_now() {
+        for last_seq in [0_i64, 1, 5, 9] {
+            for adder_from in 0..=last_seq {
+                assert_eq!(
+                    newcomer_history(true, adder_from, last_seq),
+                    (adder_from, ChatHistory::Shared),
+                    "shared by someone reading from {adder_from}, at {last_seq}"
+                );
+                assert_eq!(
+                    newcomer_history(false, adder_from, last_seq),
+                    (last_seq, ChatHistory::SinceJoining),
+                    "only new messages, at {last_seq}"
+                );
+                // Never further back than the adder, nor from after now.
+                let (from, _) = newcomer_history(true, adder_from, last_seq);
+                assert!(from >= adder_from && from <= last_seq);
+            }
+        }
+        // An adder's history never starts after the last message, but sharing wouldn't reach
+        // forward even if it did.
+        assert_eq!(newcomer_history(true, 7, 5), (5, ChatHistory::Shared));
+    }
+
+    #[test]
+    fn new_messages_are_delivered_only_after_joining_whatever_the_history() {
+        for history_from in 0..=4_i64 {
+            for joined_seq in history_from..=4 {
+                for seq in 1..=6 {
+                    assert_eq!(
+                        deliver_new_message(history_from, joined_seq, seq),
+                        seq > history_from && seq > joined_seq,
+                        "history from {history_from}, joined at {joined_seq}, message {seq}"
+                    );
+                }
+            }
+        }
+        // Shared history (from 0, joined at 3) is read in pages, never delivered.
+        assert!(see_message(0, 3));
+        assert!(!deliver_new_message(0, 3, 3));
+        assert!(deliver_new_message(0, 3, 4));
+        // Without sharing the two are the same.
+        assert_eq!(deliver_new_message(3, 3, 3), see_message(3, 3));
+        assert_eq!(deliver_new_message(3, 3, 4), see_message(3, 4));
+    }
+
+    #[test]
     fn chat_attachments_are_for_members_who_see_the_message_while_it_stays() {
         for member in [None, Some(ChatRole::Admin), Some(ChatRole::Member)] {
             for sees in [false, true] {
@@ -4635,6 +4706,7 @@ mod group_tests {
             .unwrap();
             messages.push((id, seq));
         }
+        const JOINED: i64 = 3;
         for history_from in [None, Some(0_i64), Some(1), Some(2), Some(3)] {
             let reader: uuid::Uuid = sqlx::query_scalar(
                 "insert into users (id, email, display_name, org_role) \
@@ -4644,14 +4716,19 @@ mod group_tests {
             .await
             .unwrap();
             if let Some(from) = history_from {
+                // Everyone joined at message 3, the earlier ones given the history down to
+                // `from` (shared): where their history starts is what counts.
                 sqlx::query(
                     "insert into conversation_members \
-                         (conversation_id, user_id, role, history_from, last_read_seq) \
-                     values ($1, $2, 'member', $3, $3)",
+                         (conversation_id, user_id, role, history_from, joined_seq, \
+                          last_read_seq, history) \
+                     values ($1, $2, 'member', $3, $4, $4, \
+                             case when $3 = $4 then 'since_joining' else 'shared' end)",
                 )
                 .bind(conversation)
                 .bind(reader)
                 .bind(from)
+                .bind(JOINED)
                 .execute(&db)
                 .await
                 .unwrap();
@@ -4721,6 +4798,7 @@ mod group_tests {
             .unwrap();
             messages.push((id, seq, deleted));
         }
+        const JOINED: i64 = 4;
         for history_from in [None, Some(0_i64), Some(1), Some(2), Some(3), Some(4)] {
             let reader: uuid::Uuid = sqlx::query_scalar(
                 "insert into users (id, email, display_name, org_role) \
@@ -4730,14 +4808,19 @@ mod group_tests {
             .await
             .unwrap();
             if let Some(from) = history_from {
+                // Everyone joined at message 4, the earlier ones given the history down to
+                // `from` (shared): where their history starts is what counts.
                 sqlx::query(
                     "insert into conversation_members \
-                         (conversation_id, user_id, role, history_from, last_read_seq) \
-                     values ($1, $2, 'member', $3, $3)",
+                         (conversation_id, user_id, role, history_from, joined_seq, \
+                          last_read_seq, history) \
+                     values ($1, $2, 'member', $3, $4, $4, \
+                             case when $3 = $4 then 'since_joining' else 'shared' end)",
                 )
                 .bind(conversation)
                 .bind(reader)
                 .bind(from)
+                .bind(JOINED)
                 .execute(&db)
                 .await
                 .unwrap();

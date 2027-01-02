@@ -7,13 +7,35 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+People added to a group chat can be given its history, on the server (Bellatrix, part 7 of 9: sharing a group chat's history (server)); nothing shows until the apps are updated.
+
 Chat messages on the server can get reactions, quote the message they answer, and be edited or deleted by their authors (Bellatrix, part 4 of 9: reactions, replies, edit and delete (server)).
 
 ### Added
+- Sharing a group chat's history on the server (not yet in the apps): an admin adding people to a group chat can share the chat's history with them, as far back as the admin can read, or give them only new messages, as before and still the default. Shared messages arrive already read, deleted and removed ones stay deleted, their images and files open as for everyone else, and nothing from before is sent to the newcomers live or notified: they scroll back to it. Someone added back after leaving gets the same choice. Everyone in the chat can see who added each person and which was chosen, and it can't be changed afterwards.
+- The API: `shareHistory` on adding people to a conversation (left out, only new messages); `history` (`from_start`, `shared` or `since_joining`) and `addedBy` on each person in a conversation; `viewer.history` for the caller's own. A conversation shared with someone comes to the top of their list when they're added: `lastActivityAt` is the later of the last message they can see and when they joined.
 - Reactions, replies, editing and deleting chat messages on the server (not yet in the apps). The seven reactions posts use, one per person on each message, for the people in the conversation who can write in it, with who reacted. A message can quote the one it answers: someone added to the conversation after the quoted message sees only that it quotes an earlier message, with nothing about it, not even who wrote it. Authors can edit their own messages for 24 hours ("Edited"; the earlier text isn't kept) and delete them at any time, which erases their text, quote, reactions and attachments for everyone and leaves "This message was deleted" in their place. Nobody else can edit or delete someone's message: not a group conversation's admins, nor the organisation's owners and admins. Nobody is notified, and none of it goes in the audit log.
 - A reported chat message edited since its last report gets a snapshot of its own, marked edited, so moderators see what each report was about.
 - Sample data: chats have reactions and the odd reply, and the owner's group has an edited message, a deleted one and a reply. Removing sample data takes sample people's reactions and their messages in chats that stay; real replies to those keep their text and lose the quote.
 - The API: `PATCH` and `DELETE /api/v1/conversations/{id}/messages/{messageId}`, `PUT` and `DELETE …/messages/{messageId}/reaction`, `GET …/messages/{messageId}/reactions`; `SendMessageRequest.replyToId`; `ConversationMessage.replyTo`, `reactions` and `editedAt`. Realtime: `message.updated` and `message.reactions.changed` for everyone in the conversation whose history includes the message, and `message.own_reaction.changed`, which shows your reaction on your other devices. Edits and deletions share the limit on editing (30 a minute); reactions share posts' (120 a minute).
+
+## [0.0.67] - 2027-01-02
+
+On the web, pages use the whole width beside the navigation, with side columns, card grids and full-width tables, while text keeps a comfortable line length (Hadar).
+
+### Changed
+- On screens 1024px and wider, pages use the space beside the navigation instead of stopping at a fixed width.
+- Home, saved posts and hashtags show announcements, your groups and your latest chats beside the feed from 1280px.
+- Groups and people show as card grids from 1024px.
+- Group pages, posts, profiles and moderation cases get a second column from 1280px: a group's About and members, a post's group, a person's reporting line, a case's decision and reports.
+- Chat shows your conversations beside the open one from 1280px.
+- Admin and moderation tables use the full width, with more room for names, emails and what happened, and scroll within themselves when the window is narrow.
+- Settings and admin forms keep a form's width, and text keeps a comfortable line length everywhere, notification excerpts included.
+
+### Fixed
+- Admin › People no longer leaves a large empty space under the last row, and emails no longer break mid-word.
+- Admin and moderation tables no longer run into the page's edge at 1024px.
+- The audit log's filters line up.
 
 ## [0.0.66] - 2027-01-02
 

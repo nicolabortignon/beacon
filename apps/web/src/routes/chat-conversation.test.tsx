@@ -39,6 +39,7 @@ import {
   withPhoto
 } from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const CONVERSATION = 'GET /api/v1/conversations/:id';
 const MESSAGES = 'GET /api/v1/conversations/:id/messages';
@@ -322,7 +323,13 @@ describe('a conversation', () => {
     renderConversation(
       directFixture(1, {
         members: [memberOf(member, {active: false})],
-        viewer: {canSend: false, canRename: false, canManageMembers: false, canLeave: false}
+        viewer: {
+          canSend: false,
+          canRename: false,
+          canManageMembers: false,
+          canLeave: false,
+          history: 'from_start'
+        }
       }),
       [messageFixture(1)]
     );
@@ -395,6 +402,77 @@ describe('a conversation', () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/chat'));
     expect(document.querySelector('[data-fills-window]')).toBeNull();
+  });
+});
+
+/** Whether `first` comes before `second` in the document, as reading and focus order go. */
+const comesBefore = (first: Node, second: Node) =>
+  Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+describe('a conversation beside the list', () => {
+  const LIST = 'GET /api/v1/conversations';
+
+  it('sits beside the conversations from 1280px, marked in the list, filling the window', async () => {
+    setScreenWidth(1280);
+    const {container} = renderConversation(directFixture(), [messageFixture(1)], {
+      [LIST]: () => json(conversationsPageFixture([groupChatFixture(2), directFixture(1)]))
+    });
+
+    const nav = await screen.findByRole('navigation', {name: 'Conversations'});
+    const grid = await within(nav).findByRole('grid', {name: 'Conversations'});
+    expect(
+      await within(grid).findByRole('row', {name: /^Theo Mensah, current conversation, /})
+    ).toBeDefined();
+    expect(
+      within(grid).getByRole('row', {name: /^Design team, /}).getAttribute('aria-label')
+    ).not.toContain('current conversation');
+    const region = await screen.findByRole('region', {name: 'Messages in Theo Mensah'});
+    // The list, then the thread, then the composer: reading and focus order follow the screen.
+    expect(comesBefore(nav, region)).toBe(true);
+    expect(comesBefore(region, composer())).toBe(true);
+    expect(screen.getAllByRole('heading', {level: 1}).map(heading => heading.textContent)).toEqual(
+      ['Theo Mensah']
+    );
+    expect(within(nav).getByRole('heading', {level: 2, name: 'Chat'})).toBeDefined();
+    // The list beside it is the way back up, so the header has no "Chat ›" breadcrumbs.
+    expect(screen.queryByRole('navigation', {name: 'Breadcrumbs'})).toBeNull();
+    expect(container.querySelector('[data-fills-window]')).not.toBeNull();
+  });
+
+  it('keeps the list in place while moving to another conversation', async () => {
+    setScreenWidth(1280);
+    const group = groupChatFixture(2);
+    const {user, router} = renderConversation(directFixture(), [], {
+      [LIST]: () => json(conversationsPageFixture([group, directFixture(1)])),
+      [CONVERSATION]: ({params}) => json(params.id === group.id ? group : directFixture())
+    });
+    const nav = await screen.findByRole('navigation', {name: 'Conversations'});
+    const grid = await within(nav).findByRole('grid', {name: 'Conversations'});
+
+    await user.click(
+      within(await within(grid).findByRole('row', {name: /^Design team, /})).getByText(
+        'Design team'
+      )
+    );
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/chat/${group.id}`));
+    expect(await screen.findByRole('heading', {level: 1, name: 'Design team'})).toBeDefined();
+    expect(within(nav).getByRole('grid', {name: 'Conversations'})).toBe(grid);
+    await waitFor(() =>
+      expect(
+        within(grid).getByRole('row', {name: /^Design team, 3 people, current conversation, /})
+      ).toBeDefined()
+    );
+  });
+
+  it.each([390, 1024])('is the conversation alone at %ipx, filling the window', async width => {
+    setScreenWidth(width);
+    const {container, api} = renderConversation(directFixture(), [messageFixture(1)]);
+
+    await screen.findByRole('region', {name: 'Messages in Theo Mensah'});
+    expect(screen.queryByRole('navigation', {name: 'Conversations'})).toBeNull();
+    expect(api.calls(LIST)).toHaveLength(0);
+    expect(container.querySelector('[data-fills-window]')).not.toBeNull();
   });
 });
 
@@ -669,7 +747,13 @@ describe('attaching to a message', () => {
     renderConversation(
       directFixture(1, {
         members: [memberOf(member, {active: false})],
-        viewer: {canSend: false, canRename: false, canManageMembers: false, canLeave: false}
+        viewer: {
+          canSend: false,
+          canRename: false,
+          canManageMembers: false,
+          canLeave: false,
+          history: 'from_start'
+        }
       }),
       [messageFixture(1)]
     );

@@ -2430,6 +2430,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "sample people never report",
     ),
     (
+        "conversation_members (added_by) -> users, on delete set null",
+        "sample people never add anyone (they can't sign in); anyone shown as added by one stays",
+    ),
+    (
         "conversation_members (user_id) -> users, on delete no action",
         "deleted",
     ),

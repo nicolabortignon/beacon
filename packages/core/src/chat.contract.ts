@@ -23,6 +23,7 @@ type Expect<T extends true> = T;
 export type ChatMatchesTheContract = [
   Expect<Same<Chat.ConversationKind, Schemas['ConversationKind']>>,
   Expect<Same<Chat.ChatRole, Schemas['ChatRole']>>,
+  Expect<Same<Chat.ChatHistory, Schemas['ChatHistory']>>,
   Expect<Same<Chat.ConversationMember, Schemas['ConversationMember']>>,
   Expect<Same<Chat.QuoteState, Schemas['QuoteState']>>,
   Expect<Same<Chat.ConversationMessageQuote, Schemas['ConversationMessageQuote']>>,

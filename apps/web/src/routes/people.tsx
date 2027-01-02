@@ -1,6 +1,9 @@
+import type {UserSummary} from '@beacon/core';
 import {
   Button,
   ButtonGroup,
+  CardView,
+  Collection,
   Content,
   Heading,
   IllustratedMessage,
@@ -8,54 +11,49 @@ import {
   ListView,
   ListViewItem,
   SearchField,
+  SkeletonCollection,
   Tab,
   TabList,
   TabPanel,
   Tabs,
-  Text
+  Text,
+  UserCard
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
-import {useEffect, useRef, useState} from 'react';
-import {DocumentTitle} from '../app/DocumentTitle';
-import {PageHeading} from '../app/PageHeading';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
+import {WIDE_FRAME} from '../app/frame';
+import {PageLayout} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
 import {personHref} from '../lib/links';
 import {directoryQuery, roleLine} from '../lib/people';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useShowMore} from '../lib/useShowMore';
 import {OrgChart} from '../people/OrgChart';
+import {measure} from '../ui/layout' with {type: 'macro'};
+import {PersonAvatar} from '../ui/PersonAvatar';
+import {useMediaQuery} from '../ui/useMediaQuery';
 
 /** Typing pauses this long before the directory is searched. */
 export const SEARCH_DELAY_MS = 300;
 
 // The page is as tall as the directory or the chart and scrolls with the window, so the version
-// stays at the bottom, after them. More people load from a button under the list (see
+// stays at the bottom, after them. More people load from a button under the directory (see
 // useShowMore); the chart scrolls sideways by itself when it's wider than the page.
-const page = style<{isWide: boolean}>({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 16,
-  width: 'full',
-  maxWidth: {default: 960, isWide: 'full'},
-  padding: {default: 16, md: 32},
-  boxSizing: 'border-box'
-});
-
-const heading = style({font: 'heading-xl', color: 'heading', margin: 0});
-
 const panel = style({display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 16});
 
-/** People: the directory, and the org chart. Each tab has its own address (`?tab=org-chart`). */
+/**
+ * People: the directory, and the org chart. Each tab has its own address (`?tab=org-chart`). The
+ * page takes the whole width: from 1024px (the wide frame) the directory is a grid of S2 user
+ * cards, as many across as fit; below it, a list, as on phones. The chart is as wide as the page.
+ */
 export function PeoplePage() {
   const {q = '', tab = 'directory', focus} = useSearch({from: '/shell/people'});
   const navigate = useNavigate({from: '/people'});
   const isChart = tab === 'org-chart';
   return (
-    <div className={page({isWide: isChart})}>
-      <DocumentTitle page={isChart ? 'Org chart · People' : 'People'} />
-      <PageHeading styles={heading}>People</PageHeading>
+    <PageLayout title={isChart ? 'Org chart · People' : 'People'} heading="People">
       <Tabs
         aria-label="People"
         // The chart scrolls sideways inside its own area; nothing here may grow to fit it.
@@ -81,7 +79,7 @@ export function PeoplePage() {
           <OrgChart focus={focus} />
         </TabPanel>
       </Tabs>
-    </div>
+    </PageLayout>
   );
 }
 
@@ -138,12 +136,11 @@ function Directory({q}: {q: string}) {
           </ButtonGroup>
         </IllustratedMessage>
       ) : (
-        // No `onLoadMore`: see useShowMore.
-        <ListView
-          aria-label={q ? `People matching “${q}”` : 'People'}
+        <PeopleList
+          label={q ? `People matching “${q}”` : 'People'}
           items={people}
           loadingState={directory.isPending ? 'loading' : 'idle'}
-          renderEmptyState={() =>
+          emptyState={
             q ? (
               <IllustratedMessage>
                 <Heading>{`No one matches “${q}”`}</Heading>
@@ -161,20 +158,12 @@ function Directory({q}: {q: string}) {
                 </Content>
               </IllustratedMessage>
             )
-          }>
-          {person => (
-            <ListViewItem
-              id={person.id}
-              textValue={person.displayName}
-              href={personHref(person.id)}>
-              <Text>{person.displayName}</Text>
-              {roleLine(person) && <Text slot="description">{roleLine(person)}</Text>}
-            </ListViewItem>
-          )}
-        </ListView>
+          }
+        />
       )}
       {directory.hasNextPage && (
-        <div ref={controls}>
+        // Its sentence keeps a readable length on a wide page.
+        <div ref={controls} className={style({...measure()})}>
           {directory.isFetchNextPageError ? (
             <InlineAlert variant="negative">
               <Heading>More people couldn’t be loaded</Heading>
@@ -196,5 +185,82 @@ function Directory({q}: {q: string}) {
         </div>
       )}
     </div>
+  );
+}
+
+interface PeopleListProps {
+  label: string;
+  items: UserSummary[];
+  loadingState: 'loading' | 'idle';
+  emptyState: ReactNode;
+}
+
+/**
+ * People, each a link to their profile: from 1024px a grid of cards, below it a list. Either is as
+ * tall as its items, with no `onLoadMore`: more people come from "Show more people" under it.
+ */
+function PeopleList(props: PeopleListProps) {
+  const isWide = useMediaQuery(WIDE_FRAME, true);
+  return isWide ? <PeopleCards {...props} /> : <PeopleRows {...props} />;
+}
+
+/**
+ * People as S2 user cards (`CardView`, a React Aria grid: one tab stop, arrow keys across and
+ * down, Enter opens a card), as many across as fit, no selection: each person's face (their photo
+ * or initials, at the card's avatar size), name and role. While loading, S2's placeholder cards,
+ * so the empty state doesn't flash before the first page.
+ */
+function PeopleCards({label, items, loadingState, emptyState}: PeopleListProps) {
+  return (
+    <CardView
+      aria-label={label}
+      layout="grid"
+      size="L"
+      loadingState={loadingState}
+      renderEmptyState={() => emptyState}>
+      <Collection items={items}>
+        {person => (
+          <UserCard id={person.id} textValue={person.displayName} href={personHref(person.id)}>
+            <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} />
+            <Content>
+              <Text slot="title">{person.displayName}</Text>
+              {roleLine(person) && <Text slot="description">{roleLine(person)}</Text>}
+            </Content>
+          </UserCard>
+        )}
+      </Collection>
+      {loadingState === 'loading' && (
+        <SkeletonCollection>
+          {() => (
+            <UserCard>
+              {/* A grey circle where the person's face will be. */}
+              <PersonAvatar name="" photo={null} />
+              <Content>
+                <Text slot="title">Their full name</Text>
+                <Text slot="description">Job title · Department</Text>
+              </Content>
+            </UserCard>
+          )}
+        </SkeletonCollection>
+      )}
+    </CardView>
+  );
+}
+
+/** People as a list, as tall as its rows. */
+function PeopleRows({label, items, loadingState, emptyState}: PeopleListProps) {
+  return (
+    <ListView
+      aria-label={label}
+      items={items}
+      loadingState={loadingState}
+      renderEmptyState={() => emptyState}>
+      {person => (
+        <ListViewItem id={person.id} textValue={person.displayName} href={personHref(person.id)}>
+          <Text>{person.displayName}</Text>
+          {roleLine(person) && <Text slot="description">{roleLine(person)}</Text>}
+        </ListViewItem>
+      )}
+    </ListView>
   );
 }

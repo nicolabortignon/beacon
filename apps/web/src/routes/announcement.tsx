@@ -38,10 +38,12 @@ import {problemOf} from '../lib/http';
 import {postHref} from '../lib/links';
 import {toast, tryAgain} from '../lib/toast';
 import {PeopleList} from '../posts/engagement/PeopleList';
+import {measure} from '../ui/layout' with {type: 'macro'};
 
 const column = style({display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0});
 const row = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8});
-const body = style({font: 'body', color: 'body', margin: 0});
+// Sentences keep a readable length on the wide page.
+const body = style({font: 'body', color: 'body', margin: 0, ...measure()});
 const panel = style({paddingTop: 16});
 
 const GONE = 'It may have been unpublished, or its post deleted.';
@@ -50,6 +52,8 @@ const GONE = 'It may have been unpublished, or its post deleted.';
  * One announcement, for its author and the organisation's owners and admins: how many of its
  * audience have acknowledged it (or dismissed it), who has and who hasn't, and ending or
  * un-publishing it, after asking. Anyone else who can read it is told who can see the report.
+ * The page takes the whole width, so the lists of people span it; its sentences keep a readable
+ * length, and the meter its own.
  */
 export function AnnouncementPage() {
   const {id} = useParams({from: '/shell/announcements/$id'});
@@ -57,7 +61,7 @@ export function AnnouncementPage() {
 
   if (announcement.isPending) {
     return (
-      <PageLayout title="Announcement" heading="Loading announcement…" isNarrow>
+      <PageLayout title="Announcement" heading="Loading announcement…">
         <ProgressCircle isIndeterminate aria-label="Loading announcement" />
       </PageLayout>
     );
@@ -96,8 +100,7 @@ export function AnnouncementPage() {
       title={data.title}
       // A long word in a title breaks rather than widening the page.
       heading={<span className={style({overflowWrap: 'anywhere'})}>{data.title}</span>}
-      actions={<Actions announcement={data} />}
-      isNarrow>
+      actions={<Actions announcement={data} />}>
       <Summary announcement={data} />
       {data.report ? (
         <Report announcement={data} report={data.report} />
@@ -118,7 +121,14 @@ export function AnnouncementPage() {
 function Summary({announcement}: {announcement: Announcement}) {
   const {author, group, publishedAt, endedAt} = announcement;
   return (
-    <div className={style({display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0})}>
+    <div
+      className={style({
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+        minWidth: 0,
+        ...measure()
+      })}>
       <AnnouncementStatus endedAt={endedAt} />
       <p className={metadata}>
         {`Published by ${author.displayName} in ${group.name}, `}
