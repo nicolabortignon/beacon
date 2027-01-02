@@ -791,7 +791,7 @@ async fn plan(app: &TestApp, sql: &str, binds: &[Value]) -> String {
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn listing_and_counting_comments_reads_only_the_posts_own(db: PgPool) {
     // Lists and counts include tombstones (`sql_comment_listed!`), which 0005's partial indexes
-    // don't cover. Without 0034's, a page of comments walked the whole table for each comment's
+    // don't cover. Without 0037's, a page of comments walked the whole table for each comment's
     // reply count: the load test measured 18 ms for a page of 21 over 11,000 comments, growing
     // with every comment anyone writes (docs/ops/load-test.md).
     let app = TestApp::new(db);

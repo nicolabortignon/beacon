@@ -1,6 +1,6 @@
 # Hadar: the 3,000-person load test
 
-> **For Claude:** one track (`feature/hadar-load-test`, from `origin/develop`), Martin's. A developer tool, a first run and its findings; nothing changes for people unless a bottleneck needs a small, clearly safe fix (an index in migration **0034**, an N+1), each its own commit with a test. Bigger findings become follow-ups with evidence. The before-0.1.0 item "a 3,000-user load test (sockets, feed reads, message sends)" (design doc §9, "Quality").
+> **For Claude:** one track (`feature/hadar-load-test`, from `origin/develop`), Martin's. A developer tool, a first run and its findings; nothing changes for people unless a bottleneck needs a small, clearly safe fix (an index in migration **0037**, an N+1), each its own commit with a test. Bigger findings become follow-ups with evidence. The before-0.1.0 item "a 3,000-user load test (sockets, feed reads, message sends)" (design doc §9, "Quality").
 
 **Goal:** find out, repeatably, whether Beacon holds up for the organisation it's built for: about 3,000 people, a few hundred active at once at peaks, everyone opening Home in the morning, on hardware like the staging NAS (UGREEN DXP2800: Intel N100, 4 cores, 8 GB, Beacon and PostgreSQL in Docker). The design doc's capacity note sets the bar: "roughly 1,500 concurrent sockets at peak, tens of writes per second and hundreds of reads … fits comfortably in one app container plus Postgres on an Intel N100".
 
@@ -75,7 +75,7 @@ What the local numbers can show: whether any request's cost grows with the organ
 
 ## Fixes
 
-Only small, clearly safe ones, each its own commit with a test: a missing index (migration `0034`), an N+1 turned into one query. Anything bigger goes in `docs/ops/load-test.md` as a follow-up with its evidence.
+Only small, clearly safe ones, each its own commit with a test: a missing index (migration `0037`), an N+1 turned into one query. Anything bigger goes in `docs/ops/load-test.md` as a follow-up with its evidence.
 
 ## Deliverables
 
