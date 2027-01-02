@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.72] - 2027-01-02
+
 Add people to a group chat in the mobile app, and choose whether they can read its history (Bellatrix, part 9 of 9).
 
 ### Added
