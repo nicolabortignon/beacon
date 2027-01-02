@@ -117,7 +117,7 @@ update sessions set expires_at = created_at + interval '180 days'
 
 ### Mobile
 
-- **Security settings** (`app/settings/security.tsx`): a "Change password" row opening a new screen (`app/settings/password.tsx`): three secure `TextField`s, the confirmation checked locally, field errors from the server on their fields, "Change password" (accent). On success the new token replaces the stored one (`replaceToken` in `lib/session.tsx`, Keychain first), a toast, back.
+- **Signed-in devices** (`app/settings/security.tsx`): a "Change password" row opening a new screen (`app/settings/password.tsx`): three secure `TextField`s, the confirmation checked locally, field errors from the server on their fields, "Change password" (accent). On success the new token replaces the old one (`replaceToken` in `lib/session.tsx`: put to use first, so a 401 for a request already sent with the old token is ignored, then stored in the Keychain; either order loses the session the same way if the app is closed before the write), a toast, back.
 - **Sign in** (`app/(auth)/sign-in.tsx`): "Forgot your password?" (a quiet button with `accessibilityState.expanded`) revealing the sentence; `signedOutReason: 'password_changed'` shows "Your password was changed. Sign in again."
 - `KNOWN_CODES` gains both codes; `endsSession` includes `password_changed`; the session reducer keeps the reason.
 - Reset links open on the web (the link is a web address); the mobile app has no reset screen.
