@@ -439,10 +439,12 @@ pub fn stop_requiring(_group: &GroupFacts, actor: &Actor) -> Decision {
 }
 
 /// Whether a group's requirement (`None`: it has none) covers a person: everyone, or only the
-/// people on its list (`on_list`). In a real group never a sample person, as real groups never
-/// gain sample members; in a sample group sample people count too (it goes with them). Their
-/// status doesn't matter: someone deactivated is still covered, so they can't be removed (they'd
-/// be added again when reactivated), though only active people are ever added.
+/// people on its list (`on_list`). Never across the sample line: a real group's requirement
+/// covers only real people, as real groups never gain sample members, and a sample group's only
+/// sample people, so making someone real active never touches a sample group (which removing
+/// sample data may be deleting at that moment). Their status doesn't matter: someone deactivated
+/// is still covered, so they can't be removed (they'd be added again when reactivated), though
+/// only active people are ever added.
 pub fn required_for(
     requirement: Option<RequiredScope>,
     on_list: bool,
@@ -451,7 +453,7 @@ pub fn required_for(
 ) -> bool {
     match requirement {
         None => false,
-        Some(_) if person_is_sample && !group_is_sample => false,
+        Some(_) if person_is_sample != group_is_sample => false,
         Some(RequiredScope::Everyone) => true,
         Some(RequiredScope::People) => on_list,
     }
@@ -1199,9 +1201,9 @@ macro_rules! sql_required_for {
     ($person:literal, $is_sample:literal) => {
         concat!(
             "exists (select 1 from group_requirements rq where rq.group_id = g.id \
-               and (g.is_sample or not ",
+               and g.is_sample = ",
             $is_sample,
-            ") and (rq.scope = 'everyone' or exists (select 1 from group_required_people rp \
+            " and (rq.scope = 'everyone' or exists (select 1 from group_required_people rp \
                where rp.group_id = g.id and rp.user_id = ",
             $person,
             ")))"
@@ -2476,7 +2478,7 @@ mod group_tests {
     }
 
     #[test]
-    fn a_requirement_covers_everyone_or_its_list_and_sample_people_only_in_sample_groups() {
+    fn a_requirement_covers_everyone_or_its_list_and_never_crosses_the_sample_line() {
         use RequiredScope::{Everyone, People};
         // (requirement, on the list, sample group, sample person) -> covered
         let table = [
@@ -2485,13 +2487,13 @@ mod group_tests {
             (None, true, true, true, false),
             (Some(Everyone), false, false, false, true),
             (Some(Everyone), false, false, true, false),
-            (Some(Everyone), false, true, false, true),
+            (Some(Everyone), false, true, false, false),
             (Some(Everyone), false, true, true, true),
             (Some(People), false, false, false, false),
             (Some(People), true, false, false, true),
             (Some(People), true, false, true, false),
             (Some(People), false, true, true, false),
-            (Some(People), true, true, false, true),
+            (Some(People), true, true, false, false),
             (Some(People), true, true, true, true),
         ];
         for (requirement, on_list, sample_group, sample_person, covered) in table {

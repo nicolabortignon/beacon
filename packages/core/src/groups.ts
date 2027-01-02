@@ -330,7 +330,7 @@ export interface SetGroupRequirementResponse {
 
 /** `POST /admin/groups/{id}/requirement/preview`: what a requirement would do. */
 export interface GroupRequirementPreview {
-  /** People it would cover now: active, and in a real group not sample people. */
+  /** People it would cover now: active, and of the group's kind (sample people for a sample group, real people otherwise). */
   inScope: number;
   /** Of them, people who aren't members yet: the ones it would add. */
   toAdd: number;

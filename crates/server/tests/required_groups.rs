@@ -464,29 +464,72 @@ async fn a_secret_group_can_be_required_and_the_people_added_see_it(db: PgPool) 
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn a_sample_group_required_for_everyone_takes_sample_people_too(db: PgPool) {
+async fn a_sample_group_is_required_only_of_sample_people(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
+    let mo = app.person("Mo Member", "member").await;
+    let dee = app.person("Dee Gone", "member").await;
     let sam = app.person("Sam Sample", "member").await;
     make_sample(&app, sam.id).await;
     let club = app.group(&owner, "Sample club", "open").await;
     make_sample_group(&app, &club).await;
+    app.deactivate(&dee).await;
 
-    let answer = ok(&app, require_everyone(&owner, &club)).await;
+    let previewed = ok(&app, preview(&owner, &club, json!({"scope": "everyone"}))).await;
+    let set = ok(&app, require_everyone(&owner, &club)).await;
 
-    assert_eq!(answer["added"], 1);
+    assert_eq!(previewed, json!({"inScope": 1, "toAdd": 1}));
+    assert_eq!(set["added"], 1);
     assert_eq!(
         role_in(&app, &club, sam.id).await.as_deref(),
         Some("member")
     );
-    // And a sample group's list may name sample people.
-    let other = app.group(&owner, "Sample crew", "open").await;
-    make_sample_group(&app, &other).await;
-    ok(&app, require_people(&owner, &other, &[&sam])).await;
+    assert_eq!(role_in(&app, &club, mo.id).await, None, "a real person");
+    // Its real members aren't required: the owner who made it may leave.
+    let (_, seen) = answer(
+        app.send(owner.get(&format!("/api/v1/groups/{}", id_of(&club))))
+            .await,
+    )
+    .await;
+    assert_eq!(seen["viewer"]["isRequired"], false, "{seen}");
+    // Nor do real people join it when they become active, by an invite or by reactivation.
+    let token = invite(&app, &owner, "grace@example.com").await;
+    let grace = accepted(&app, &token, "Grace Hopper").await;
+    reactivate(&app, &owner, dee.id).await;
+    assert_eq!(role_in(&app, &club, grace).await, None, "a new person");
     assert_eq!(
-        role_in(&app, &other, sam.id).await.as_deref(),
+        role_in(&app, &club, dee.id).await,
+        None,
+        "a reactivated person"
+    );
+
+    // A sample group's list may name sample people, and never real ones.
+    let crew = app.group(&owner, "Sample crew", "open").await;
+    make_sample_group(&app, &crew).await;
+    ok(&app, require_people(&owner, &crew, &[&sam])).await;
+    assert_eq!(
+        role_in(&app, &crew, sam.id).await.as_deref(),
         Some("member")
     );
+    let (status, problem) = answer(
+        app.send(require(
+            &owner,
+            &crew,
+            json!({"scope": "people", "userIds": [sam.id, mo.id]}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(
+        problem["errors"],
+        json!([{"field": "userIds[1]", "message": "Real people can't be required in a sample group."}])
+    );
+    assert_eq!(
+        stored(&app, &crew).await,
+        Some(("people".to_owned(), vec![sam.id]))
+    );
+    assert_eq!(role_in(&app, &crew, mo.id).await, None);
 }
 
 // Refusals.
@@ -631,7 +674,7 @@ async fn lists_refuse_people_who_cant_be_on_them(db: PgPool) {
     let shape = [
         json!({"scope": "people"}),
         json!({"scope": "people", "userIds": []}),
-        json!({"scope": "people", "userIds": vec![mo.id; 501]}),
+        json!({"scope": "people", "userIds": (0..501).map(|_| Uuid::now_v7()).collect::<Vec<_>>()}),
         json!({"scope": "everyone", "userIds": [mo.id]}),
     ];
     for body in shape {
@@ -1054,7 +1097,7 @@ async fn accepting_an_invite_joins_groups_required_for_everyone(db: PgPool) {
         role_in(&app, &design, grace).await.as_deref(),
         Some("member")
     );
-    assert_eq!(role_in(&app, &club, grace).await.as_deref(), Some("member"));
+    assert_eq!(role_in(&app, &club, grace).await, None, "a sample group");
     assert_eq!(role_in(&app, &crew, grace).await, None, "not on its list");
     assert_eq!(role_in(&app, &quiet, grace).await, None, "not required");
     assert_eq!(membership_events(&app, grace, &design).await, 1);

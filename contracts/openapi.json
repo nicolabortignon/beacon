@@ -633,7 +633,7 @@
           "admin"
         ],
         "summary": "Require a group",
-        "description": "Makes a group required, for everyone (every active person, and whoever becomes active later;\nin a real group never sample people) or for a list of people, replacing the requirement it\nhad. Everyone it covers who isn't a member is added as a member, now; they can't leave, and\nthe group's admins can't remove them, until it's no longer required. Memberships are never\ntaken away: people taken off a list stay in the group. Not the company group, an archived\ngroup, or a secret group the caller isn't in. Setting the requirement a group has, with\nnobody to add, changes nothing.",
+        "description": "Makes a group required, for everyone (every active person, and whoever becomes active later;\nnever across the sample line: real people for a real group, sample people for a sample group)\nor for a list of people, replacing the requirement it\nhad. Everyone it covers who isn't a member is added as a member, now; they can't leave, and\nthe group's admins can't remove them, until it's no longer required. Memberships are never\ntaken away: people taken off a list stay in the group. Not the company group, an archived\ngroup, or a secret group the caller isn't in. Setting the requirement a group has, with\nnobody to add, changes nothing.",
         "operationId": "setGroupRequirement",
         "parameters": [
           {
@@ -13182,7 +13182,7 @@
           "inScope": {
             "type": "integer",
             "format": "int64",
-            "description": "People it would cover now: active, and in a real group not sample people."
+            "description": "People it would cover now: active, and of the group's kind (sample people for a sample\ngroup, real people otherwise)."
           },
           "toAdd": {
             "type": "integer",
@@ -16731,8 +16731,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "With `people`: 1 to 500 people (repeats count once), each active or on the list already;\nin a real group, no sample people. Left out with `everyone`.",
-            "maxItems": 500,
+            "description": "With `people`: 1 to 500 people (repeats count once), each active or on the list already,\nand of the group's kind: no sample people in a real group, only sample people in a sample\ngroup. Left out with `everyone`.",
             "minItems": 1
           }
         },

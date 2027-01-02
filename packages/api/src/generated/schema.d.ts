@@ -155,7 +155,8 @@ export interface paths {
         /**
          * Require a group
          * @description Makes a group required, for everyone (every active person, and whoever becomes active later;
-         *     in a real group never sample people) or for a list of people, replacing the requirement it
+         *     never across the sample line: real people for a real group, sample people for a sample group)
+         *     or for a list of people, replacing the requirement it
          *     had. Everyone it covers who isn't a member is added as a member, now; they can't leave, and
          *     the group's admins can't remove them, until it's no longer required. Memberships are never
          *     taken away: people taken off a list stay in the group. Not the company group, an archived
@@ -3419,7 +3420,8 @@ export interface components {
         GroupRequirementPreview: {
             /**
              * Format: int64
-             * @description People it would cover now: active, and in a real group not sample people.
+             * @description People it would cover now: active, and of the group's kind (sample people for a sample
+             *     group, real people otherwise).
              */
             inScope: number;
             /**
@@ -4836,8 +4838,9 @@ export interface components {
         SetGroupRequirementRequest: {
             scope: components["schemas"]["RequiredScope"];
             /**
-             * @description With `people`: 1 to 500 people (repeats count once), each active or on the list already;
-             *     in a real group, no sample people. Left out with `everyone`.
+             * @description With `people`: 1 to 500 people (repeats count once), each active or on the list already,
+             *     and of the group's kind: no sample people in a real group, only sample people in a sample
+             *     group. Left out with `everyone`.
              */
             userIds?: string[];
         };

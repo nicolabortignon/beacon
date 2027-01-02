@@ -7,7 +7,8 @@
 //!   console refuses hidden rows), but its requirement can be stopped: that reveals nothing and
 //!   only relaxes a rule.
 //! - **Who it covers** is `policy::required_for`, with its SQL twin `sql_required_for!`: everyone
-//!   active, or the people on the list; in a real group never a sample person.
+//!   active, or the people on the list; never across the sample line (a real group's covers
+//!   only real people, a sample group's only sample people).
 //! - **Membership.** Making a group required adds everyone it covers who isn't a member, as a
 //!   member, in one transaction ([`add_covered`]), audited as one entry with a count. People who
 //!   become active later are added by [`join_required`], in the transaction that makes them
@@ -62,8 +63,8 @@ pub const LOCK_KEY: i32 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RequiredScope {
-    /// Every active person, and everyone who becomes active later. In a real group, never sample
-    /// people.
+    /// Every active person, and everyone who becomes active later, of the group's kind: real
+    /// people for a real group, sample people for a sample group.
     Everyone,
     /// The people on the group's list.
     People,
@@ -95,10 +96,11 @@ impl TryFrom<String> for RequiredScope {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetGroupRequirementRequest {
     pub scope: RequiredScope,
-    /// With `people`: 1 to 500 people (repeats count once), each active or on the list already;
-    /// in a real group, no sample people. Left out with `everyone`.
+    /// With `people`: 1 to 500 people (repeats count once), each active or on the list already,
+    /// and of the group's kind: no sample people in a real group, only sample people in a sample
+    /// group. Left out with `everyone`.
     #[serde(default, deserialize_with = "groups::not_null")]
-    #[schema(nullable = false, min_items = 1, max_items = 500)]
+    #[schema(nullable = false, min_items = 1)]
     pub user_ids: Option<Vec<Uuid>>,
 }
 
@@ -115,7 +117,8 @@ pub struct SetGroupRequirementResponse {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupRequirementPreview {
-    /// People it would cover now: active, and in a real group not sample people.
+    /// People it would cover now: active, and of the group's kind (sample people for a sample
+    /// group, real people otherwise).
     pub in_scope: i64,
     /// Of them, people who aren't members yet: the ones it would add.
     pub to_add: i64,
@@ -166,43 +169,55 @@ fn wanted(request: &SetGroupRequirementRequest) -> Result<Requirement, ApiError>
         (RequiredScope::People, Some(ids)) if ids.is_empty() => {
             Err(ApiError::invalid("userIds", "Choose at least one person."))
         }
-        (RequiredScope::People, Some(ids)) if ids.len() > MAX_PEOPLE => Err(ApiError::invalid(
-            "userIds",
-            "Choose at most 500 people. To require it of more, require it for everyone.",
-        )),
         (RequiredScope::People, Some(ids)) => {
-            Ok((RequiredScope::People, ids.iter().copied().collect()))
+            // Repeats count once.
+            let people: BTreeSet<Uuid> = ids.iter().copied().collect();
+            if people.len() > MAX_PEOPLE {
+                return Err(ApiError::invalid(
+                    "userIds",
+                    "Choose at most 500 people. To require it of more, require it for everyone.",
+                ));
+            }
+            Ok((RequiredScope::People, people))
         }
     }
 }
 
 /// Refuses people who can't be on `group`'s list, each by their place in `ids`: someone who
 /// isn't active (unless they're on the list already: someone deactivated stays on it), someone
-/// invited or unknown, or a sample person in a real group.
+/// invited or unknown, or someone across the sample line (a sample person in a real group, a
+/// real person in a sample group: [`policy::required_for`]).
 async fn check_people(conn: &mut PgConnection, group: Uuid, ids: &[Uuid]) -> Result<(), ApiError> {
     if ids.is_empty() {
         return Ok(());
     }
-    let found: HashMap<Uuid, (String, bool, bool)> =
-        sqlx::query_as::<_, (Uuid, String, bool, bool)>(
-            "select u.id, u.status, u.is_sample and not g.is_sample, \
+    let found: HashMap<Uuid, (String, Option<&str>, bool)> =
+        sqlx::query_as::<_, (Uuid, String, bool, bool, bool)>(
+            "select u.id, u.status, u.is_sample, g.is_sample, \
                 exists (select 1 from group_required_people rp \
                         where rp.group_id = g.id and rp.user_id = u.id) \
-         from users u, groups g where g.id = $1 and u.id = any($2)",
+             from users u, groups g where g.id = $1 and u.id = any($2)",
         )
         .bind(group)
         .bind(ids)
         .fetch_all(&mut *conn)
         .await?
         .into_iter()
-        .map(|(id, status, sample_in_real, listed)| (id, (status, sample_in_real, listed)))
+        .map(|(id, status, person_is_sample, group_is_sample, listed)| {
+            let across = match (group_is_sample, person_is_sample) {
+                (false, true) => Some("Sample people can't be required in a real group."),
+                (true, false) => Some("Real people can't be required in a sample group."),
+                _ => None,
+            };
+            (id, (status, across, listed))
+        })
         .collect();
     let errors: Vec<FieldError> = ids
         .iter()
         .enumerate()
         .filter_map(|(i, id)| {
             let message = match found.get(id) {
-                Some((_, true, _)) => "Sample people can't be required in a real group.",
+                Some((_, Some(across), _)) => across,
                 Some((status, _, _)) if status == "active" => return None,
                 Some((status, _, true)) if status == "deactivated" => return None,
                 Some((status, _, _)) if status == "deactivated" => {
@@ -336,7 +351,7 @@ async fn covered(conn: &mut PgConnection, group: Uuid) -> Result<i64, sqlx::Erro
 }
 
 /// Adds `person`, who has just become active, to every group required of them (for everyone,
-/// or with them on its list; in a real group, unless they're a sample person), as a member;
+/// or with them on its list; only groups of their kind: [`policy::required_for`]), as a member;
 /// closes their pending requests to those groups; tells them; and audits each addition as
 /// `group.member_added` with `via: "requirement"`, all in one statement each. `actor` is whoever
 /// made them active: they themselves when they accept an invite, the admin reactivating them.
@@ -344,7 +359,9 @@ async fn covered(conn: &mut PgConnection, group: Uuid) -> Result<i64, sqlx::Erro
 /// Call it in the transaction that made them active, right after, and wake the realtime stream
 /// once committed. It takes the required-groups lock, shared, and no group's row lock (see the
 /// module's comment). Every path that makes someone active calls it: accepting an invite (both
-/// kinds) and reactivation. Returns the groups they were added to.
+/// kinds) and reactivation. Those only ever make real people active (sample people can't be
+/// changed), so it never touches a sample group, which removing sample data may be deleting at
+/// that moment. Returns the groups they were added to.
 pub(crate) async fn join_required(
     conn: &mut PgConnection,
     person: Uuid,
@@ -505,7 +522,7 @@ pub(crate) async fn preview(
     let (in_scope, to_add): (i64, i64) = sqlx::query_as(
         "select count(*), count(*) filter (where m.user_id is null) \
          from groups g join users u on u.status = 'active' \
-             and (g.is_sample or not u.is_sample) and ($2 or u.id = any($3)) \
+             and u.is_sample = g.is_sample and ($2 or u.id = any($3)) \
          left join group_members m on m.group_id = g.id and m.user_id = u.id \
          where g.id = $1",
     )
@@ -520,7 +537,8 @@ pub(crate) async fn preview(
 /// Require a group
 ///
 /// Makes a group required, for everyone (every active person, and whoever becomes active later;
-/// in a real group never sample people) or for a list of people, replacing the requirement it
+/// never across the sample line: real people for a real group, sample people for a sample group)
+/// or for a list of people, replacing the requirement it
 /// had. Everyone it covers who isn't a member is added as a member, now; they can't leave, and
 /// the group's admins can't remove them, until it's no longer required. Memberships are never
 /// taken away: people taken off a list stay in the group. Not the company group, an archived
@@ -680,6 +698,7 @@ mod tests {
     fn everyone_takes_no_people_and_a_list_takes_one_to_500() {
         let a = Uuid::now_v7();
         let b = Uuid::now_v7();
+        let unique = |n: usize| -> Vec<Uuid> { (0..n).map(|_| Uuid::now_v7()).collect() };
         assert_eq!(
             wanted(&request(json!({"scope": "everyone"}))).unwrap(),
             (RequiredScope::Everyone, BTreeSet::new())
@@ -692,14 +711,18 @@ mod tests {
             json!({"scope": "everyone", "userIds": [a]}),
             json!({"scope": "people"}),
             json!({"scope": "people", "userIds": []}),
-            json!({"scope": "people", "userIds": vec![a; MAX_PEOPLE + 1]}),
+            json!({"scope": "people", "userIds": unique(MAX_PEOPLE + 1)}),
         ] {
             assert!(wanted(&request(bad.clone())).is_err(), "{bad}");
         }
-        // Exactly 500, repeats included, is fine.
+        // Repeats count once: 500 people, some of them named twice, are fine.
+        let mut ids = unique(MAX_PEOPLE);
+        ids.extend_from_within(..20);
+        let (_, people) = wanted(&request(json!({"scope": "people", "userIds": ids}))).unwrap();
+        assert_eq!(people.len(), MAX_PEOPLE);
         assert!(
             wanted(&request(
-                json!({"scope": "people", "userIds": vec![a; 500]})
+                json!({"scope": "people", "userIds": vec![a; 501]})
             ))
             .is_ok()
         );
