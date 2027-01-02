@@ -7,6 +7,17 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.59] - 2027-01-02
+
+Owners and admins can see the current deployment: what's running, what the server uses and stores, and how that has changed over the last hour to the last 90 days (Nunki).
+
+### Added
+- Admin › Deployment, "Current deployment": the version and commit, when it was deployed and how long it's been running; memory and CPU against their limits, threads and connections; the database's size, the media stored and the space left on the media volume; and how many people, groups, posts and chat messages there are. Figures a server can't read say "Not available here".
+- Charts of memory, CPU, database size, media stored, free space and realtime connections over 1 hour, 24 hours, 7, 30 or 90 days, each readable with the keyboard and summed up in words, with a table of every point as the alternative. The page refreshes every 30 seconds while it's open and visible.
+- A "Current deployment" link in the page footer, beside the version, for owners and admins.
+- The server measures itself once a minute, keeping minutes for 48 hours and hourly figures for 90 days, one server at a time.
+- The API: `GET /api/v1/admin/deployment?range=` (owners and admins; 30 a minute).
+
 ## [0.0.58] - 2027-01-02
 
 Profile photos: add, change or remove yours from Edit profile on the web or in the mobile app, and it shows wherever your initials did; group chats show their members' faces (Canopus, part 4).
