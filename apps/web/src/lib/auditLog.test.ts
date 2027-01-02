@@ -7,8 +7,24 @@ import {
   auditFiltersFrom,
   auditQueryParams,
   detailsText,
-  entryLabel
+  entryLabel,
+  entryPrivacy
 } from './auditLog';
+
+describe('entryPrivacy', () => {
+  it('says which kind of group an owner or admin joined', () => {
+    const joined = (privacy: unknown) => ({
+      action: 'group.joined_as_org_admin' as const,
+      details: {orgRole: 'admin', role: 'member', requestId: null, privacy}
+    });
+    expect(entryPrivacy(joined('secret'))).toBe('Secret group');
+    expect(entryPrivacy(joined('closed'))).toBe('Closed group');
+    // Joins recorded before the server kept the privacy, or with one this app doesn't know.
+    expect(entryPrivacy({action: 'group.joined_as_org_admin', details: {role: 'member'}})).toBeNull();
+    expect(entryPrivacy(joined('hidden'))).toBeNull();
+    expect(entryPrivacy({action: 'group.created', details: {privacy: 'secret'}})).toBeNull();
+  });
+});
 
 describe('action labels', () => {
   it('say what happened, in words, for every action the server audits', () => {

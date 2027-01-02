@@ -4,6 +4,7 @@ import {admin, member, owner, summaryOf} from './fixtures';
 // Audit entries at Northwind, newest first.
 
 export const DESIGN_GROUP_ID = '0190a5d2-0000-7000-b000-000000000010';
+export const BOARD_GROUP_ID = '0190a5d2-0000-7000-b000-000000000011';
 export const REMOVED_POST_ID = '0190a5d2-0000-7000-b000-000000000020';
 export const PINNED_POST_ID = '0190a5d2-0000-7000-b000-000000000021';
 
@@ -81,18 +82,21 @@ export const systemEntry: AuditEntry = {
   details: {name: 'Everyone', isCompany: true, migration: '0004_groups_posts'}
 };
 
-/** A secret group the reader isn't in: no name, and none in its details. */
-export const secretGroupUpdated: AuditEntry = {
+/**
+ * The owner joined the secret group Board with their admin rights (Peacock): named, as every group
+ * is to owners and admins, with its privacy.
+ */
+export const secretGroupJoined: AuditEntry = {
   id: entryId(6),
   createdAt: '2026-12-30T08:00:00Z',
   actor: summaryOf(owner),
-  action: 'group.updated',
+  action: 'group.joined_as_org_admin',
   targetType: 'group',
-  targetId: entryId(902),
-  targetLabel: null,
+  targetId: BOARD_GROUP_ID,
+  targetLabel: 'Board',
   targetDeleted: false,
   ip: '203.0.113.10',
-  details: {fields: ['description']}
+  details: {orgRole: 'owner', role: 'member', requestId: null, privacy: 'secret'}
 };
 
 /** The owner published an announcement. */
@@ -115,7 +119,7 @@ export const someEntries: AuditEntry[] = [
   postPinned,
   inviteCreated,
   systemEntry,
-  secretGroupUpdated,
+  secretGroupJoined,
   announcementPublished
 ];
 

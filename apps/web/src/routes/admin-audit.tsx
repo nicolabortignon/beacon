@@ -40,6 +40,7 @@ import {
   auditLogQuery,
   detailsText,
   entryLabel,
+  entryPrivacy,
   SYSTEM_ACTOR
 } from '../lib/auditLog';
 import {errorMessage} from '../lib/errors';
@@ -61,6 +62,9 @@ const SYSTEM_NAME = 'Beacon';
 const mono = style({
   ...metaFont()
 });
+
+// A group's name, with what kind of group it is under it when the entry says.
+const groupTarget = style({display: 'flex', flexDirection: 'column', alignItems: 'start', gap: 2});
 
 // The time opens the entry; it looks like the metadata it is. The table cell clips MetaButton's
 // wider hit area, so the button itself is at least 24 pixels tall (on touch screens the whole row,
@@ -416,20 +420,31 @@ function Actor({actor}: {actor: UserSummary | null}) {
   return <Link href={personHref(actor.id)}>{actor.displayName}</Link>;
 }
 
-/** What an entry was about: named and linked where that's possible. */
+/**
+ * What an entry was about: named and linked where that's possible. A group an owner or admin
+ * joined says what kind of group it is ("Secret group") under its name.
+ */
 function Target({entry}: {entry: AuditEntry}): ReactNode {
   const {targetType, targetId, targetLabel, action} = entry;
   switch (targetType) {
-    case 'group':
-      // A deleted group's page is gone until it's restored: its name, without a link.
+    case 'group': {
+      const privacy = entryPrivacy(entry);
+      let group: ReactNode = 'A group';
       if (entry.targetDeleted) {
-        return targetLabel ? `${targetLabel} (deleted group)` : 'A deleted group';
+        // A deleted group's page is gone until it's restored: its name, without a link.
+        group = targetLabel ? `${targetLabel} (deleted group)` : 'A deleted group';
+      } else if (targetId && targetLabel) {
+        group = <Link href={groupHref(targetId)}>{targetLabel}</Link>;
       }
-      return targetId && targetLabel ? (
-        <Link href={groupHref(targetId)}>{targetLabel}</Link>
+      return privacy ? (
+        <span className={groupTarget}>
+          <span>{group}</span>
+          <span className={mono}>{privacy}</span>
+        </span>
       ) : (
-        'A group'
+        group
       );
+    }
     case 'user':
       return targetId && targetLabel ? (
         <Link href={personHref(targetId)}>{targetLabel}</Link>

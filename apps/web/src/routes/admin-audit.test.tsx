@@ -2,13 +2,14 @@ import type {AuditEntry, User, UserSummary} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
+  BOARD_GROUP_ID,
   DESIGN_GROUP_ID,
   memberAdded,
   PINNED_POST_ID,
   postPinned,
   postRemoved,
   profileUpdates,
-  secretGroupUpdated,
+  secretGroupJoined,
   someEntries,
   systemEntry
 } from '../test/auditFixtures';
@@ -117,10 +118,55 @@ describe('admin: audit log', () => {
     const system = await rowOf(grid, systemEntry);
     expect(within(system).getAllByRole('gridcell')[1]?.textContent).toBe('Beacon');
     expect(within(system).getByRole('rowheader').textContent).toBe('Created a group');
-    const secret = await rowOf(grid, secretGroupUpdated);
-    expect(within(secret).getByText('A group')).toBeDefined();
+    // Secret groups are named and linked, as every group is to owners and admins.
+    const secret = await rowOf(grid, secretGroupJoined);
+    expect(within(secret).getByRole('link', {name: 'Board'}).getAttribute('href')).toBe(
+      `/groups/${BOARD_GROUP_ID}`
+    );
     expect(within(grid).getByText('Invite for sam@northwind.example')).toBeDefined();
     expect(within(grid).getByText('Announcement: Office move')).toBeDefined();
+  });
+
+  it('says which kind of group an owner or admin joined, in the row and the entry', async () => {
+    const closedJoin: AuditEntry = {
+      ...secretGroupJoined,
+      id: '0190a5d2-0000-7000-c000-000000000902',
+      targetLabel: 'Finance',
+      details: {...secretGroupJoined.details, privacy: 'closed'}
+    };
+    const {user} = renderAudit('/admin/audit', {
+      [AUDIT]: () => page([secretGroupJoined, closedJoin])
+    });
+    const grid = await auditTable();
+
+    const secret = await rowOf(grid, secretGroupJoined);
+    expect(within(secret).getByRole('rowheader').textContent).toBe(
+      'Joined a group as an organisation admin'
+    );
+    expect(within(secret).getByText('Secret group')).toBeDefined();
+    expect(within(await rowOf(grid, closedJoin)).getByText('Closed group')).toBeDefined();
+
+    await user.click(within(secret).getByRole('button', {name: /show details/}));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Joined a group as an organisation admin'
+    });
+    expect(within(dialog).getByRole('link', {name: 'Board'})).toBeDefined();
+    expect(within(dialog).getByText('Secret group')).toBeDefined();
+  });
+
+  it('says “A group” for one whose name it no longer has, such as removed sample data', async () => {
+    const gone: AuditEntry = {
+      ...memberAdded,
+      id: '0190a5d2-0000-7000-c000-000000000903',
+      targetLabel: null,
+      details: {}
+    };
+    renderAudit('/admin/audit', {[AUDIT]: () => page([gone])});
+    const grid = await auditTable();
+
+    const row = await rowOf(grid, gone);
+    expect(within(row).getByText('A group')).toBeDefined();
+    expect(within(row).queryByRole('link', {name: 'A group'})).toBeNull();
   });
 
   it('names a deleted group without linking to its page, which is gone', async () => {

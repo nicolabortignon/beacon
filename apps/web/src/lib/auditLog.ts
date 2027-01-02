@@ -75,6 +75,19 @@ export function entryLabel(entry: Pick<AuditEntry, 'action' | 'details'>): strin
 }
 
 /**
+ * What kind of group an owner or admin joined with their admin rights (`group.joined_as_org_admin`
+ * records its `privacy`, Peacock): "Secret group" or "Closed group". `null` for every other entry,
+ * and for joins recorded before the privacy was.
+ */
+export function entryPrivacy(entry: Pick<AuditEntry, 'action' | 'details'>): string | null {
+  if (entry.action !== 'group.joined_as_org_admin') return null;
+  const {privacy} = entry.details;
+  if (privacy === 'secret') return 'Secret group';
+  if (privacy === 'closed') return 'Closed group';
+  return null;
+}
+
+/**
  * Kinds of action to filter by, each the server's `action` filter as is: prefixes, which stand for
  * every action they start. Together they cover every action.
  */
