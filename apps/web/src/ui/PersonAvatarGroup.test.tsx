@@ -1,7 +1,14 @@
+// The style macro, called as a plain function, names the classes a macro call would make.
+import {style} from '@react-spectrum/s2/style';
 import {render, screen} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {personPhoto} from '../test/mockApi';
 import {PersonAvatarGroup, avatarGroupContents, avatarGroupLabel} from './PersonAvatarGroup';
+
+// The classes a style sets, without the marker each style() call adds for itself.
+function classesOf(styles: string): string[] {
+  return styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+}
 
 const people = [
   {id: 'priya', name: 'Priya Raman', photo: personPhoto(1)},
@@ -48,6 +55,27 @@ describe('PersonAvatarGroup', () => {
     expect(screen.getByText('+17').parentElement?.getAttribute('aria-hidden')).toBe('true');
     // S2 asks for a name for every group; it has one.
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps "+N" under the faces by default, in a slot as wide as they are', () => {
+    render(<PersonAvatarGroup people={people} max={2} total={19} />);
+
+    const group = screen.getByText('+17').parentElement!;
+    expect(group.className.split(' ')).toEqual(
+      expect.arrayContaining(classesOf(style({flexDirection: 'column'})))
+    );
+  });
+
+  it('puts "+N" after the faces, on the same line, where there’s room beside them', () => {
+    render(<PersonAvatarGroup people={people} max={2} total={32} countPlacement="after" />);
+
+    // A group's Members panel: "+30" went under the faces, though the panel had room beside them.
+    const group = screen.getByText('+30').parentElement!;
+    expect(group.getAttribute('aria-hidden')).toBe('true');
+    expect(group.className.split(' ')).toEqual(
+      expect.arrayContaining(classesOf(style({flexDirection: 'row', flexWrap: 'nowrap'})))
+    );
+    expect(group.lastElementChild?.textContent).toBe('+30');
   });
 
   it('draws nothing for nobody, and no "+N" when everyone shows', () => {

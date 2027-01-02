@@ -16,7 +16,7 @@ import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams} from '@tanstack/react-router';
 import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
-import {PageSection} from '../app/PageLayout';
+import {PageLayout, PageSection} from '../app/PageLayout';
 import {MessageButton} from '../chat/MessageButton';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatLocalTime} from '../lib/format';
@@ -26,21 +26,12 @@ import {isAdminRole, useCurrentUser} from '../lib/session';
 import {PersonLink} from '../people/PersonLink';
 import {RemovePersonPhoto} from '../people/RemovePersonPhoto';
 import {ReportingLine} from '../people/ReportingLine';
+import {autoColumns, measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {ProfilePageSkeleton} from '../ui/PageSkeletons';
 import {PersonAvatar} from '../ui/PersonAvatar';
 
 const ROLE_LABELS = {owner: 'Owner', admin: 'Admin'} as const;
-
-const page = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 32,
-  width: 'full',
-  maxWidth: 960,
-  padding: {default: 16, md: 32},
-  boxSizing: 'border-box'
-});
 
 const profileHeader = style({
   display: 'flex',
@@ -61,22 +52,22 @@ const mono = style({
   color: 'gray-700'
 });
 
-const bio = style({font: 'body', color: 'body', margin: 0, whiteSpace: 'pre-wrap'});
+const bio = style({font: 'body', color: 'body', margin: 0, whiteSpace: 'pre-wrap', ...measure()});
 
-const details = style({
-  display: 'grid',
-  gridTemplateColumns: {default: ['1fr'], sm: ['1fr', '1fr']},
-  gap: 16
-});
+// Two across in the main column (608 to 640px), one on a phone.
+const details = style({...autoColumns(240), gap: 16});
 
 const subheading = style({font: 'title', color: 'heading', margin: 0});
 
+// One after another; from 1280px, where the reporting line is a column of its own, as many across
+// as fit: three at 1920px.
 const peopleList = style({
+  ...autoColumns(280),
+  display: {default: 'flex', xl: 'grid'},
+  flexDirection: 'column',
   listStyleType: 'none',
   margin: 0,
   padding: 0,
-  display: 'flex',
-  flexDirection: 'column',
   gap: 12
 });
 
@@ -120,6 +111,10 @@ export function PersonPage() {
   return <Profile person={profile.data} />;
 }
 
+/**
+ * A profile: the person's header across the page, then who they are and how to reach them, with
+ * their reporting line beside that from 1280px, and after it below (it's shown nowhere else).
+ */
 function Profile({person}: {person: UserProfile}) {
   const me = useCurrentUser();
   const isMe = me?.id === person.id;
@@ -128,39 +123,43 @@ function Profile({person}: {person: UserProfile}) {
   const localTime = person.timeZone ? formatLocalTime(person.timeZone) : null;
   const role = person.orgRole === 'member' ? null : ROLE_LABELS[person.orgRole];
   return (
-    <div className={page}>
-      <DocumentTitle page={person.displayName} />
-      <div className={profileHeader}>
-        <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} size="L" />
-        <div className={style({flexGrow: 1, minWidth: 0})}>
-          <PageHeading styles={heading}>{person.displayName}</PageHeading>
-          {roleLine(person) && <p className={subtitle}>{roleLine(person)}</p>}
-          {(person.pronouns || role) && (
-            <div className={tags}>
-              {person.pronouns && <span className={mono}>{person.pronouns}</span>}
-              {role && (
-                <Badge variant="neutral" fillStyle="subtle" size="M">
-                  {role}
-                </Badge>
-              )}
+    <PageLayout
+      title={person.displayName}
+      header={
+        <div className={profileHeader}>
+          <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} size="L" />
+          <div className={style({flexGrow: 1, minWidth: 0})}>
+            <PageHeading styles={heading}>{person.displayName}</PageHeading>
+            {roleLine(person) && <p className={subtitle}>{roleLine(person)}</p>}
+            {(person.pronouns || role) && (
+              <div className={tags}>
+                {person.pronouns && <span className={mono}>{person.pronouns}</span>}
+                {role && (
+                  <Badge variant="neutral" fillStyle="subtle" size="M">
+                    {role}
+                  </Badge>
+                )}
+              </div>
+            )}
+          </div>
+          {isMe && (
+            // Saved posts are in the account menu, with the reader's other own pages.
+            <LinkButton href="/settings/profile" variant="secondary">
+              <EditIcon />
+              <Text>Edit profile</Text>
+            </LinkButton>
+          )}
+          {!isMe && (person.status === 'active' || canRemovePhoto) && (
+            <div className={style({display: 'flex', flexWrap: 'wrap', gap: 8})}>
+              {person.status === 'active' && <MessageButton person={person} />}
+              {canRemovePhoto && <RemovePersonPhoto person={person} />}
             </div>
           )}
         </div>
-        {isMe && (
-          // Saved posts are in the account menu, with the reader's other own pages.
-          <LinkButton href="/settings/profile" variant="secondary">
-            <EditIcon />
-            <Text>Edit profile</Text>
-          </LinkButton>
-        )}
-        {!isMe && (person.status === 'active' || canRemovePhoto) && (
-          <div className={style({display: 'flex', flexWrap: 'wrap', gap: 8})}>
-            {person.status === 'active' && <MessageButton person={person} />}
-            {canRemovePhoto && <RemovePersonPhoto person={person} />}
-          </div>
-        )}
-      </div>
-
+      }
+      aside={<ReportingLinePanel person={person} />}
+      asideLabel="Reporting line"
+      narrowAside="stack">
       {person.bio && (
         <PageSection heading="About">
           <p className={bio}>{person.bio}</p>
@@ -186,38 +185,43 @@ function Profile({person}: {person: UserProfile}) {
           />
         </div>
       </PageSection>
+    </PageLayout>
+  );
+}
 
-      <PageSection heading="Reporting line">
-        <ReportingLine person={person} />
-        <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
-          <h3 className={subheading}>Manager</h3>
-          {person.manager ? (
-            <PersonLink person={person.manager} />
-          ) : (
-            <p className={muted}>No manager set.</p>
-          )}
-        </div>
-        <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
-          <h3 className={subheading}>
-            {person.reports.length > 0
-              ? `Direct reports (${person.reports.length})`
-              : 'Direct reports'}
-          </h3>
-          {person.reports.length > 0 ? (
-            <ul className={peopleList}>
-              {person.reports.map(report => (
-                <li key={report.id}>
-                  <PersonLink person={report} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className={muted}>No direct reports.</p>
-          )}
-        </div>
-        {person.status === 'active' && <ShowInOrgChart id={person.id} />}
-      </PageSection>
-    </div>
+/** Where the person sits in the organisation: their chain, manager and direct reports. */
+function ReportingLinePanel({person}: {person: UserProfile}) {
+  return (
+    <PageSection heading="Reporting line">
+      <ReportingLine person={person} />
+      <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
+        <h3 className={subheading}>Manager</h3>
+        {person.manager ? (
+          <PersonLink person={person.manager} />
+        ) : (
+          <p className={muted}>No manager set.</p>
+        )}
+      </div>
+      <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
+        <h3 className={subheading}>
+          {person.reports.length > 0
+            ? `Direct reports (${person.reports.length})`
+            : 'Direct reports'}
+        </h3>
+        {person.reports.length > 0 ? (
+          <ul className={peopleList}>
+            {person.reports.map(report => (
+              <li key={report.id}>
+                <PersonLink person={report} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className={muted}>No direct reports.</p>
+        )}
+      </div>
+      {person.status === 'active' && <ShowInOrgChart id={person.id} />}
+    </PageSection>
   );
 }
 

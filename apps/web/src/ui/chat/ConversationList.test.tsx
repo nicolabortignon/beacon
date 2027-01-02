@@ -1,4 +1,5 @@
-import {screen, within} from '@testing-library/react';
+import {Provider} from '@react-spectrum/s2';
+import {render, screen, within} from '@testing-library/react';
 import {RouterProvider} from 'react-aria-components';
 import {describe, expect, it, vi} from 'vitest';
 import {personHref} from '../../lib/links';
@@ -272,6 +273,32 @@ describe('ConversationList', () => {
     await user.keyboard('{ArrowUp}{Enter}');
     expect(navigate.mock.calls[1]?.[0]).toBe(direct.href);
     expect(onAction).toHaveBeenLastCalledWith('c1');
+  });
+
+  it('marks the open conversation, for the eye and in its row’s name, and moves the mark', () => {
+    // Rendered again in the same S2 Provider, so the list keeps its rows and must redraw them.
+    const {rerender} = render(<ConversationList items={[direct, team]} currentId="c2" />, {
+      wrapper: ({children}) => <Provider locale="en-GB">{children}</Provider>
+    });
+    const mark = (row: HTMLElement) => row.querySelector('[data-current-mark]');
+    const [other, current] = rows();
+
+    expect(current!.getAttribute('aria-label')).toBe(
+      'Design team, current conversation, 3 hours ago. Ben: the new icons are in'
+    );
+    expect(other!.getAttribute('aria-label')).toBe(
+      'Ada Lovelace, 3 unread, 5 minutes ago. See you at 3'
+    );
+    // A shape beside the row, as S2's side navigation marks its current item: not colour alone,
+    // and hidden from screen readers, who hear it in the row's name.
+    expect(mark(current!)?.getAttribute('aria-hidden')).toBe('true');
+    expect(mark(other!)).toBeNull();
+
+    rerender(<ConversationList items={[direct, team]} currentId="c1" />);
+    const [now, before] = rows();
+    expect(now!.getAttribute('aria-label')).toMatch(/^Ada Lovelace, current conversation, 3 unread, /);
+    expect(mark(now!)).not.toBeNull();
+    expect(mark(before!)).toBeNull();
   });
 
   it('says so when there are no conversations, or shows a spinner while they load', () => {

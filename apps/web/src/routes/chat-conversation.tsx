@@ -44,6 +44,7 @@ import {BeaconMarkdown} from '../posts/BeaconMarkdown';
 import {PostMedia} from '../posts/media/PostMedia';
 import {announce} from '../ui/announce';
 import {CHAT_MEDIA_WIDTH, ChatComposer, type ChatMessage, ChatThread} from '../ui/chat';
+import {pageInset} from '../ui/layout' with {type: 'macro'};
 
 const centred = style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32});
 
@@ -57,7 +58,8 @@ const MESSAGE_IMAGE_SIZE = {maxWidth: CHAT_MEDIA_WIDTH, maxHeight: CHAT_MEDIA_WI
  * - Composes: `ConversationHeader`, Aston's `ChatThread` and `ChatComposer` blocks (messages'
  *   images and files through posts' `PostMedia`), S2 `InlineAlert`, `ProgressCircle`,
  *   `IllustratedMessage`.
- * - Tokens: gap 12, padding 16 (32 from md), a 720px reading column.
+ * - Tokens: gap 12, the page's inset (16, 32 from md). No cap: the thread takes the width (beside
+ *   the list from 1280px, chat/ChatLayout.tsx) and its bubbles stop at the readable measure.
  * - Behaviour: the route asks the app frame for the window's height (`staticData.fillsWindow`,
  *   see AppShell); the header and composer take what they need and the thread, which scrolls
  *   inside itself, the rest. Files dragged over the thread or the composer outline them (posts'
@@ -74,9 +76,8 @@ const page = style({
   flexGrow: 1,
   minHeight: 0,
   width: 'full',
-  maxWidth: 720,
   boxSizing: 'border-box',
-  paddingX: {default: 16, md: 32},
+  ...pageInset(),
   paddingTop: {default: 12, md: 16},
   paddingBottom: 12
 });
@@ -110,7 +111,7 @@ export function ConversationPage() {
 
   if (conversation.isPending) {
     return (
-      <PageLayout title="Chat" heading="Loading conversation…" isNarrow>
+      <PageLayout title="Chat" heading="Loading conversation…">
         <ProgressCircle isIndeterminate aria-label="Loading conversation" />
       </PageLayout>
     );

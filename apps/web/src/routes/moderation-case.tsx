@@ -44,18 +44,8 @@ import {roleLine} from '../lib/people';
 import {CaseDecision} from '../moderation/CaseDecision';
 import {ReasonBadges} from '../moderation/caseLabels';
 import {CaseSnapshot} from '../moderation/CaseSnapshot';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
-
-// The page's column, as PageLayout's, with the breadcrumbs above the heading.
-const page = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 24,
-  width: 'full',
-  maxWidth: 960,
-  padding: {default: 16, md: 32},
-  boxSizing: 'border-box'
-});
 
 const header = style({
   display: 'flex',
@@ -84,12 +74,14 @@ const factValue = style({font: 'body', color: 'neutral', margin: 0, minWidth: 0}
 const factLine = style({...metaFont(), color: 'gray-700', display: 'block'});
 
 // Someone's own words: as they wrote them, line breaks kept, in their direction; long words break.
+// At the readable measure, however wide the side column grows.
 const note = style({
   font: 'body',
   color: 'body',
   margin: 0,
   whiteSpace: 'pre-wrap',
-  overflowWrap: 'anywhere'
+  overflowWrap: 'anywhere',
+  ...measure()
 });
 
 const reportList = style({
@@ -219,34 +211,60 @@ function CaseView({moderationCase}: {moderationCase: ModerationCase}) {
     wasOpen.current = status === 'open';
   }, [status]);
 
-  return (
-    <div className={page}>
-      <DocumentTitle page={title} />
-      <nav aria-label="Breadcrumbs">
-        <Breadcrumbs size="M">
-          <Breadcrumb id="reports" href="/moderation">
-            Reports
-          </Breadcrumb>
-          <Breadcrumb id="case">{title}</Breadcrumb>
-        </Breadcrumbs>
-      </nav>
-      <div className={header}>
-        <div>
-          <PageHeading styles={heading}>{title}</PageHeading>
-          <p className={meta}>
-            <time dateTime={moderationCase.openedAt}>
-              {`Opened ${formatDateTime(moderationCase.openedAt)}`}
-            </time>
-            {` · ${plural(moderationCase.reportCount, 'report', 'reports')}`}
-          </p>
-        </div>
-        {status === 'open' && <CaseDecision moderationCase={moderationCase} />}
+  // The page's heading block with the case's metadata under its heading (in Geist Mono, so not
+  // PageLayout's description), and the decision's buttons beside it.
+  const caseHeader = (
+    <div className={header}>
+      <div>
+        <PageHeading styles={heading}>{title}</PageHeading>
+        <p className={meta}>
+          <time dateTime={moderationCase.openedAt}>
+            {`Opened ${formatDateTime(moderationCase.openedAt)}`}
+          </time>
+          {` · ${plural(moderationCase.reportCount, 'report', 'reports')}`}
+        </p>
       </div>
-      {resolution && (
-        <Section heading="Decision" headingRef={decisionHeading}>
-          <Decision resolution={resolution} />
-        </Section>
-      )}
+      {status === 'open' && <CaseDecision moderationCase={moderationCase} />}
+    </div>
+  );
+
+  // What was reported is the main column; beside it from 1280px, and after it below (these parts
+  // are nowhere else), the decision, the reasons and who reported it.
+  return (
+    <PageLayout
+      title={title}
+      breadcrumbs={
+        <nav aria-label="Breadcrumbs">
+          <Breadcrumbs size="M">
+            <Breadcrumb id="reports" href="/moderation">
+              Reports
+            </Breadcrumb>
+            <Breadcrumb id="case">{title}</Breadcrumb>
+          </Breadcrumbs>
+        </nav>
+      }
+      header={caseHeader}
+      aside={
+        <>
+          {resolution && (
+            <Section heading="Decision" headingRef={decisionHeading}>
+              <Decision resolution={resolution} />
+            </Section>
+          )}
+          <Section heading="Reasons">
+            <ReasonBadges reasons={moderationCase.reasons} />
+          </Section>
+          <Section heading="Who reported it" description={shownReports(moderationCase)}>
+            <ul className={reportList}>
+              {moderationCase.reports.map(report => (
+                <ReportItem key={report.id} report={report} latestSnapshotId={latest?.id} />
+              ))}
+            </ul>
+          </Section>
+        </>
+      }
+      asideLabel="Decision and reports"
+      narrowAside="stack">
       <Section heading="What was reported">
         <dl className={facts}>
           <dt className={factName}>Author</dt>
@@ -298,19 +316,7 @@ function CaseView({moderationCase}: {moderationCase: ModerationCase}) {
           </Disclosure>
         )}
       </Section>
-      <Section heading="Reasons">
-        <ReasonBadges reasons={moderationCase.reasons} />
-      </Section>
-      <Section
-        heading="Who reported it"
-        description={shownReports(moderationCase)}>
-        <ul className={reportList}>
-          {moderationCase.reports.map(report => (
-            <ReportItem key={report.id} report={report} latestSnapshotId={latest?.id} />
-          ))}
-        </ul>
-      </Section>
-    </div>
+    </PageLayout>
   );
 }
 

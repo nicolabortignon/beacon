@@ -11,7 +11,8 @@ import {setupQueryKey} from '../lib/session';
 import {toast} from '../lib/toast';
 import {required} from '../lib/validation';
 
-const form = style({display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560});
+// As wide as the page's form column (Admin › Organisation is a form page).
+const form = style({display: 'flex', flexDirection: 'column', gap: 16});
 
 /**
  * The organisation's name: an S2 form with one field, checked by the server as setup checks it.

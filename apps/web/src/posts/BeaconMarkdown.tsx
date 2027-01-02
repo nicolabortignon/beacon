@@ -4,9 +4,14 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode} from 'react';
 import {VisuallyHidden} from 'react-aria-components';
 import {type ExternalHref, hashtagHref, personHref} from '../lib/links';
+import {measure} from '../ui/layout' with {type: 'macro'};
 
 // Posts are read a lot, so their text is set for reading: Switzer at body size, with room
 // between blocks. Code is Geist Mono at 12px (global.css).
+//
+// Text blocks (paragraphs, headings, quotes and lists) keep a readable line length, the measure
+// (`measure()`, 66ch), wherever the text sits: a post, a comment, a chat message, release notes
+// or a moderation case's snapshot. Code blocks and dividers take the whole width.
 
 const blocks = style({
   display: 'flex',
@@ -18,7 +23,7 @@ const blocks = style({
   overflowWrap: 'anywhere'
 });
 
-const paragraph = style({margin: 0});
+const paragraph = style({margin: 0, ...measure()});
 
 // `color` after `font`: each type style sets its own colour, and the later key wins.
 // The style macro matches a variant's value against its keys as strings, so levels go by name.
@@ -26,6 +31,7 @@ const HEADING_SIZES = {1: 'xl', 2: 'lg', 3: 'md'} as const;
 
 const heading = style<{size: 'xl' | 'lg' | 'md'}>({
   margin: 0,
+  ...measure(),
   font: {
     size: {
       xl: 'title-xl',
@@ -41,6 +47,7 @@ const quote = style({
   flexDirection: 'column',
   gap: 12,
   margin: 0,
+  ...measure(),
   paddingStart: 12,
   borderStartWidth: 4,
   borderStyle: 'solid',
@@ -56,6 +63,7 @@ const list = style<{isOrdered: boolean}>({
   flexDirection: 'column',
   gap: 4,
   margin: 0,
+  ...measure(),
   paddingStart: 24,
   listStyleType: {default: 'disc', isOrdered: 'decimal'},
   listStylePosition: 'outside'
