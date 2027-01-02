@@ -429,6 +429,10 @@ cmd_run() {
     log "A deploy or restore is running: waiting up to ${LOCK_WAIT}s for it to finish"
     flock -w "$LOCK_WAIT" 9 || fail "A deploy or restore held the backup lock for ${LOCK_WAIT}s"
   fi
+  # beaconctl writes this with RESTORING, which this container can't see.
+  if [ -e "$ROOT/.hold" ]; then
+    fail "A restore is in progress or didn't finish (RESTORING in the stack folder; beaconctl status shows it): no backups until it has"
+  fi
   if [ -e "$MEDIA_DIR/.restoring-from" ] || [ -e "$MEDIA_DIR/objects.restoring" ]; then
     fail "A restore staged media and didn't finish (objects.restoring in the media volume): finish it (beaconctl restore-backup <name>) or remove it (beaconctl discard-restore-leftovers --yes)"
   fi

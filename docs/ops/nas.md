@@ -21,7 +21,7 @@ Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/
 | `backup/` | `beacon-backup`, the script the backup and restore containers run (mounted read-only). A copy of `deploy/nas/backup/`. |
 | `stack-version` | The version of the stack files installed here (`compose.yaml`, `beaconctl`, the backup script, the updater), copied from `deploy/nas/stack-version` by the push deploy. None counts as version 1. The updater doesn't deploy a release that needs a newer one (see [The auto-updater](#the-auto-updater)). |
 | `backups/` | Database dumps taken before each deploy and by `beaconctl backup`: `beacon-<UTC time>-<tag that was running>.sql.gz`, newest 14 kept |
-| `backups/full/` | Full backups, the database and the media: one folder per backup, named after its UTC time, 7 daily, 4 weekly and 3 monthly kept; `status` says how the last run went. See [Backups](#backups). |
+| `backups/full/` | Full backups, the database and the media: one folder per backup, named after its UTC time, 7 daily, 4 weekly and 3 monthly kept; `status` says how the last run went, and `.hold`, there whenever `RESTORING` is, stops backups until the restore has finished (the backup container can't see the stack folder). See [Backups](#backups). |
 | `logs/` | Output of each deploy, rollback, restore and push deploy (`<command>-<UTC time>….log`, private), newest 20 of each kept |
 | `deploy.log` | Deploy history, one line per deploy, rollback or restore |
 | `deploy.lock` | Makes sure only one deploy runs at a time |

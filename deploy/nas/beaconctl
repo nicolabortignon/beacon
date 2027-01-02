@@ -92,6 +92,7 @@ ENV_FILE="$STACK_DIR/.env"
 LOCK_FILE="$STACK_DIR/deploy.lock"
 BACKUP_DIR="$STACK_DIR/backups"
 FULL_DIR="$BACKUP_DIR/full"  # full backups (backup/beacon-backup), and their lock and status
+HOLD_FILE="$FULL_DIR/.hold"  # there while RESTORING is: the backup container can't see the stack
 LOG_DIR="$STACK_DIR/logs"
 DEPLOY_LOG="$STACK_DIR/deploy.log"
 ATTENTION_FILE="$STACK_DIR/NEEDS_ATTENTION"
@@ -237,6 +238,12 @@ ensure_dirs() {
   # folders come out world-readable unless they are chmod-ed explicitly.
   chmod 700 "$BACKUP_DIR" 2> /dev/null || true
   ensure_full_dir
+  # The hold mirrors RESTORING. Callers hold the deploy lock, so no restore is running now.
+  if [ -e "$RESTORING_FILE" ]; then
+    [ -e "$HOLD_FILE" ] || cp "$RESTORING_FILE" "$HOLD_FILE" 2> /dev/null || true
+  else
+    rm -f "$HOLD_FILE" 2> /dev/null || true
+  fi
   # A dump that was interrupted leaves a .partial file. The callers hold the deploy lock, so
   # no dump is being written now.
   rm -f "$BACKUP_DIR"/*.sql.gz.partial 2> /dev/null || true
@@ -466,6 +473,18 @@ write_marker() {
   return 1
 }
 
+# mark_restoring <first line> [more lines...]: RESTORING, and backups/full/.hold first, for the
+# nightly backups, which can't see the stack folder (a backup of a half-restored database would
+# look good). Neither is left if either can't be written. clear_restoring removes both.
+mark_restoring() {
+  ensure_full_dir 2> /dev/null || true
+  write_marker "$HOLD_FILE" "$@" || return 1
+  if write_marker "$RESTORING_FILE" "$@"; then return 0; fi
+  rm -f "$HOLD_FILE" 2> /dev/null || true
+  return 1
+}
+clear_restoring() { rm -f "$RESTORING_FILE" "$HOLD_FILE"; }
+
 needs_attention() {
   if write_marker "$ATTENTION_FILE" "$@"; then
     err "Deploys are stopped until a person has fixed this and run: beaconctl resolve"
@@ -676,7 +695,7 @@ restore_db() {
   [ ! -e "$RESTORING_FILE" ] || had_marker=1
   # Before anything is dropped. If beaconctl is killed or the NAS restarts before the load ends,
   # the database is gone or empty, and this keeps deploys and the updater from going on top of it.
-  if ! write_marker "$RESTORING_FILE" "A restore of $dump started and hasn't finished." \
+  if ! mark_restoring "A restore of $dump started and hasn't finished." \
     "If beaconctl isn't running any more, it was interrupted, and the database may be empty or gone. Load the dump again:" \
     "  beaconctl restore $dump --yes" \
     "(afterwards it starts the version .env names: ${tag:+$IMAGE_REPO:}${tag:-none})"; then
@@ -690,7 +709,7 @@ restore_db() {
     # and usable, proves nothing was dropped. Then RESTORING goes again (unless an earlier,
     # interrupted restore left it). If it's gone or invalid, or PostgreSQL can't say, it stays.
     if [ "$(beacon_db_count)" = 1 ]; then
-      [ "$had_marker" = 1 ] || rm -f "$RESTORING_FILE" 2> /dev/null || true
+      [ "$had_marker" = 1 ] || clear_restoring 2> /dev/null || true
       err "Couldn't drop the database to load $dump, so this restore didn't change it"
       return 3
     fi
@@ -706,7 +725,7 @@ restore_db() {
   { printf 'BEGIN;\n' && gzip -dc "$file" && printf 'COMMIT;\n'; } |
     compose exec -T postgres psql --username=beacon --dbname=beacon --quiet --set ON_ERROR_STOP=1 \
       > /dev/null || return 1
-  rm -f "$RESTORING_FILE" 2> /dev/null ||
+  clear_restoring 2> /dev/null ||
     err "The restore finished, but $RESTORING_FILE couldn't be removed (is the disk full?): remove it by hand once that's fixed"
 }
 
@@ -1367,7 +1386,7 @@ cmd_restore_backup() {
     die "Backup $name couldn't be staged (see above): nothing was changed, and Beacon keeps running"
   fi
   log "Staged in $(($(date +%s) - started))s"
-  if ! write_marker "$RESTORING_FILE" "A restore of the full backup $name started and hasn't finished (stamp $stamp); Beacon is stopped for it." \
+  if ! mark_restoring "A restore of the full backup $name started and hasn't finished (stamp $stamp); Beacon is stopped for it." \
     "If beaconctl isn't running any more, it was interrupted. Put back the data from before it: beaconctl undo-restore $stamp --yes" \
     "(then restore again if you like). The data from before is kept as the database beacon_before_restore_$stamp and the media folder objects.before-restore-$stamp, as far as it got."; then
     backup_tool restore restore-abort > /dev/null 2>&1 || true
@@ -1380,7 +1399,7 @@ cmd_restore_backup() {
   backup_tool restore restore-switch "$stamp" || rc=$?
   if [ "$rc" = 3 ]; then
     # Nothing was switched: the old data is in use, as before.
-    rm -f "$RESTORING_FILE"
+    clear_restoring
     backup_tool restore restore-abort > /dev/null 2>&1 || true
     record restore-backup "$tag" "$name" "failed (the switch failed; nothing changed)"
     err "Switching to backup $name failed, and nothing was changed"
@@ -1402,7 +1421,7 @@ cmd_restore_backup() {
       "Then: beaconctl resolve, and restore again if you like"
     return 2
   fi
-  rm -f "$RESTORING_FILE" 2> /dev/null ||
+  clear_restoring 2> /dev/null ||
     err "The restore switched, but $RESTORING_FILE couldn't be removed (is the disk full?): remove it by hand once that's fixed"
   log "Switched; the data from before is kept as the database beacon_before_restore_$stamp and the media folder objects.before-restore-$stamp"
   if [ -z "$tag" ]; then
@@ -1453,7 +1472,7 @@ cmd_undo_restore() {
   start_postgres --no-recreate || die "PostgreSQL isn't running and healthy, so nothing was changed. See: beaconctl logs postgres"
   local tag rc=0
   tag="$(env_get BEACON_IMAGE_TAG)"
-  write_marker "$RESTORING_FILE" "Undoing restore $stamp started and hasn't finished; Beacon is stopped for it." \
+  mark_restoring "Undoing restore $stamp started and hasn't finished; Beacon is stopped for it." \
     "If beaconctl isn't running any more, it was interrupted. Run it again: beaconctl undo-restore $stamp --yes" ||
     die "Couldn't write $RESTORING_FILE (is the disk full?): nothing was changed"
   log "Stopping Beacon"
@@ -1466,7 +1485,7 @@ cmd_undo_restore() {
       log "Warning: couldn't remove what that restore staged; beaconctl discard-restore-leftovers --yes does"
   fi
   if [ "$rc" = 3 ]; then
-    rm -f "$RESTORING_FILE"
+    clear_restoring
     record undo-restore "$tag" "$stamp" "failed (nothing changed)"
     err "Undoing restore $stamp failed, and nothing was changed"
     if [ -n "$tag" ] && start_tag "$tag"; then return 1; fi
@@ -1481,7 +1500,7 @@ cmd_undo_restore() {
       "Then: beaconctl resolve"
     return 2
   fi
-  rm -f "$RESTORING_FILE" 2> /dev/null || err "$RESTORING_FILE couldn't be removed: remove it by hand"
+  clear_restoring 2> /dev/null || err "$RESTORING_FILE couldn't be removed: remove it by hand"
   if [ -z "$tag" ]; then
     record undo-restore none "$stamp" "ok (no version to start)"
     return 0

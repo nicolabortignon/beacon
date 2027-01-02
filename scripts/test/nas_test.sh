@@ -1496,6 +1496,24 @@ echo "2026-12-31T00:00:00Z A restore of backups/x.sql.gz started and hasn't fini
 assert_eq 3 "$(rc full-backup)" "full-backup refuses while a restore hasn't finished"
 rm -f "$STACK/RESTORING"
 
+section "full backups wait while a restore hasn't finished"
+# An interrupted restore of an SQL dump leaves RESTORING: the database is empty or gone. The
+# backup container can't see the stack folder, so RESTORING comes with backups/full/.hold.
+dump="$(ls -1 "$STACK/backups" | grep '\.sql\.gz$' | grep -v pre-restore | tail -n 1)"
+touch "$FAKE/kill-during-load"
+ctl restore "backups/$dump" --yes
+assert_ok "an interrupted restore leaves RESTORING" test -e "$STACK/RESTORING"
+assert_ok "...and backups/full/.hold" test -e "$STACK/backups/full/.hold"
+assert_eq 1 "$(tool run; echo $?)" "a backup doesn't run meanwhile"
+assert_ok "...saying why" grep -q "restore is in progress or didn't finish" "$OUT"
+if ctl restore "backups/$dump" --yes; then pass; else fail "the restore, run again, finishes"; show_output; fi
+assert_ok "...removing RESTORING" test ! -e "$STACK/RESTORING"
+assert_ok "...and the hold" test ! -e "$STACK/backups/full/.hold"
+echo "stale" > "$STACK/backups/full/.hold"
+ctl backup
+assert_ok "a hold without RESTORING is cleared by the next command that holds the deploy lock" test ! -e "$STACK/backups/full/.hold"
+rm -f "$STACK/backups/"*pre-restore*
+
 section "beaconctl restore-backup: refusals change nothing"
 : > "$FAKE/steps"
 unchanged() {  # <what>
