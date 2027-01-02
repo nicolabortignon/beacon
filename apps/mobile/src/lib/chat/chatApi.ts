@@ -9,6 +9,7 @@ import {
   CHAT_ROLES,
   CONVERSATION_KINDS,
   IDEMPOTENCY_KEY_HEADER,
+  QUOTE_STATES,
   type AttachmentInput,
   type ChatHistory,
   type ChatRole,
@@ -18,14 +19,17 @@ import {
   type ConversationMembers,
   type ConversationMessage,
   type ConversationMessagePreview,
+  type ConversationMessageQuote,
   type ConversationMessagesPage,
   type ConversationViewer,
   type ConversationsPage,
+  type QuoteState,
   type UnreadCounts,
 } from '@beacon/core';
 import { parseUserSummary } from '../accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from '../api';
 import { contractPath, type QueryParams, type RequestJson } from '../contract';
+import { noReactions, parseReactionSummary } from '../engagementApi';
 import { parseUnreadCounts } from '../notificationsApi';
 import { parseAttachment } from '../mediaApi';
 import { nullableText, parseList, wholeNumber } from '../parsing';
@@ -184,8 +188,47 @@ export function parseConversationMessage(data: unknown): ConversationMessage | u
   // Attachments (Bellatrix): a message without them has none. Read leniently: a malformed one is
   // dropped and the message kept, so its text and other attachments still show.
   const attachments = parseList(data.attachments, parseAttachment) ?? [];
+  // Replies, reactions and edits (Bellatrix part 4): a message without them is none of those, and
+  // a malformed quote or summary reads as none rather than dropping the message.
+  const replyTo = parseQuote(data.replyTo);
+  const reactions = parseReactionSummary(data.reactions) ?? noReactions();
+  const editedAt = nullableText(data.editedAt) ?? null;
   if (author === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
-  return { id: data.id, conversationId: data.conversationId, author, body: data.body, attachments, createdAt: data.createdAt, deletedAt, removedByModerator };
+  return {
+    id: data.id,
+    conversationId: data.conversationId,
+    author,
+    body: data.body,
+    attachments,
+    replyTo,
+    reactions,
+    createdAt: data.createdAt,
+    editedAt,
+    deletedAt,
+    removedByModerator,
+  };
+}
+
+function isQuoteState(value: unknown): value is QuoteState {
+  return typeof value === 'string' && (QUOTE_STATES as readonly string[]).includes(value);
+}
+
+/**
+ * A reply's quote, or `null` for none. A state this app doesn't know, or a malformed quote, reads
+ * as `unavailable`: it shows "Earlier message" and nothing about it.
+ */
+function parseQuote(data: unknown): ConversationMessageQuote | null {
+  if (data === null || data === undefined) return null;
+  const unavailable: ConversationMessageQuote = { state: 'unavailable', id: null, author: null, excerpt: null, attachmentCount: 0 };
+  if (!isRecord(data) || !isQuoteState(data.state) || data.state === 'unavailable') return unavailable;
+  const id = nullableText(data.id);
+  const author = parseUserSummary(data.author);
+  const excerpt = nullableText(data.excerpt);
+  const attachmentCount = wholeNumber(data.attachmentCount);
+  if (typeof id !== 'string' || author === undefined || excerpt === undefined || attachmentCount === undefined) return unavailable;
+  return data.state === 'deleted'
+    ? { state: 'deleted', id, author, excerpt: null, attachmentCount: 0 }
+    : { state: 'visible', id, author, excerpt, attachmentCount };
 }
 
 function parsePreview(data: unknown): ConversationMessagePreview | null | undefined {

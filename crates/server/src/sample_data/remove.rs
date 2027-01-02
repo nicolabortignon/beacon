@@ -16,15 +16,19 @@
 //! so deleting them leaves everyone else's photo whole.
 //!
 //! Chats: sample conversations go whole, and so do one-to-ones with a sample person (both
-//! people's messages); sample people's memberships and messages leave other group
-//! conversations, a group left with nobody real in it goes, and one whose admin went gets the
-//! person there longest as admin (the one real row removal changes). Real people in chats that
-//! go or change are told over the realtime stream.
+//! people's messages, whose attachments a trigger marks for purging); sample people's
+//! memberships, messages and reactions leave other group conversations (real replies to their
+//! messages keep their text and lose the quote), a group left with nobody real in it goes, and one
+//! whose admin went gets the person there longest as admin (the one real row removal changes).
+//! Real people in chats that go or change are told over the realtime stream, with
+//! `message.deleted` for each sample message that leaves a chat that stays, and
+//! `message.reactions.changed` for each real message there that loses sample reactions.
 
 use anyhow::Context;
 use serde::Serialize;
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, Transaction};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{Progress, Requester, SampleDataCounts, photos};
@@ -476,18 +480,54 @@ async fn delete_chats(
     .bind(&doomed.people)
     .fetch_all(&mut **tx)
     .await?;
-    let (by_sample, by_real): (i64, i64) = sqlx::query_as(
+    // Sample people's reactions go wherever they are. Real messages that stay, in conversations
+    // that stay, change their counts, and their readers are told.
+    let recounted: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "with gone as (delete from chat_reactions where user_id = any($1) \
+             returning message_id) \
+         select distinct m.id, m.conversation_id from gone \
+         join chat_messages m on m.id = gone.message_id \
+         where m.conversation_id <> all($2) and m.author_id <> all($1) \
+         order by m.conversation_id, m.id",
+    )
+    .bind(&doomed.people)
+    .bind(&whole)
+    .fetch_all(&mut **tx)
+    .await?;
+    // Real replies to the messages that go keep their text and lose the quote (`set null`).
+    let gone: Vec<(Uuid, Uuid, i64, bool, OffsetDateTime)> = sqlx::query_as(
         "with gone as (delete from chat_messages \
-             where conversation_id = any($1) or author_id = any($2) returning author_id) \
-         select count(*) filter (where author_id = any($2)), \
-                count(*) filter (where not author_id = any($2)) \
-         from gone",
+             where conversation_id = any($1) or author_id = any($2) \
+             returning id, conversation_id, seq, author_id) \
+         select gone.id, gone.conversation_id, gone.seq, gone.author_id = any($2), now() \
+         from gone \
+         order by gone.conversation_id, gone.seq",
     )
     .bind(&whole)
     .bind(&doomed.people)
-    .fetch_one(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    (sample.messages, real.messages) = (by_sample, by_real);
+    let by_sample = gone.iter().filter(|message| message.3).count();
+    (sample.messages, real.messages) = (
+        i64::try_from(by_sample).unwrap_or(i64::MAX),
+        i64::try_from(gone.len() - by_sample).unwrap_or(i64::MAX),
+    );
+    // Sample people's messages in conversations that stay leave real people's open threads.
+    let messages_gone: Vec<(Scope, Change)> = gone
+        .iter()
+        .filter(|(_, conversation, ..)| !whole.contains(conversation))
+        .map(|&(message_id, conversation, seq, _, deleted_at)| {
+            (
+                Scope::Conversation(conversation),
+                Change::MessageDeleted {
+                    message_id,
+                    seq,
+                    deleted_at,
+                    removed_by_moderator: false,
+                },
+            )
+        })
+        .collect();
     // Real people whose conversations go are told, so their devices drop them.
     let dropped: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "with gone as (delete from conversation_members \
@@ -550,7 +590,18 @@ async fn delete_chats(
                 },
             )
         });
-    let events: Vec<(Scope, Change)> = told.chain(staying).collect();
+    let reactions_changed = recounted.into_iter().map(|(message_id, conversation)| {
+        (
+            Scope::Conversation(conversation),
+            Change::MessageReactionsChanged { message_id },
+        )
+    });
+    let events: Vec<(Scope, Change)> = messages_gone
+        .into_iter()
+        .chain(reactions_changed)
+        .chain(told)
+        .chain(staying)
+        .collect();
     realtime::emit(tx, events).await
 }
 

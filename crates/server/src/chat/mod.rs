@@ -14,6 +14,7 @@
 //!   they're delivered; `conversation.membership.changed` goes to the person it's about.
 //! - **Not audited, and nobody is notified:** the plan says why.
 
+pub mod actions;
 pub mod members;
 pub mod messages;
 
@@ -32,6 +33,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
+use crate::engagement::ReactionSummary;
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::media::Attachment;
 use crate::page::{self, Cursor};
@@ -170,6 +172,54 @@ pub struct ConversationMember {
     pub added_by: Option<UserSummary>,
 }
 
+/// How a reply's quote shows to whoever reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QuoteState {
+    /// The quoted message, with its author, an excerpt and how many attachments it has.
+    Visible,
+    /// The quoted message was deleted (or removed by a moderator): its ID and author, nothing of
+    /// what it said.
+    Deleted,
+    /// The quoted message is from before the reader's history began: nothing about it, not even
+    /// its ID.
+    Unavailable,
+}
+
+/// The message a reply quotes, as the reader may see it, read when the reply is loaded (so it
+/// follows edits and deletions). Plain text only: never render Markdown or HTML from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationMessageQuote {
+    pub state: QuoteState,
+    /// The quoted message's ID; `null` when `unavailable`.
+    #[schema(required = true)]
+    pub id: Option<Uuid>,
+    /// Who wrote it; `null` when `unavailable`.
+    #[schema(required = true)]
+    pub author: Option<UserSummary>,
+    /// Its plain text, at most 140 characters (the rules of notification excerpts); `null` unless
+    /// `visible` and it has text.
+    #[schema(required = true, example = "See you at 3?")]
+    pub excerpt: Option<String>,
+    /// How many images and files it has; 0 unless `visible`.
+    #[schema(minimum = 0, maximum = 10)]
+    pub attachment_count: i64,
+}
+
+impl ConversationMessageQuote {
+    /// A quote of a message from before the reader's history began: nothing about it.
+    pub fn unavailable() -> Self {
+        Self {
+            state: QuoteState::Unavailable,
+            id: None,
+            author: None,
+            excerpt: None,
+            attachment_count: 0,
+        }
+    }
+}
+
 /// A message in a conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -178,7 +228,7 @@ pub struct ConversationMessage {
     pub conversation_id: Uuid,
     pub author: UserSummary,
     /// Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.
-    /// Empty once the message is deleted.
+    /// Empty once the message is deleted, and may be empty when it has attachments.
     #[schema(
         example = "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
     )]
@@ -186,10 +236,21 @@ pub struct ConversationMessage {
     /// Its images and files, in display order: `[]` when it has none, and once it's deleted.
     /// Only members whose history includes the message can fetch them, while it isn't deleted.
     pub attachments: Vec<Attachment>,
+    /// The message it answers, as the caller may see it, or `null`: not a reply, the quoted
+    /// message no longer exists, or this one is deleted.
+    #[schema(required = true)]
+    pub reply_to: Option<ConversationMessageQuote>,
+    /// Its reactions: zeros once it's deleted. `viewerReaction` is the caller's in answers, and
+    /// always `null` in realtime events (your own comes in `message.own_reaction.changed`).
+    pub reactions: ReactionSummary,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    /// When its author last edited it, or `null`: show "Edited". The earlier text isn't kept.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    pub edited_at: Option<OffsetDateTime>,
     /// When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its
-    /// author and time, with `body` empty and no attachments.
+    /// author and time, with `body` empty, no attachments, quote or reactions.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
     pub deleted_at: Option<OffsetDateTime>,
@@ -430,6 +491,29 @@ pub(crate) async fn lock(
     let id = parse_id(id)?;
     let row: Option<MembershipRow> =
         sqlx::query_as(concat!(select_membership!(), "for update of c, m"))
+            .bind(id)
+            .bind(user)
+            .fetch_optional(&mut *conn)
+            .await?;
+    match row {
+        Some(row) => Ok(row.into()),
+        None => Err(policy::read_conversation(None)
+            .expect_err("nobody reads it")
+            .into()),
+    }
+}
+
+/// Like [`membership`], holding the caller's membership `for share` until the transaction ends,
+/// and no conversation row: what reacting takes, so reactions don't queue behind sends or each
+/// other, while removing the caller (or their leaving) waits for them. Non-members lock nothing.
+pub(crate) async fn share_lock(
+    conn: &mut PgConnection,
+    id: &str,
+    user: Uuid,
+) -> Result<Membership, ApiError> {
+    let id = parse_id(id)?;
+    let row: Option<MembershipRow> =
+        sqlx::query_as(concat!(select_membership!(), "for share of m"))
             .bind(id)
             .bind(user)
             .fetch_optional(&mut *conn)
