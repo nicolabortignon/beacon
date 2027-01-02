@@ -3,6 +3,7 @@ import {
   REACTION_TYPES,
   type ReactionSummary,
   type ReactionType,
+  type ReactorsPage,
   type UserSummary
 } from '@beacon/core';
 import {
@@ -16,6 +17,7 @@ import {
   Tabs
 } from '@react-spectrum/s2';
 import {css, focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import type {QueryKey} from '@tanstack/react-query';
 import {Button} from 'react-aria-components';
 import {engagementApi, type ReactionTarget} from '../../lib/engagementApi';
 import {hitArea} from '../../ui/hitArea' with {type: 'macro'};
@@ -107,13 +109,42 @@ export function ReactionSummaryButton({
           {summary.total.toLocaleString('en-GB')}
         </span>
       </Button>
-      <WhoReactedDialog target={target} summary={summary} />
+      <WhoReactedDialog summary={summary} reactors={reactorsOf(target)} />
     </DialogTrigger>
   );
 }
 
-/** Everyone who reacted, newest first, with a tab for each reaction that has been used. */
-function WhoReactedDialog({target, summary}: {target: ReactionTarget; summary: ReactionSummary}) {
+/** Where "Who reacted" gets its people: a query key, and a page of reactors for a key. */
+export interface ReactorsSource {
+  /** The key the lists share; each adds its reaction (or "all"). */
+  queryKey: QueryKey;
+  /** One page of who reacted, newest first, with `type` only (null: everyone). */
+  fetchPage: (
+    type: ReactionType | null,
+    cursor: string | null,
+    signal: AbortSignal
+  ) => Promise<ReactorsPage>;
+}
+
+/** A post's or a comment's reactors. */
+function reactorsOf(target: ReactionTarget): ReactorsSource {
+  return {
+    queryKey: ['reactors', target.kind, target.id],
+    fetchPage: (type, cursor, signal) => engagementApi.reactors(target, {type, cursor}, signal)
+  };
+}
+
+/**
+ * Everyone who reacted, newest first, with a tab for each reaction that has been used: posts',
+ * comments' and (through a `DialogContainer`) chat messages'.
+ */
+export function WhoReactedDialog({
+  summary,
+  reactors
+}: {
+  summary: ReactionSummary;
+  reactors: ReactorsSource;
+}) {
   const used = REACTION_TYPES.filter(type => summary.counts[type] > 0);
   return (
     <Dialog isDismissible size="M">
@@ -139,13 +170,13 @@ function WhoReactedDialog({target, summary}: {target: ReactionTarget; summary: R
           </TabList>
           <TabPanel id="all">
             <div className={panel}>
-              <ReactorList target={target} type={null} />
+              <ReactorList reactors={reactors} type={null} />
             </div>
           </TabPanel>
           {used.map(type => (
             <TabPanel key={type} id={type}>
               <div className={panel}>
-                <ReactorList target={target} type={type} />
+                <ReactorList reactors={reactors} type={type} />
               </div>
             </TabPanel>
           ))}
@@ -155,12 +186,12 @@ function WhoReactedDialog({target, summary}: {target: ReactionTarget; summary: R
   );
 }
 
-function ReactorList({target, type}: {target: ReactionTarget; type: ReactionType | null}) {
+function ReactorList({reactors, type}: {reactors: ReactorsSource; type: ReactionType | null}) {
   return (
     <PeopleList
       label={type ? `People who reacted with ${REACTION_LABELS[type]}` : 'People who reacted'}
-      queryKey={['reactors', target.kind, target.id, type ?? 'all']}
-      fetchPage={(cursor, signal) => engagementApi.reactors(target, {type, cursor}, signal)}
+      queryKey={[...reactors.queryKey, type ?? 'all']}
+      fetchPage={(cursor, signal) => reactors.fetchPage(type, cursor, signal)}
       person={reactor => reactor.user}
       detail={
         type

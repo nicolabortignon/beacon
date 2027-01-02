@@ -28,7 +28,7 @@ import {useReport, useReportSending} from '../lib/reports';
 import {toast} from '../lib/toast';
 
 /** What the dialog calls the thing reported: "Report this post?". */
-export type ReportContentLabel = 'post' | 'comment' | 'reply';
+export type ReportContentLabel = 'post' | 'comment' | 'reply' | 'message';
 
 export interface ReportDialogProps {
   target: ReportTarget;

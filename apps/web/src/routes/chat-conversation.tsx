@@ -26,6 +26,7 @@ import {outboxQuery, retryMessage, sendMessage} from '../chat/outbox';
 import {threadContent} from '../chat/threadMessages';
 import {useMarkRead} from '../chat/useMarkRead';
 import {useMessageAttachments} from '../chat/useMessageAttachments';
+import {useThreadActions} from '../chat/useThreadActions';
 import {AttachButton} from '../composer/attachments/AttachButton';
 import {AttachmentTray} from '../composer/attachments/AttachmentTray';
 import {dropTarget} from '../composer/attachments/useFileDrop';
@@ -178,6 +179,12 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
     newest: newest && {id: newest.id, isOwn: newest.author.id === reader.id},
     lastReadMessageId: conversation.lastReadMessageId
   });
+  const actions = useThreadActions({
+    conversation,
+    content,
+    reader,
+    loadOlder: () => messages.fetchNextPage()
+  });
 
   return (
     <div className={page}>
@@ -218,6 +225,7 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
                   imageSize={MESSAGE_IMAGE_SIZE}
                 />
               )}
+              {...actions.thread}
             />
           ) : messages.isError ? (
             <InlineAlert variant="negative">
@@ -239,9 +247,12 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
           ref={field}
           aria-label={`Message ${title}`}
           onSend={text => {
-            void sendMessage(queryClient, id, text, media.attachments.attachments());
-            // The uploads now belong to the message.
+            void sendMessage(queryClient, id, text, media.attachments.attachments(), {
+              replyTo: actions.replyTo
+            });
+            // The uploads now belong to the message, and the reply has gone.
             media.attachments.reset();
+            actions.replySent();
           }}
           maxLength={CHAT_LIMITS.messageMaxLength}
           isDisabled={!canSend}
@@ -258,8 +269,10 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
           hasAttachments={media.attachments.items.length > 0}
           sendBlockedReason={media.sendBlockedReason}
           onPasteFiles={media.attachments.add}
+          {...actions.composer}
         />
       </div>
+      {actions.dialogs}
     </div>
   );
 }
