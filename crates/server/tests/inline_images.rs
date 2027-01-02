@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use common::accounts::{Call, TestApp};
 use common::chat::conversation_uri;
 use common::groups::{Person, answer, group_uri, post_uri};
-use common::media::PDF;
+use common::media::{PDF, phone_photo};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -306,6 +306,55 @@ async fn chat_messages_place_no_images(db: PgPool) {
 
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
     assert_eq!(problem["errors"], only_in_posts());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_profile_photo_or_a_chat_attachment_is_never_placed(db: PgPool) {
+    // Both have `attached_at` set on their media, so no post takes them, listed or not.
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let upload = app.upload(&ada, "me.jpg", &phone_photo(300, 300, 1)).await;
+    let (status, user) = answer(
+        app.send(ada.put("/api/v1/users/me/photo", json!({"uploadId": upload["id"]})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{user}");
+    let thumb = user["photo"]["thumb"].as_str().expect("a photo");
+    let photo =
+        json!({"id": thumb.trim_start_matches("/api/v1/media/").trim_end_matches("/thumb")});
+    let shared = image_upload(&app, &ada).await;
+    let chat = app.direct(&ada, &bo).await;
+    let (status, message) = answer(
+        app.send(
+            ada.post(&conversation_uri(&chat, "/messages"))
+                .json(json!({"body": "", "attachments": [{"id": shared["id"]}]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{message}");
+
+    for taken in [&photo, &shared] {
+        let body = placed("Me", taken);
+        let listed = json!({"body": body, "attachments": [{"id": taken["id"]}]});
+        let (status, problem) = answer(app.send(posting(&ada, &group, listed)).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+        assert_eq!(
+            problem["errors"],
+            errors(&[("attachments[0].id", UNAVAILABLE)])
+        );
+
+        let (status, problem) =
+            answer(app.send(posting(&ada, &group, json!({"body": body}))).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+        assert_eq!(problem["errors"], errors(&[("body", NOT_ATTACHED)]));
+    }
+    assert_eq!(post_count(&app).await, 0);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
