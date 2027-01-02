@@ -57,6 +57,12 @@ Sample people are refused by the console's `lock_target` (`403`), as for every c
 ```sql
 alter table sessions add column revoked_reason text
     check (revoked_reason in ('password_changed', 'password_reset'));
+-- A change rotates the session's token; a request in flight with the old one, within a minute,
+-- gets a 401 that doesn't clear the (new) cookie.
+alter table sessions add column previous_token_hash bytea check (length(previous_token_hash) = 32);
+alter table sessions add column token_replaced_at timestamptz;
+create index sessions_previous_token_idx on sessions (previous_token_hash)
+    where previous_token_hash is not null;
 
 create table password_resets (
     id uuid primary key default uuidv7(),
@@ -81,7 +87,7 @@ update sessions set expires_at = created_at + interval '180 days'
     where client = 'mobile' and expires_at > created_at + interval '180 days';
 ```
 
-0003's `revoke_access_of_deactivated_user()` is replaced to also revoke open reset links issued by or for the person. `tests/sample_data.rs`'s foreign-key list gains the two keys (sample people never issue or receive links). **Rolling back** (by hand): `drop table password_resets; alter table sessions drop column revoked_reason;`, put back 0003's function, `delete from _sqlx_migrations where version = 32;`. Capped sessions stay capped.
+0003's `revoke_access_of_deactivated_user()` is replaced to also revoke open reset links issued by or for the person. `tests/sample_data.rs`'s foreign-key list gains the two keys (sample people never issue or receive links). **Rolling back** (by hand): `drop table password_resets; alter table sessions drop column revoked_reason, drop column previous_token_hash, drop column token_replaced_at;`, put back 0003's function, `delete from _sqlx_migrations where version = 32;`. Capped sessions stay capped.
 
 ### API (`/api/v1`)
 
@@ -89,17 +95,19 @@ update sessions set expires_at = created_at + interval '180 days'
 |---|---|---|---|
 | `POST /me/password` (tag `auth`) | signed in | `ChangePasswordRequest {currentPassword, newPassword}` | `200 ChangePasswordResponse {sessionsEnded, token?}`; web: a new `Set-Cookie` |
 | `POST /admin/people/{id}/password-reset` (tag `admin`) | owners, admins | — | `201 PasswordResetLink {resetUrl, expiresAt}` |
+| `DELETE /admin/people/{id}/password-reset` (tag `admin`, security review) | whoever may create one | — | `204` (also when none is pending: nothing changes, nothing is audited) |
 | `GET /password-resets/{token}/preview` (tag `auth`, public) | anyone with the link | — | `200 PasswordResetPreview {orgName, email, displayName}` |
 | `POST /password-resets/{token}/complete` (tag `auth`, public) | anyone with the link | `CompletePasswordResetRequest {newPassword, client}` | `200 AuthResponse` (signed in, as `login`) |
 
-- **Answers:** change: `401`, `403` (cookie without `X-Beacon-Client`), `422 validation_failed` / `weak_password`, `429`. Create: `401`, `403` (not allowed, yourself, not active, sample), `404`, `429` (`ManagePeople`, 60 a minute). Preview and complete: `404 reset_link_invalid`, `422`, `429`.
+- **Answers:** change: `401`, `403` (cookie without `X-Beacon-Client`), `422 validation_failed` / `weak_password`, `429`. Create and revoke: `401`, `403` (not allowed, yourself, not active, sample), `404`, `429` (`ManagePeople`, 60 a minute; revoking counts only when it revokes a link). Preview and complete: `404 reset_link_invalid`, `422`, `429`.
 - **Any signed-in request** may now answer `401 password_changed` (decision 5).
+- **`AdminPerson`** gains `passwordResetExpiresAt` (nullable): when their pending reset link stops working, `null` without one.
 - **New error codes:** `reset_link_invalid` (404), `password_changed` (401): in `ApiErrorCode` and mobile's `KNOWN_CODES`; mobile's `endsSession` counts `password_changed`.
 - **Rate limits** (`auth/rate_limit.rs`): `PasswordChange` (10 failures / 15 min, per session), `PasswordChangePerPerson` (50 failures / 15 min, per person, for sessions that failed), `PasswordChangePerIp` (10 failures / min, per address), `PasswordResetPreview` (30 / min, per address), `PasswordReset` (10 / min, per address and per link).
 
 ### Types (`packages/core/src/accounts.ts`, checked by `accounts.contract.ts`)
 
-`ChangePasswordRequest`, `ChangePasswordResponse`, `PasswordResetLink`, `PasswordResetPreview`, `CompletePasswordResetRequest`; `ApiErrorCode` gains the two codes; `AUDIT_ACTIONS` (`auditLog.ts`) the three actions.
+`ChangePasswordRequest`, `ChangePasswordResponse`, `PasswordResetLink`, `PasswordResetPreview`, `CompletePasswordResetRequest`; `ApiErrorCode` gains the two codes; `AUDIT_ACTIONS` (`auditLog.ts`) the four actions; `AdminPerson.passwordResetExpiresAt`.
 
 ### Audit (Elnath)
 
@@ -114,11 +122,11 @@ update sessions set expires_at = created_at + interval '180 days'
 
 ### Web
 
-- **Settings › Security** (`routes/settings-security.tsx`): a "Password" section above the devices: an S2 `Form` with three `TextField type="password"` (Current password `autoComplete="current-password"`; New password and Confirm new password `autoComplete="new-password"`, the rules as help text), "Change password" (accent). Server field errors go on their fields (first invalid one focused); other failures in an `InlineAlert` that takes focus. On success: the fields clear, a toast "Password changed. Other devices were signed out." (or "Password changed." when there were none), and the devices list refreshes.
-- **Admin › People** (`people-admin/PersonActions.tsx`, `lib/peopleAdmin.ts`): "Create password reset link…" in `personActions` as decision 2 allows. A confirmation `Dialog` ("Create a password reset link for Ada Lovelace?": the link works once, for 24 hours, and any earlier link stops working; their password keeps working until they use it), then the link shown once: a read-only `TextField` with a copy `ActionButton` (as the invite link) and "Expires {date and time}. It's shown only now."
+- **Settings › Security** (`routes/settings-security.tsx`): a "Password" section above the devices: an S2 `Form` with a read-only Email field (`autoComplete="username"`, so password managers update the right saved password) and three `TextField type="password"` (Current password `autoComplete="current-password"`; New password and Confirm new password `autoComplete="new-password"`, the rules as help text), "Change password" (accent). Server field errors go on their fields (first invalid one focused); other failures in an `InlineAlert` that takes focus. On success: the fields clear, a toast "Password changed. Other devices were signed out." (or "Password changed." when there were none), and the devices list refreshes.
+- **Admin › People** (`people-admin/PersonActions.tsx`, `lib/peopleAdmin.ts`): "Create password reset link…" in `personActions` as decision 2 allows. A confirmation `Dialog` ("Create a password reset link for Ada Lovelace?": the link works once, for 24 hours, and any earlier link stops working; their password keeps working until they use it), then the link shown once: a read-only `TextField` with a copy `ActionButton` (as the invite link) and "Expires {date and time}. It's shown only now." When a link is pending (`passwordResetExpiresAt`), the confirmation says until when and offers "Revoke link"; creating or revoking refreshes the list.
 - **`/reset/$token`** (new `routes/reset.tsx`, public like `/invite`): `AuthLayout`, "Reset your password", "For {name} ({email}) at {org}"; New password and Confirm; "Reset password". A bad link: an `InlineAlert` with the one sentence and a link to sign in. Signed in already: asked to sign out first. On success: signed in, to the home page.
-- **Sign in** (`routes/sign-in.tsx`): "Forgot your password?" (see Spectrum) revealing the sentence; and when sent here by a `password_changed` sign-out, a neutral `InlineAlert` "Your password was changed. Sign in again." (`?reason=password_changed`, set by the router's sign-out watcher and the shell's guard).
-- **Audit log** (`lib/auditLog.ts`): labels for the three actions.
+- **Sign in** (`routes/sign-in.tsx`): "Forgot your password?" (see Spectrum) revealing the sentence; and when sent here by a `password_changed` sign-out, a neutral `InlineAlert` "Your password was changed. Sign in again." (`?reason=password_changed`, set by the router's sign-out watcher and the shell's guard). Anyone can link to `/sign-in?reason=password_changed` and the notice shows: acceptable (security review), since it's neutral, asks for nothing the page doesn't already ask, and can't be used to sign anyone out.
+- **Audit log** (`lib/auditLog.ts`): labels for the four actions.
 
 ### Mobile
 
@@ -163,3 +171,9 @@ Every field is labelled and its errors are announced (S2 `Form` validation); the
 7. Web: settings, admin dialog, `/reset`, sign-in; audit labels.
 8. Mobile: password screen, session reason and token replacement, sign-in.
 9. `docs/security/baseline.md` (F1, F2 rows and summary), changelog, the full gate, the board.
+10. The security review's fixes (S2-1 and S3 1 to 9): links issued by or for someone end when they change or reset their password or sign out other devices; an explicit revoke and the pending link in the console; the person lock; the replaced-token grace; per-session limits; proxy logging guidance; the deactivation entry's count; `policy::password_reset_usable`; the redacted `Debug`; the unique open-link index; the clients' fixes.
+
+## Follow-ups
+
+- **Tell the person about their reset links** (security review, item 6): when a reset link is created for them, and when one is used, say so in the app (a notification, and the entry in their own activity once F5 exists), and later by email (Deneb). Owners and admins can take over members' accounts with a link by design (it's how a forgotten password is recovered without email), and every link is audited, but the person should learn of it too.
+- **Tokens in the URL fragment**, for invites and reset links alike (`/invite#<token>`, `/reset#<token>`): browsers never send the fragment, so tokens would stay out of proxy logs for good. The pages would send the token in the request body. Until then, reverse proxies must not log those paths (`docs/security/baseline.md` F3, `docs/ops/nas.md`). Listed in the baseline's F9.
