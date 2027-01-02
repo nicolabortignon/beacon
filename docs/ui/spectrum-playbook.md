@@ -468,7 +468,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 
 **Skeleton** (`Skeleton.tsx`; `useIsSkeleton`)
 - For: placeholders in the shape of content while it loads. Props: `isLoading`; children are real S2 components (`Text`, `Image`, `Card`, `Avatar`…) that render as shimmering shapes and become inert.
-- A11y: placeholders are inert; announce loading separately (a `role="status"` line, as `FeedSkeleton` does). Beacon: feed (used), link previews (used); should cover profile, group and post pages (§6, A5).
+- A11y: placeholders are inert; announce loading separately (a `role="status"` line, as `FeedSkeleton` does). Beacon: feed (used), link previews (used), group, post and profile pages (`ui/PageSkeletons.tsx`: the routes' `pendingComponent` and the pages' own loading state; §6, A5).
 
 **SkeletonCollection** (`SkeletonCollection.tsx`)
 - For: placeholder cards inside a `CardView` (in 1.9.0 only `CardView` renders it; `ListView`, `TableView` and `TreeView` show progress through `loadingState` instead) *[source]*. Props: `children` (a function returning one placeholder item, cached per node). Beacon: a "Discover groups" card grid while its first page loads.

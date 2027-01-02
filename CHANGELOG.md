@@ -7,10 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
-Failed actions can be tried again straight from the message that says they failed.
+Failed actions can be tried again straight from the message that says they failed, and group, post and profile pages show their shape while they load.
 
 ### Added
 - "Try again" in the web app's messages about actions that failed because Beacon couldn't be reached or ran into a problem: pinning and unpinning posts, deleting posts, comments and replies, closing polls, joining a group or asking to, cancelling a request, leaving, archiving and unarchiving a group, approving and declining requests to join, changing members' roles and removing members, ending and unpublishing announcements, revoking invites, signing other devices out, leaving a group chat, and starting a chat from someone's profile. It does the same thing again. A message with a button stays until you close it, so there's time to reach it. When Beacon refused the action instead (a group already has 3 pinned posts, say), the message says why and offers no button, since trying again wouldn't change the answer.
+
+### Changed
+- While a group, a post or a profile loads in the web app, the page shows grey placeholders where its heading, details, tabs and posts will be, in place of a spinner in the middle of the page, so the content arrives where you're already looking. Screen readers hear "Loading group…" (or "Loading post…", "Loading profile…") once, as the page's heading, and on a post's page the heading keeps focus when the post arrives. Other pages keep the spinner while they load.
 
 ## [0.0.31] - 2027-01-01
 
