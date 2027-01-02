@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.34] - 2027-01-02
+
 Times, counts and other small print on the web now share one style, and the counts and times you can press are easier to hit.
 
 ### Changed
