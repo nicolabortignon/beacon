@@ -12,6 +12,17 @@ Group chats show who's in them: the chat list shows a group's first two members'
 ### Changed
 - In the chat list, on the web and in the mobile app, a group conversation now shows the avatars of two of its members, overlapping, with "+17" (or however many more there are) under them, in place of one grey circle with the group's initials. The count is of everyone in the group, not only the few people the list knows by name. The avatars take the same space as a one-to-one's, so names still line up down the list, and one-to-one conversations look as before. Screen readers skip the avatars, since the row already names the group; in the mobile app the row now also says how many people are in it ("Design team, 20 people, 3 unread").
 
+## [0.0.37] - 2027-01-02
+
+Photos and link-preview images are now read in a separate, limited process, so a decoder bug set off by a hostile image meets that process's limits instead of running inside the server.
+
+### Changed
+- Every image is now read and decoded by `beacon-media-worker`, a small program the server starts for each image: uploaded photos, GIFs and link-preview images alike, their headers included. It starts with nothing in its environment (no settings, no database password) and no open files but its input and output, with limits on memory, CPU time and how long it runs, and no core dumps. On Linux it also can't grow files or start processes, and can't look into the server or other workers. If an image makes it crash, hang or go over a limit, the upload is refused with "This image couldn't be processed. Try another file." (or "This image takes too long to process. Try a smaller one."), the preview goes without its image, and the server carries on. It isn't a full sandbox yet: it runs as the same user as the server, so a worker taken over by a decoder bug could still read, delete or empty media files, signal the server, run another program and reach the network.
+- The server checks the worker before it starts listening, and refuses to start if it's missing, if others can change its file, or if it could read the environment of the container's first process. The worker lives next to the server (`/app/beacon-media-worker` in the image); `BEACON_MEDIA_WORKER` points elsewhere and `BEACON_MEDIA_WORKER_MEMORY_MB` (passed on by both Docker stacks) caps its memory, 1024 MiB by default.
+- Every `beacon-server` command, the health check included, now keeps its process out of reach of other processes of its user on Linux, so its environment can't be read through `/proc`. A passing health check says so in Docker's health log.
+- Both Docker stacks now run Beacon without `init: true`, so the server is its container's first process. If you run Beacon from a compose file of your own, remove `init: true` from its service, or Beacon refuses to start. The NAS stack files are now version 3: run `scripts/deploy-nas.sh` to install them, and the auto-updater waits until you do.
+- Uploaded photos are no longer read into the server's memory: the worker reads the file itself.
+
 ## [0.0.36] - 2027-01-02
 
 The mobile app's building blocks take more after Spectrum 2: a blue progress circle and bar, toasts that confirm or offer Try again, a picker for choosing from a list, switches you can turn on from anywhere on their row, and overlapping avatars.

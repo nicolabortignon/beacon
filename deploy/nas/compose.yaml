@@ -18,6 +18,9 @@
 #                        optional: reverse proxies whose X-Forwarded-For/-Proto headers count
 #                        (both read by Beacon 0.0.2 and later; see docs/ops/nas.md)
 #   BEACON_UPLOAD_MAX_MB optional: the largest upload in MiB, 1 to 2048 (100 when empty)
+#   BEACON_MEDIA_WORKER_MEMORY_MB
+#                        optional: the most address space an image's worker gets, in MiB, 256 to
+#                        4096 (1024 when empty; read by the release after 0.0.34)
 #   BEACON_LINK_PREVIEWS optional: on (the default) or off
 #   BEACON_LINK_PREVIEW_DENY
 #                        optional: addresses or CIDR ranges link previews never fetch from
@@ -69,7 +72,11 @@ services:
     image: beacon-staging:${BEACON_IMAGE_TAG:-none}
     pull_policy: never
     restart: always
-    init: true
+    # No init process: the server is PID 1, so /proc/1 is its own shielded process, not an init
+    # holding its environment (the database URL) where a media worker could read it. It handles
+    # SIGTERM itself and reaps its workers, and Beacon refuses to start behind an init. Off
+    # outright, so a Docker daemon whose default is "init": true can't add one.
+    init: false
     depends_on:
       postgres:
         condition: service_healthy
@@ -81,6 +88,7 @@ services:
       BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
       BEACON_TRUSTED_PROXIES: ${BEACON_TRUSTED_PROXIES:-}
       BEACON_UPLOAD_MAX_MB: ${BEACON_UPLOAD_MAX_MB:-}
+      BEACON_MEDIA_WORKER_MEMORY_MB: ${BEACON_MEDIA_WORKER_MEMORY_MB:-}
       BEACON_LINK_PREVIEWS: ${BEACON_LINK_PREVIEWS:-}
       BEACON_LINK_PREVIEW_DENY: ${BEACON_LINK_PREVIEW_DENY:-}
       # Staging only: owners may add a made-up organisation from Admin > Sample data, and remove

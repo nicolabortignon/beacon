@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 #
-# Beacon container image: the web app (static files) and the beacon-server binary on distroless.
+# Beacon container image: the web app (static files) and the beacon-server binary on distroless,
+# with beacon-media-worker next to it: the server runs it to read and decode each image in a
+# process of its own, and refuses to start without it.
 #
 # Build from the repository root:
 #
@@ -113,7 +115,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     if [ -z "$CARGO_BUILD_JOBS" ]; then unset CARGO_BUILD_JOBS; fi; \
     if [ -z "$CARGO_PROFILE_RELEASE_LTO" ]; then unset CARGO_PROFILE_RELEASE_LTO; fi; \
     cargo zigbuild --release --locked --target "$target" -p beacon-server; \
-    install -D -m 0755 "target/$target/release/beacon-server" /out/beacon-server
+    install -D -m 0755 "target/$target/release/beacon-server" /out/beacon-server; \
+    install -D -m 0755 "target/$target/release/beacon-media-worker" /out/beacon-media-worker
 
 # ---------------------------------------------------------------- media directory
 # The media volume is mounted on /var/lib/beacon/media (BEACON_MEDIA_DIR in the compose files). A
@@ -126,6 +129,7 @@ RUN mkdir -p /out/media
 # ---------------------------------------------------------------- runtime
 FROM gcr.io/distroless/static-debian13:nonroot AS runtime
 COPY --from=builder /out/beacon-server /app/beacon-server
+COPY --from=builder /out/beacon-media-worker /app/beacon-media-worker
 COPY --from=web /src/apps/web/dist /app/web
 COPY --from=media-dir --chown=65532:65532 /out/media /var/lib/beacon/media
 ENV BEACON_BIND=0.0.0.0:8080 \

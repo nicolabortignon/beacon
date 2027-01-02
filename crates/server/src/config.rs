@@ -19,6 +19,11 @@ pub const DEFAULT_GIT_SHA: &str = "dev";
 pub const DEFAULT_UPLOAD_MAX_MB: u32 = 100;
 /// The values `BEACON_UPLOAD_MAX_MB` may take, in MiB.
 pub const UPLOAD_MAX_MB_RANGE: std::ops::RangeInclusive<u32> = 1..=2048;
+/// The largest address space of a media worker, in MiB, when `BEACON_MEDIA_WORKER_MEMORY_MB` is
+/// unset.
+pub const DEFAULT_MEDIA_WORKER_MEMORY_MB: u32 = 1024;
+/// The values `BEACON_MEDIA_WORKER_MEMORY_MB` may take, in MiB.
+pub const MEDIA_WORKER_MEMORY_MB_RANGE: std::ops::RangeInclusive<u32> = 256..=4096;
 
 /// Server configuration.
 #[derive(Clone, PartialEq, Eq)]
@@ -56,6 +61,13 @@ pub struct Config {
     pub media_dir: Option<PathBuf>,
     /// The largest upload, in MiB (`BEACON_UPLOAD_MAX_MB`): 1 to 2048, 100 by default.
     pub upload_max_mb: u32,
+    /// The media worker, which reads and decodes every image in a process of its own
+    /// (`BEACON_MEDIA_WORKER`). Unset, it's `beacon-media-worker` next to the server's
+    /// executable, as the image has it.
+    pub media_worker: Option<PathBuf>,
+    /// The largest address space a media worker gets, in MiB (`BEACON_MEDIA_WORKER_MEMORY_MB`):
+    /// 256 to 4096, 1024 by default, which is above anything the processing budget lets through.
+    pub media_worker_memory_mb: u32,
     /// Whether Beacon fetches link previews (`BEACON_LINK_PREVIEWS`: `on`, the default, or
     /// `off`). Off, nothing is fetched and no previews are shown.
     pub link_previews: bool,
@@ -264,6 +276,10 @@ pub enum ConfigError {
     InvalidTrustedProxy(String),
     #[error("BEACON_UPLOAD_MAX_MB must be a whole number of MiB from 1 to 2048 (got {0:?})")]
     InvalidUploadMax(String),
+    #[error(
+        "BEACON_MEDIA_WORKER_MEMORY_MB must be a whole number of MiB from 256 to 4096 (got {0:?})"
+    )]
+    InvalidMediaWorkerMemory(String),
     #[error("BEACON_LINK_PREVIEWS must be \"on\" or \"off\" (got {0:?})")]
     InvalidLinkPreviews(String),
     #[error(
@@ -313,6 +329,14 @@ impl Config {
                 .ok_or(ConfigError::InvalidUploadMax(value))?,
             None => DEFAULT_UPLOAD_MAX_MB,
         };
+        let media_worker_memory_mb = match var("BEACON_MEDIA_WORKER_MEMORY_MB") {
+            Some(value) => value
+                .parse()
+                .ok()
+                .filter(|mb| MEDIA_WORKER_MEMORY_MB_RANGE.contains(mb))
+                .ok_or(ConfigError::InvalidMediaWorkerMemory(value))?,
+            None => DEFAULT_MEDIA_WORKER_MEMORY_MB,
+        };
         let link_previews = match var("BEACON_LINK_PREVIEWS") {
             Some(value) if value.eq_ignore_ascii_case("on") => true,
             Some(value) if value.eq_ignore_ascii_case("off") => false,
@@ -341,6 +365,8 @@ impl Config {
             trusted_proxies,
             media_dir: var("BEACON_MEDIA_DIR").map(PathBuf::from),
             upload_max_mb,
+            media_worker: var("BEACON_MEDIA_WORKER").map(PathBuf::from),
+            media_worker_memory_mb,
             link_previews,
             link_preview_deny,
             sample_data,
@@ -350,6 +376,11 @@ impl Config {
     /// The upload size limit in bytes.
     pub fn upload_max_bytes(&self) -> u64 {
         u64::from(self.upload_max_mb) * 1024 * 1024
+    }
+
+    /// The largest address space of a media worker, in bytes.
+    pub fn media_worker_memory_bytes(&self) -> u64 {
+        u64::from(self.media_worker_memory_mb) * 1024 * 1024
     }
 }
 
@@ -387,6 +418,8 @@ impl fmt::Debug for Config {
             .field("trusted_proxies", &self.trusted_proxies)
             .field("media_dir", &self.media_dir)
             .field("upload_max_mb", &self.upload_max_mb)
+            .field("media_worker", &self.media_worker)
+            .field("media_worker_memory_mb", &self.media_worker_memory_mb)
             .field("link_previews", &self.link_previews)
             .field("link_preview_deny", &self.link_preview_deny)
             .field("sample_data", &self.sample_data)
@@ -420,6 +453,9 @@ mod tests {
         assert_eq!(config.media_dir, None);
         assert_eq!(config.upload_max_mb, 100);
         assert_eq!(config.upload_max_bytes(), 100 * 1024 * 1024);
+        assert_eq!(config.media_worker, None);
+        assert_eq!(config.media_worker_memory_mb, 1024);
+        assert_eq!(config.media_worker_memory_bytes(), 1024 * 1024 * 1024);
         assert!(config.link_previews);
         assert!(config.link_preview_deny.is_empty());
         assert!(!config.sample_data);
@@ -441,6 +477,8 @@ mod tests {
             ("BEACON_TRUSTED_PROXIES", "172.18.0.2"),
             ("BEACON_MEDIA_DIR", "/var/lib/beacon/media"),
             ("BEACON_UPLOAD_MAX_MB", "250"),
+            ("BEACON_MEDIA_WORKER", "/opt/beacon/beacon-media-worker"),
+            ("BEACON_MEDIA_WORKER_MEMORY_MB", "512"),
             ("BEACON_LINK_PREVIEWS", "off"),
             ("BEACON_LINK_PREVIEW_DENY", "203.0.113.7"),
             ("BEACON_SAMPLE_DATA", "on"),
@@ -460,6 +498,8 @@ mod tests {
                 trusted_proxies: "172.18.0.2".parse().unwrap(),
                 media_dir: Some(PathBuf::from("/var/lib/beacon/media")),
                 upload_max_mb: 250,
+                media_worker: Some(PathBuf::from("/opt/beacon/beacon-media-worker")),
+                media_worker_memory_mb: 512,
                 link_previews: false,
                 link_preview_deny: vec!["203.0.113.7".parse().unwrap()],
                 sample_data: true,
@@ -495,6 +535,24 @@ mod tests {
             assert_eq!(
                 limit(bad),
                 Err(ConfigError::InvalidUploadMax(bad.to_owned())),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn media_workers_get_256_to_4096_mib() {
+        let memory = |value: &str| config_from(&[("BEACON_MEDIA_WORKER_MEMORY_MB", value)]);
+
+        assert_eq!(
+            memory("256").unwrap().media_worker_memory_bytes(),
+            256 * 1024 * 1024
+        );
+        assert_eq!(memory(" 4096 ").unwrap().media_worker_memory_mb, 4096);
+        for bad in ["255", "4097", "0", "-1", "1.5", "1GB", "lots"] {
+            assert_eq!(
+                memory(bad),
+                Err(ConfigError::InvalidMediaWorkerMemory(bad.to_owned())),
                 "{bad}"
             );
         }
