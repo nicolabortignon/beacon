@@ -289,8 +289,8 @@ fn reused_key() -> ApiError {
 /// A conversation's messages
 ///
 /// The messages of one of the caller's conversations that they can see (those sent since they
-/// joined): the newest page first, oldest first within each page. `olderCursor` loads the page
-/// before.
+/// joined, or since where the history shared with them starts): the newest page first, oldest
+/// first within each page. `olderCursor` loads the page before.
 #[utoipa::path(
     get,
     path = "/v1/conversations/{id}/messages",

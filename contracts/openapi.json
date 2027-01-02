@@ -4609,7 +4609,7 @@
           "chat"
         ],
         "summary": "A conversation's messages",
-        "description": "The messages of one of the caller's conversations that they can see (those sent since they\njoined): the newest page first, oldest first within each page. `olderCursor` loads the page\nbefore.",
+        "description": "The messages of one of the caller's conversations that they can see (those sent since they\njoined, or since where the history shared with them starts): the newest page first, oldest\nfirst within each page. `olderCursor` loads the page before.",
         "operationId": "listConversationMessages",
         "parameters": [
           {
