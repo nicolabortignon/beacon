@@ -6,7 +6,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::AppState;
 use crate::http::{API_PREFIX, documented_api_routes};
-use crate::realtime::RealtimeMessage;
+use crate::realtime::{RealtimeClientMessage, RealtimeMessage};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -46,12 +46,13 @@ use crate::realtime::RealtimeMessage;
         (name = "admin", description = "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy, deleting and restoring, and required groups), the organisation's name and logo, the audit log, and the current deployment's numbers, for owners and admins, and sample data, for owners."),
     ),
     // Schemas only query parameters refer to, which utoipa doesn't collect by itself, and the
-    // messages of the realtime stream, which a WebSocket carries outside any response.
+    // messages of the realtime stream, both ways, which a WebSocket carries outside any response.
     components(schemas(
         crate::announcements::AcknowledgementStatus,
         crate::search::SearchType,
         crate::groups_admin::GroupState,
-        RealtimeMessage
+        RealtimeMessage,
+        RealtimeClientMessage
     )),
     modifiers(&SecuritySchemes),
 )]

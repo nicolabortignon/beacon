@@ -81,6 +81,15 @@ describe('chat', () => {
     );
   });
 
+  it('watches as many people as the contract takes in presence.watch', () => {
+    const schemas = JSON.parse(contract).components.schemas;
+    expect(schemas.PresenceWatchData.properties.userIds.maxItems).toBe(CHAT_LIMITS.presenceWatchMax);
+  });
+
+  it('shows typing for two missed signals', () => {
+    expect(CHAT_LIMITS.typingTimeoutMs).toBe(2 * CHAT_LIMITS.typingSignalMs);
+  });
+
   it('lists every quote state of the contract once', () => {
     const states: Record<components['schemas']['QuoteState'], true> = { visible: true, deleted: true, unavailable: true };
     expect([...QUOTE_STATES].sort()).toEqual(Object.keys(states).sort());

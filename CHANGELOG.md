@@ -19,6 +19,14 @@ Peacock, part 2 of 4: owners and admins see every group. Your organisation's own
 - When an owner or admin opens a secret group they aren't in (its page, its posts, its members, or a post or its comments by link), or sees its posts in a hashtag's posts or their Saved list, that's recorded in the audit log as "Read a secret group as an organisation admin", at most once an hour for each group. Search results, notifications and closed groups aren't recorded.
 - The API: the notification kind `org_admin_joined`, the audit action `group.read_as_org_admin`, and `privacy` in `group.joined_as_org_admin`'s details (with an automatic migration on upgrade). The words that say who can see a group changed first, in 0.0.76 (part 1); the web and mobile apps' own changes follow in parts 3 and 4.
 
+## [0.0.80] - 2027-01-02
+
+Chat on the server can show who is typing and who is active right now (Betelgeuse, part 2 of 6: typing and presence (server)); nothing shows until the apps are updated.
+
+### Added
+- Typing and presence over the realtime stream (not yet in the apps): the apps can say when someone is typing in a conversation, seen only by its other members, and watch whether colleagues are active in Beacon right now. Neither is ever stored, and Beacon keeps no "last seen".
+- The API: the realtime stream takes four client messages, `typing.start`, `typing.stop`, `presence.set` and `presence.watch` (up to 50 people), and sends `typing.started`, `typing.stopped`, `presence` and `presence.changed`, which are never stored or replayed and don't move the cursor (`presence` may also come unasked, to correct an app that missed a change). Client messages may be up to 4 KiB (was 1 KiB), 60 a minute in bursts of 20; a socket sending more than 120 in a minute is closed with `1008`. `@beacon/realtime` gains `send`, `setPresence` and `watchPresence`, and `@beacon/core`'s `CHAT_LIMITS` the typing and presence timings.
+
 ## [0.0.79] - 2027-01-02
 
 Fixes from a hands-on check of the web app: empty admin tables show their message, profiles no longer scroll sideways, and focus goes where it should after a mistake (Hadar).
