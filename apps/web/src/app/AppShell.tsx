@@ -19,6 +19,7 @@ import BellIcon from '@react-spectrum/s2/icons/Bell';
 import ChatIcon from '@react-spectrum/s2/icons/Chat';
 import HomeIcon from '@react-spectrum/s2/icons/Home';
 import PeopleIcon from '@react-spectrum/s2/icons/People';
+import ReportAbuseIcon from '@react-spectrum/s2/icons/ReportAbuse';
 import SettingsIcon from '@react-spectrum/s2/icons/Settings';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
@@ -45,6 +46,11 @@ import {
   type PostHref,
   personHref
 } from '../lib/links';
+import {
+  type ModerationCaseHref,
+  moderatesAnything,
+  useModerationOverview
+} from '../lib/moderation';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useColorSchemePreference, useThemeFromAccount} from '../lib/themePreference';
 import {useSignOut} from '../lib/useSignOut';
@@ -81,6 +87,8 @@ declare module 'react-aria-components' {
       | HashtagHref
       // A chat conversation (Atria).
       | ChatHref
+      // A moderation case (Eltanin).
+      | ModerationCaseHref
       | ExternalHref
       | MediaHref
       | `mailto:${string}`;
@@ -103,6 +111,14 @@ const SECTIONS = [
   {id: '/groups', href: '/groups', label: 'Groups', Icon: UserGroupIcon},
   {id: '/chat', href: '/chat', label: 'Chat', Icon: ChatIcon},
   {id: '/people', href: '/people', label: 'People', Icon: PeopleIcon},
+  // The moderation queue (Eltanin), for people who moderate anything.
+  {
+    id: '/moderation',
+    href: '/moderation',
+    label: 'Reports',
+    Icon: ReportAbuseIcon,
+    isForModerators: true
+  },
   {id: '/admin', href: '/admin/people', label: 'Admin', Icon: SettingsIcon, isAdminOnly: true}
 ] as const;
 
@@ -112,8 +128,8 @@ function sectionOf(pathname: string): string {
 }
 
 /**
- * The tab bar on narrow screens, as in the mobile app. People, Settings and Admin open from the Me
- * page, which stands in for the side navigation's extra sections and the account menu.
+ * The tab bar on narrow screens, as in the mobile app. People, Reports, Settings and Admin open
+ * from the Me page, which stands in for the side navigation's extra sections and the account menu.
  */
 const TABS: readonly TabBarItem[] = [
   {id: '/', href: '/', label: 'Home', icon: <HomeIcon />},
@@ -123,7 +139,7 @@ const TABS: readonly TabBarItem[] = [
   {id: '/me', href: '/me', label: 'Me', icon: <UserIcon />}
 ];
 
-const SECTIONS_UNDER_ME = new Set(['/me', '/settings', '/admin']);
+const SECTIONS_UNDER_ME = new Set(['/me', '/settings', '/admin', '/moderation']);
 
 /** The unread count each section's tab and side navigation item shows, by section. */
 const UNREAD_IN: Readonly<Record<string, keyof UnreadCounts>> = {
@@ -139,7 +155,7 @@ function unreadIn(section: string, counts: UnreadCounts): number {
 /**
  * The tab a page belongs to, or null for pages outside every tab (a post, a hashtag, someone
  * else's profile). The Me tab covers what opens from the Me page: People, your own profile, your
- * settings and Admin.
+ * settings, Reports and Admin.
  */
 function tabOf(pathname: string, ownId: string | undefined): string | null {
   const section = sectionOf(pathname);
@@ -404,9 +420,16 @@ export function AppShell() {
 
 function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: UnreadCounts}) {
   const isAdmin = isAdminRole(useCurrentUser()?.orgRole);
-  const sections = SECTIONS.filter(section => !('isAdminOnly' in section) || isAdmin);
+  const overview = useModerationOverview().data;
+  const moderates = moderatesAnything(overview);
+  const sections = SECTIONS.filter(section =>
+    'isAdminOnly' in section ? isAdmin : 'isForModerators' in section ? moderates : true
+  );
   // S2 marks the item whose href matches, and Admin's href is its first page, not its section.
   const current = SECTIONS.find(section => section.id === selectedRoute)?.href ?? selectedRoute;
+  // Reports counts the cases waiting for a decision; the others, what's unread.
+  const countIn = (id: string) =>
+    id === '/moderation' ? (overview?.openCases ?? 0) : unreadIn(id, unread);
   return (
     <SideNav aria-label="Main" selectedRoute={current}>
       {sections.map(({id, href, label, Icon}) => (
@@ -416,9 +439,13 @@ function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: Unread
               <Icon />
               {/* S2 names the link by this text alone, so the unread count goes inside it. */}
               <Text>
-                <LabelWithUnread label={label} count={unreadIn(id, unread)} />
+                <LabelWithUnread
+                  label={label}
+                  count={countIn(id)}
+                  counts={id === '/moderation' ? 'open' : undefined}
+                />
               </Text>
-              <UnreadBadge count={unreadIn(id, unread)} className={navBadge} />
+              <UnreadBadge count={countIn(id)} className={navBadge} />
             </SideNavItemLink>
           </SideNavItemContent>
         </SideNavItem>

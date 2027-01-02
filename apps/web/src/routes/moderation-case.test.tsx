@@ -1,0 +1,368 @@
+import type {LiveState, ModerationCase} from '@beacon/core';
+import {screen, waitFor, within} from '@testing-library/react';
+import {describe, expect, it} from 'vitest';
+import {formatDateTime} from '../lib/format';
+import {admin, member, owner} from '../test/fixtures';
+import {json, type MockRoutes, problem} from '../test/mockApi';
+import {
+  caseId,
+  caseReport,
+  ENGINES_GROUP,
+  moderationCase,
+  moderationQueue,
+  PARENT_COMMENT_ID,
+  REPORTED_COMMENT_ID,
+  REPORTED_POST_ID,
+  resolved,
+  snapshot
+} from '../test/moderationQueueFixtures';
+import {renderApp} from '../test/renderApp';
+
+const CASE = 'GET /api/v1/moderation/cases/:id';
+const DISMISS = 'POST /api/v1/moderation/cases/:id/dismiss';
+const REMOVE = 'POST /api/v1/moderation/cases/:id/remove';
+
+function renderCase(c: ModerationCase, routes: MockRoutes = {}) {
+  return renderApp(`/moderation/${c.id}`, {
+    routes: {...moderationQueue({cases: [c]}), ...routes}
+  });
+}
+
+const main = () => screen.getByRole('main');
+
+/** A live item the case gives no IDs for. */
+const NOT_OPENABLE = {
+  state: 'visible',
+  editedAt: null,
+  postId: null,
+  commentId: null,
+  commentParentId: null
+} as const;
+
+describe('moderation case', () => {
+  it('shows what was reported as text through the Beacon Markdown renderer, never as HTML', async () => {
+    const c = moderationCase(1, {
+      snapshots: [
+        snapshot(1, {
+          body: '**Cheap** watches <img src=x onerror=alert(1)> [here](https://example.test)',
+          createdAt: '2027-01-04T16:00:00Z',
+          editedAt: '2027-01-04T17:30:00Z',
+          attachments: [
+            {
+              kind: 'image',
+              name: 'watch.png',
+              contentType: 'image/png',
+              size: 2_400_000,
+              width: 1200,
+              height: 800,
+              altText: 'A gold watch'
+            },
+            {
+              kind: 'file',
+              name: 'prices.pdf',
+              contentType: 'application/pdf',
+              size: 15_400,
+              width: null,
+              height: null,
+              altText: ''
+            }
+          ],
+          pollOptions: ['Gold', 'Silver']
+        })
+      ]
+    });
+    renderCase(c);
+
+    expect(
+      await screen.findByRole('heading', {level: 1, name: 'Report about a post'})
+    ).toBeDefined();
+    const crumbs = screen.getByRole('navigation', {name: 'Breadcrumbs'});
+    // S2 draws the crumbs twice, once to measure them.
+    const [reports] = within(crumbs).getAllByRole('link', {name: 'Reports'});
+    expect(reports?.getAttribute('href')).toBe('/moderation');
+    expect(within(crumbs).getAllByText('Report about a post').length).toBeGreaterThan(0);
+
+    const reported = within(main()).getByRole('region', {name: 'What was reported'});
+    expect(within(reported).getByText('Cheap').tagName).toBe('STRONG');
+    expect(reported.querySelector('img')).toBeNull();
+    expect(reported.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(within(reported).getByRole('link', {name: /^here/}).getAttribute('href')).toBe(
+      'https://example.test'
+    );
+    expect(reported.textContent).toContain(`Written ${formatDateTime('2027-01-04T16:00:00Z')}`);
+    expect(reported.textContent).toContain(`Edited ${formatDateTime('2027-01-04T17:30:00Z')}`);
+    expect(within(reported).getByText('watch.png')).toBeDefined();
+    expect(within(reported).getByText('Image · 2.4 MB · 1200 × 800 pixels')).toBeDefined();
+    expect(within(reported).getByText('Description: A gold watch')).toBeDefined();
+    expect(within(reported).getByText('prices.pdf')).toBeDefined();
+    expect(within(reported).getByText('File · 15 KB')).toBeDefined();
+    const poll = within(reported).getAllByRole('listitem').map(item => item.textContent);
+    expect(poll).toEqual(expect.arrayContaining(['Gold', 'Silver']));
+  });
+
+  it('names the author and where it was, with the reasons and who reported it', async () => {
+    const c = moderationCase(1, {
+      reportCount: 2,
+      reasons: [
+        {reason: 'harassment', count: 1},
+        {reason: 'spam', count: 1}
+      ],
+      reports: [
+        caseReport(2, owner, {
+          reason: 'harassment',
+          note: 'Aimed at a new starter.\nSecond line',
+          createdAt: '2027-01-05T11:00:00Z'
+        }),
+        caseReport(1, admin, {reason: 'spam', createdAt: '2027-01-05T09:00:00Z'})
+      ]
+    });
+    renderCase(c);
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+
+    const reported = within(main()).getByRole('region', {name: 'What was reported'});
+    const author = within(reported).getByRole('link', {name: member.displayName});
+    expect(author.getAttribute('href')).toBe(`/people/${member.id}`);
+    expect(within(reported).getByText('Software Engineer · Engineering')).toBeDefined();
+    expect(within(reported).getByRole('link', {name: 'Engines'}).getAttribute('href')).toBe(
+      `/groups/${ENGINES_GROUP.id}`
+    );
+    const reasons = within(main()).getByRole('region', {name: 'Reasons'});
+    expect(reasons.textContent).toBe('ReasonsHarassment or bullying Spam');
+    const reporters = within(main()).getByRole('region', {name: 'Who reported it'});
+    const items = within(reporters).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(within(items[0]!).getByRole('link', {name: owner.displayName})).toBeDefined();
+    expect(items[0]?.textContent).toContain('Harassment or bullying');
+    expect(items[0]?.textContent).toContain(formatDateTime('2027-01-05T11:00:00Z'));
+    expect(within(items[0]!).getByText(/Aimed at a new starter/).textContent).toBe(
+      'Aimed at a new starter.\nSecond line'
+    );
+    expect(items[1]?.textContent).toContain('Spam');
+    expect(screen.getByText(`Opened ${formatDateTime(c.openedAt)}`)).toBeDefined();
+    expect(screen.getByText(/· 2 reports/)).toBeDefined();
+  });
+
+  it('keeps earlier versions behind a disclosure, newest first', async () => {
+    const c = moderationCase(1, {
+      snapshots: [
+        snapshot(1, {body: 'First version', takenAt: '2027-01-04T09:00:00Z'}),
+        snapshot(2, {body: 'Second version', takenAt: '2027-01-04T12:00:00Z'}),
+        snapshot(3, {body: 'Latest version', takenAt: '2027-01-05T09:00:00Z'})
+      ],
+      reports: [caseReport(1, admin, {snapshotId: snapshot(1).id})]
+    });
+    const {user} = renderCase(c);
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+
+    expect(screen.getByText('Latest version')).toBeDefined();
+    const toggle = screen.getByRole('button', {name: 'Earlier versions (2)'});
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText('First version').closest('[hidden]')).not.toBeNull();
+
+    await user.click(toggle);
+
+    const headings = screen.getAllByRole('heading', {level: 4}).map(h => h.textContent);
+    expect(headings).toEqual([
+      `As reported ${formatDateTime('2027-01-04T12:00:00Z')}`,
+      `As reported ${formatDateTime('2027-01-04T09:00:00Z')}`
+    ]);
+    expect(screen.getByText('First version').closest('[hidden]')).toBeNull();
+    // The one report saw the first version.
+    const reporters = within(main()).getByRole('region', {name: 'Who reported it'});
+    expect(reporters.textContent).toContain('An earlier version');
+  });
+
+  it.each<[LiveState, string]>([
+    ['visible', 'Still visible'],
+    ['edited', 'Edited since reported'],
+    ['deleted', 'Deleted by its author'],
+    ['removed', 'Removed by a moderator'],
+    ['gone', 'No longer exists']
+  ])('says what became of it when it is %s', async (state, label) => {
+    renderCase(moderationCase(1, {live: {...moderationCase(1).live, state}}));
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+
+    const reported = within(main()).getByRole('region', {name: 'What was reported'});
+    expect(within(reported).getByText(label)).toBeDefined();
+  });
+
+  it('opens the post or the comment only when the case gives its address', async () => {
+    const {unmount} = renderCase(moderationCase(1));
+    expect(
+      (await screen.findByRole('link', {name: 'Open the post'})).getAttribute('href')
+    ).toBe(`/posts/${REPORTED_POST_ID}`);
+    unmount();
+
+    const comment = moderationCase(2, {
+      contentKind: 'comment',
+      live: {
+        state: 'visible',
+        editedAt: null,
+        postId: REPORTED_POST_ID,
+        commentId: REPORTED_COMMENT_ID,
+        commentParentId: PARENT_COMMENT_ID
+      }
+    });
+    const second = renderCase(comment);
+    expect(
+      (await screen.findByRole('link', {name: 'Open the comment'})).getAttribute('href')
+    ).toBe(`/posts/${REPORTED_POST_ID}?comment=${PARENT_COMMENT_ID}&reply=${REPORTED_COMMENT_ID}`);
+    second.unmount();
+
+    renderCase(moderationCase(3, {live: {...moderationCase(3).live, postId: null}}));
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+    expect(screen.queryByRole('link', {name: /^Open the/})).toBeNull();
+  });
+
+  it('shows a chat message with its author and the kind of chat, and no way to open it', async () => {
+    renderCase(
+      moderationCase(1, {
+        contentKind: 'message',
+        excerpt: null,
+        place: {kind: 'conversation', group: null, conversationKind: 'direct'},
+        live: NOT_OPENABLE
+      })
+    );
+
+    expect(
+      await screen.findByRole('heading', {level: 1, name: 'Report about a chat message'})
+    ).toBeDefined();
+    const reported = within(main()).getByRole('region', {name: 'What was reported'});
+    expect(within(reported).getByText('One-to-one chat')).toBeDefined();
+    expect(within(reported).getByRole('link', {name: member.displayName})).toBeDefined();
+    expect(screen.queryByRole('link', {name: /^Open the/})).toBeNull();
+  });
+
+  it.each([
+    ['named', ENGINES_GROUP, 'A deleted group (Engines)'],
+    ['unnamed', null, 'A deleted group']
+  ])('says a deleted group (%s) without linking it, or the post', async (_, group, label) => {
+    renderCase(
+      moderationCase(1, {
+        place: {kind: 'deleted_group', group, conversationKind: null},
+        live: NOT_OPENABLE
+      })
+    );
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+
+    const reported = within(main()).getByRole('region', {name: 'What was reported'});
+    expect(within(reported).getByText(label)).toBeDefined();
+    expect(within(reported).queryByRole('link', {name: /Engines/})).toBeNull();
+    expect(screen.queryByRole('link', {name: /^Open the/})).toBeNull();
+  });
+
+  it('dismisses after asking, with a note, then shows the decision in place of the buttons', async () => {
+    const {user, api} = renderCase(moderationCase(1));
+    await user.click(await screen.findByRole('button', {name: 'Dismiss'}));
+
+    const dialog = await screen.findByRole('alertdialog', {name: 'Dismiss this report?'});
+    expect(dialog.textContent).toContain(
+      'Nothing changes for the post, and the report is closed with no action.'
+    );
+    const field = within(dialog).getByRole('textbox', {name: 'Note (optional)'});
+    expect(
+      within(dialog).getByText('Moderators and admins can read this note, in the audit log too.')
+    ).toBeDefined();
+    await user.type(field, '  Not spam: a launch note.  ');
+    await user.click(within(dialog).getByRole('button', {name: 'Dismiss'}));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog', {name: 'Dismiss this report?'})).toBeNull()
+    );
+    expect(api.calls(DISMISS).map(call => call.body)).toEqual([{note: 'Not spam: a launch note.'}]);
+    const decision = await screen.findByRole('region', {name: 'Decision'});
+    expect(decision.textContent).toContain('Dismissed');
+    expect(within(decision).getByRole('link', {name: owner.displayName})).toBeDefined();
+    expect(decision.textContent).toContain('Not spam: a launch note.');
+    expect(await screen.findByText('Report dismissed')).toBeDefined();
+    expect(within(main()).queryByRole('button', {name: 'Dismiss'})).toBeNull();
+    expect(within(main()).queryByRole('button', {name: 'Remove…'})).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('heading', {name: 'Decision'}))
+    );
+  });
+
+  it('removes after a destructive confirmation, sending no note when none is written', async () => {
+    const {user, api} = renderCase(moderationCase(1, {contentKind: 'comment'}));
+    await user.click(await screen.findByRole('button', {name: 'Remove…'}));
+
+    const dialog = await screen.findByRole('alertdialog', {name: 'Remove this comment?'});
+    expect(dialog.textContent).toContain(
+      'It’s removed for everyone and shows as removed by a moderator. You can’t undo this.'
+    );
+    await user.click(within(dialog).getByRole('button', {name: 'Remove'}));
+
+    expect(await screen.findByText('Comment removed')).toBeDefined();
+    expect(api.calls(REMOVE).map(call => call.body)).toEqual([{note: null}]);
+    const decision = await screen.findByRole('region', {name: 'Decision'});
+    expect(decision.textContent).toContain('Removed');
+    expect(decision.textContent).toContain('No note');
+    expect(within(main()).getByText('Removed by a moderator')).toBeDefined();
+  });
+
+  it('refuses a note the server would refuse, saying why, until it is put right', async () => {
+    const {user, api} = renderCase(moderationCase(1));
+    await user.click(await screen.findByRole('button', {name: 'Remove…'}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Remove this post?'});
+    const field = within(dialog).getByRole('textbox', {name: 'Note (optional)'});
+
+    await user.type(field, 'Looks \u202efine');
+
+    expect(
+      within(dialog).getByText('Remove characters that change the direction of text.')
+    ).toBeDefined();
+    const remove = within(dialog).getByRole('button', {name: 'Remove'});
+    expect(remove.hasAttribute('disabled') || remove.getAttribute('aria-disabled') === 'true').toBe(
+      true
+    );
+    await user.click(remove);
+    expect(api.calls(REMOVE)).toHaveLength(0);
+
+    await user.clear(field);
+    await user.type(field, 'a'.repeat(501));
+    expect(within(dialog).getByText('Use at most 500 characters.')).toBeDefined();
+  });
+
+  it('shows the decision someone else made first, and says so', async () => {
+    const open = moderationCase(1);
+    let decided = false;
+    const {user} = renderCase(open, {
+      [CASE]: () => json(decided ? resolved(open, 'removed', 'Handled') : open),
+      [DISMISS]: () => {
+        decided = true;
+        return problem(409, 'case_resolved');
+      }
+    });
+    await user.click(await screen.findByRole('button', {name: 'Dismiss'}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Dismiss this report?'});
+    await user.click(within(dialog).getByRole('button', {name: 'Dismiss'}));
+
+    expect(await screen.findByText('Someone else already resolved this')).toBeDefined();
+    const decision = await screen.findByRole('region', {name: 'Decision'});
+    expect(decision.textContent).toContain('Removed');
+    expect(decision.textContent).toContain('Handled');
+    expect(within(main()).queryByRole('button', {name: 'Dismiss'})).toBeNull();
+  });
+
+  it('shows a resolved case with its decision and no actions', async () => {
+    renderCase(resolved(moderationCase(1), 'dismissed', 'Fine as it is.'));
+
+    const decision = await screen.findByRole('region', {name: 'Decision'});
+    expect(decision.textContent).toContain('Dismissed');
+    expect(decision.textContent).toContain(formatDateTime('2027-01-05T10:00:00Z'));
+    expect(decision.textContent).toContain('Fine as it is.');
+    expect(within(main()).queryByRole('button', {name: 'Dismiss'})).toBeNull();
+    expect(within(main()).queryByRole('button', {name: 'Remove…'})).toBeNull();
+  });
+
+  it('says when a case is not there to see', async () => {
+    renderApp(`/moderation/${caseId(9)}`);
+
+    expect(
+      await screen.findByRole('heading', {level: 1, name: 'This report isn’t available'})
+    ).toBeDefined();
+    expect(screen.getByRole('link', {name: 'Go to Reports'}).getAttribute('href')).toBe(
+      '/moderation'
+    );
+  });
+});

@@ -4,7 +4,8 @@ import type {ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {personHref} from '../lib/links';
 import {member, owner} from '../test/fixtures';
-import {json, problem} from '../test/mockApi';
+import {json, type MockRoutes, problem} from '../test/mockApi';
+import {moderationCase, moderationQueue} from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
 import {UnreadCountsProvider} from '../ui/unread';
@@ -404,5 +405,75 @@ describe('unread counts', () => {
     expect(within(mainNav()).getByRole('link', {name: 'Chat'}).textContent).toBe('Chat');
     const header = screen.getByRole('banner');
     expect(within(header).getByRole('link', {name: 'Notifications'}).textContent).toBe('');
+  });
+});
+
+// People who moderate (the overview's scope isn't `none`) get Reports in the main navigation,
+// with the open cases as its badge. On narrow screens it opens from the Me page.
+describe('Reports', () => {
+  const OVERVIEW = 'GET /api/v1/moderation/overview';
+  const moderating = (openCases: number, scope = 'groups'): MockRoutes => ({
+    [OVERVIEW]: () => json({scope, openCases})
+  });
+  const mainNav = () => screen.getByRole('navigation', {name: 'Main'});
+
+  it('is in the main navigation for people who moderate, with the open count', async () => {
+    renderApp('/', {user: member, routes: moderating(3)});
+
+    const reports = await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole(
+      'link',
+      {name: 'Reports, 3 open'}
+    );
+    expect(reports.getAttribute('href')).toBe('/moderation');
+    expect(within(reports).getByText('3').closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(
+      within(mainNav())
+        .getAllByRole('link')
+        .map(link => link.getAttribute('href'))
+    ).toEqual(['/', '/groups', '/chat', '/people', '/moderation']);
+  });
+
+  it('is not there for people who moderate nothing', async () => {
+    const {api} = renderApp('/', {user: member});
+
+    await screen.findByRole('navigation', {name: 'Main'});
+    await waitFor(() => expect(api.calls(OVERVIEW)).toHaveLength(1));
+    expect(within(mainNav()).queryByRole('link', {name: /Reports/})).toBeNull();
+  });
+
+  it('shows 99+ once the server stops counting, and no badge with nothing open', async () => {
+    const {unmount} = renderApp('/', {routes: moderating(100, 'organisation')});
+    const reports = await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole(
+      'link',
+      {name: 'Reports, 99+ open'}
+    );
+    expect(within(reports).getByText('99+')).toBeDefined();
+    unmount();
+
+    renderApp('/', {routes: moderating(0, 'organisation')});
+    const quiet = await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole(
+      'link',
+      {name: 'Reports'}
+    );
+    expect(quiet.textContent).toBe('Reports');
+  });
+
+  it('is the current section on the queue and on a case', async () => {
+    const c = moderationCase(1);
+    renderApp(`/moderation/${c.id}`, {routes: moderationQueue({cases: [c]})});
+
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+    const reports = await within(mainNav()).findByRole('link', {name: /^Reports/});
+    expect(reports.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('marks Me on the queue below 1024px, as it opens from the Me page', async () => {
+    setScreenWidth(375);
+    renderApp('/moderation', {routes: moderationQueue({cases: []})});
+    await screen.findByRole('heading', {level: 1, name: 'Reports'});
+
+    expect(within(mainNav()).getByRole('link', {name: 'Me'}).getAttribute('aria-current')).toBe(
+      'page'
+    );
   });
 });

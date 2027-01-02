@@ -1,0 +1,229 @@
+import type {ModerationCase} from '@beacon/core';
+import {screen, waitFor, within} from '@testing-library/react';
+import {describe, expect, it} from 'vitest';
+import {formatRelativeTime} from '../lib/format';
+import {lastAnnouncement} from '../test/announcements';
+import {member} from '../test/fixtures';
+import {json, type MockRoutes, problem} from '../test/mockApi';
+import {
+  caseId,
+  ENGINES_GROUP,
+  moderationCase,
+  moderationQueue,
+  resolved
+} from '../test/moderationQueueFixtures';
+import {renderApp} from '../test/renderApp';
+
+const CASES = 'GET /api/v1/moderation/cases';
+
+interface QueueOptions {
+  cases?: ModerationCase[];
+  pageSize?: number;
+  routes?: MockRoutes;
+}
+
+function renderQueue(path = '/moderation', {cases = [], pageSize, routes = {}}: QueueOptions = {}) {
+  return renderApp(path, {routes: {...moderationQueue({cases, pageSize}), ...routes}});
+}
+
+const table = () => screen.findByRole('grid', {name: 'Open reports'});
+
+/** The row whose name (its row header) contains `name`, taken literally. */
+async function rowOf(grid: HTMLElement, name: string) {
+  const literal = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return within(grid).findByRole('row', {name: new RegExp(literal)});
+}
+
+const cells = (row: HTMLElement) => within(row).getAllByRole('gridcell');
+
+describe('moderation queue', () => {
+  it('lists open cases: what, where, the reasons, how many reports and when it opened', async () => {
+    const spam = moderationCase(1, {
+      excerpt: 'Buy cheap watches at example.test',
+      reportCount: 4,
+      reasons: [
+        {reason: 'spam', count: 3},
+        {reason: 'harassment', count: 1}
+      ]
+    });
+    renderQueue('/moderation', {cases: [spam]});
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Reports'})).toBeDefined();
+    const grid = await table();
+    expect(
+      within(grid)
+        .getAllByRole('columnheader')
+        .map(header => header.textContent)
+    ).toEqual(['What', 'Where', 'Reasons', 'Reports', 'Opened']);
+    const row = await rowOf(grid, 'Buy cheap watches');
+    expect(within(row).getByRole('rowheader').textContent).toBe(
+      'Post Buy cheap watches at example.test'
+    );
+    const [where, reasons, reports, opened] = cells(row);
+    expect(where?.textContent).toBe('Engines');
+    expect(reasons?.textContent).toBe('Spam (3) Harassment or bullying');
+    expect(reports?.textContent).toBe('4');
+    expect(opened?.querySelector('time')?.getAttribute('dateTime')).toBe(spam.openedAt);
+    expect(opened?.textContent).toBe(formatRelativeTime(spam.openedAt));
+    expect(row.getAttribute('data-href')).toBe(`/moderation/${spam.id}`);
+  });
+
+  it('says where a case is without naming what moderators may not see', async () => {
+    renderQueue('/moderation', {
+      cases: [
+        moderationCase(1, {
+          contentKind: 'message',
+          excerpt: null,
+          place: {kind: 'conversation', group: null, conversationKind: 'group'}
+        }),
+        moderationCase(2, {
+          contentKind: 'comment',
+          excerpt: 'A comment in a secret group',
+          place: {kind: 'secret_group', group: null, conversationKind: null}
+        }),
+        moderationCase(3, {
+          excerpt: 'In a deleted group they could see',
+          place: {kind: 'deleted_group', group: ENGINES_GROUP, conversationKind: null}
+        }),
+        moderationCase(4, {
+          excerpt: 'In a deleted group they could not see',
+          place: {kind: 'deleted_group', group: null, conversationKind: null}
+        })
+      ]
+    });
+    const grid = await table();
+
+    const message = await rowOf(grid, 'A chat message');
+    expect(within(message).getByRole('rowheader').textContent).toBe('A chat message');
+    expect(cells(message)[0]?.textContent).toBe('Group chat');
+    const comment = await rowOf(grid, 'A comment in a secret group');
+    expect(within(comment).getByRole('rowheader').textContent).toBe(
+      'Comment A comment in a secret group'
+    );
+    expect(cells(comment)[0]?.textContent).toBe('A secret group');
+    expect(cells(await rowOf(grid, 'they could see'))[0]?.textContent).toBe(
+      'A deleted group (Engines)'
+    );
+    expect(cells(await rowOf(grid, 'they could not see'))[0]?.textContent).toBe(
+      'A deleted group'
+    );
+    // Nothing in the table is a link of its own: each row opens its case.
+    expect(within(grid).queryAllByRole('link')).toEqual([]);
+  });
+
+  it('opens from Admin’s Reports tab', async () => {
+    const {user, router} = renderQueue('/admin/audit', {
+      routes: {'GET /api/v1/admin/audit': () => json({items: [], nextCursor: null})}
+    });
+    const tabs = await screen.findByRole('tablist', {name: 'Admin'});
+
+    await user.click(within(tabs).getByRole('tab', {name: 'Reports'}));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Reports'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/moderation');
+  });
+
+  it('is where Admin’s Reports address goes', async () => {
+    const {router} = renderQueue('/admin/reports', {cases: [moderationCase(1)]});
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Reports'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/moderation');
+  });
+
+  it('opens a case from its row', async () => {
+    const {user, router} = renderQueue('/moderation', {cases: [moderationCase(1)]});
+    const grid = await table();
+
+    await user.click(await rowOf(grid, 'Reported post 1'));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Report about a post'})).toBeDefined();
+    expect(router.state.location.pathname).toBe(`/moderation/${caseId(1)}`);
+  });
+
+  it('shows resolved cases on the Resolved tab, with the decision, keeping the tab in the address', async () => {
+    const removed = resolved(moderationCase(2, {excerpt: 'Removed post'}), 'removed');
+    const {user, router, api} = renderQueue('/moderation', {
+      cases: [moderationCase(1), removed]
+    });
+    await rowOf(await table(), 'Reported post 1');
+
+    await user.click(screen.getByRole('tab', {name: 'Resolved'}));
+
+    const grid = await screen.findByRole('grid', {name: 'Resolved reports'});
+    const row = await rowOf(grid, 'Removed post');
+    expect(router.state.location.search).toEqual({tab: 'resolved'});
+    expect(within(grid).getAllByRole('columnheader').at(-1)?.textContent).toBe('Resolved');
+    const decided = cells(row).at(-1);
+    expect(decided?.textContent).toBe(
+      `Removed ${formatRelativeTime(removed.resolution?.resolvedAt ?? '')}`
+    );
+    expect(within(grid).queryByRole('row', {name: /Reported post 1/})).toBeNull();
+    expect(api.calls(CASES).at(-1)?.url.searchParams.get('status')).toBe('resolved');
+    await waitFor(() => expect(lastAnnouncement()).toBe('1 resolved report.'));
+  });
+
+  it('opens at the Resolved tab from the address', async () => {
+    renderQueue('/moderation?tab=resolved', {
+      cases: [resolved(moderationCase(1), 'dismissed')]
+    });
+
+    const grid = await screen.findByRole('grid', {name: 'Resolved reports'});
+    expect(cells(await rowOf(grid, 'Reported post 1')).at(-1)?.textContent).toMatch(/^Dismissed/);
+    expect(screen.getByRole('tab', {name: 'Resolved'}).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('shows more cases, asking for the next page with its cursor', async () => {
+    const {user, api} = renderQueue('/moderation', {
+      cases: [1, 2, 3].map(n => moderationCase(n)),
+      pageSize: 2
+    });
+    const grid = await table();
+    await rowOf(grid, 'Reported post 2');
+    expect(within(grid).queryByRole('row', {name: /Reported post 3/})).toBeNull();
+
+    await user.click(screen.getByRole('button', {name: 'Show more reports'}));
+
+    await rowOf(grid, 'Reported post 3');
+    expect(api.calls(CASES).at(-1)?.url.searchParams.get('cursor')).toBe('2');
+    expect(screen.queryByRole('button', {name: 'Show more reports'})).toBeNull();
+  });
+
+  it('says when there is nothing to decide, or nothing decided yet', async () => {
+    const {user} = renderQueue();
+
+    const grid = await table();
+    expect(await within(grid).findByText('No open reports')).toBeDefined();
+
+    await user.click(screen.getByRole('tab', {name: 'Resolved'}));
+    const resolvedGrid = await screen.findByRole('grid', {name: 'Resolved reports'});
+    expect(await within(resolvedGrid).findByText('No resolved reports yet')).toBeDefined();
+  });
+
+  it('tells people who moderate nothing that reports are not for them', async () => {
+    // The mock server refuses the queue to anyone who moderates nothing, as the server does.
+    renderApp('/moderation', {user: member});
+
+    expect(
+      await screen.findByRole('heading', {level: 1, name: 'You don’t have access to Reports'})
+    ).toBeDefined();
+    expect(screen.queryByRole('grid')).toBeNull();
+    expect(screen.getByRole('link', {name: 'Go to Home'}).getAttribute('href')).toBe('/');
+  });
+
+  it('offers to try again when the queue could not be loaded', async () => {
+    let fail = true;
+    const {user} = renderQueue('/moderation', {
+      cases: [moderationCase(1)],
+      routes: {
+        [CASES]: () =>
+          fail ? problem(500, 'busy') : json({items: [], nextCursor: null})
+      }
+    });
+
+    expect(await screen.findByRole('heading', {name: 'Reports couldn’t be loaded'})).toBeDefined();
+    fail = false;
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    expect(await within(await table()).findByText('No open reports')).toBeDefined();
+  });
+});

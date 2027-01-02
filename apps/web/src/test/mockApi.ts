@@ -92,7 +92,16 @@ function defaultRoutes(state: MockState, {needsSetup = false}: MockApiOptions): 
     'GET /api/v1/feed': () => json({items: [], nextCursor: null, seenPostId: null}),
     'GET /api/v1/groups': () => json({items: [], nextCursor: null}),
     // Nothing announced, and (whoever is signed in) nothing to offer publishing on.
-    'GET /api/v1/announcements/pending': () => json({items: [], viewerCanPublish: false})
+    'GET /api/v1/announcements/pending': () => json({items: [], viewerCanPublish: false}),
+    // The moderation queue (Eltanin): whoever is signed in moderates nothing, so the queue is
+    // refused and no case is theirs. Tests that moderate replace these, e.g. with
+    // `moderationQueue()` from test/moderationQueueFixtures.ts.
+    'GET /api/v1/moderation/overview': () =>
+      state.user ? json({scope: 'none', openCases: 0}) : problem(401, 'unauthorized'),
+    'GET /api/v1/moderation/cases': () => problem(403, 'forbidden'),
+    'GET /api/v1/moderation/cases/:id': () => problem(404, 'not_found'),
+    'POST /api/v1/moderation/cases/:id/dismiss': () => problem(404, 'not_found'),
+    'POST /api/v1/moderation/cases/:id/remove': () => problem(404, 'not_found')
   };
 }
 
