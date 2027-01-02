@@ -4457,7 +4457,7 @@
           "chat"
         ],
         "summary": "Add people to a group conversation",
-        "description": "Adds active people to a group conversation, as members. For its admins. Those already in it\nare skipped. Newcomers see the messages sent from now on, not the ones before. Each newcomer\ngets `conversation.membership.changed`, and the members `conversation.updated`. Shares the\nlimit on editing: 30 a minute per person.",
+        "description": "Adds active people to a group conversation, as members. For its admins. Those already in it\nare skipped, and keep what they can read. Newcomers see the messages sent from now on, not the\nones before, unless `shareHistory` is `true`: then they can read the chat's history too, as\nfar back as the caller can, arriving already read. Everyone sees the choice, and who made it,\nin each newcomer's `history` and `addedBy`. Nothing from before is sent to them live: they\nload it in pages. Each newcomer gets `conversation.membership.changed`, and the members\n`conversation.updated`. Shares the limit on editing: 30 a minute per person.",
         "operationId": "addConversationMembers",
         "parameters": [
           {
@@ -4523,7 +4523,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all.",
+            "description": "`validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all; `shareHistory` not a boolean.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4764,7 +4764,7 @@
           "chat"
         ],
         "summary": "A conversation's messages",
-        "description": "The messages of one of the caller's conversations that they can see (those sent since they\njoined): the newest page first, oldest first within each page. `olderCursor` loads the page\nbefore.",
+        "description": "The messages of one of the caller's conversations that they can see (those sent since they\njoined, or since where the history shared with them starts): the newest page first, oldest\nfirst within each page. `olderCursor` loads the page before.",
         "operationId": "listConversationMessages",
         "parameters": [
           {
@@ -12447,6 +12447,10 @@
           "userIds"
         ],
         "properties": {
+          "shareHistory": {
+            "type": "boolean",
+            "description": "`true` shares the chat's history with everyone this adds: they can read what was said\nbefore, as far back as the caller can. Left out or `false`: only the messages sent from\nnow on. Everyone in the conversation sees which was chosen, and by whom; it can't be\nchanged afterwards."
+          },
           "userIds": {
             "type": "array",
             "items": {
@@ -13661,6 +13665,15 @@
         },
         "additionalProperties": false
       },
+      "ChatHistory": {
+        "type": "string",
+        "description": "What someone in a conversation can read, chosen once, when they're added.",
+        "enum": [
+          "from_start",
+          "shared",
+          "since_joining"
+        ]
+      },
       "ChatRole": {
         "type": "string",
         "description": "Someone's role in a conversation. Both people in a one-to-one are members.",
@@ -14033,7 +14046,7 @@
           "lastActivityAt": {
             "type": "string",
             "format": "date-time",
-            "description": "When the last message the caller can see was sent, or when they joined: the list's order.\n(Nothing from before they joined shows, not even when it was said.)"
+            "description": "The later of when the last message the caller can see was sent and when they joined: the\nlist's order. (Nothing from before their history shows, not even when it was said; and a\nconversation whose history was shared with them comes to the top when they're added.)"
           },
           "lastMessage": {
             "oneOf": [
@@ -14100,12 +14113,29 @@
           "user",
           "role",
           "joinedAt",
-          "active"
+          "active",
+          "history",
+          "addedBy"
         ],
         "properties": {
           "active": {
             "type": "boolean",
             "description": "`false` once their account is deactivated: they receive nothing until it's reactivated."
+          },
+          "addedBy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserSummary",
+                "description": "Who added them, or `null`: for the first members, for people added before this was\nrecorded, and once that person's account is deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "$ref": "#/components/schemas/ChatHistory",
+            "description": "What they can read: everything (`from_start`), the history shared with them when they\nwere added (`shared`), or only what was sent after (`since_joining`). Everyone in the\nconversation sees it; it never changes."
           },
           "joinedAt": {
             "type": "string",
@@ -14313,7 +14343,8 @@
           "canSend",
           "canRename",
           "canManageMembers",
-          "canLeave"
+          "canLeave",
+          "history"
         ],
         "properties": {
           "canLeave": {
@@ -14329,6 +14360,10 @@
           "canSend": {
             "type": "boolean",
             "description": "`false` in a one-to-one with someone whose account is deactivated."
+          },
+          "history": {
+            "$ref": "#/components/schemas/ChatHistory",
+            "description": "What the caller can read, as on their `ConversationMember`: with `since_joining`, the\nthread can say it starts where they joined."
           }
         }
       },
