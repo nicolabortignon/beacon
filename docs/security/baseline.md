@@ -13,16 +13,16 @@ The checklist of Beacon's security baseline: what each item requires, whether Be
 | Authentication | 25 | 2 | 6 | 1 |
 | CSRF | 5 | 0 | 0 | 0 |
 | Headers | 9 | 5 | 0 | 0 |
-| Rate limits | 3 | 2 | 2 | 0 |
+| Rate limits | 3 | 2 | 3 | 0 |
 | Input and output | 10 | 0 | 1 | 0 |
 | Uploads | 7 | 0 | 0 | 0 |
-| Authorization and audit | 4 | 0 | 0 | 0 |
+| Authorization and audit | 4 | 1 | 0 | 0 |
 | Secrets and logging | 5 | 0 | 1 | 0 |
 | Dependencies | 3 | 0 | 2 | 0 |
 | Deployment | 6 | 0 | 4 | 0 |
-| **Total** | **77** | **9** | **16** | **1** |
+| **Total** | **77** | **10** | **17** | **1** |
 
-The biggest gaps aren't code this branch should write: **nobody can change or reset a password**, **there's no TLS in front of staging**, and **the HTTP server has no header-read timeout**. All three are in [Follow-ups](#follow-ups).
+The biggest gaps aren't code this branch should write: **nobody can change or reset a password**, **there's no TLS in front of staging**, and **the HTTP server has no header-read timeout**. All three are in [Follow-ups](#follow-ups), and in the list [before 0.1.0](#before-010).
 
 ## Authentication
 
@@ -155,7 +155,8 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | The public invite preview (`GET /invites/{token}/preview`) had no limit: an unauthenticated database lookup per request | **fixed** | a new `Limit::InvitePreview`, 30 a minute per address, in `invites::preview` | `tests/rate_limits.rs` `invite_previews_are_limited_per_address` |
 | The expensive reads are limited: search, typeahead, link previews, realtime connects, uploads | met | see the table | `tests/search.rs`, `tests/link_previews.rs`, `tests/realtime.rs`, `tests/uploads.rs` |
 | Writes without a limit at 0.0.47: group settings (edit, archive, unarchive), membership (join, leave, add, remove, change role, cancel, approve and decline requests), comment edits, deleting posts and comments, pinning, closing polls, ending and unpublishing announcements, profile and preferences, marking the feed seen; and the directory search (`GET /users?q=`, a trigram scan like typeahead). Each writes rows, and most fan out realtime events, notifications or audit entries, so one person could flood others or the audit log | **fixed** | `Limit::Edit` (30 / min) now also covers group settings, comment edits, deleting one's own posts and comments (someone else's count against `Moderate`), pins, closing polls, ending and unpublishing announcements, profile and preferences; a new `Limit::Membership` (60 / min, `groups::limit_membership`) covers joining, asking and cancelling, leaving, deciding requests and member changes; `MarkRead` covers marking the feed seen; `Typeahead` covers directory searches. Each is checked after the permission and validation checks, and only changes that change something count (profile, theme, feed marker, ending, cancelling included) | `tests/rate_limits.rs` (one test per family, each refused with `429` and nothing changed; `group_settings_are_limited_after_who_may_and_whats_wrong` shows a forbidden or invalid request still answered as such; `changes_that_change_nothing_cost_nothing` runs 14 no-ops with the limits used up; `deleting_someone_elses_posts_and_comments_counts_as_moderation`) |
-| Left without a limit, by choice: signing out and ending one's own sessions, deleting one's own unattached uploads, the required-group preview (an admin-only count), and the reads that page through lists | met | cheap, or bounded by their page size | — |
+| Left without a limit, by choice: signing out and ending one's own sessions, deleting one's own unattached uploads, the required-group preview (an admin-only count), adding and removing sample data (owners only, staging only, and one run at a time under a lock), and the reads that page through lists | met | cheap, bounded by their page size, or one at a time | — |
+| Approving a backlog of join requests one by one counts against `Membership` (60 a minute): an admin with hundreds waiting waits between batches | follow-up | A bulk "approve all" (one request, one limit) when someone needs it; see [F9](#f9-smaller-follow-ups) | — |
 | The unauthenticated reads have no per-address limit: `GET /setup`, the organisation's logo (`GET /organisation/logo/{id}/{size}`, since 0.0.48: a lookup and a small file, with an ETag, the sandbox CSP, `nosniff` and CORP), `/api/health`, `/api/ready` and the OpenAPI document. Each is cheap, but nothing caps how often one address asks | follow-up | A per-address request cap belongs in front of Beacon, at the reverse proxy ([F4](#f4-http-server-timeouts-and-connection-limits)) | — |
 | Limits are per process: with more than one replica each would have its own | follow-up | Fine for one container (the design's capacity plan). Move them to Postgres or a shared store before running replicas | — |
 
@@ -191,7 +192,8 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 
 | Item | Status | Enforced at | Test |
 |---|---|---|---|
-| Permission checks live in `policy.rs`, with exhaustive unit tests. Spot check of every route (all 140 handlers): each unsafe handler either calls a `policy::` function or acts only on the caller's own rows (their sessions, preferences, profile, uploads, reactions, notifications); no inline role comparisons outside `policy.rs` | met | `policy.rs` | `policy.rs` tests; each feature's permission tests |
+| Permission checks live in `policy.rs`, with exhaustive unit tests. Spot check of every route (all 138 handlers at 0.0.48): each unsafe handler either calls a `policy::` function, acts only on the caller's own rows (their sessions, preferences, profile, uploads, reactions, notifications), or is open to every signed-in person by design: starting a conversation (`chat::create`, `chat/mod.rs`; the members it adds are checked) and asking for a link preview (`link_previews::preview`). No inline role comparisons outside `policy.rs` | met | `policy.rs` | `policy.rs` tests; each feature's permission tests |
+| One inline role list was left outside `policy.rs`: `moderates_a_group` in `moderation/queue.rs` spelled out `m.role in ('admin', 'moderator')` | **fixed** | `policy::moderating_role` and its SQL twin `sql_moderating_role!`, used by `moderates_a_group`, `sql_moderates_group_case!`, `Actor::moderates` and `moderate_case` | `policy.rs` `the_sql_moderating_roles_are_the_rules`; `tests/moderation.rs` |
 | Every admin and moderator action writes an audit entry in the same transaction: roles, deactivation, reactivation, invites, imports, group admin actions, required groups, deletes and restores, moderation, announcements, pins, poll closes, sample data, sessions ended | met | `audit.rs` (`Action`, 40 kinds); each handler | `tests/audit_log.rs`; each feature's "is audited" test |
 | Reading a private chat message as a moderator is audited (`moderation.message_viewed`) | met | `moderation/queue.rs` | `tests/moderation.rs` |
 | Search and feeds filter by visibility in SQL, so private content never leaves in results | met | `search/`, `feed.rs`, `groups/` predicates | `tests/search.rs`, `tests/secret_groups.rs`, `tests/engagement_visibility.rs` |
@@ -251,6 +253,16 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 
 Not checked here: the NAS itself (agents don't touch it). After this branch ships, `curl -sI http://<nas>:8100/` should show the same headers, without HSTS until [F3](#f3-tls-for-staging-and-production) is done.
 
+## Before 0.1.0
+
+The follow-ups to finish before the MVP, as the independent review of this branch put them (2027-01-02):
+
+1. **[F1](#f1-password-change-and-reset), password change and reset**, with [F2](#f2-absolute-session-lifetime)'s absolute session lifetime: Martin builds both next, as one feature.
+2. **[F3](#f3-tls-for-staging-and-production), TLS** in front of staging, and in the production docs; HSTS (`BEACON_HSTS_MAX_AGE`) only once Beacon has a host name of its own, starting at 300 seconds.
+3. **[F7](#f7-dependency-advisories), an advisory run** (`cargo deny check advisories` or `cargo audit`, and `npm audit --omit=dev`) before the release, ideally in CI.
+4. **[F4](#f4-http-server-timeouts-and-connection-limits), header timeouts and connection limits**, unless the production docs make a TLS reverse proxy mandatory (it then enforces them).
+5. **[F5](#f5-sign-in-activity)'s warning log**: a `warn` line when sign-in attempts from an address or to an account hit their limit, without the email. The sign-in activity table can follow later.
+
 ## Follow-ups
 
 ### F1. Password change and reset
@@ -301,6 +313,11 @@ The limiter is in memory, per process: fine for one container. Before running mo
 - Read `BEACON_DATABASE_URL_FILE` (and later the SMTP and Entra secrets) from a file, as the design's Config row promises, so secrets can be Docker secrets rather than environment variables.
 - When `BEACON_PUBLIC_URL` is set, answer only requests for its host (plus `localhost` for the health check), so DNS rebinding can't reach setup or sign-in.
 - Postgres: `read_only: true` with tmpfs for `/tmp` and `/run/postgresql`, `cap_drop: [ALL]` plus the few it needs, `no-new-privileges`. Test on the NAS first.
+
+### F9. Smaller follow-ups
+
+- Approving join requests in bulk ("approve all"), so a large backlog doesn't wait on `Membership`'s 60 a minute.
+- `posts::update` still counts every valid edit against `Edit`, even one that changes nothing (it predates this branch); the endpoints this branch limited count only real changes.
 
 ## How to keep this current
 
