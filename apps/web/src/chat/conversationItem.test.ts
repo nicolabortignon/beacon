@@ -13,6 +13,7 @@ import {summaryOf} from '../test/fixtures';
 import {personPhoto, withPhoto} from '../test/mockApi';
 import {excerptOf, parsedBody} from './body';
 import {
+  conversationAvatar,
   conversationItem,
   conversationSubtitle,
   excerptLine,
@@ -73,6 +74,33 @@ describe('conversationItem', () => {
       personPhoto(2),
       null
     ]);
+  });
+});
+
+describe('conversationAvatar', () => {
+  it('is a one-to-one’s other person, or a group’s listed members and its size', () => {
+    const direct = directFixture(1, {members: [memberOf(withPhoto(member, 3))]});
+    expect(conversationAvatar(direct)).toStrictEqual({
+      avatarId: member.id,
+      avatarPhoto: personPhoto(3)
+    });
+    expect(conversationAvatar(groupChatFixture(2, {memberCount: 20}))).toStrictEqual({
+      avatarId: undefined,
+      avatarPhoto: undefined,
+      members: [
+        {id: admin.id, name: 'Priya Raman', photo: null},
+        {id: member.id, name: 'Theo Mensah', photo: null}
+      ],
+      memberCount: 20
+    });
+  });
+
+  it('is what the list row shows', () => {
+    for (const conversation of [directFixture(), groupChatFixture()]) {
+      expect(conversationItem(conversation, owner.id)).toMatchObject(
+        conversationAvatar(conversation)
+      );
+    }
   });
 });
 

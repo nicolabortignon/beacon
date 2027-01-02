@@ -6,14 +6,15 @@ import {metaFont} from './meta' with {type: 'macro'};
 import {PersonAvatar} from './PersonAvatar';
 
 /*
- * PersonAvatarGroup: a few people overlapping, with "+N" under them for the rest. A group chat's row
- * in the conversation list uses it (Hadar; photos from Canopus). It was InitialsGroup, drawn with
- * initials alone, until Beacon had photos.
+ * PersonAvatarGroup: a few people overlapping, with "+N" under them for the rest. A group chat
+ * shows its first three members with it, in the conversation list and the thread's header
+ * (`ConversationAvatar`; Hadar, photos from Canopus). It was InitialsGroup, drawn with initials
+ * alone, until Beacon had photos.
  *
  * - The S2 gap: S2 1.9.0's `AvatarGroup` is the overlapping row, but its "+N" `label` goes only
- *   after the avatars, which is too wide for a list row's 32px leading slot, and at sizes 16 and 20
- *   it sets the label in Switzer at 11 and 12px, below Beacon's 14px minimum. So the label is
- *   Beacon's, under the group.
+ *   after the avatars, which would push a list row's name out of line with the others (the leading
+ *   cell is as wide as three avatars, 50px), and at sizes 16 and 20 it sets the label in Switzer at
+ *   11 and 12px, below Beacon's 14px minimum. So the label is Beacon's, under the group.
  * - What it composes: S2's `AvatarGroup` at size 20 (the overlap of a quarter and the ring come
  *   with it) of `PersonAvatar`s, each a photo or, without one, their initial in their colour at the
  *   same size; "+N" centred under them.
