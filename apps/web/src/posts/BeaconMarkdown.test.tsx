@@ -1,4 +1,5 @@
 import type {Block, Inline} from '@beacon/core';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {render, screen, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {BeaconMarkdown} from './BeaconMarkdown';
@@ -8,6 +9,11 @@ import {BeaconMarkdown} from './BeaconMarkdown';
 
 const text = (value: string): Inline => ({type: 'text', text: value});
 const paragraph = (...children: Inline[]): Block => ({type: 'paragraph', children});
+
+// The atomic class the style macro gives `display: flex` (leaving out its per-style marker class).
+const FLEX = style({display: 'flex'})
+  .split(/\s+/)
+  .find(name => name !== '' && !name.startsWith('-macro'))!;
 
 function renderBlocks(...blocks: Block[]) {
   return render(<BeaconMarkdown blocks={blocks} />).container;
@@ -42,6 +48,43 @@ describe('BeaconMarkdown', () => {
     expect(screen.getByRole('heading', {level: 3, name: 'Launch'})).toBeDefined();
     expect(screen.getByRole('heading', {level: 4, name: 'Plan'})).toBeDefined();
     expect(screen.getByRole('heading', {level: 5, name: 'Risks'})).toBeDefined();
+  });
+
+  it('gives each heading level its own type style, not the browser’s', () => {
+    // Without a type style, `###` came out as the browser's h5: 13px, smaller than the text.
+    renderBlocks(
+      {type: 'heading', level: 1, children: [text('Launch')]},
+      {type: 'heading', level: 2, children: [text('Plan')]},
+      {type: 'heading', level: 3, children: [text('Risks')]},
+      paragraph(text('Body'))
+    );
+    const classesOf = (element: Element) => new Set(element.className.split(/\s+/));
+    const [one, two, three] = ['Launch', 'Plan', 'Risks'].map(name =>
+      classesOf(screen.getByRole('heading', {name}))
+    );
+    const body = classesOf(screen.getByText('Body'));
+
+    expect(one).not.toEqual(two);
+    expect(two).not.toEqual(three);
+    expect(one).not.toEqual(three);
+    // The smallest heading still has a style beyond the paragraph's spacing.
+    expect(three!.size).toBeGreaterThan(body.size);
+  });
+
+  it('shows bullets on unordered lists and numbers on ordered ones', () => {
+    // Items laid out with `display: flex` lose their marker, and a numbered list its numbers.
+    const container = renderBlocks(
+      {type: 'list', ordered: true, start: null, items: [[paragraph(text('First'))]]},
+      {type: 'list', ordered: false, start: null, items: [[paragraph(text('Point'))]]}
+    );
+    const classesOf = (selector: string) =>
+      new Set(container.querySelector(selector)!.className.split(/\s+/).filter(Boolean));
+
+    for (const selector of ['ol > li', 'ul > li']) {
+      expect(classesOf(selector).has(FLEX)).toBe(false);
+    }
+    // Numbers and bullets are different list styles.
+    expect(classesOf('ol')).not.toEqual(classesOf('ul'));
   });
 
   it('renders quotes, nested and numbered lists, code blocks and dividers', () => {

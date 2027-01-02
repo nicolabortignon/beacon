@@ -198,7 +198,7 @@ export function cannotSendReason(
   if (conversation.viewer.canSend) return null;
   const other = conversation.kind === 'direct' ? conversation.members[0] : undefined;
   if (other && !other.active) {
-    return `${other.user.displayName}'s account is deactivated, so they can't receive messages.`;
+    return `${other.user.displayName}’s account is deactivated, so they can’t receive messages.`;
   }
-  return "You can't send messages in this conversation.";
+  return 'You can’t send messages in this conversation.';
 }

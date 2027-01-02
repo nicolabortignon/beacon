@@ -27,7 +27,7 @@ describe('unread counts from the server', () => {
     expect(within(nav).getByRole('link', {name: 'Chat, 2 unread'})).toBeDefined();
   });
 
-  it('shows them on the Notifications tab below 768px', async () => {
+  it('shows them on the Notifications tab below 1024px', async () => {
     setScreenWidth(375);
     renderApp('/', {routes: countsRoute({notifications: 4, chat: 0})});
 

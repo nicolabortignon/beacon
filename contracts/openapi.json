@@ -9594,7 +9594,7 @@
           },
           "excerpt": {
             "type": "string",
-            "description": "The start of the post as plain text (Markdown left out, whitespace collapsed), at most\n280 characters and cut at a word with \"…\". Empty when the post has only attachments."
+            "description": "The start of the post as plain text on one line, at most 280 characters and cut at a word\nwith \"…\". Markdown is left out, whitespace collapsed, and lines that don't end in\npunctuation are separated by \" · \". A first heading that repeats the title is left out.\nEmpty when the post has no other text, as when it has only attachments."
           },
           "group": {
             "$ref": "#/components/schemas/GroupRef",
