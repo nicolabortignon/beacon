@@ -67,18 +67,24 @@ function once(source: object, myId: string | null, convert: () => ChatMessage): 
   return message;
 }
 
-/** A server message as the thread takes it. The reader's own are `sent`. */
+/**
+ * A server message as the thread takes it. The reader's own are `sent`. A deleted one says how, for
+ * its tombstone, and has no text.
+ */
 export function toChatMessage(message: ConversationMessage, myId: string | null): ChatMessage {
   return once(message, myId, () => {
     const isOwn = message.author.id === myId;
+    const { deletedAt, removedByModerator } = message;
+    const isDeleted = deletedAt !== null || removedByModerator;
     return {
       id: message.id,
       authorId: message.author.id,
       authorName: message.author.displayName,
-      text: messageText(message.body),
+      text: isDeleted ? '' : messageText(message.body),
       sentAt: message.createdAt,
       isOwn,
       ...(isOwn ? { status: 'sent' as const } : {}),
+      ...(isDeleted ? { deletedAt, removedByModerator } : {}),
     };
   });
 }
@@ -137,6 +143,31 @@ export interface ThreadMessages {
 /** A message added at the end (a live one, or one just sent); the same list when it's there already. */
 export function appendMessage(messages: readonly ConversationMessage[], message: ConversationMessage): readonly ConversationMessage[] {
   return messages.some((shown) => shown.id === message.id) ? messages : [...messages, message];
+}
+
+/** How a message was deleted: when, and whether a moderator removed it. */
+export interface MessageRemoval {
+  readonly deletedAt: string;
+  readonly removedByModerator: boolean;
+}
+
+/** `message` deleted: a tombstone in its place, its author and time kept and its body gone. */
+export function tombstoneOf(message: ConversationMessage, removal: MessageRemoval): ConversationMessage {
+  return { ...message, body: '', deletedAt: removal.deletedAt, removedByModerator: removal.removedByModerator };
+}
+
+/**
+ * The thread's messages with `messageId` as a tombstone, in its place (so far only a moderator's
+ * removal, Eltanin); the same list when it isn't there, or was deleted already.
+ */
+export function messagesWithRemoval(
+  messages: readonly ConversationMessage[],
+  messageId: string,
+  removal: MessageRemoval,
+): readonly ConversationMessage[] {
+  const isLive = (message: ConversationMessage) => message.id === messageId && message.deletedAt === null;
+  if (!messages.some(isLive)) return messages;
+  return messages.map((message) => (isLive(message) ? tombstoneOf(message, removal) : message));
 }
 
 /** A page of older messages put above those loaded, skipping any already there. */

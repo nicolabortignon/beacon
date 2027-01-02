@@ -6,11 +6,14 @@ import {
   isNewerId,
   lastReadAtOpen,
   mergeNewest,
+  messagesWithRemoval,
   messageText,
   prependOlder,
   threadMessages,
   toChatMessage,
 } from './model';
+
+const removal = { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true };
 
 describe('conversationRow', () => {
   it('names a one-to-one after the other person, whose initials take their colour', () => {
@@ -133,6 +136,40 @@ describe('the thread’s messages', () => {
     expect(isNewerId(messageId(2), messageId(1))).toBe(true);
     expect(isNewerId(messageId(1), messageId(1))).toBe(false);
     expect(isNewerId(messageId(1), null)).toBe(true);
+  });
+});
+
+describe('removed messages', () => {
+  it('reach the thread as tombstones: how they were deleted, and no text', () => {
+    const removed = message(1, ada, { body: '', ...removal });
+    expect(toChatMessage(removed, me.id)).toEqual({
+      id: messageId(1),
+      authorId: 'u-ada',
+      authorName: 'Ada Lovelace',
+      text: '',
+      sentAt: message(1).createdAt,
+      isOwn: false,
+      deletedAt: removal.deletedAt,
+      removedByModerator: true,
+    });
+    const deleted = message(2, me, { body: '', deletedAt: removal.deletedAt });
+    expect(toChatMessage(deleted, me.id)).toMatchObject({ isOwn: true, text: '', deletedAt: removal.deletedAt, removedByModerator: false });
+  });
+
+  it('become tombstones in their place, their author and time kept', () => {
+    const messages = [message(1), message(2), message(3)];
+    const removed = messagesWithRemoval(messages, messageId(2), removal);
+    expect(removed.map((shown) => shown.id)).toEqual([messageId(1), messageId(2), messageId(3)]);
+    expect(removed[1]).toEqual({ ...message(2), body: '', ...removal });
+    expect(removed[0]).toBe(messages[0]);
+    expect(removed[2]).toBe(messages[2]);
+  });
+
+  it('leave the list as it is when the message isn’t there, or was deleted already', () => {
+    const messages = [message(1), message(2)];
+    expect(messagesWithRemoval(messages, messageId(9), removal)).toBe(messages);
+    const removed = messagesWithRemoval(messages, messageId(2), removal);
+    expect(messagesWithRemoval(removed, messageId(2), { ...removal, deletedAt: '2027-01-01T12:00:00Z' })).toBe(removed);
   });
 });
 

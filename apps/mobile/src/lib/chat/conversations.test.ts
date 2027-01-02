@@ -94,6 +94,26 @@ describe('conversationsReducer', () => {
     });
   });
 
+  describe('a removed message', () => {
+    const list = () => loaded([withLastMessage(groupConversation(), message(8, ada, { conversationId: 'k-2' }), 3), withLastMessage(directConversation(), message(5), 1)]);
+
+    it('blanks its conversation’s preview when it’s the last message, and moves nothing', () => {
+      const before = list();
+      const state = conversationsReducer(before, { type: 'removal', conversationId: 'k-1', messageId: messageId(5) });
+      expect(ids(state)).toEqual(['k-2', 'k-1']);
+      expect(state.items[1]).toEqual({ ...before.items[1], lastMessage: { ...before.items[1]!.lastMessage, excerpt: null } });
+      expect(state.items[0]).toBe(before.items[0]);
+    });
+
+    it('changes nothing for an older message, a conversation not loaded, or a preview already blank', () => {
+      const state = list();
+      expect(conversationsReducer(state, { type: 'removal', conversationId: 'k-1', messageId: messageId(4) })).toBe(state);
+      expect(conversationsReducer(state, { type: 'removal', conversationId: 'k-9', messageId: messageId(5) })).toBe(state);
+      const blank = conversationsReducer(state, { type: 'removal', conversationId: 'k-1', messageId: messageId(5) });
+      expect(conversationsReducer(blank, { type: 'removal', conversationId: 'k-1', messageId: messageId(5) })).toBe(blank);
+    });
+  });
+
   it('removes a conversation the reader left', () => {
     const state = loaded([groupConversation(), directConversation()]);
     expect(ids(conversationsReducer(state, { type: 'removed', conversationId: 'k-2' }))).toEqual(['k-1']);

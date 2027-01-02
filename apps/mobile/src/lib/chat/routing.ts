@@ -1,7 +1,8 @@
 // What each chat event on the realtime stream changes in the app (Avior): the conversations store,
 // an open conversation (through chat signals), and the Chat tab's unread count. `message.created`
 // carries the whole message, so the thread needs no fetch; the list's row moves to the top and counts
-// it as unread when it isn't on screen. Started next to the rest of the live routing
+// it as unread when it isn't on screen. `message.updated` carries a message a moderator removed
+// (Eltanin), which becomes a tombstone in its place. Started next to the rest of the live routing
 // (../live/routing.ts). Pure apart from the injected client and API, so it can be unit-tested in Node.
 
 import { CHAT_LIMITS } from '@beacon/core';
@@ -12,6 +13,7 @@ import { notificationsStore, type NotificationsStore } from '../notifications';
 import { getUnreadCounts } from '../notificationsApi';
 import { getConversation } from './chatApi';
 import { conversationsStore, isListLoaded, type ConversationsStore } from './conversations';
+import type { MessageRemoval } from './model';
 import { chatSignals, openConversations, type ChatSignals, type OpenConversations } from './signals';
 
 export interface ChatRoutingOptions {
@@ -106,6 +108,17 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
     });
   }
 
+  /**
+   * A message was deleted (so far only by a moderator, Eltanin's `message.updated`): an open
+   * conversation shows a tombstone in its place, and where it's the last message, the list's preview
+   * goes blank. Nothing moves, and unread counts stay (the server still counts it). Every way a
+   * deletion arrives comes through here.
+   */
+  function applyRemoval(conversationId: string, messageId: string, removal: MessageRemoval) {
+    store.dispatch({ type: 'removal', conversationId, messageId });
+    signals.emit({ type: 'removal', conversationId, messageId, removal });
+  }
+
   const stops = [
     client.on('message.created', ({ conversationId, message }) => {
       signals.emit({ type: 'message', message });
@@ -122,6 +135,12 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
         // Replying on another device read it there.
         refreshCounts(LIVE_REFETCH_SPREAD_MS.personal);
       }
+    }),
+
+    client.on('message.updated', ({ conversationId, message }) => {
+      // A message changes only when a moderator removes it (Eltanin): it comes as its tombstone.
+      const { id, deletedAt, removedByModerator } = message;
+      if (deletedAt !== null) applyRemoval(conversationId, id, { deletedAt, removedByModerator });
     }),
 
     client.on('conversation.updated', ({ conversationId }) => {

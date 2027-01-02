@@ -4,7 +4,7 @@
 
 import type { Conversation } from '@beacon/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ada, directConversation, groupConversation, me, message, messageId } from '../../test/chatFixtures';
+import { ada, directConversation, groupConversation, me, message, messageId, withLastMessage } from '../../test/chatFixtures';
 import { fakeRealtimeClient } from '../../test/fakeRealtime';
 import { createApiClient, type ApiFetch } from '../api';
 import { createNotificationsStore } from '../notifications';
@@ -107,6 +107,30 @@ describe('message.created', () => {
     await waits();
     expect(store.find('k-1')).toMatchObject({ unreadCount: 0, lastReadMessageId: messageId(5) });
     expect(requests.map((request) => request.path)).toEqual(['/api/v1/me/unread-counts']);
+  });
+});
+
+describe('message.updated', () => {
+  const removal = { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true };
+
+  it('hands a removed message to an open conversation as a tombstone, and blanks the list’s preview', async () => {
+    const { socket, store, counts, received, requests, waits } = setup({ list: [withLastMessage(directConversation(), message(5), 1), groupConversation()] });
+    socket().send('message.updated', { conversationId: 'k-1', message: message(5, ada, { body: '', ...removal }) });
+    await waits();
+    expect(received).toEqual([{ type: 'removal', conversationId: 'k-1', messageId: messageId(5), removal }]);
+    expect(store.find('k-1')).toMatchObject({ unreadCount: 1, lastMessage: { id: messageId(5), excerpt: null } });
+    expect(store.snapshot().items.map((item) => item.id)).toEqual(['k-1', 'k-2']);
+    // The server still counts it: nothing to ask.
+    expect(counts.counts()).toEqual({ notifications: 0, chat: 1 });
+    expect(requests).toEqual([]);
+  });
+
+  it('ignores a change that isn’t a removal', () => {
+    const { socket, store, received } = setup();
+    const before = store.snapshot();
+    socket().send('message.updated', { conversationId: 'k-1', message: message(5, ada, { body: 'Edited' }) });
+    expect(received).toEqual([]);
+    expect(store.snapshot()).toBe(before);
   });
 });
 

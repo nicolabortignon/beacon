@@ -142,7 +142,11 @@ export function parseConversationMessage(data: unknown): ConversationMessage | u
     return undefined;
   }
   const author = parseUserSummary(data.author);
-  return author === undefined ? undefined : { id: data.id, conversationId: data.conversationId, author, body: data.body, createdAt: data.createdAt };
+  // A tombstone's fields (Eltanin); a message without them is one that's there.
+  const deletedAt = nullableText(data.deletedAt);
+  const removedByModerator = data.removedByModerator ?? false;
+  if (author === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
+  return { id: data.id, conversationId: data.conversationId, author, body: data.body, createdAt: data.createdAt, deletedAt, removedByModerator };
 }
 
 function parsePreview(data: unknown): ConversationMessagePreview | null | undefined {

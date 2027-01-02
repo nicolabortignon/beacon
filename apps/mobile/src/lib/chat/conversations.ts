@@ -1,8 +1,9 @@
 // The reader's conversations, without React: one store for the whole app, which the Chat tab shows
 // and the realtime routing keeps up to date whether the tab has been opened or not. Pages load as in
 // other lists (pagedList.ts); on top of that, a first page checked quietly, messages arriving (the
-// conversation moves to the top with its new preview and unread count), marking read, a conversation
-// fetched again, and one the reader left. Pure, so it can be unit-tested in Node.
+// conversation moves to the top with its new preview and unread count), a message removed (its
+// preview goes blank), marking read, a conversation fetched again, and one the reader left. Pure, so
+// it can be unit-tested in Node.
 
 import { CHAT_LIMITS, type Conversation, type ConversationMessage, type Page } from '@beacon/core';
 import { createListReducer, initialListState, type ListAction, type ListState } from '../pagedList';
@@ -22,6 +23,11 @@ export type ConversationsAction =
    * so it adds one to the unread count. The reader's own marks it read (sending does).
    */
   | { readonly type: 'message'; readonly message: ConversationMessage; readonly own: boolean; readonly counts: boolean }
+  /**
+   * A message in it was deleted (a moderator removed it): when it's the last message, its preview
+   * loses its excerpt, as the server's does. Nothing moves.
+   */
+  | { readonly type: 'removal'; readonly conversationId: string; readonly messageId: string }
   /** Read up to this message, here or by replying. */
   | { readonly type: 'read'; readonly conversationId: string; readonly upTo: string }
   /** Fetched again (or made): put in its place by its last activity. */
@@ -129,6 +135,13 @@ export function conversationsReducer(state: ConversationsState, action: Conversa
       if (own) next = { ...next, unreadCount: 0, lastReadMessageId: message.id };
       else if (counts) next = { ...next, unreadCount: oneMoreUnread(current.unreadCount) };
       return { ...state, items: [next, ...state.items.filter((item) => item.id !== current.id)] };
+    }
+    case 'removal': {
+      const current = state.items.find((item) => item.id === action.conversationId);
+      const last = current?.lastMessage;
+      if (current === undefined || last === null || last === undefined || last.id !== action.messageId || last.excerpt === null) return state;
+      const next: Conversation = { ...current, lastMessage: { ...last, excerpt: null } };
+      return { ...state, items: state.items.map((item) => (item === current ? next : item)) };
     }
     case 'read': {
       const current = state.items.find((item) => item.id === action.conversationId);

@@ -25,6 +25,8 @@ export function message(n: number, author: UserSummary = ada, overrides: Partial
     author,
     body: `Message ${n}`,
     createdAt: `2027-01-01T10:${minute}:00Z`,
+    deletedAt: null,
+    removedByModerator: false,
     ...overrides,
   };
 }
