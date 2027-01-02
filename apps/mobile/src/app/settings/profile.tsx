@@ -199,9 +199,10 @@ const FOCUS_AFTER_CHANGE_MS = 100;
 
 /**
  * The person's photo (or initials) with Choose photo and Remove photo. Each change is saved at once,
- * apart from the form's Save, and shows everywhere straight away: the session's person is updated.
- * Choosing opens the library with the system's square crop; the upload's progress shows over the
- * photo; refusals show under the buttons in the server's words. Removing asks first.
+ * apart from the form's Save, and the session's person is updated: here and on the Me tab it shows
+ * straight away, while other screens already loaded show it once they load again (settlePhoto says
+ * why). Choosing opens the library with the system's square crop; the upload's progress shows over
+ * the photo; refusals show under the buttons in the server's words. Removing asks first.
  */
 function ProfilePhoto({ user }: { user: User }) {
   const api = useApi();

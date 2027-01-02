@@ -199,7 +199,15 @@ function alertText({ title, detail }: ErrorMessage): string {
  * Tells the person how it went: a new photo or its removal is recorded and confirmed in a toast (and
  * after a removal, the screen reader moves to Choose photo), and a failure shows in Edit profile's
  * alert, or in a toast once the person has left it (`screen` null). When it's unclear whether the new
- * photo took, the person is asked for again too, so every screen shows the photo they really have.
+ * photo took, the person is asked for again too, so the session's person has the photo they really
+ * have.
+ *
+ * Only the session's person is updated: Edit profile and the Me tab show the change at once. The app
+ * has no shared cache of people (each screen holds its own copy, lib/live/signals.ts), so screens
+ * already loaded (feeds and posts, comments, the directory and profiles, the org chart, groups'
+ * members, search, notifications, chat) keep the old photo's paths until they load again. The server
+ * answers those paths 404 at once, so they show the old photo where expo-image has cached it, and the
+ * initials elsewhere.
  */
 export function settlePhoto(outcome: PhotoOutcome, app: PhotoApp, screen: PhotoScreen | null): void {
   switch (outcome.kind) {
