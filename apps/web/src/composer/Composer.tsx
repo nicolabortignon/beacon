@@ -60,6 +60,7 @@ import {
   shortcut
 } from './frame';
 import {ComposerImages} from './images/ComposerImages';
+import type {ImageRef} from './images/ImageNode';
 import {placeableId} from './images/placement';
 import {$importBeaconAst} from './importAst';
 import {$countMentionsAndHashtags, $exportBody, BEACON_TRANSFORMERS} from './markdown';
@@ -136,14 +137,20 @@ function editError(error: unknown): string {
 }
 
 /**
- * Reads the editor's content as Beacon Markdown, with the counts the server limits. With the
- * post's `attachments`, only images that can be placed are written: those the server has.
+ * Reads the editor's content as Beacon Markdown, with the counts the server limits. Only images
+ * that can be placed are written, each once: those the server has among the post's `attachments`
+ * (the ones being written, or an unsent post's, which can't change).
  */
-function readBody(editor: LexicalEditor, attachments?: DraftAttachments) {
+function readBody(editor: LexicalEditor, attachments: DraftAttachments | readonly Attachment[]) {
+  const imageId: (ref: ImageRef) => string | null =
+    'latest' in attachments
+      ? ref => placeableId(attachments.latest(), ref)
+      : ({attachmentId}) =>
+          attachments.some(item => item.kind === 'image' && item.id === attachmentId)
+            ? attachmentId
+            : null;
   return editor.getEditorState().read(() => ({
-    body: $exportBody(
-      attachments ? {imageId: ref => placeableId(attachments.latest(), ref)} : {}
-    ),
+    body: $exportBody({imageId}),
     counts: $countMentionsAndHashtags()
   }));
 }
@@ -442,12 +449,14 @@ export interface DraftEditorProps {
   onCancel: () => void;
 }
 
+const NO_ATTACHMENTS: readonly Attachment[] = [];
+
 /** Editing a post that wasn't published, in place, before sending it again. */
 export function DraftEditor({
   body: initialBody,
   allowsEmpty = false,
   poll: initialPoll = null,
-  attachments,
+  attachments: unsentAttachments = NO_ATTACHMENTS,
   onSubmit,
   onCancel
 }: DraftEditorProps) {
@@ -465,7 +474,7 @@ export function DraftEditor({
   function submit() {
     const editor = editorRef.current;
     if (!editor) return;
-    const {body, counts} = readBody(editor);
+    const {body, counts} = readBody(editor, unsentAttachments);
     const problem = bodyProblem(body, counts, {allowsEmpty});
     if (problem) {
       setError(problem);
@@ -483,7 +492,7 @@ export function DraftEditor({
         describedBy={hintId}
         editorRef={editorRef}
         initialBody={initialBody}
-        attachments={attachments}
+        attachments={unsentAttachments}
         autoFocus
         onSubmit={submit}
         onEmptyChange={setEmpty}>

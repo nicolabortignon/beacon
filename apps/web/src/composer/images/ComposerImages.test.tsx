@@ -581,4 +581,64 @@ describe('images in an unsent post’s text', () => {
 
     expect(onSubmit).toHaveBeenCalledWith(`Look\n\n![Our office](attachment:${photo.id})`, null);
   });
+
+  it('sends each of its images once, and no image it doesn’t have, pasted or not', async () => {
+    const photo = imageFixture(1);
+    const stranger = imageFixture(2);
+    const onSubmit = vi.fn();
+    const {user} = renderComponent(
+      <DraftEditor
+        body={`Look\n\n![Our office](attachment:${photo.id})`}
+        allowsEmpty
+        attachments={[photo]}
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+      />
+    );
+    const box = await screen.findByRole('textbox', {name: 'Edit post'});
+    await user.click(box);
+    const copied = JSON.stringify({
+      namespace: 'beacon-composer',
+      nodes: [photo.id, stranger.id].map((attachmentId, index) => ({
+        type: 'beacon-image',
+        version: 1,
+        draftKey: '',
+        attachmentId,
+        alt: `Pasted ${index + 1}`
+      }))
+    });
+
+    fireEvent.paste(box, {
+      clipboardData: {
+        types: ['application/x-lexical-editor'],
+        files: [],
+        getData: (type: string) => (type === 'application/x-lexical-editor' ? copied : '')
+      }
+    });
+    await waitFor(() => expect(images()).toHaveLength(3));
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+
+    // A second copy would have the server refuse the post, and so would another post's image.
+    const [body] = onSubmit.mock.lastCall as [string];
+    expect(body.split(photo.id)).toHaveLength(2);
+    expect(body).toContain(`![Our office](attachment:${photo.id})`);
+    expect(body).not.toContain(stranger.id);
+  });
+
+  it('shows image blocks as their alt text when it has no attachments', async () => {
+    const onSubmit = vi.fn();
+    const {user} = renderComponent(
+      <DraftEditor
+        body={`Look\n\n![Our office](attachment:${imageFixture(1).id})`}
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+      />
+    );
+    const box = await screen.findByRole('textbox', {name: 'Edit post'});
+
+    expect(images()).toHaveLength(0);
+    expect(box.textContent).toContain('Our office');
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+    expect(onSubmit).toHaveBeenCalledWith('Look\n\nOur office', null);
+  });
 });
