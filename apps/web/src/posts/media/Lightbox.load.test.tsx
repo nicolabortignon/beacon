@@ -6,6 +6,9 @@ import {lightboxChunk} from './loadLightbox';
 import {PostMedia} from './PostMedia';
 
 // In a file of its own: the lightbox's chunk is loaded once per page, so it starts unloaded here.
+// Its module is prepared before the test, though, without going through loadLightbox: preparing it
+// the first time could outlast the one-second wait for the viewer on a busy machine.
+await import('./Lightbox');
 
 const FAILED =
   'The image viewer couldn’t load. Check your connection, then try again. If it keeps ' +
