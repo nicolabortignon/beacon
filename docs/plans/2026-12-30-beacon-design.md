@@ -294,7 +294,7 @@ Details are finalised with `docs/research/deployment-release.md`.
   - When an item splits, the new parts take new names.
   - Names in use stay with their items even if plans change. A dropped item's name is retired.
 - **The names** (single-word navigational stars, in order): Acamar, Achernar, Acrux, Adhara, Aldebaran, Alioth, Alkaid, Alnilam, Alphard, Alphecca, Alpheratz, Altair, Ankaa, Antares, Arcturus, Atria, Avior, Bellatrix, Betelgeuse, Canopus, Capella, Deneb, Denebola, Diphda, Dubhe, Elnath, Eltanin, Enif, Fomalhaut, Gacrux, Gienah, Hadar, Hamal, Kochab, Markab, Menkar, Menkent, Miaplacidus, Mirfak, Nunki, Peacock, Polaris, Pollux, Procyon, Rasalhague, Regulus, Rigel, Sabik, Schedar, Shaula, Sirius, Spica, Suhail, Vega, Zubenelgenubi.
-  - The next free name is **Miaplacidus**.
+  - The next free name is **Polaris**.
   - When the list runs out, pick a new theme and note it here.
 
 **The queue.** F-numbers refer to `docs/research/workplace-features.md`.
@@ -336,6 +336,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 33 | **Miaplacidus** | Headings (Paragraph, Heading 1 to 3) and lists in the post editor's toolbar, on web and mobile (the owner, 2027-01-02) | web, mobile | — | — | 0.0.51 |
 | 34 | **Mirfak** | Images anywhere in a post, between its paragraphs, not only as a gallery at the end (the owner, 2027-01-02) | server, web, mobile | — | F12 | 0.0.62 |
 | 35 | **Nunki** | Current deployment: a page for owners and admins, linked from the footer, with disk, memory and CPU use, refreshed regularly and kept over time (the owner, 2027-01-02) | server, web | footer link | — | 0.0.59 |
+| 36 | **Peacock** | Organisation owners and admins see every group, secret ones included, and everything in it without joining; joining a secret group is recorded in the audit log and its members are told (the owner, 2027-01-02). In 4 parts: 1 the privacy words (web, mobile), 2 the rule (server; not dark, so it ships with or after part 1), 3 web, 4 mobile | server, web, mobile | — | F04 | |
 
 
 When the queue is done, the next release is **0.1.0, the MVP**.
