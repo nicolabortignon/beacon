@@ -12,6 +12,7 @@
 
 pub mod generate;
 mod names;
+mod photos;
 mod remove;
 mod text;
 mod write;
