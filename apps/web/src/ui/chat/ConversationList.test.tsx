@@ -134,6 +134,23 @@ describe('ConversationList', () => {
     expect(within(byAuthor!).getByText('This message was deleted')).toBeDefined();
   });
 
+  it('says a group’s size, then that its last message was removed, beside its initials', () => {
+    const removed: ConversationItem = {
+      ...allHands,
+      excerpt: undefined,
+      unreadCount: 0,
+      lastMessageDeletion: {deletedAt: minutesAgo(1), removedByModerator: true}
+    };
+    renderList([removed]);
+    const [row] = rows();
+
+    expect(row!.getAttribute('aria-label')).toBe(
+      'All hands, 20 people, 10 minutes ago. Removed by a moderator'
+    );
+    expect(within(row!).getByText('Removed by a moderator')).toBeDefined();
+    expect(within(row!).getByText('+17')).toBeDefined();
+  });
+
   it('shows the excerpt when the last message isn’t deleted', () => {
     renderList([{...team, lastMessageDeletion: {deletedAt: null, removedByModerator: false}}]);
 
