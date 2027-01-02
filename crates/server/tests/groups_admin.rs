@@ -1059,14 +1059,15 @@ async fn groups_admin_query_plans(db: PgPool) {
         assert!(started.elapsed() < Duration::from_secs(600), "{body}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    // 2,000 more groups of 30 sample people each, a tenth secret, a twentieth without an active
-    // admin, some with posts.
+    // 2,000 more sample groups of 30 sample people each (sample admins count in sample groups), a
+    // tenth secret, some with posts; then 100 of their admins deactivated, leaving those groups
+    // without one.
     sqlx::query(
-        "insert into groups (id, name, privacy, created_by, last_post_at) \
+        "insert into groups (id, name, privacy, created_by, last_post_at, is_sample) \
          select gen_random_uuid(), 'Extra group ' || n, \
                 case when n % 10 = 0 then 'secret' when n % 3 = 0 then 'closed' else 'open' end, \
                 (select id from users where org_role = 'owner' limit 1), \
-                case when n % 4 = 0 then now() end \
+                case when n % 4 = 0 then now() end, true \
          from generate_series(1, 2000) n",
     )
     .execute(&app.db)
@@ -1078,16 +1079,16 @@ async fn groups_admin_query_plans(db: PgPool) {
          from (select id, row_number() over (order by id) as gn \
                from groups where name like 'Extra group %') g \
          cross join lateral ( \
-             select id, row_number() over (order by id) as rn from users \
-             where is_sample and status = 'active' \
-             order by md5(id::text || g.gn) limit 30) u",
+             select id, row_number() over () as rn from ( \
+                 select id from users where is_sample and status = 'active' \
+                 order by md5(id::text || g.gn) limit 30) picked) u",
     )
     .execute(&app.db)
     .await
     .unwrap();
     sqlx::query(
         "update users set status = 'deactivated', deactivated_at = now() \
-         where id in (select user_id from group_members m join groups g on g.id = m.group_id \
+         where id in (select m.user_id from group_members m join groups g on g.id = m.group_id \
                       where g.name like 'Extra group %' and m.role = 'admin' \
                       order by m.user_id limit 100)",
     )

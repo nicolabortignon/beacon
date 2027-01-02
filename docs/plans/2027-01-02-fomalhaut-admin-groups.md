@@ -88,7 +88,7 @@ Made by the coordinator for Fomalhaut (2027-01-02), plus what building it needed
 
 ### Data model
 
-No schema change expected. The list counts members and admins per group with `group_members`' primary key; if the query plans on 3,000 people and 2,000 groups need it, migration **0020** (provisional) adds a partial index `group_members (group_id) where role = 'admin'`. See Performance.
+No schema change, so no migration (0020 stays free). The list counts members and admins per group with `group_members`' primary key, for the page's groups only; the measurements (Performance) didn't need more. A partial index `group_members (group_id) where role = 'admin'` could follow if organisations grow tenfold.
 
 ### API (`/api/v1`, JSON, camelCase; tag `admin`)
 
@@ -200,7 +200,15 @@ The web labels the new action "Appointed a group admin".
 
 ### Performance
 
-Measured by `groups_admin_query_plans` (ignored; `cargo test -p beacon-server --test groups_admin -- --ignored --nocapture`) on 3,000 sample people plus 2,000 extra groups; results recorded here when built.
+3,000 sample people (Acamar) plus 2,000 more sample groups of 30 members each (a tenth secret, a quarter with posts), 100 of them left without an active admin, measured by `groups_admin_query_plans` (ignored; `cargo test -p beacon-server --test groups_admin -- --ignored --nocapture`), debug build on the Mac:
+
+| Query | Plan | Execution |
+|---|---|---|
+| The list, 100 | one pass over `groups` with the caller's memberships hashed (by `group_members_user_idx`), a top-N sort stopping at 101; per row, whether it has posts through `posts_group_idx` | 2.0 ms |
+| The page's counts | `group_members_pkey` for the 100 groups, joined to `users`, grouped | 3.9 ms |
+| Groups without an active admin | the admin memberships (filtered from `group_members`), anti-joined to `groups` | 2.9 ms |
+
+Requests took 16–38 ms end to end in the debug build (16 for a search matching nothing, 25 with `needsAdmin=true`, 38 for a page of 100), most of it the session check and building the answer. The list is sorted per request, since its order depends on who's asking (hidden groups last); at 2,000 groups that's a top-N heapsort in 50 kB.
 
 ---
 
