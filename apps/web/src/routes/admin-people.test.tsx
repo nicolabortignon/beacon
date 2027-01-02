@@ -29,20 +29,37 @@ function renderPeople({
   user = owner,
   people = everyone(),
   path = '/admin/people',
-  routes = {}
+  routes = {},
+  unreachable
 }: {
   user?: User;
   people?: AdminPerson[];
   path?: string;
   routes?: MockRoutes;
+  /** A route Beacon can't be reached at until `reach()` is called. */
+  unreachable?: string;
 } = {}) {
   const server = peopleRoutes(people, user);
+  let reachable = false;
+  const fallback = unreachable ? server.routes[unreachable] : undefined;
   const rendered = renderApp(path, {
     user,
-    routes: {...server.routes, ...routes}
+    routes: {
+      ...server.routes,
+      ...(unreachable &&
+        fallback && {
+          [unreachable]: request => {
+            if (!reachable) throw new TypeError('Failed to fetch');
+            return fallback(request);
+          }
+        }),
+      ...routes
+    }
   });
-  return {...rendered, server};
+  return {...rendered, server, reach: () => (reachable = true)};
 }
+
+const UNREACHABLE = 'Beacon couldn’t be reached. Check your connection and try again.';
 
 const grid = () => screen.findByRole('grid', {name: 'People'});
 
@@ -452,6 +469,57 @@ describe('admin: people', () => {
           'Theo Mensah wasn’t deactivated. You don’t have permission to do that.'
         )
       ).toBeDefined();
+      // Asking again would get the same answer.
+      expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
+    });
+
+    it('offers to deactivate again when Beacon couldn’t be reached', async () => {
+      const {user, api, reach} = renderPeople({
+        unreachable: 'POST /api/v1/admin/people/:id/deactivate'
+      });
+      await openAction(user, 'Theo Mensah', 'Deactivate…');
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {
+          name: 'Deactivate'
+        })
+      );
+      expect(
+        await screen.findByText(`Theo Mensah wasn’t deactivated. ${UNREACHABLE}`)
+      ).toBeDefined();
+      reach();
+      await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+      expect(await screen.findByText('Theo Mensah deactivated')).toBeDefined();
+      const path = `/api/v1/admin/people/${member.id}/deactivate`;
+      expect(api.calls('POST /api/v1/admin/people/:id/deactivate').map(call => call.path)).toEqual([
+        path,
+        path
+      ]);
+    });
+
+    it('offers to reactivate again when Beacon couldn’t be reached', async () => {
+      const gone = listed(member, {
+        status: 'deactivated',
+        deactivatedAt: '2026-12-31T09:00:00Z'
+      });
+      const {user, api, reach} = renderPeople({
+        people: [listed(owner), gone],
+        unreachable: 'POST /api/v1/admin/people/:id/reactivate'
+      });
+      await openAction(user, 'Theo Mensah', 'Reactivate…');
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {
+          name: 'Reactivate'
+        })
+      );
+      expect(
+        await screen.findByText(`Theo Mensah wasn’t reactivated. ${UNREACHABLE}`)
+      ).toBeDefined();
+      reach();
+      await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+      expect(await screen.findByText('Theo Mensah reactivated')).toBeDefined();
+      expect(api.calls('POST /api/v1/admin/people/:id/reactivate')).toHaveLength(2);
     });
   });
 
@@ -502,6 +570,41 @@ describe('admin: people', () => {
       await waitFor(() => expect(screen.queryByRole('row', {name: /Dana New/})).toBeNull());
       await waitFor(async () => expect((await grid()).contains(document.activeElement)).toBe(true));
       expect(api.calls('DELETE /api/v1/admin/people/:id/invite')).toHaveLength(1);
+    });
+
+    it('offers to revoke again when Beacon couldn’t be reached', async () => {
+      const {user, api, reach} = renderPeople({
+        people: everyone([invitedPerson(1, {displayName: 'Dana New'})]),
+        unreachable: 'DELETE /api/v1/admin/people/:id/invite'
+      });
+      await openAction(user, 'Dana New', 'Revoke invite…');
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Revoke'})
+      );
+      expect(await screen.findByText(`The invite wasn’t revoked. ${UNREACHABLE}`)).toBeDefined();
+      reach();
+      await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+      expect(await screen.findByText('Invite for new1@northwind.example revoked')).toBeDefined();
+      expect(api.calls('DELETE /api/v1/admin/people/:id/invite')).toHaveLength(2);
+    });
+
+    it('offers no second try when Beacon refuses a revoke', async () => {
+      const {user} = renderPeople({
+        people: everyone([invitedPerson(1, {displayName: 'Dana New'})]),
+        routes: {'DELETE /api/v1/admin/people/:id/invite': () => problem(403, 'forbidden')}
+      });
+      await openAction(user, 'Dana New', 'Revoke invite…');
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Revoke'})
+      );
+
+      expect(
+        await screen.findByText(
+          'The invite wasn’t revoked. You don’t have permission to do that.'
+        )
+      ).toBeDefined();
+      expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
     });
 
     it('leaves admins’ invites and sample people alone', async () => {

@@ -30,7 +30,7 @@ import {
   rolesOffered
 } from '../lib/peopleAdmin';
 import {sessionQuery} from '../lib/session';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {InviteLink} from './InviteDialog';
 
 const MENU_LABELS: Record<PersonAction, string> = {
@@ -246,7 +246,8 @@ function Deactivate({person, onSettled}: {person: AdminPerson; onSettled: () => 
     onError: error =>
       toast(
         'negative',
-        `${name} wasn’t deactivated. ${errorMessage(error, {last_owner: LAST_OWNER})}`
+        `${name} wasn’t deactivated. ${errorMessage(error, {last_owner: LAST_OWNER})}`,
+        tryAgain(error, () => deactivate.mutate())
       ),
     onSettled: refresh
   });
@@ -270,7 +271,12 @@ function Reactivate({person, onSettled}: {person: AdminPerson; onSettled: () => 
   const reactivate = useMutation({
     mutationFn: () => peopleAdminApi.reactivate(person.id),
     onSuccess: () => toast('positive', `${name} reactivated`),
-    onError: error => toast('negative', `${name} wasn’t reactivated. ${errorMessage(error)}`),
+    onError: error =>
+      toast(
+        'negative',
+        `${name} wasn’t reactivated. ${errorMessage(error)}`,
+        tryAgain(error, () => reactivate.mutate())
+      ),
     onSettled: refresh
   });
   return (
@@ -360,7 +366,12 @@ function RevokeInvite({person, onSettled}: {person: AdminPerson; onSettled: () =
   const revoke = useMutation({
     mutationFn: () => peopleAdminApi.revokeInvite(person.id),
     onSuccess: () => toast('positive', `Invite for ${person.email} revoked`),
-    onError: error => toast('negative', `The invite wasn’t revoked. ${errorMessage(error)}`),
+    onError: error =>
+      toast(
+        'negative',
+        `The invite wasn’t revoked. ${errorMessage(error)}`,
+        tryAgain(error, () => revoke.mutate())
+      ),
     onSettled: refresh
   });
   return (
