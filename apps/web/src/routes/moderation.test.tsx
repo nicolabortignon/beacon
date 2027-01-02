@@ -111,6 +111,18 @@ describe('moderation queue', () => {
     expect(within(grid).queryAllByRole('link')).toEqual([]);
   });
 
+  it('opens from Admin’s Reports tab', async () => {
+    const {user, router} = renderQueue('/admin/audit', {
+      routes: {'GET /api/v1/admin/audit': () => json({items: [], nextCursor: null})}
+    });
+    const tabs = await screen.findByRole('tablist', {name: 'Admin'});
+
+    await user.click(within(tabs).getByRole('tab', {name: 'Reports'}));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Reports'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/moderation');
+  });
+
   it('is where Admin’s Reports address goes', async () => {
     const {router} = renderQueue('/admin/reports', {cases: [moderationCase(1)]});
 
