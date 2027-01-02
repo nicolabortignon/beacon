@@ -4,7 +4,6 @@ import {useQuery} from '@tanstack/react-query';
 import {PinnedAnnouncements} from '../announcements/PinnedAnnouncements';
 import {PageLayout} from '../app/PageLayout';
 import {PostComposer} from '../composer';
-import {FEED_ASIDE_LABEL, FeedAside} from '../home/FeedAside';
 import {groupRefOf, myGroupsQuery} from '../lib/groups';
 import {Feed} from '../posts/Feed';
 
@@ -22,17 +21,13 @@ function useGroupsToPostIn(): GroupRef[] | undefined {
 
 /**
  * The home feed: the reader's pending announcements pinned at the top, then posts from every group
- * they're in, newest first. From 1280px, the latest announcements, the reader's groups and chats
- * sit beside it (FeedAside); below that they're in Admin, the Groups tab and the Chat tab.
+ * they're in, newest first. One reading column, centred, with nothing beside it at any width (the
+ * owner, 2027-01-02): the reader's groups and chats are in the Groups and Chat tabs.
  */
 export function HomePage() {
   const groups = useGroupsToPostIn();
   return (
-    <PageLayout
-      title="Home"
-      aside={<FeedAside besidePinnedAnnouncements />}
-      asideLabel={FEED_ASIDE_LABEL}
-      narrowAside="hide">
+    <PageLayout title="Home" width="reading">
       <PinnedAnnouncements />
       {groups && groups.length > 0 && <PostComposer groups={groups} showPicker />}
       <Feed

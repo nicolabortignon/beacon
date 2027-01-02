@@ -78,9 +78,9 @@ export function GroupPage() {
 
 /**
  * The group's header across the page, then its tabs. The Posts tab holds the feed in a reading
- * column, with what the group is about and who's in it beside it from 1280px (`GroupAside`, a
- * second place for the About and Members tabs, so not rendered below that). About and Members
- * take the page's whole width.
+ * column under the tabs' start, with what the group is about above who's in it in a narrower
+ * column at the header's end from 1280px (`GroupAside`, a second place for the About and Members
+ * tabs, so not rendered below that). About and Members take the page's whole width.
  */
 function GroupView({group}: {group: Group}) {
   const {tab = 'posts'} = useSearch({from: '/shell/groups/$id'});

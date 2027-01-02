@@ -18,7 +18,7 @@ import {GroupAside, PostGroupAside} from './GroupAside';
 
 const MEMBERS = 'GET /api/v1/groups/:id/members';
 
-// The classes of the readable measure (`measure()`, 66ch), leaving out the style's marker class.
+// The classes of the readable measure (`measure()`, 72ch), leaving out the style's marker class.
 const MEASURE = style({...measure()})
   .split(/\s+/)
   .filter(name => name !== '' && !name.startsWith('-macro'));

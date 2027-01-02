@@ -10,7 +10,7 @@ import {measure} from '../ui/layout' with {type: 'macro'};
 // between blocks. Code is Geist Mono at 12px (global.css).
 //
 // Text blocks (paragraphs, headings, quotes and lists) keep a readable line length, the measure
-// (`measure()`, 66ch), wherever the text sits: a post, a comment, a chat message, release notes
+// (`measure()`, 72ch), wherever the text sits: a post, a comment, a chat message, release notes
 // or a moderation case's snapshot. Code blocks and dividers take the whole width.
 
 const blocks = style({
