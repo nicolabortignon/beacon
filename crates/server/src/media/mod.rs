@@ -110,8 +110,9 @@ struct Inner {
     image_slots: Arc<Semaphore>,
     /// [`PROBES_AT_ONCE`].
     probe_slots: Arc<Semaphore>,
-    /// The media worker, which reads and decodes every image.
-    worker: Worker,
+    /// The media worker, which reads and decodes every image: none when the server's own path,
+    /// next to which it's looked for, can't be found and none was given.
+    worker: Option<Worker>,
     /// Uploads in progress, by the account sending them.
     uploads_by_person: Mutex<HashMap<Uuid, usize>>,
     /// Images waiting or processing, by the account that uploaded them.
@@ -137,7 +138,7 @@ impl Media {
                 )),
                 image_slots: Arc::new(Semaphore::new(IMAGES_AT_ONCE)),
                 probe_slots: Arc::new(Semaphore::new(PROBES_AT_ONCE)),
-                worker: Worker::next_to_server(),
+                worker: Worker::next_to_server().ok(),
                 uploads_by_person: Mutex::new(HashMap::new()),
                 queued_images: Mutex::new(HashMap::new()),
                 image_wait: UPLOAD_IMAGE_WAIT,
@@ -175,7 +176,7 @@ impl Media {
     /// default limits: `BEACON_MEDIA_WORKER` and `BEACON_MEDIA_WORKER_MEMORY_MB`, and tests. Call
     /// before sharing.
     pub fn with_worker(mut self, worker: Worker) -> Self {
-        self.inner_mut().worker = worker;
+        self.inner_mut().worker = Some(worker);
         self
     }
 
@@ -341,8 +342,8 @@ impl Media {
     }
 
     /// The media worker, which reads and decodes every image.
-    pub fn worker(&self) -> &Worker {
-        &self.inner.worker
+    pub fn worker(&self) -> Option<&Worker> {
+        self.inner.worker.as_ref()
     }
 
     /// How long an uploaded image may wait for its turn: [`UPLOAD_IMAGE_WAIT`].

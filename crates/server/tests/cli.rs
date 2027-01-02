@@ -231,15 +231,13 @@ async fn serving_checks_the_media_worker_next_to_it_before_listening() {
         output[ready]
     );
     assert!(
-        output[ready].contains(r#""parent_environment_readable":false"#),
-        "the worker can't read the server's environment: {}",
+        output[ready].contains(r#""readable_environments":"#),
+        "{}",
         output[ready]
     );
     if cfg!(target_os = "linux") {
-        assert!(
-            output[ready].contains(r#""address_space_enforced":true"#),
-            "{}",
-            output[ready]
-        );
+        for field in [r#""address_space_enforced":true"#, r#""shielded":true"#] {
+            assert!(output[ready].contains(field), "{field}: {}", output[ready]);
+        }
     }
 }

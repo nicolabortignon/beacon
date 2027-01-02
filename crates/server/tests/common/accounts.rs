@@ -158,7 +158,7 @@ pub fn test_media(root: &Path) -> Media {
 
 /// The media worker cargo built for these tests, with the default limits.
 pub fn test_worker() -> Worker {
-    Worker::new(env!("CARGO_BIN_EXE_beacon-media-worker"))
+    Worker::new(env!("CARGO_BIN_EXE_beacon-media-worker")).expect("cargo gives an absolute path")
 }
 
 #[derive(Debug, sqlx::FromRow)]

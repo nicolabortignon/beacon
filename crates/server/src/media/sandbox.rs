@@ -17,6 +17,7 @@
 
 use std::fs::File;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
@@ -24,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use beacon_media::worker::{
     self, CheckReport, Expected, IMAGE_VARIANTS, Job, Limits, OPEN_FILES, Operation, ProtocolError,
-    Response,
+    Response, answer_limit,
 };
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -39,7 +40,8 @@ pub const WORKER_NAME: &str = "beacon-media-worker";
 /// an image the budget lets through.
 pub const DEFAULT_MEMORY: u64 = 1024 * MIB;
 /// Address space a worker gets beyond its input and the memory its image needs: the program, its
-/// stack and the allocator's slack.
+/// stack and the allocator's slack. A decode also gets a quarter of its image's estimate on top
+/// (see [`Worker::limits`]).
 pub const PROCESS_ALLOWANCE: u64 = 128 * MIB;
 /// How much longer than an image's deadline its worker may take before it's killed: the worker
 /// checks the deadline itself, between steps, and answers "too slow" in time when it can.
@@ -69,25 +71,28 @@ pub struct Worker {
 
 impl Worker {
     /// The worker at `path`, with the default limits. A relative path is taken from the current
-    /// directory now: the worker runs in `/`, and is never looked for on a `PATH`.
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        let path = path.into();
-        Self {
-            path: std::path::absolute(&path).unwrap_or(path),
+    /// directory now, or refused if there's none: the worker runs in `/`, and is never looked for
+    /// on a `PATH`.
+    pub fn new(path: impl Into<PathBuf>) -> io::Result<Self> {
+        Ok(Self {
+            path: std::path::absolute(path.into())?,
             memory: DEFAULT_MEMORY,
             probe_time: PROBE_TIME,
             grace: DECODE_GRACE,
-        }
+        })
     }
 
     /// `beacon-media-worker` next to the running executable, as the image has it
-    /// (`/app/beacon-media-worker`).
-    pub fn next_to_server() -> Self {
-        let path = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join(WORKER_NAME)))
-            .unwrap_or_else(|| PathBuf::from(WORKER_NAME));
-        Self::new(path)
+    /// (`/app/beacon-media-worker`), or an error if the executable's path can't be found.
+    pub fn next_to_server() -> io::Result<Self> {
+        let exe = std::env::current_exe()?;
+        let dir = exe.parent().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} has no directory", exe.display()),
+            )
+        })?;
+        Self::new(dir.join(WORKER_NAME))
     }
 
     /// Caps every worker's address space at `bytes` (`BEACON_MEDIA_WORKER_MEMORY_MB`).
@@ -113,11 +118,28 @@ impl Worker {
         self.memory
     }
 
-    /// Runs the worker's `check` and makes sure it's contained: an empty environment, descriptors
-    /// 0 to 2 only, `/` as its directory, and limits at least as strict as it was given. The
-    /// server refuses to start otherwise.
+    /// Runs the worker's `check` and makes sure it's contained: a file only its owner can change,
+    /// an empty environment, descriptors 0 to 2 only, `/` as its directory, limits at least as
+    /// strict as it was given, and PID 1's environment out of its reach. The server refuses to
+    /// start otherwise.
     pub async fn check(&self) -> Result<WorkerCheck, WorkerError> {
         let started = Instant::now();
+        let mode = std::fs::metadata(&self.path)
+            .map_err(|source| WorkerError::Spawn {
+                path: self.path.clone(),
+                source,
+            })?
+            .permissions()
+            .mode();
+        if mode & 0o022 != 0 {
+            let error = WorkerError::Uncontained(format!(
+                "{} can be changed by users other than its owner (mode {:o})",
+                self.path.display(),
+                mode & 0o7777
+            ));
+            tracing::error!(%error, "the media worker isn't contained");
+            return Err(error);
+        }
         let limits = Limits {
             address_space: CHECK_MEMORY.min(self.memory),
             cpu_seconds: cpu_seconds(self.probe_time),
@@ -176,26 +198,32 @@ impl Worker {
     }
 
     /// An image cleaned by a worker: decoded and encoded again as `full`, `large` and `thumb`,
-    /// within `deadline`, in an address space sized by `memory_estimate` (from its probe).
+    /// within `deadline`, in an address space sized by its probe's `dimensions`. Its answer may be
+    /// at most what such an image can legitimately come to (`answer_limit`).
     pub(crate) async fn process(
         &self,
         input: Input,
         format: ImageFormat,
-        memory_estimate: u64,
+        dimensions: &Dimensions,
         deadline: Duration,
     ) -> Result<Result<ProcessedImage, MediaError>, WorkerError> {
         let time = deadline.saturating_add(self.grace);
-        let limits = self.limits(input.len(), memory_estimate, time);
+        let estimate = dimensions.memory_estimate;
+        let limits = self.limits(input.len(), estimate.saturating_add(estimate / 4), time);
         let job = Job {
             operation: Operation::Image { format, deadline },
             input_bytes: input.len(),
             limits,
         };
+        let answer_cap = answer_limit(
+            dimensions.width,
+            dimensions.height,
+            dimensions.frames,
+            input.len(),
+            &IMAGE_VARIANTS,
+        );
         let expected = Expected::Processed(&IMAGE_VARIANTS);
-        match self
-            .run(&job, input, expected, limits.address_space, time)
-            .await?
-        {
+        match self.run(&job, input, expected, answer_cap, time).await? {
             Response::Processed(image) => Ok(Ok(image)),
             Response::Refused(error) => Ok(Err(error)),
             Response::Probed(_) | Response::Checked(_) => {
@@ -205,7 +233,9 @@ impl Worker {
     }
 
     /// A job's limits: its input, its memory and [`PROCESS_ALLOWANCE`] of address space, at most
-    /// [`Worker::memory`]; and CPU for `time`, rounded up, plus a second.
+    /// [`Worker::memory`]; and CPU for `time`, rounded up, plus a second. A decode's memory is its
+    /// estimate and a quarter more: the estimates were measured as heap on macOS, and an
+    /// address-space limit counts everything mapped, under musl's allocator.
     fn limits(&self, input: u64, memory: u64, time: Duration) -> Limits {
         Limits {
             address_space: input
@@ -293,7 +323,13 @@ impl Worker {
             }
         };
         let reading = async {
+            // Exactly as much as may be read: it never grows past it, or doubles on the way.
             let mut answer = Vec::new();
+            answer
+                .try_reserve_exact(
+                    usize::try_from(answer_cap.saturating_add(1)).unwrap_or(usize::MAX),
+                )
+                .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
             (&mut stdout)
                 .take(answer_cap.saturating_add(1))
                 .read_to_end(&mut answer)
@@ -348,7 +384,7 @@ impl Worker {
             Ended::Exited(status, _) if !status.success() => {
                 Err(WorkerError::Failed { status, stderr })
             }
-            Ended::Exited(_, answer) => worker::decode(&answer, expected)
+            Ended::Exited(_, answer) => worker::decode(answer, expected)
                 .map_err(|reason| WorkerError::Malformed { reason, stderr }),
         }
     }
@@ -377,7 +413,10 @@ fn uncontained(report: &CheckReport, limits: &Limits) -> Vec<String> {
             report.environment
         ));
     }
-    if report.descriptors != 3 {
+    // On macOS, a server that has looked up a host name passes on the network library's
+    // control socket to every child; the worker refuses to run with an extra descriptor only on
+    // Linux, where nothing of the kind is left open.
+    if report.descriptors != 3 && cfg!(target_os = "linux") {
         problems.push(format!(
             "it has {} descriptors open, not 3",
             report.descriptors
@@ -403,6 +442,16 @@ fn uncontained(report: &CheckReport, limits: &Limits) -> Vec<String> {
     if cfg!(target_os = "linux") {
         over("address space", report.address_space, limits.address_space);
         over("process", report.processes, 0);
+    }
+    // In a container PID 1 should be the server itself, out of reach. An init process in its
+    // place (Compose's `init: true`) keeps the server's environment, its database URL included,
+    // where a worker can read it.
+    if report.pid_one_environment_readable {
+        problems.push(format!(
+            "it can read PID 1's environment, which may hold the server's secrets (readable: {}); \
+             run Beacon as its container's first process, without `init: true`",
+            report.readable_processes
+        ));
     }
     problems
 }
@@ -519,7 +568,7 @@ mod tests {
 
         /// The script as a worker, with time to spare on a busy machine.
         fn worker(&self) -> Worker {
-            Worker::new(self.dir.path().join(WORKER_NAME))
+            Worker::new(self.dir.path().join(WORKER_NAME)).unwrap()
         }
 
         /// The script as a worker that gets half a second.
@@ -649,7 +698,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_that_isnt_there_is_the_servers_fault() {
-        let worker = Worker::new("/nonexistent/beacon-media-worker");
+        let worker = Worker::new("/nonexistent/beacon-media-worker").unwrap();
         let error = probe(&worker, bytes(10)).await.unwrap_err();
         assert!(matches!(error, WorkerError::Spawn { .. }), "{error:?}");
         assert!(error.is_servers_fault());
@@ -684,23 +733,23 @@ printf 'BMW1\003\005\004\000%04d' "$n""#,
     fn a_relative_path_is_taken_from_where_the_server_starts() {
         let here = std::env::current_dir().unwrap();
         assert_eq!(
-            Worker::new("bin/beacon-media-worker").path(),
+            Worker::new("bin/beacon-media-worker").unwrap().path(),
             here.join("bin/beacon-media-worker")
         );
         assert_eq!(
-            Worker::new(WORKER_NAME).path(),
+            Worker::new(WORKER_NAME).unwrap().path(),
             here.join(WORKER_NAME),
             "not looked for on a PATH"
         );
         assert_eq!(
-            Worker::new("/app/beacon-media-worker").path(),
+            Worker::new("/app/beacon-media-worker").unwrap().path(),
             Path::new("/app/beacon-media-worker")
         );
     }
 
     #[test]
     fn limits_follow_the_job_within_the_cap() {
-        let worker = Worker::new("w").with_memory(1024 * MIB);
+        let worker = Worker::new("w").unwrap().with_memory(1024 * MIB);
         assert_eq!(
             worker.limits(10 * MIB, 100 * MIB, Duration::from_secs(20)),
             Limits {
@@ -737,7 +786,9 @@ printf 'BMW1\003\005\004\000%04d' "$n""#,
             descriptors: 3,
             working_directory: "/".to_owned(),
             address_space_enforced: true,
-            parent_environment_readable: false,
+            pid_one_environment_readable: false,
+            readable_environments: 0,
+            readable_processes: String::new(),
         }
     }
 
@@ -767,17 +818,127 @@ printf 'BMW1\003\005\004\000%04d' "$n""#,
             open_files: 1024,
             ..contained()
         };
+        let mut expected = vec![
+            "it sees 2 environment variables",
+            "it has 5 descriptors open, not 3",
+            "its working directory is \"/app\"",
+            "its CPU limit is 7, over 6",
+            "its core dump limit is 18446744073709551615, over 0",
+            "its file size limit is 1, over 0",
+            "its open files limit is 1024, over 16",
+        ];
+        if !cfg!(target_os = "linux") {
+            // macOS passes its network library's control socket on (see `uncontained`).
+            expected.remove(1);
+        }
+        assert_eq!(uncontained(&leaky, &limits), expected);
+        let beside_an_init = CheckReport {
+            pid_one_environment_readable: true,
+            readable_environments: 1,
+            readable_processes: "1 (docker-init)".to_owned(),
+            ..contained()
+        };
         assert_eq!(
-            uncontained(&leaky, &limits),
+            uncontained(&beside_an_init, &limits),
             [
-                "it sees 2 environment variables",
-                "it has 5 descriptors open, not 3",
-                "its working directory is \"/app\"",
-                "its CPU limit is 7, over 6",
-                "its core dump limit is 18446744073709551615, over 0",
-                "its file size limit is 1, over 0",
-                "its open files limit is 1024, over 16",
+                "it can read PID 1's environment, which may hold the server's secrets \
+                 (readable: 1 (docker-init)); run Beacon as its container's first process, \
+                 without `init: true`"
             ]
+        );
+        let beside_a_shell = CheckReport {
+            readable_environments: 1,
+            readable_processes: "4242 (zsh)".to_owned(),
+            ..contained()
+        };
+        assert!(
+            uncontained(&beside_a_shell, &limits).is_empty(),
+            "other processes are logged, not refused"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_worker_others_can_change_fails_its_check() {
+        let script = Script::new(TOO_SLOW);
+        let path = script.dir.path().join(WORKER_NAME);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o775)).unwrap();
+
+        let error = script.worker().check().await.unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "the media worker isn't contained: {} can be changed by users other than its \
+                 owner (mode 775)",
+                path.display()
+            )
+        );
+        assert!(error.is_servers_fault());
+    }
+
+    #[test]
+    fn a_worker_path_that_cant_be_made_absolute_is_refused() {
+        assert!(Worker::new("").is_err());
+    }
+
+    #[tokio::test]
+    async fn stdout_and_stderr_flooded_together_are_cut_off() {
+        let script = Script::new(
+            "trap '' PIPE\nwhile :; do echo 0123456789abcdef; echo noise noise noise >&2; done",
+        );
+        let error = probe(&script.worker(), bytes(10)).await.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                WorkerError::TooMuchOutput {
+                    cap: SMALL_ANSWER,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert!(error.stderr().len() <= STDERR_KEPT);
+        assert!(error.stderr().starts_with("noise noise noise\n"));
+    }
+
+    /// A 64 × 48 PNG and its dimensions, as a probe reads them.
+    fn small_png() -> (Vec<u8>, Dimensions) {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 64, 48);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[90; 64 * 48 * 3]).unwrap();
+        writer.finish().unwrap();
+        let dimensions = beacon_media::probe(&png, ImageFormat::Png).unwrap();
+        (png, dimensions)
+    }
+
+    #[tokio::test]
+    async fn a_decode_answer_may_be_as_large_as_its_image_can_come_to_and_no_larger() {
+        let (png, dimensions) = small_png();
+        let limit = answer_limit(64, 48, 1, png.len() as u64, &IMAGE_VARIANTS);
+        assert!(limit < 4 * MIB, "a small image's answer is small: {limit}");
+        let png = &png;
+        let answer = |bytes: u64| async move {
+            let script = Script::new(&format!("exec /usr/bin/head -c {bytes} /dev/zero"));
+            let input = Input::Bytes(Bytes::from(png.clone()));
+            script
+                .worker()
+                .process(input, ImageFormat::Png, &dimensions, Duration::from_secs(5))
+                .await
+        };
+
+        let at_the_limit = answer(limit).await.unwrap_err();
+        let over_it = answer(limit + 1).await.unwrap_err();
+
+        assert!(
+            matches!(at_the_limit, WorkerError::Malformed { .. }),
+            "read whole, then refused as nonsense: {at_the_limit:?}"
+        );
+        assert!(
+            matches!(over_it, WorkerError::TooMuchOutput { cap, .. } if cap == limit),
+            "{over_it:?}"
         );
     }
 }

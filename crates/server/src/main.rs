@@ -40,6 +40,14 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    // First of all, for every command: out of reach of other processes of this user (a media
+    // worker a decoder bug has taken over), which otherwise could read this process's `/proc`
+    // files, its environment and the database URL in it among them. Health checks too: they
+    // run with the container's environment.
+    if let Err(error) = beacon_media::worker::shield_server() {
+        eprintln!("beacon-server: can't keep this process out of other processes' reach: {error}");
+        return ExitCode::FAILURE;
+    }
     let command = Cli::parse().command.unwrap_or(Command::Serve);
     match run(command) {
         Ok(code) => code,
@@ -97,6 +105,12 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
                 eprintln!("unhealthy: {error}");
                 return Ok(ExitCode::FAILURE);
             }
+            // Docker keeps this in the container's health log, where it shows the check ran out
+            // of media workers' reach.
+            println!(
+                "{}",
+                healthcheck::healthy_line(beacon_media::worker::shielded())
+            );
         }
     }
     Ok(ExitCode::SUCCESS)

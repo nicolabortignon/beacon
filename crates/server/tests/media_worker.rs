@@ -9,11 +9,13 @@
 mod common;
 
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
-use beacon_media::worker::OPEN_FILES;
+use beacon_media::ImageFormat;
+use beacon_media::worker::{Job, Limits, OPEN_FILES, Operation};
 use beacon_server::AppState;
 use beacon_server::media::PROCESSING_BUDGET;
 use beacon_server::media::sandbox::{WORKER_NAME, Worker, WorkerError};
@@ -38,15 +40,17 @@ async fn the_worker_sees_no_environment_no_other_descriptors_and_its_limits() {
 
     let report = check.report;
     assert_eq!(report.environment, 0);
-    assert_eq!(report.descriptors, 3, "stdin, stdout and stderr only");
+    assert_descriptors(report.descriptors);
     assert_eq!(report.working_directory, "/");
     assert_eq!(report.core_bytes, 0);
     assert_eq!(report.file_bytes, 0);
     assert_eq!(report.open_files, OPEN_FILES);
     assert_eq!(report.cpu_seconds, 6, "the 5 s of a check, plus one");
+    assert!(!report.pid_one_environment_readable);
     assert!(
-        !report.parent_environment_readable,
-        "nor can it read this process's environment through /proc"
+        !lists(&report.readable_processes, std::process::id()),
+        "nor can it read this process's environment through /proc: {}",
+        report.readable_processes
     );
     if cfg!(target_os = "linux") {
         assert_eq!(report.address_space, 128 * MIB);
@@ -56,9 +60,117 @@ async fn the_worker_sees_no_environment_no_other_descriptors_and_its_limits() {
     assert!(check.took < Duration::from_secs(5), "{:?}", check.took);
 }
 
+/// stdin, stdout and stderr only. On macOS, once this process has looked up a host name (the
+/// database tests do), Apple's network library has a control socket open without close-on-exec,
+/// which every child gets: one more there. On Linux the worker won't even run with it.
+fn assert_descriptors(descriptors: u32) {
+    if cfg!(target_os = "linux") {
+        assert_eq!(descriptors, 3, "stdin, stdout and stderr only");
+    } else {
+        assert!((3..=4).contains(&descriptors), "{descriptors}");
+    }
+}
+
+/// Whether a check's list of processes whose environment it could read names `pid`.
+fn lists(readable_processes: &str, pid: u32) -> bool {
+    readable_processes
+        .split(", ")
+        .any(|process| process.starts_with(&format!("{pid} (")))
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_worker_gets_none_of_a_running_servers_descriptors(db: PgPool) {
+    // What a running server has open: database connections, a listening socket, a spooled upload.
+    let app = TestApp::new(db.clone());
+    let _owner = app.organisation().await;
+    let _connection = db.acquire().await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut spooled = tempfile::NamedTempFile::new().unwrap();
+    std::io::Write::write_all(&mut spooled, &phone_photo(64, 48, 1)).unwrap();
+
+    let check = test_worker()
+        .check()
+        .await
+        .expect("the worker is contained");
+
+    assert_descriptors(check.report.descriptors);
+    drop((listener, spooled));
+}
+
+#[tokio::test]
+async fn a_worker_out_of_cpu_time_is_stopped_by_its_limit() {
+    // The real worker, asked to clean a photo with a second of CPU time and a minute of deadline:
+    // a debug build takes several seconds of CPU over it.
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("photo.jpg");
+    std::fs::write(&photo, phone_photo(3000, 2000, 1)).unwrap();
+    let job = Job {
+        operation: Operation::Image {
+            format: ImageFormat::Jpeg,
+            deadline: Duration::from_secs(60),
+        },
+        input_bytes: std::fs::metadata(&photo).unwrap().len(),
+        limits: Limits {
+            address_space: 1024 * MIB,
+            cpu_seconds: 1,
+        },
+    };
+    let started = Instant::now();
+
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_beacon-media-worker"))
+        .args(job.to_args())
+        .env_clear()
+        .current_dir("/")
+        .stdin(std::fs::File::open(&photo).unwrap())
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+
+    assert_eq!(status.signal(), Some(24), "SIGXCPU: {status:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// Linux only: there `/proc` would show a health check's environment, were it not shielded.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_running_health_check_is_out_of_a_workers_reach() {
+    // A "server" that takes the health check's connection and never answers: it waits up to 3 s.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut health_check = std::process::Command::new(env!("CARGO_BIN_EXE_beacon-server"))
+        .arg("healthcheck")
+        .env("BEACON_BIND", format!("127.0.0.1:{port}"))
+        .env(
+            "BEACON_DATABASE_URL",
+            "postgres://beacon:secret@postgres:5432/beacon",
+        )
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // Connected: well past the first line of its `main`.
+    let (_connection, _) = listener.accept().await.unwrap();
+    beacon_media::worker::shield_server().unwrap();
+
+    let report = test_worker().check().await.unwrap().report;
+
+    assert!(
+        !lists(&report.readable_processes, health_check.id()),
+        "{}",
+        report.readable_processes
+    );
+    health_check.kill().unwrap();
+    health_check.wait().unwrap();
+}
+
 #[tokio::test]
 async fn a_worker_that_isnt_there_fails_its_check() {
-    let worker = Worker::new("/nonexistent/beacon-media-worker");
+    let worker = Worker::new("/nonexistent/beacon-media-worker").unwrap();
 
     let error = worker.check().await.unwrap_err();
 
@@ -79,14 +191,20 @@ async fn a_worker_that_isnt_contained_fails_its_check() {
     report.extend_from_slice(&4u16.to_le_bytes());
     report.extend_from_slice(b"/tmp");
     report.extend_from_slice(&[1, 0]);
+    report.extend_from_slice(&0u32.to_le_bytes());
+    report.extend_from_slice(&0u16.to_le_bytes());
     let worker = script(dir.path(), &printf(&report));
 
     let error = worker.check().await.unwrap_err();
 
+    let descriptors = if cfg!(target_os = "linux") {
+        "it has 4 descriptors open, not 3; "
+    } else {
+        ""
+    };
     assert_eq!(
         error.to_string(),
-        "the media worker isn't contained: it has 4 descriptors open, not 3; \
-         its working directory is \"/tmp\""
+        format!("the media worker isn't contained: {descriptors}its working directory is \"/tmp\"")
     );
 }
 
@@ -96,7 +214,9 @@ fn script(dir: &Path, body: &str) -> Worker {
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     // Headers get time to spare on a busy machine; a decode gets its deadline and half a second.
-    Worker::new(path).with_times(Duration::from_secs(10), Duration::from_millis(500))
+    Worker::new(path)
+        .unwrap()
+        .with_times(Duration::from_secs(10), Duration::from_millis(500))
 }
 
 /// A `printf` that writes `bytes`, in octal escapes.
@@ -215,8 +335,8 @@ async fn an_image_whose_worker_fails_is_refused_and_the_server_carries_on(db: Pg
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_server_whose_worker_is_missing_answers_500_not_a_refusal(db: PgPool) {
     let root = tempfile::tempdir().unwrap();
-    let media =
-        test_media(root.path()).with_worker(Worker::new("/nonexistent/beacon-media-worker"));
+    let media = test_media(root.path())
+        .with_worker(Worker::new("/nonexistent/beacon-media-worker").unwrap());
     let app = TestApp::with_state(AppState::for_tests().with_media(media), db);
     let _owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;

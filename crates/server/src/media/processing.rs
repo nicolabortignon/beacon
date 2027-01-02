@@ -24,7 +24,7 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 use super::pipeline::{Dimensions, ImageFormat, ImageLimits, MediaError, ProcessedImage};
-use super::sandbox::{Input, WorkerError};
+use super::sandbox::{Input, Worker, WorkerError};
 use super::{BUSY_RETRY, Media, PROCESSING_BUDGET, QueuedImage};
 use crate::http::ApiError;
 
@@ -83,8 +83,10 @@ impl From<NotCleaned> for ApiError {
     }
 }
 
-/// The answer to an image `beacon-media` refused: `validation_failed` on `file` with the plan's
-/// words, or a 500 for [`MediaError::Internal`], which is a bug rather than the file's fault.
+/// The answer to an image the worker refused: `validation_failed` on `file` with the plan's words.
+/// [`MediaError::Internal`] is a bug in the pipeline rather than the file's fault, so it's logged
+/// as an error, but it's still answered as an image that couldn't be processed: it comes from a
+/// worker, which a hostile image may have taken over, and mustn't be able to make 500s.
 pub(crate) fn refused(error: MediaError) -> ApiError {
     let message = match &error {
         MediaError::TooSlow => {
@@ -97,10 +99,9 @@ pub(crate) fn refused(error: MediaError) -> ApiError {
         | MediaError::TooManyFrames { .. }
         | MediaError::AnimationTooLarge { .. }
         | MediaError::Unreadable { .. } => error.to_string(),
-        MediaError::Internal { .. } => {
-            return ApiError::Internal(
-                anyhow::Error::new(error).context("the image pipeline failed"),
-            );
+        MediaError::Internal { reason } => {
+            tracing::error!(%reason, "the image pipeline failed on an image");
+            NOT_PROCESSED.to_owned()
         }
     };
     ApiError::invalid("file", &message)
@@ -147,14 +148,12 @@ pub(crate) async fn clean_file(
     limits.check(&dimensions).map_err(refused)?;
     let weight = weight(dimensions.memory_estimate, size)?;
     let deadline = media.image_deadline();
-    let worker = media.worker().clone();
+    let worker = worker(media)?;
     let cleaned = run_budgeted(media, weight, Some(wait_until), async move {
         // Dropped when the work ends, whether or not its client is still there.
         let _queued = queued;
         let input = Input::file(file.path(), size).map_err(NotCleaned::failed)?;
-        let cleaned = worker
-            .process(input, format, dimensions.memory_estimate, deadline)
-            .await;
+        let cleaned = worker.process(input, format, &dimensions, deadline).await;
         drop(file);
         cleaned
             .map_err(NotCleaned::Worker)?
@@ -182,15 +181,10 @@ pub(crate) async fn clean_bytes(
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let weight = weight(dimensions.memory_estimate, size)?;
     let deadline = media.image_deadline();
-    let worker = media.worker().clone();
+    let worker = worker(media)?;
     run_budgeted(media, weight, wait_until, async move {
         worker
-            .process(
-                Input::Bytes(bytes),
-                format,
-                dimensions.memory_estimate,
-                deadline,
-            )
+            .process(Input::Bytes(bytes), format, &dimensions, deadline)
             .await
             .map_err(NotCleaned::Worker)?
             .map_err(NotCleaned::Refused)
@@ -261,11 +255,20 @@ async fn probe(
         None => slot.await,
     }
     .map_err(NotCleaned::failed)?;
-    media
-        .worker()
+    worker(media)?
         .probe(input, format)
         .await
         .map_err(NotCleaned::Worker)
+}
+
+/// The media worker, or the server's failure if it has none.
+fn worker(media: &Media) -> Result<Worker, NotCleaned> {
+    media.worker().cloned().ok_or_else(|| {
+        NotCleaned::Failed(anyhow::anyhow!(
+            "there's no media worker: the server's own path, next to which it's looked for, \
+             can't be found"
+        ))
+    })
 }
 
 /// The image's dimensions from its header. JPEG, PNG and WebP headers come first in the file, so
@@ -288,7 +291,7 @@ async fn dimensions(
             Err(_) => {}
         }
     }
-    let worker = media.worker().clone();
+    let worker = worker(media)?;
     let (file, queued, probed) = run_budgeted(media, size, Some(wait_until), async move {
         let probed = match Input::file(file.path(), size) {
             Ok(input) => match worker.probe(input, format).await {
@@ -342,7 +345,7 @@ mod tests {
         let path = dir.path().join(WORKER_NAME);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Worker::new(path)
+        Worker::new(path).unwrap()
     }
 
     /// A `printf` that writes `bytes`, in octal escapes.
@@ -538,8 +541,44 @@ mod tests {
         assert!(matches!(gave_up, Err(NotCleaned::NoRoom)), "{gave_up:?}");
     }
 
+    #[tokio::test]
+    async fn a_header_read_is_killed_when_its_client_goes() {
+        let root = tempfile::tempdir().unwrap();
+        let workers = tempfile::tempdir().unwrap();
+        let pid_file = workers.path().join("pid");
+        let worker = script(
+            &workers,
+            &format!("echo $$ > '{}'\nexec /bin/sleep 60", pid_file.display()),
+        );
+        let media = media(&root).with_worker(worker);
+        let reading = tokio::spawn({
+            let media = media.clone();
+            async move { clean_bytes(&media, b"GIF89a".to_vec(), ImageFormat::Gif, None).await }
+        });
+        until(|| std::fs::read_to_string(&pid_file).is_ok_and(|pid| pid.ends_with('\n'))).await;
+        let pid = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .to_owned();
+
+        // The client goes away: its request's future, and the header read in it, are dropped.
+        reading.abort();
+        assert!(reading.await.unwrap_err().is_cancelled());
+
+        // Killed at once: gone, or a zombie until tokio reaps it.
+        let state = || {
+            let out = std::process::Command::new("/bin/ps")
+                .args(["-o", "stat=", "-p", &pid])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        until(|| state().is_empty() || state().starts_with('Z')).await;
+        assert_eq!(media.probe_slots().available_permits(), PROBES_AT_ONCE);
+    }
+
     #[test]
-    fn refusals_say_why_in_the_plans_words_and_bugs_are_500s() {
+    fn refusals_say_why_in_the_plans_words_even_for_bugs() {
         let message = |error: MediaError| match refused(error) {
             ApiError::Validation(errors) => errors[0].message.clone(),
             other => panic!("not a validation error: {other:?}"),
@@ -563,12 +602,13 @@ mod tests {
             }),
             "This image couldn't be read. Try another file."
         );
-        assert!(matches!(
-            refused(MediaError::Internal {
+        assert_eq!(
+            message(MediaError::Internal {
                 reason: "an encoder said no".to_owned()
             }),
-            ApiError::Internal(_)
-        ));
+            NOT_PROCESSED,
+            "logged as an error, but a worker mustn't be able to make 500s"
+        );
     }
 
     #[test]
