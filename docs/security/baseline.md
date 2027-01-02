@@ -19,8 +19,8 @@ The checklist of Beacon's security baseline: what each item requires, whether Be
 | Authorization and audit | 4 | 1 | 0 | 0 |
 | Secrets and logging | 5 | 0 | 1 | 0 |
 | Dependencies | 3 | 1 | 2 | 0 |
-| Deployment | 6 | 0 | 4 | 0 |
-| **Total** | **77** | **11** | **17** | **1** |
+| Deployment | 7 | 0 | 4 | 0 |
+| **Total** | **78** | **11** | **17** | **1** |
 
 The biggest gaps aren't code this branch should write: **nobody can change or reset a password**, **there's no TLS in front of staging**, and **the HTTP server has no header-read timeout**. All three are in [Follow-ups](#follow-ups), and in the list [before 0.1.0](#before-010).
 
@@ -233,7 +233,8 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | TLS: staging is reached over plain HTTP at `http://<nas>:8100`, so passwords and session cookies cross the LAN in clear text, and `Secure`, `__Host-` and HSTS stay off there | **follow-up** | Needs the owner: see [F3](#f3-tls-for-staging-and-production) | — |
 | When `BEACON_PUBLIC_URL` is set, requests for another `Host` are still answered (DNS rebinding can reach the unauthenticated endpoints; cookies don't follow, so no session is exposed) | follow-up | See [F8](#f8-deployment) | — |
 | Postgres runs with the image's defaults (its own user, no read-only filesystem) | follow-up | See [F8](#f8-deployment) | — |
-| Backups and a restore drill | follow-up | Hadar's backups item, not this checklist | — |
+| Backups: a full backup every night (the database, and the media consistent with it), checksummed, 7 daily, 4 weekly and 3 monthly kept, its last result in `beaconctl status`; no secrets in them (`.env` and the deploy key stay out); a restore that checks everything before it stops Beacon and keeps the data from before | met | `deploy/nas/backup/beacon-backup`, the `backup` and `restore` services in `deploy/nas/compose.yaml`, `beaconctl restore-backup` (Hadar backups, `docs/plans/2027-01-02-hadar-backups.md`) | `scripts/test/nas_test.sh` ("full backups", "beaconctl restore-backup") |
+| A restore drill, run and recorded; copies of the backups off the NAS | **follow-up** | Needs the owner: `docs/ops/restore-drill.md`, and `docs/ops/nas.md` (Copies off the NAS) | — |
 
 ## Verified in practice
 
@@ -263,6 +264,7 @@ The follow-ups to finish before the MVP, as the independent review of this branc
 3. **[F7](#f7-dependency-advisories), an advisory run** with `scripts/security/audit-deps.sh` before the release, and the mobile advisories its first run found dealt with (Aston).
 4. **[F4](#f4-http-server-timeouts-and-connection-limits), header timeouts and connection limits**, unless the production docs make a TLS reverse proxy mandatory (it then enforces them).
 5. **[F5](#f5-sign-in-activity)'s warning log**: a `warn` line when sign-in attempts from an address or to an account hit their limit, without the email. The sign-in activity table can follow later.
+6. **Backups and a restore drill.** The nightly full backups and the restore are built (Hadar backups); still needed from the owner: **run the restore drill** (`docs/ops/restore-drill.md`) and record it, and **set up a copy of `backups/full/` off the NAS**, with history (`docs/ops/nas.md`, Copies off the NAS). A backup on the NAS's own disks doesn't survive losing the NAS.
 
 ## Follow-ups
 

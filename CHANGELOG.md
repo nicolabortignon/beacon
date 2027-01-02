@@ -7,6 +7,17 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+The staging NAS now takes a full backup every night, the database and the photos and files together, and the owner has a restore to practise with (Hadar: backups and a restore drill).
+
+### Added
+- Nightly full backups on the NAS: a new `backup` service in the stack copies the database and the media into `backups/full/` at 02:30 UTC (`BEACON_BACKUP_TIME`), consistent with each other, with a checksum for every file, and keeps the newest of each of the last 7 days, 4 weeks and 3 months (`BEACON_BACKUP_KEEP_DAILY`, `_WEEKLY`, `_MONTHLY`). Unchanged photos are stored once across backups. A missed or failed backup is tried again; `beaconctl status` says when the last one worked, and warns when it's over 36 hours old, failed or isn't running.
+- `beaconctl full-backup` takes one now, and `beaconctl verify-backup <name>` checks one against its checksums.
+- Restoring a full backup: `scripts/restore-nas.sh <name>` from the Mac, or `beaconctl restore-backup <name>` on the NAS, asks you to type the backup's name, checks it and stages its database and media while Beacon keeps running, then swaps them in with Beacon stopped for about a minute. The data from before is kept: `beaconctl undo-restore <stamp> --yes` puts it back, `beaconctl discard-restore-leftovers --yes` frees the space.
+- `docs/ops/restore-drill.md`: a restore drill for the owner to run and record, and how to copy backups off the NAS (a backup on the NAS's own disks doesn't survive losing it).
+
+### Changed
+- The NAS stack files are now version 4: the updater waits for `scripts/deploy-nas.sh` to install them (with the backup service) before it deploys this release.
+
 ## [0.0.62] - 2027-01-02
 
 Images can go anywhere in a post: on the web, writers put them between paragraphs, where the text talks about them, and everyone sees them there, on the web and in the app (Mirfak).
