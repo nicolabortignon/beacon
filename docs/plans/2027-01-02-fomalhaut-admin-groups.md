@@ -264,7 +264,7 @@ Made by the coordinator (2027-01-02), plus what building it needed.
    - They **don't count** for the no-admin alert (`withoutAdmin`).
    - Members **can't post, join, ask to join, be added** or change anything there: `404`, the same as a group that doesn't exist.
    - **Archived groups can be deleted**, and restoring keeps them archived.
-   - **Announcements** in a deleted group don't count toward the three live at once (`live_count`), so a deleted group can't block publishing. Restoring may leave four live for a while; the limit only stops new ones.
+   - **Announcements** only exist in the company group (Markab), which can't be deleted, so none is ever in a deleted group. Their rows carry `deleted` in their facts all the same, so the one predicate would hide them.
    - A poll there that closes by itself at its time **tells nobody**, because the notify rule refuses deleted groups.
    - A post's **link-preview** job still fetches (nobody sees it, and a restored post shows its preview).
    - Sample data's removal deletes sample groups outright, deleted or not, as before.
@@ -301,21 +301,21 @@ Every read path that joins `groups`, `posts` or `group_members` was checked. I g
 | Comments, replies, reactions, polls, views, seen-by | `/posts/{id}/comments`, `/comments/{id}…`, `/reactions`, `/poll…`, `/views`, `/seen-by` | `engagement` targets' facts | same |
 | Saving, following, muting a post; the feed's seen marker | `/posts/{id}/save`, `/follow`, `/mute`; `POST /feed/seen` | `track_post`, `readable_by` | same |
 | Attachments | `GET /media/{id}` | `posts::load` + `readable_by` | `a_deleted_groups_attachments_are_not_served` |
-| Announcements: one, acknowledging, the report, unpublishing, ending | `/announcements/{id}…` | `AnnouncementRow.facts()` | `every_endpoint_answers_404_for_a_deleted_group` |
+| Announcements: one, acknowledging, the report, unpublishing, ending | `/announcements/{id}…` | `AnnouncementRow.facts()`; only in the company group, which can't be deleted | `policy.rs::every_group_rule_refuses_a_deleted_group` |
 | Home feed | `GET /feed` | `sql_group_live!` | `lists_and_feeds_leave_a_deleted_group_out` |
 | Your groups, discover | `GET /groups?scope=mine`, `discover` | `sql_group_live!` | same |
 | Hashtag feed, hashtag counts | `GET /hashtags/{tag}/posts`, `GET /hashtags` | `sql_can_read_posts!` | same |
 | Saved posts | `GET /me/saved` | `sql_can_read_posts!` | same |
-| Announcements list and pending | `GET /announcements`, `/announcements/pending` | `sql_can_read_posts!` | same |
-| The live announcement limit | `POST /announcements` | `sql_group_live!` in `live_count` | `a_deleted_groups_announcement_doesnt_count_toward_the_limit` |
+| Announcements list and pending | `GET /announcements`, `/announcements/pending` | `sql_can_read_posts!` (company group only, as above) | `policy.rs::the_sql_for_reading_posts_agrees_with_the_rule` |
 | Search: posts, comments, hashtags, groups; typeahead | `GET /search`, `/search/typeahead` | `sql_can_read_posts!`, `sql_can_see_group!` | `search_never_finds_a_deleted_group` |
 | Notifications and unread counts (mentions included) | `GET /me/notifications`, `/me/unread-counts` | `sql_notification_visible!` | `notifications_about_a_deleted_group_stop_showing` |
 | Notifications written while deleted (a poll closing by itself) | the `poll.notify_closed` job | `sql_notify!` | `a_poll_closing_in_a_deleted_group_tells_nobody` |
-| Realtime: its events; `notification.created` | the socket | `receive_group_events`, `notifications::showing` | `realtime_events.rs::a_deleted_groups_events_reach_nobody` |
+| Realtime: its events, replayed or live; `notification.created` | the socket | `receive_group_events`, `notifications::showing` | `realtime_events.rs::a_deleted_groups_events_reach_nobody`, `::a_poll_closing_in_a_deleted_group_is_heard_by_nobody` |
 | Realtime: members told of delete and restore | the socket | `membership.changed` | `realtime_events.rs::members_hear_a_group_deleted_and_restored` |
 | Restore brings it all back | every surface above | — | `restoring_brings_everything_back` |
-| The console: list, filters, no-admin count, actions on a deleted row | `/admin/groups…` | `sql_privacy_shows_group!`, `state` | `groups_admin.rs` (Tasks 3–5) |
-| The audit log's labels | `GET /admin/audit` | `sql_privacy_shows_group!` + `targetDeleted` | `audit_log.rs::a_deleted_groups_entries_keep_its_name` |
+| The console: list, filters, no-admin count, actions on a deleted row | `/admin/groups…` | `sql_privacy_shows_group!`, `state` | `groups_admin.rs::org_admins_delete_a_group_once_they_type_its_name`, `::restoring_brings_a_group_back_archived_if_it_was`, `::hidden_rows_and_the_company_group_are_never_deleted`, `::a_deleted_group_is_only_restored_and_counts_for_no_alert`, `::a_group_renamed_while_its_deletion_waits_is_kept`, `::an_admin_demoted_while_waiting_changes_no_group` |
+| The audit log's labels | `GET /admin/audit` | `sql_privacy_shows_group!` + `targetDeleted` | `audit_log.rs::a_deleted_groups_entries_keep_its_name_and_say_it_is_deleted` |
+| The SQL predicates themselves, deleted groups included | every list above | `sql_can_see_group!`, `sql_can_read_posts!`, `sql_notify!`, `sql_notification_visible!`, `sql_privacy_shows_group!` | `policy.rs::the_sql_for_*_agrees_with_the_rule` (each stores every kind of group, deleted or not) |
 | Link previews of its posts | shown only inside its posts | the post surfaces | (covered by the post tests) |
 | Mentions | shown only in its posts and in notifications | the post and notification surfaces | (covered) |
 
@@ -331,7 +331,7 @@ Every read path that joins `groups`, `posts` or `group_members` was checked. I g
 |---|---|---|---|
 | `see_group` (changed): a deleted group is `NotFound` to everyone, before privacy | | | |
 | `hidden_by_privacy(group, actor)` (new): a secret group they aren't in, deleted or not; the console's and the audit log's notion of hidden | | | |
-| `delete_group(group, actor)`: a group they can see (not hidden, not deleted) | ✓ | ✓ | `403` |
+| `delete_group(group, actor)`: a group they'd see by its privacy (deleting a deleted group changes nothing) | ✓ | ✓ | `403` |
 | … a hidden row | `404` | `404` | |
 | … the company group | `409 company_group` | | |
 | `restore_group(group, actor)`: a deleted group they'd see by its privacy | ✓ | ✓ | `403` |
@@ -423,7 +423,8 @@ The web labels them "Deleted a group" and "Restored a group".
   - **State filter:** the `Picker` "State" gains **Deleted** (Any state, Active, Archived, Deleted). "Any state" keeps meaning active and archived; its description doesn't change.
   - **A deleted row:**
     - its name isn't a link (its page is gone);
-    - the State cell is a negative `StatusLight` "Deleted", with when and by whom under it in Geist Mono 12px ("3 Jan 2027, 09:00 · Ana Lima");
+    - the State cell is a negative `StatusLight` "Deleted", with when and by whom under it in Geist Mono 12px ("2 Jan 2027, 10:15", then "by Ana Lima");
+    - with the Deleted state and no other filter, an empty list says "No deleted groups" / "Groups you delete appear here, and can be restored.";
     - its only action is **Restore…**.
   - **Delete…**, last in a live row's menu when `viewer.canDelete` (never on hidden rows or the company group), opens an `AlertDialog variant="destructive"`:
     - **Title and body:** "Delete Design?" / "Nobody will see it, its posts or its members any more, anywhere in Beacon. You can restore it from Admin › Groups."
