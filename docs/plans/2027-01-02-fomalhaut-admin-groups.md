@@ -540,7 +540,7 @@ The web labels them "Deleted a group" and "Restored a group".
    - Headers: `Cache-Control: no-cache` with an ETag, so browsers keep it but check each time (a cheap `304`), and a replaced or removed logo disappears at once rather than living on in a cache; `X-Content-Type-Options: nosniff`, the media endpoint's sandboxing CSP, `Cross-Origin-Resource-Policy: same-origin`.
    - `GET /setup` gains **`orgLogo`**: `{id, small, large}` (the paths of the 96 and 192 squares), or `null` before setup and when there's no logo.
 
-5. **The header belongs to Aston's shell.** A request on the board asks Aston to show the logo and the name from `GET /setup` in the header, on the sign-in, setup and invite screens (`AuthLayout`'s wordmark) and in the page title, falling back to the Beacon wordmark. It gives the exact shape and two `packages/core` helpers, `orgBrand` and `documentTitle` (Contracts). The admin page itself is mine; `routes/sign-in.tsx` is mine but its wordmark is `AuthLayout`'s, so nothing changes on the sign-in screen in this part.
+5. **The header belongs to Aston's shell.** A request on the board asks Aston to show the logo and the name from `GET /setup` in the header, on the sign-in, setup and invite screens (`AuthLayout`'s wordmark) and in the page title, falling back to the Beacon wordmark. It gives the exact shape and two `packages/core` helpers, `orgBrand` and `documentTitle` (Contracts). The admin page itself is mine; `routes/sign-in.tsx` is mine but its wordmark is `AuthLayout`'s. Aston built the shell side on `feature/fomalhaut-org-brand-shell`, merged into this branch so both ship in one release (Contracts: the shell).
 
 6. **Mobile** doesn't read `orgName` anywhere yet (no header name, no sign-in welcome), so the logo there is a follow-up rather than a cheap addition.
 
@@ -568,7 +568,7 @@ The logo's media row: `kind` `image`, `owner_id` whoever set it, `attached_at` s
 | Contract | Shape |
 |---|---|
 | Command line | `beacon-media-worker logo --format <jpeg\|png\|webp> --deadline-ms <n> --input-bytes <n> --memory-bytes <n> --cpu-seconds <n>`, like `image`. GIFs are refused (the server sends a still) |
-| Answer | Tag 2 (processed), with two variants: `large` then `thumb`, lossless WebP, exactly 192 × 192 and 96 × 96 (`LOGO_VARIANTS`). The server checks both are square at their size |
+| Answer | Tag 2 (processed), with two variants: `large` then `thumb`, lossless WebP, exactly 192 × 192 and 96 × 96 (`LOGO_VARIANTS`). The server checks both are square at their size, both WebP (`format`), and the answer not animated; a protocol test for each refusal |
 | Memory | `logo_memory_estimate`: the decode's estimate, an RGBA copy of the image and the two squares |
 | Answer cap | `answer_limit(192, 192, 1, input, &LOGO_VARIANTS)` |
 
@@ -630,10 +630,15 @@ The web labels it "Updated the organisation", under the audit log's "The organis
 
 - **Tab:** "Organisation" in `AdminLayout`'s tabs (`ADMIN_PAGES`), after Announcements, for owners and admins; address `/admin/organisation` (one route in `router.tsx`).
 - **Heading** "Organisation", described as "How your organisation appears in Beacon: its name and logo, in the header and on the sign-in screen."
-- **Name:** an S2 `Form` with a `TextField` "Organisation name" (required, described "Shown on the sign-in screen, in the header and in each page’s title."), and **Save** (`accent`, `isPending`). Server errors land on the field through `validationErrors`, and focus moves to it; success is a toast, "Organisation name saved". The `GET /setup` data is updated in place, so the composer and everything else show the new name at once.
+- **Name:** an S2 `Form` with a `TextField` "Organisation name" (required, `maxLength` 100 as the server checks, described "Shown on the sign-in screen, in the header and in each page’s title."), and **Save** (`accent`, `isPending`). Server errors land on the field through `validationErrors`, and focus moves to it; success is a toast, "Organisation name saved". The `GET /setup` data is updated in place, so the composer and everything else show the new name at once.
 - **Logo:** a `DropZone` (`isFilled` with a logo, `replaceMessage` "Drop an image to replace the logo") holding an `IllustratedMessage` ("Drag and drop your logo" / "Or choose one: PNG, JPEG, GIF or WebP, at least 96 pixels on its longest side. A square or wide logo on a transparent background works best.") and a `FileTrigger` **Choose image** button (accepting only those types). A file is uploaded (`uploadFile`, with its progress in a `ProgressBar`), checked for size from the upload's answer, then set as the logo. Errors show in a negative `InlineAlert` above the drop zone, with the server's words.
 - **Preview:** the current logo at both sizes (96 and 192 px squares, at their own sizes), once on a light background and once on a dark one (two S2 `Provider`s with `colorScheme`), labelled "Light theme" and "Dark theme", with the sizes in Geist Mono. Without a logo, the preview shows the Beacon wordmark with "No logo yet: Beacon’s wordmark shows instead."
 - **Remove logo…** (`secondary`), only with a logo: an `AlertDialog` (`destructive`), "Remove the logo?" / "Beacon’s wordmark shows in its place, in the header and on the sign-in screen. You can add a logo again at any time." → **Remove logo**; toast "Logo removed". Setting one: toast "Logo updated".
+
+### Web: the shell (Aston's, `feature/fomalhaut-org-brand-shell`)
+
+- **`app/OrgBrand.tsx`** (custom): the logo beside the name, or Beacon's wordmark without a logo; 32 px in the header (`AppShell`), 64 px in `AuthLayout`. S2 has no brand component and its `Image` doesn't fit (no `srcSet` beside `src`, a grey backdrop behind transparent logos, no way to drop a failed image; see the file). A plain `<img alt="">` with `srcSet` small 1× / large 2×, the box reserved, a failed logo dropped and the name kept; a long name cut short in the header (full name in `title`), wrapped on the sign-in screens.
+- **`app/DocumentTitle.tsx`:** every page title through `documentTitle(page, orgName)` ("Home · Example Ltd"), from `PageLayout`, `AuthLayout` and the routes that write their own titles. Both read `setupStatusQuery`, which the admin page updates, so a change shows at once.
 
 ### Spectrum
 
@@ -660,6 +665,7 @@ The web labels it "Updated the organisation", under the audit log's "The organis
 7. **Contract:** OpenAPI drift, `packages/api`, core types, helpers and contract checks, `AUDIT_ACTIONS`.
 8. **Web:** `lib/organisationAdmin.ts` and the page (name form, drop zone and choose button, progress, previews in both themes, remove with confirmation, toasts, errors, focus); the Admin tab; the audit label and kind.
 9. **Board request to Aston**, **changelog**, the full gate, then the board.
+10. **Security review fixes** (review of `c9eba76d`: merge, with nits): the logo is streamed (`ReaderStream`) with `Content-Length` and `Content-Disposition: inline`, as `/media` is; a failed change takes its logo back row first, only while the instance doesn't point at it (a commit whose answer was lost), and files only once the row has gone (unit tests); the worker's logo answer pinned to still WebPs; tests for an upload on a post refused, a demotion during setting and during removal, and an upload posted while its logo is made (kept); one-line fields refuse U+2028 and U+2029 (`validate`, for every caller); the name field's `maxLength`. Then Aston's shell merged in.
 
 ## Follow-ups (part 3)
 
@@ -667,3 +673,5 @@ The web labels it "Updated the organisation", under the audit log's "The organis
 - **Realtime:** an `organisation.updated` event so open apps pick up a new name or logo without reloading.
 - **Favicon and the web app manifest** from the logo (192 is the manifest's usual size).
 - **Comms admins** managing branding (granular roles), and F74's accent colour, within Spectrum's rules.
+- **A dark logo on the dark header:** a transparent logo drawn in dark colours can be hard to see in the dark theme. The admin page previews both themes; a second, dark-theme logo (or a backdrop chosen per logo) would solve it.
+- **Loading titles:** `ui/PageSkeletons.tsx`'s two loading titles still say "· Beacon" (Aston switches them after Hadar's polish).
