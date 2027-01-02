@@ -45,6 +45,7 @@ import { useUploadWait } from '@/lib/composer/useUploadWait';
 import { checkPoll, newPollDraft, pollDraftHasContent, pollDraftReducer, pollToSend, type PollDraft, type SentPoll } from '@/lib/engagement/pollBuilder';
 import { textStyleAt, type TextStyle, type ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
+import { focusForScreenReader } from '@/lib/feedback';
 import { audienceLine, privacyLabel } from '@/lib/groups';
 import { createPost, editPost, searchHashtags } from '@/lib/groupsApi';
 import { newIdempotencyKey } from '@/lib/idempotency';
@@ -438,7 +439,7 @@ export default function ComposeScreen() {
             />
           </ScrollView>
         ) : null}
-        <ComposerAttachments media={media} disabled={sending} />
+        <ComposerAttachments attachments={media.attachments} disabled={sending} onEmptied={() => focusForScreenReader(input.current)} />
         <ComposerLinkPreview linkPreview={media.linkPreview} />
         {check.problem !== null || check.counter !== null ? (
           <Text variant="meta" tone={check.problem !== null ? 'negative' : 'default'} accessibilityLiveRegion="polite">
@@ -482,7 +483,7 @@ export default function ComposeScreen() {
         style={{ borderTopWidth: theme.borderWidth[100], borderTopColor: colors.gray[200], backgroundColor: colors.backgroundLayer1, paddingBottom: insets.bottom > 0 ? 0 : spacing[50] }}
       >
         <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[column, { paddingHorizontal: spacing[200], gap: spacing[50] }]}>
-          <AttachButton media={media} disabled={(target.kind === 'ready' && !target.allowed) || sending} />
+          <AttachButton attachments={media.attachments} canAttach={media.canAttach} disabled={(target.kind === 'ready' && !target.allowed) || sending} />
           <ActionButton
             label="Text style"
             accessibilityValue={{ text: TEXT_STYLES.find(({ style }) => style === currentStyle)?.label ?? 'Mixed' }}

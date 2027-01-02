@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Send photos and files in chat in the mobile app (Bellatrix, part 3 of 9).
+
+### Added
+- Attach up to 10 photos and files to a chat message in the app, with "Add photos or files" (the photo library, the camera or a document), each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
+- Chat messages show their images in a grid that opens the image viewer, and their files as rows that download and open the share sheet. Chat images are kept in memory only, never saved on the device.
+- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" in the thread, and "Attachment" or "3 attachments" in the conversation list.
+
 ## [0.0.64] - 2027-01-02
 
 Sample data's made-up people have faces now: two thirds of them get a placeholder profile photo, so the directory, posts and chats look like a real organisation's (Canopus).
