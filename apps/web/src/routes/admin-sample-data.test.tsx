@@ -255,7 +255,11 @@ describe('admin: sample data', () => {
       expect(dialog.textContent).toContain(
         'Nothing real is deleted, except what real people did in sample groups or on sample ' +
           'posts: posts, comments, replies, reactions, votes and views, and memberships of and ' +
-          'requests to join sample groups.'
+          'requests to join sample groups, and one-to-one chats with sample people, with both ' +
+          'sides’ messages.'
+      );
+      expect(dialog.textContent).toContain(
+        'Sample people leave other group chats, with their messages.'
       );
       expect(dialog.textContent).toContain(
         'Real posts and comments that mention a sample person stay as they are.'
