@@ -7,6 +7,14 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Owners and admins can see the current deployment: what's running, what the server uses and stores, and how that has changed over the last hour to the last 90 days (Nunki).
+
+### Added
+- Admin › Deployment, "Current deployment": the version and commit, when it was deployed and how long it's been running; memory and CPU against their limits, threads and connections; the database's size, the media stored and the space left on the media volume; and how many people, groups, posts and chat messages there are. Figures a server can't read say "Not available here".
+- Charts of memory, CPU, database size, media stored, free space and realtime connections over 1 hour, 24 hours, 7, 30 or 90 days, each readable with the keyboard and summed up in words, with a table of every point as the alternative. The page refreshes every 30 seconds while it's open and visible.
+- The server measures itself once a minute, keeping minutes for 48 hours and hourly figures for 90 days, one server at a time.
+- The API: `GET /api/v1/admin/deployment?range=` (owners and admins; 30 a minute).
+
 ## [0.0.50] - 2027-01-02
 
 People who report something hear what came of it, authors hear when a moderator removes their post, comment or message, and a removed comment stays in its thread as "Removed by a moderator" with its replies (Eltanin, part 3 of 3).
