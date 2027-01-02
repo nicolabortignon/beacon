@@ -252,14 +252,17 @@ pin_start() {
   [[ "$(cut -f2 "$WORK/schema")" =~ ^[0-9]+$ ]] || fail "The database has no migrations recorded: it's empty or not Beacon's"
 }
 
-pin_alive() { [ -n "$PIN_PID" ] && kill -0 "$PIN_PID" 2> /dev/null; }
-
-pin_end() {
-  [ -n "$PIN_PID" ] || return 0
-  printf '%s\n' 'ROLLBACK;' '\q' >&7 2> /dev/null || true
+# pin_release: give the clean-up's lock back and end the session. Succeeds only if the session
+# still held the lock: if the server restarted or ended the session meanwhile, psql may still be
+# waiting on its input, but the unlock then finds no lock ("f"), or psql fails at it.
+pin_release() {
+  local rc=0
+  [ -n "$PIN_PID" ] || return 1
+  printf '%s\n' "\\o '$WORK/unlock'" "SELECT pg_advisory_unlock($CLEANUP_LOCK);" '\o' 'ROLLBACK;' '\q' >&7 2> /dev/null || true
   exec 7>&-
-  wait "$PIN_PID" 2> /dev/null || true
+  wait "$PIN_PID" 2> /dev/null || rc=$?
   PIN_PID=""
+  [ "$rc" = 0 ] && [ "$(cat "$WORK/unlock" 2> /dev/null)" = t ]
 }
 
 on_run_exit() {
@@ -453,8 +456,7 @@ cmd_run() {
   log "Copying the media${prev:+ (linking what backup $prev already has)}"
   copy_media "$PARTIAL" "$prev"
   # The clean-up stayed paused only if the session holding its lock lasted this long.
-  pin_alive || fail "The session holding the clean-up's lock ended before the media was copied, so the copy may have missed files: trying again later"
-  pin_end
+  pin_release || fail "The session holding the clean-up's lock ended before the media was copied (the server restarted or ended it), so the copy may have missed files: trying again later"
 
   {
     echo "name=$NAME"

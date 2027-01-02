@@ -13,6 +13,9 @@
 #   fail-second-rename
 #                     the next transaction of renames goes through, the one after fails
 #   pin-drop          the next pg_dump ends the backup's session, as a lost connection would
+#   pin-lost          the server ended the backup's session meanwhile: psql still runs, but the
+#                     unlock finds no lock (false)
+#   pin-disconnect    the connection broke meanwhile: psql fails at the unlock
 #   truncate-pgdump   the next pg_dump's file is cut short
 #   restore-loses-rows
 #                     pg_restore loads one row less than the dump has

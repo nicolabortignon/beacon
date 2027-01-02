@@ -118,6 +118,16 @@ while IFS= read -r line; do
       if [ "$n" = 0 ]; then printf '19.1\t\\N\n' >> "$out"; else printf '19.1\t%s\n' "$n" >> "$out"; fi
       ;;
     "COPY (SELECT n.nspname"*) tables_of "$(db_get "$dbname")" >> "$out" ;;
+    "SELECT pg_advisory_unlock("*)
+      key="${line#SELECT pg_advisory_unlock(}"; key="${key%);}"
+      if [ -e "$F/pin-disconnect" ]; then
+        echo "psql:<stdin>: server closed the connection unexpectedly" >&2
+        exit 2
+      fi
+      step "pin unlock $key"
+      # The server ended this session meanwhile (a restart, pg_terminate_backend): nothing to unlock.
+      if [ -e "$F/pin-lost" ] || [ "$key" != "$(cat "$F/pin-lock" 2> /dev/null)" ]; then echo f >> "$out"; else echo t >> "$out"; fi
+      ;;
     "COPY (SELECT pg_database_size(current_database())) TO STDOUT;")
       cat "$F/dbsize" 2> /dev/null >> "$out" || echo 100000 >> "$out"
       ;;
