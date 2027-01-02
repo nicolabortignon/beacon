@@ -187,8 +187,6 @@ interface PageLayoutBaseProps {
    * their own (a group's, a profile's). It must render `PageHeading`, the page's one h1.
    */
   header?: ReactNode;
-  /** @deprecated until Hadar's closing task: means `width="reading"`. */
-  isNarrow?: boolean;
   children?: ReactNode;
 }
 
@@ -227,7 +225,6 @@ export function PageLayout({
   width,
   breadcrumbs,
   header: customHeader,
-  isNarrow,
   aside,
   asideLabel,
   narrowAside,
@@ -235,7 +232,7 @@ export function PageLayout({
 }: PageLayoutProps) {
   // Columns as soon as `aside` is passed, even while it's `null`.
   const hasAside = aside !== undefined;
-  const contentWidth: PageWidth = width ?? (isNarrow ? 'reading' : 'full');
+  const contentWidth: PageWidth = width ?? 'full';
   const structure: PageStructure = hasAside ? 'columns' : contentWidth;
   const head = (
     <>

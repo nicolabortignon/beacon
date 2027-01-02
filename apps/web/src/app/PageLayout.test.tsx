@@ -93,17 +93,6 @@ describe('PageLayout widths', () => {
     }
   );
 
-  it('takes the deprecated isNarrow as the reading column', () => {
-    renderComponent(
-      <PageLayout title="Home" isNarrow>
-        <p>Body</p>
-      </PageLayout>
-    );
-
-    expect(thePage().dataset.pageWidth).toBe('reading');
-    expect(hasStyle(screen.getByText('Body').parentElement, READING)).toBe(true);
-  });
-
   it('sets the description at the readable measure', () => {
     renderComponent(<PageLayout title="Groups" description="Groups you belong to." />);
 
