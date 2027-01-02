@@ -33,6 +33,21 @@ describe('notificationItem', () => {
     expect(item.excerpt).toBeUndefined();
   });
 
+  it('tells someone they were added to a required group, and opens the group', () => {
+    const notification = notificationFixture(1, {
+      kind: 'required_group_added',
+      postId: null,
+      excerpt: null
+    });
+    const item = notificationItem(notification);
+
+    expect(sentence('required_group_added')).toBe(
+      'Theo Mensah added you to the required group Design'
+    );
+    expect(item.href).toBe(`/groups/${notification.group.id}`);
+    expect(item.excerpt).toBeUndefined();
+  });
+
   it('still says who and where for a kind added to the server since this was built', () => {
     expect(sentence('post_reaction' as NotificationKind)).toBe('Theo Mensah was active in Design');
   });
