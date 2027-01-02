@@ -17,17 +17,19 @@ import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {useRef, useState} from 'react';
 import {PageSection} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
+import {isClientError} from '../lib/http';
 import {deleteUpload, uploadFile} from '../lib/mediaApi';
 import {
   PHOTO_DESCRIPTION,
   PHOTO_FILE_TYPES,
+  PHOTO_MAY_NOT_HAVE_CHANGED,
   photoFailure,
   photoFileRefusal,
   photoUploadRefusal,
   photosApi,
   showPhoto
 } from '../lib/photos';
-import {sessionQueryKey} from '../lib/session';
+import {sessionQuery, sessionQueryKey} from '../lib/session';
 import {toast} from '../lib/toast';
 import {PersonAvatar} from '../ui/PersonAvatar';
 
@@ -66,31 +68,49 @@ export function ProfilePhotoSection({user}: {user: User}) {
     showPhoto(queryClient, saved.id, saved.photo);
   }
 
+  /** After an answer that doesn't say whether your photo changed: you, as the server has you. */
+  async function recheck() {
+    try {
+      const session = await queryClient.fetchQuery({...sessionQuery, staleTime: 0});
+      showPhoto(queryClient, session.user.id, session.user.photo);
+    } catch {
+      // Still no answer: the page shows what it did, and the alert says it may be out of date.
+    }
+  }
+
   const set = useMutation({
     mutationFn: async (file: File) => {
       setProgress(0);
       const upload = await uploadFile(file, setProgress).result;
       setProgress(null);
-      // Taken back now, rather than by the clean-up a day later, whenever it doesn't become the
-      // photo. The server deletes it itself when it does.
+      // Taken back now, rather than by the clean-up a day later, when it certainly won't become
+      // the photo. The server deletes it itself when it does.
       const takeBack = () => void deleteUpload(upload.id).catch(() => undefined);
       const refusal = photoUploadRefusal(upload);
       if (refusal) {
         takeBack();
-        throw new PhotoRefused(refusal);
+        throw new PhotoNotSet(refusal);
       }
       try {
         return await photosApi.setMine(upload.id);
       } catch (error) {
-        takeBack();
-        throw error;
+        // Only the server's refusal (a 4xx) says it isn't the photo. Without an answer, or after a
+        // server error (a proxy that stopped waiting for the media worker), it may be: the upload
+        // is left to the server's clean-up, which deletes the ones nothing uses, and the page asks
+        // again who you are, to show the photo you have.
+        if (isClientError(error)) {
+          takeBack();
+          throw error;
+        }
+        void recheck();
+        throw new PhotoNotSet(`${PHOTO_MAY_NOT_HAVE_CHANGED} ${photoFailure(error)}`);
       }
     },
     onSuccess: saved => {
       show(saved);
       toast('positive', 'Photo updated');
     },
-    onError: error => fail(error instanceof PhotoRefused ? error.message : photoFailure(error)),
+    onError: error => fail(error instanceof PhotoNotSet ? error.message : photoFailure(error)),
     onSettled: () => {
       working.current = false;
       setProgress(null);
@@ -201,5 +221,5 @@ export function ProfilePhotoSection({user}: {user: User}) {
   );
 }
 
-/** A file the page refused itself, with the words to say why. */
-class PhotoRefused extends Error {}
+/** Why the photo wasn't set (or may not have been), already in the page's words. */
+class PhotoNotSet extends Error {}

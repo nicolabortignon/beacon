@@ -326,6 +326,59 @@ describe('profile settings: your photo', () => {
     expect(accountButton().querySelector('img')).toBeNull();
   });
 
+  it('keeps the upload when a proxy stopped waiting, and shows the photo made after all', async () => {
+    // The server made it the photo, but the proxy in front of it had stopped waiting.
+    const {user, api} = renderPhotoSettings({
+      routes: {
+        'PUT /api/v1/users/me/photo': () => {
+          api.setUser({...member, photo: NEXT_PHOTO});
+          return new Response('Gateway timeout', {status: 504});
+        }
+      }
+    });
+    await filePicker();
+    const sessionChecks = api.calls('GET /api/v1/auth/session').length;
+
+    await user.upload(await filePicker(), jpeg());
+    xhr.latest().respond(201, uploaded(800, 600));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Your photo may not have changed. Beacon ran into a problem.'
+    );
+    await waitFor(() =>
+      expect(api.calls('GET /api/v1/auth/session').length).toBeGreaterThan(sessionChecks)
+    );
+    await waitFor(() =>
+      expect(accountButton().querySelector('img')?.getAttribute('src')).toBe(NEXT_PHOTO.thumb)
+    );
+    expect(section().querySelector('img')?.getAttribute('src')).toBe(NEXT_PHOTO.large);
+    expect(api.calls('DELETE /api/v1/uploads/:id')).toHaveLength(0);
+  });
+
+  it('keeps the upload when Beacon couldn’t be reached, and asks again for your photo', async () => {
+    const {user, api} = renderPhotoSettings({
+      routes: {
+        'PUT /api/v1/users/me/photo': () => {
+          throw new TypeError('Failed to fetch');
+        }
+      }
+    });
+    await filePicker();
+    const sessionChecks = api.calls('GET /api/v1/auth/session').length;
+
+    await user.upload(await filePicker(), jpeg());
+    xhr.latest().respond(201, uploaded(800, 600));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Your photo may not have changed. Beacon couldn’t be reached.'
+    );
+    await waitFor(() =>
+      expect(api.calls('GET /api/v1/auth/session').length).toBeGreaterThan(sessionChecks)
+    );
+    expect(section().querySelector('img')).toBeNull();
+    expect(api.calls('DELETE /api/v1/uploads/:id')).toHaveLength(0);
+  });
+
   it('says why the upload itself failed', async () => {
     const {user} = renderPhotoSettings();
 

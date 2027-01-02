@@ -33,6 +33,13 @@ export const TOO_SMALL = 'Choose a photo at least 128 pixels wide and tall.';
 /** What the page says about a file over `PHOTO_MAX_MB`, before or after sending it. */
 export const TOO_LARGE = `Choose a photo of ${PHOTO_MAX_MB} MB or less.`;
 
+/**
+ * What the page says first when `PUT /users/me/photo` failed without saying whether the photo
+ * changed: no answer, or a server error (a proxy's 502 or 504 while the media worker, which can
+ * take two minutes, is still making the photo). Followed by the usual words for the failure.
+ */
+export const PHOTO_MAY_NOT_HAVE_CHANGED = 'Your photo may not have changed.';
+
 /** The photo section's help text. */
 export const PHOTO_DESCRIPTION = `JPEG, PNG, GIF or WebP, at least ${PHOTO_MIN_SIDE} pixels square, up to ${PHOTO_MAX_MB} MB. Photos are cropped to a square from the centre.`;
 
