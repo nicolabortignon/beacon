@@ -50,6 +50,18 @@ export type RealtimeMatchesTheContract = [
   Expect<Same<Schemas['Attachment'], Events.Attachment>>,
   Expect<Same<Schemas['AttachmentKind'], Events.AttachmentKind>>,
   Expect<Same<Schemas['MediaUrls'], Events.MediaUrls>>,
+  Expect<Same<Schemas['PersonPresence'], Events.PersonPresence>>,
   // Every event type is listed in REALTIME_EVENT_TYPES.
   Expect<Same<(typeof Events.REALTIME_EVENT_TYPES)[number], Events.RealtimeEventType>>,
+  // What clients send: the same types, each with the same data.
+  Expect<Same<ClientMessage['type'], Events.RealtimeClientMessageType>>,
+  Expect<Same<EachClientDataMatches[Events.RealtimeClientMessageType], true>>,
 ];
+
+type ClientMessage = Schemas['RealtimeClientMessage'];
+type ClientData<K> = Extract<ClientMessage, { type: K }>['data'];
+
+/** For each client message type: whether the server's data and this client's are the same. */
+type EachClientDataMatches = {
+  [K in Events.RealtimeClientMessageType]: Same<ClientData<K>, Events.RealtimeClientMessageMap[K]>;
+};

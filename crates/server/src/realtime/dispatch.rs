@@ -1038,6 +1038,17 @@ pub(crate) async fn check_sessions(realtime: &Realtime, db: &PgPool) -> Result<(
     .into_iter()
     .collect();
     realtime.close_ended(&sessions, &valid);
+    // Presence too: someone deactivated (or made a sample person) reads as inactive at once,
+    // even through a socket that registered just as `close_user` ran.
+    let gone: Vec<Uuid> = sqlx::query_scalar(
+        "select id from users where id = any($1) and (status <> 'active' or is_sample)",
+    )
+    .bind(realtime.people())
+    .fetch_all(db)
+    .await?;
+    if !gone.is_empty() {
+        realtime.end_presence(&gone);
+    }
     Ok(())
 }
 
