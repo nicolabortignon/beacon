@@ -41,6 +41,7 @@ function person(
     timeZone: null,
     status: 'active',
     createdAt: '2026-12-01T09:00:00Z',
+    photo: null,
     ...fields
   };
 }
@@ -78,7 +79,8 @@ export function summaryOf(user: User): UserSummary {
     id: user.id,
     displayName: user.displayName,
     jobTitle: user.jobTitle,
-    department: user.department
+    department: user.department,
+    photo: user.photo
   };
 }
 
@@ -99,7 +101,8 @@ export function colleagues(count: number, from = 100): UserSummary[] {
     id: `0190a5d2-0000-7000-8000-${String(from + index).padStart(12, '0')}`,
     displayName: `Colleague ${from + index}`,
     jobTitle: 'Analyst',
-    department: 'Finance'
+    department: 'Finance',
+    photo: null
   }));
 }
 

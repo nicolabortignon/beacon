@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiQuery, Problem};
+use crate::photos::PersonPhoto;
 use crate::policy;
 
 /// A person in the org chart.
@@ -28,6 +29,10 @@ pub struct OrgChartPerson {
     pub job_title: Option<String>,
     #[schema(required = true, example = "Engines")]
     pub department: Option<String>,
+    /// Their profile photo; `null` without one, when clients show their initials.
+    #[sqlx(rename = "photo_media_id")]
+    #[schema(required = true)]
+    pub photo: Option<PersonPhoto>,
     /// Active people who report to them directly.
     #[schema(minimum = 0, example = 4)]
     pub report_count: i64,
@@ -133,11 +138,11 @@ macro_rules! report_count {
 /// Sorting needs only whether each person has a report, so reports are counted just for the
 /// page returned, after the `limit`. Public so the query-plan test can `EXPLAIN` it.
 pub const TOP_SQL: &str = concat!(
-    "select top.id, top.display_name, top.job_title, top.department, counts.report_count, \
-            top.sort_name \
+    "select top.id, top.display_name, top.job_title, top.department, top.photo_media_id, \
+            counts.report_count, top.sort_name \
      from ( \
          select * from ( \
-             select u.id, u.display_name, u.job_title, u.department, \
+             select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
                     lower(u.display_name) as sort_name, \
                     not exists (select 1 from users r \
                                 where r.manager_id = u.id and r.status = 'active') as no_reports \
@@ -156,7 +161,7 @@ pub const TOP_SQL: &str = concat!(
 /// The active people reporting to `$1`, by name, after the cursor `($2, $3)` (null for the first
 /// page), at most `$4`. Public so the query-plan test can `EXPLAIN` it.
 pub const REPORTS_SQL: &str = concat!(
-    "select u.id, u.display_name, u.job_title, u.department, ",
+    "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, ",
     report_count!("u"),
     " as report_count, lower(u.display_name) as sort_name \
      from users u \
@@ -169,16 +174,18 @@ pub const REPORTS_SQL: &str = concat!(
 /// to an active manager not already in the chain, for at most 64 people. Public so the
 /// query-plan test can `EXPLAIN` it.
 pub const CHAIN_SQL: &str = concat!(
-    "with recursive chain (id, manager_id, display_name, job_title, department, depth, path) as ( \
-         select u.id, u.manager_id, u.display_name, u.job_title, u.department, 0, array[u.id] \
+    "with recursive chain (id, manager_id, display_name, job_title, department, photo_media_id, \
+                          depth, path) as ( \
+         select u.id, u.manager_id, u.display_name, u.job_title, u.department, u.photo_media_id, \
+                0, array[u.id] \
          from users u where u.id = $1 and u.status = 'active' \
        union all \
-         select m.id, m.manager_id, m.display_name, m.job_title, m.department, c.depth + 1, \
-                c.path || m.id \
+         select m.id, m.manager_id, m.display_name, m.job_title, m.department, m.photo_media_id, \
+                c.depth + 1, c.path || m.id \
          from chain c join users m on m.id = c.manager_id \
          where m.status = 'active' and m.id <> all(c.path) and c.depth < 63 \
      ) \
-     select c.id, c.display_name, c.job_title, c.department, ",
+     select c.id, c.display_name, c.job_title, c.department, c.photo_media_id, ",
     report_count!("c"),
     " as report_count from chain c order by c.depth desc"
 );

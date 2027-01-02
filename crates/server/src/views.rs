@@ -212,7 +212,7 @@ pub(crate) async fn seen_by(
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     let cursor = SeenCursor::decode(query.cursor.as_deref())?;
     let rows: Vec<SeenRow> = sqlx::query_as(
-        "select u.id, u.display_name, u.job_title, u.department, v.seen_at \
+        "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, v.seen_at \
          from post_views v join users u on u.id = v.user_id \
          where v.post_id = $1 \
            and (v.seen_at, v.user_id) < (coalesce($2::timestamptz, 'infinity'), \

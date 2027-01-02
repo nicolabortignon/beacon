@@ -7,6 +7,7 @@ const person = (name: string, reportCount: number, job: Partial<OrgChartPerson> 
   displayName: name,
   jobTitle: null,
   department: null,
+  photo: null,
   reportCount,
   ...job,
 });

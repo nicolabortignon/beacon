@@ -37,6 +37,7 @@ use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::jobs::{self, Ran};
 use crate::moderation::{CaseOutcome, ContentKind};
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy::{
     sql_can_see_group, sql_content_readable, sql_notification_visible, sql_notify,
 };
@@ -803,6 +804,7 @@ struct NotificationRow {
     actor_display_name: Option<String>,
     actor_job_title: Option<String>,
     actor_department: Option<String>,
+    actor_photo: Option<PersonPhoto>,
     /// `None` for a moderation notification whose group the recipient can't see, or a chat
     /// message's.
     group_id: Option<Uuid>,
@@ -827,6 +829,7 @@ impl NotificationRow {
                 display_name,
                 job_title: self.actor_job_title,
                 department: self.actor_department,
+                photo: self.actor_photo,
             }),
             _ => None,
         };
@@ -949,6 +952,7 @@ pub(crate) async fn list(
                 case when f.plain or f.opens then c.parent_id end as comment_parent_id, \
                 a.id as actor_id, a.display_name as actor_display_name, \
                 a.job_title as actor_job_title, a.department as actor_department, \
+                a.photo_media_id as actor_photo, \
                 case when f.plain or f.group_seen then g.id end as group_id, \
                 case when f.plain or f.group_seen then g.name end as group_name, \
                 case when f.plain or f.group_seen then g.privacy end as group_privacy, \

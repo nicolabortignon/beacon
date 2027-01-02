@@ -8,7 +8,7 @@ export function announcementId(n: number): string {
 }
 
 export const COMPANY_GROUP = { id: 'g-everyone', name: 'Everyone', privacy: 'open' as const };
-export const MAYA = { id: 'u-maya', displayName: 'Maya Lindqvist', jobTitle: 'CEO', department: null };
+export const MAYA = { id: 'u-maya', displayName: 'Maya Lindqvist', jobTitle: 'CEO', department: null, photo: null };
 
 /** What a reader who isn't its author, nor an owner or admin, may do with a live announcement. */
 export function announcementViewerFixture(flags: Partial<AnnouncementViewer> = {}): AnnouncementViewer {
@@ -54,5 +54,5 @@ export function pendingFixture(items: Announcement[], viewerCanPublish = false):
 }
 
 export function acknowledgementFixture(n: number, acknowledgedAt: string | null = '2027-01-01T09:00:00Z'): AcknowledgementEntry {
-  return { user: { id: `u-${n}`, displayName: `Person ${n}`, jobTitle: null, department: null }, acknowledgedAt };
+  return { user: { id: `u-${n}`, displayName: `Person ${n}`, jobTitle: null, department: null, photo: null }, acknowledgedAt };
 }

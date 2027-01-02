@@ -1201,7 +1201,7 @@
           "admin"
         ],
         "summary": "Set the organisation's logo",
-        "description": "Makes one of the caller's uploads the organisation's logo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). Its longest side must be\nat least 96 px. The media worker remakes it, from the upload's `large` variant, as two\nlossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,\ncentred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The\nlogo is media of its own; the upload is deleted. A logo it replaces stops being served at\nonce. For owners and admins; audited (`instance.updated`); counted against the limit of 20\nchanges a minute before the image is processed.",
+        "description": "Makes one of the caller's uploads the organisation's logo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). Its longest side must be\nat least 96 px. The media worker remakes it, from the upload's `large` variant, as two\nlossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,\ncentred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The\nlogo is media of its own; the upload stops being served, and is deleted with its files 30\ndays later. A logo it replaces stops being served at once. For owners and admins; audited (`instance.updated`); counted against the limit of 20\nchanges a minute before the image is processed.",
         "operationId": "setOrganisationLogo",
         "requestBody": {
           "content": {
@@ -7852,13 +7852,13 @@
           "media"
         ],
         "summary": "An image or file",
-        "description": "The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,\n`large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments\nare for anyone who can read their post, unattached uploads for their uploader, and link-preview\nimages for anyone signed in; everything else is `not_found`. Files are always downloads, and\n`?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.",
+        "description": "The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images\nhave `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and\n`thumb`); files have `full` only. Attachments are for anyone who can read their post,\nunattached uploads for their uploader, and link-preview images and people's current profile\nphotos for anyone signed in; everything else (a replaced or removed photo, say) is\n`not_found`. Files are always downloads, and `?download=1` downloads an image too. Supports\n`Range`, `If-Range` and `If-None-Match`.",
         "operationId": "getMedia",
         "parameters": [
           {
             "name": "id",
             "in": "path",
-            "description": "The upload's or attachment's ID.",
+            "description": "The upload's, attachment's or profile photo's ID.",
             "required": true,
             "schema": {
               "type": "string",
@@ -11522,6 +11522,144 @@
         ]
       }
     },
+    "/api/v1/users/me/photo": {
+      "put": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Set my profile photo",
+        "description": "Makes one of the caller's uploads their profile photo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). It must be at least 128\npx on each side, both as uploaded and in its `large` variant (at most 1,600 px long), which\nthe media worker remakes (an animation's first frame) as two JPEG squares cropped from the\ncentre, laid over white, with no metadata but the colour profile: `large`, up to 512 px, and\n`thumb`, 128 px. Nothing is scaled up. The photo is media of its own; the upload stops being\nserved, and is deleted with its files 30 days later. A photo it replaces stops being served\nat once. Audited (`user.updated` with `photo`). At most 10 new photos an hour, counted before\nthe image is processed.",
+        "operationId": "setMyPhoto",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPhotoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller's account, with the new photo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller was deactivated while the request waited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: 10 new photos an hour, or 10 images of the caller's waiting to be processed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: the server is busy with other images, and this one waited 2 minutes for its turn. Try again after the `Retry-After` header's seconds (30).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Remove my profile photo",
+        "description": "Leaves the caller without a photo, so clients show their initials. The photo stops being\nserved at once. Without a photo, it changes nothing and writes no entry. Audited\n(`user.updated` with `photo`). Not rate-limited.",
+        "operationId": "removeMyPhoto",
+        "responses": {
+          "200": {
+            "description": "The caller's account, without a photo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller was deactivated while the request waited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/users/{id}": {
       "get": {
         "tags": [
@@ -11565,6 +11703,71 @@
           },
           "404": {
             "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/photo": {
+      "delete": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Remove someone's profile photo",
+        "description": "For moderation: an owner or admin removes anyone's photo (an offensive photo shouldn't wait\nfor its owner), deactivated people's included. It stops being served at once, and Entra's\nphoto (when Beacon syncs them) isn't brought back until the person uploads one of their own.\nNobody sets someone else's photo. Audited (`user.photo_removed`, with where the photo came\nfrom: `upload` or `entra`). With the caller's own ID, anyone active removes their own photo,\nexactly as `DELETE /users/me/photo` does (audited as `user.updated`, no block on Entra's\nphoto, and 204 even without a photo); that route also returns the account.",
+        "operationId": "removePhoto",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin (or no longer one when the removal's turn came), or, with the caller's own ID, deactivated while the request waited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such person, or they have no photo.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12001,6 +12204,7 @@
           "displayName",
           "jobTitle",
           "department",
+          "photo",
           "orgRole",
           "status",
           "createdAt",
@@ -12077,6 +12281,17 @@
           },
           "orgRole": {
             "$ref": "#/components/schemas/OrgRole"
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonPhoto",
+                "description": "Their profile photo; `null` without one. Owners and admins can remove it\n(`DELETE /users/{id}/photo`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/UserStatus"
@@ -12519,6 +12734,7 @@
           "user.role_changed",
           "user.deactivated",
           "user.reactivated",
+          "user.photo_removed",
           "group.created",
           "group.updated",
           "group.archived",
@@ -15481,6 +15697,7 @@
           "displayName",
           "jobTitle",
           "department",
+          "photo",
           "reportCount"
         ],
         "properties": {
@@ -15505,6 +15722,17 @@
               "null"
             ],
             "example": "Analyst"
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonPhoto",
+                "description": "Their profile photo; `null` without one, when clients show their initials."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reportCount": {
             "type": "integer",
@@ -15625,6 +15853,26 @@
           "usable": {
             "type": "boolean",
             "description": "Whether the link still works: false once it has expired, its sender was deactivated, or its\nsender no longer holds a role that may send it (an admin link from someone no longer an\nowner)."
+          }
+        }
+      },
+      "PersonPhoto": {
+        "type": "object",
+        "description": "A person's profile photo, square, cropped from the centre: paths under the server's origin.\nA new photo has new paths, so clients may keep each as long as they like.",
+        "required": [
+          "thumb",
+          "large"
+        ],
+        "properties": {
+          "large": {
+            "type": "string",
+            "description": "Up to 512 × 512 px (smaller when the photo was), for the profile.",
+            "example": "/api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/large"
+          },
+          "thumb": {
+            "type": "string",
+            "description": "128 × 128 px, for lists and small avatars.",
+            "example": "/api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/thumb"
           }
         }
       },
@@ -17657,6 +17905,21 @@
         },
         "additionalProperties": false
       },
+      "SetPhotoRequest": {
+        "type": "object",
+        "description": "`PUT /users/me/photo`.",
+        "required": [
+          "uploadId"
+        ],
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "One of the caller's uploads (`POST /uploads`) that no post has: a JPEG, PNG, GIF or WebP\nat least 128 px on each side."
+          }
+        },
+        "additionalProperties": false
+      },
       "SetReactionRequest": {
         "type": "object",
         "description": "React to a post or comment. A different reaction replaces the caller's earlier one.",
@@ -17945,7 +18208,8 @@
           "timeZone",
           "orgRole",
           "status",
-          "createdAt"
+          "createdAt",
+          "photo"
         ],
         "properties": {
           "bio": {
@@ -17993,6 +18257,17 @@
           },
           "orgRole": {
             "$ref": "#/components/schemas/OrgRole"
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonPhoto",
+                "description": "Their profile photo; `null` without one, when clients show their initials."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pronouns": {
             "type": [
@@ -18088,7 +18363,8 @@
           "id",
           "displayName",
           "jobTitle",
-          "department"
+          "department",
+          "photo"
         ],
         "properties": {
           "department": {
@@ -18112,6 +18388,17 @@
               "null"
             ],
             "example": "Analyst"
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonPhoto",
+                "description": "Their profile photo; `null` without one, when clients show their initials."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

@@ -12,8 +12,8 @@ import { useMentionSuggestions } from './useMentionSuggestions';
 vi.mock('../accountsApi', () => ({ listUsers: vi.fn() }));
 
 const api = {} as ApiClient;
-const ada: UserSummary = { id: '01890a5d-ac96-774b-bcce-000000000001', displayName: 'Ada Lovelace', jobTitle: null, department: null };
-const broken: UserSummary = { id: 'not-a-uuid', displayName: 'Ada Broken', jobTitle: null, department: null };
+const ada: UserSummary = { id: '01890a5d-ac96-774b-bcce-000000000001', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null };
+const broken: UserSummary = { id: 'not-a-uuid', displayName: 'Ada Broken', jobTitle: null, department: null, photo: null };
 
 const text = (value: string): Segment[] => [{ kind: 'text', text: value }];
 const at = (caret: number) => ({ start: caret, end: caret });

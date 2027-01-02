@@ -7,6 +7,14 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Profile photos on the server: people set, replace and remove their own photo, cleaned of metadata and cropped to a square, and owners and admins can remove one, which is recorded in the audit log. Nothing shows them yet (Canopus, slice 3).
+
+### Added
+- Profile photos, server side. A person makes one of their uploads (JPEG, PNG, GIF or WebP, at least 128 pixels on each side, its long side at most 12 times its short side) their photo; Beacon's sandboxed image worker remakes it as two square JPEGs cropped from the centre, 512 and 128 pixels (smaller images aren't scaled up), laid over white, with nothing kept of the file but its pixels and colour profile: no location, camera or dates. Every person in the API now carries `photo`, and a current photo is served to anyone signed in; a replaced or removed photo stops being served at once, and its files go 30 days later, as do those of the upload it was made from. At most 10 new photos an hour. New API: `PUT` and `DELETE /users/me/photo`, and `DELETE /users/{id}/photo` for owners and admins, recorded in the audit log ("Removed someone's photo"); with your own ID, it removes your own photo, as `DELETE /users/me/photo` does.
+
+### Changed
+- The upload a new organisation logo is made from is no longer deleted straight away: it stops being served at once, and goes, files and all, with the clean-up 30 days later, so no file is left behind without its record.
+
 ## [0.0.55] - 2027-01-02
 
 Reports sit under Admin for owners and admins (Eltanin).
