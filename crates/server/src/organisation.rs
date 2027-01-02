@@ -266,14 +266,14 @@ pub(crate) async fn set_logo(
     if let Err(error) =
         uploads::store_variants(&media, &row.storage_key, processed, &LOGO_VARIANTS).await
     {
-        uploads::take_back(&auth.db, &media, &row).await;
+        take_back(&auth.db, &media, &row).await;
         return Err(error);
     }
     let made_current = make_current(&auth, row.id, source.id).await;
     let (organisation, source_key) = match made_current {
         Ok(done) => done,
         Err(error) => {
-            uploads::take_back(&auth.db, &media, &row).await;
+            take_back(&auth.db, &media, &row).await;
             return Err(error);
         }
     };
@@ -283,6 +283,31 @@ pub(crate) async fn set_logo(
         tracing::warn!(%error, "can't remove the files of an upload made into the logo");
     }
     Ok(Json(organisation))
+}
+
+/// Takes back a logo that didn't become the organisation's, as far as anyone here can tell: its
+/// row first, and only while the instance doesn't point at it (a commit can go through and its
+/// answer still be lost), then its files, only once the row has gone. Whatever is left behind is
+/// an unattached upload, which the clean-up removes.
+async fn take_back(db: &sqlx::PgPool, media: &Media, row: &MediaRow) {
+    let deleted = sqlx::query(
+        "delete from media where id = $1 \
+         and not exists (select 1 from instance where logo_media_id = $1)",
+    )
+    .bind(row.id)
+    .execute(db)
+    .await;
+    match deleted {
+        Ok(done) if done.rows_affected() == 1 => {
+            if let Err(error) = media.store().delete_prefix(&row.storage_key).await {
+                tracing::warn!(%error, "can't remove the files of a logo that wasn't made; the clean-up will");
+            }
+        }
+        Ok(_) => tracing::warn!("a logo whose change failed is the organisation's after all; kept"),
+        Err(error) => {
+            tracing::warn!(%error, "can't remove a logo that wasn't made; the clean-up will");
+        }
+    }
 }
 
 /// The upload `id` if the caller may make it the logo: theirs, on no post, an image, and large
@@ -547,6 +572,88 @@ fn logo_caching(headers: &mut HeaderMap, etag: HeaderValue) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stored logo, as `set_logo` leaves one before making it current: a row owned by a new
+    /// person, and its two files.
+    async fn stored_logo(db: &sqlx::PgPool, media: &Media) -> MediaRow {
+        let owner: Uuid = sqlx::query_scalar(
+            "insert into users (email, display_name, org_role) \
+             values ('ada@example.com', 'Ada', 'owner') returning id",
+        )
+        .fetch_one(db)
+        .await
+        .unwrap();
+        let id = Uuid::now_v7();
+        let row = MediaRow {
+            width: Some(192),
+            height: Some(192),
+            ..MediaRow::file(
+                id,
+                Some(owner),
+                "logo.webp".to_owned(),
+                "image/webp".to_owned(),
+                4,
+                storage_key(id),
+            )
+        };
+        row.insert(db).await.unwrap();
+        for variant in LOGO_VARIANTS {
+            let key = format!("{}/{}", row.storage_key, variant.as_str());
+            media
+                .store()
+                .put_bytes(&key, b"RIFF".to_vec())
+                .await
+                .unwrap();
+        }
+        row
+    }
+
+    async fn kept(db: &sqlx::PgPool, media: &Media, row: &MediaRow) -> (bool, bool) {
+        let has_row: bool = sqlx::query_scalar("select exists (select 1 from media where id = $1)")
+            .bind(row.id)
+            .fetch_one(db)
+            .await
+            .unwrap();
+        let key = format!("{}/{}", row.storage_key, VariantName::Large.as_str());
+        let has_files = media.store().size(&key).await.unwrap().is_some();
+        (has_row, has_files)
+    }
+
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn a_logo_that_became_current_after_all_is_never_taken_back(db: sqlx::PgPool) {
+        let root = tempfile::tempdir().unwrap();
+        let media = Media::new(
+            crate::media::store::LocalStore::open(root.path()).unwrap(),
+            1,
+        );
+        let current = stored_logo(&db, &media).await;
+        // The commit went through, but its answer was lost: the logo is the organisation's.
+        sqlx::query("update instance set logo_media_id = $1")
+            .bind(current.id)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        take_back(&db, &media, &current).await;
+
+        assert_eq!(kept(&db, &media, &current).await, (true, true));
+    }
+
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn a_logo_that_never_became_current_is_taken_back_row_and_files(db: sqlx::PgPool) {
+        let root = tempfile::tempdir().unwrap();
+        let media = Media::new(
+            crate::media::store::LocalStore::open(root.path()).unwrap(),
+            1,
+        );
+        let abandoned = stored_logo(&db, &media).await;
+
+        take_back(&db, &media, &abandoned).await;
+
+        assert_eq!(kept(&db, &media, &abandoned).await, (false, false));
+    }
 
     #[test]
     fn a_logo_names_both_squares_by_their_size() {
