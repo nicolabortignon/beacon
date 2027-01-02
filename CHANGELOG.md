@@ -7,6 +7,15 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.72] - 2027-01-02
+
+Add people to a group chat in the mobile app, and choose whether they can read its history (Bellatrix, part 9 of 9).
+
+### Added
+- Group chat admins can add people in the app, with "Add people" in the conversation's menu: find them in the directory (people already in the chat aren't offered), then, once the chat has messages, choose "Only new messages", the default, or "Share the chat's history", which lets them read earlier messages too, as far back as you can, and tap Add. A toast says how many people were added, and how many of those chosen were already in it. A group chat can have up to 250 people: once it's full, Add people says so.
+- People shows who added each person and what they chose, such as "Added by Ada Lovelace · Chat history shared" or "Added by you · New messages only", and keeps up as people are added, removed or made admins, without pulling to refresh.
+- Someone added with only new messages sees "You can read messages sent since you joined" above the chat's oldest message, or under "No messages yet" while there are none.
+
 ## [0.0.71] - 2027-01-02
 
 Add people to a group chat on the web, and choose whether they can read its history (Bellatrix, part 8 of 9).

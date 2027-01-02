@@ -8,8 +8,12 @@ export interface TagColors {
   readonly content: string;
 }
 
-/** Neutral, as S2's tags: a grey fill that darkens while pressed, never the accent. */
-export function tagColors(c: ColorPalette, { pressed }: { pressed: boolean }): TagColors {
+/**
+ * Neutral, as S2's tags: a grey fill that darkens while pressed, never the accent. Disabled (it can't
+ * be removed for now), S2's disabled fill and content, pressed or not.
+ */
+export function tagColors(c: ColorPalette, { pressed, disabled = false }: { pressed: boolean; disabled?: boolean }): TagColors {
+  if (disabled) return { background: c.disabledBackground, content: c.disabledContent };
   return { background: pressed ? c.gray[300] : c.gray[200], content: c.neutralContent };
 }
 
