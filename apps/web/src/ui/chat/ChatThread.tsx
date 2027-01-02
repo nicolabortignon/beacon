@@ -14,6 +14,7 @@ import {
   Fragment,
   type KeyboardEvent,
   memo,
+  type MouseEvent,
   type ReactNode,
   type UIEvent,
   useCallback,
@@ -416,7 +417,8 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   others' new messages are announced through the shared announcer, once; "New messages" and
  *   "Discard" take focus back to the region. Each message's actions button is in the tab order
  *   (shown while the pointer is on the message or focus is in it, and always on touch screens),
- *   and Shift+F10 or the context menu key opens it from anywhere in the message. A quote goes to
+ *   and Shift+F10 or the context menu key opens it from anywhere in the message (the browser's
+ *   own menu, which the key also asks for, kept away while it's open). A quote goes to
  *   the message it quotes (loading older ones through `onFindMessage`), which takes focus;
  *   confirming a deletion moves focus to the next message.
  * - Gap: each message is its own set of tab stops (its menu button, its chips), where the plan
@@ -811,12 +813,24 @@ const MessageItem = memo(function MessageItem({
   const tombstone = tombstoneText(message);
   const keys = tombstone === null ? menuKeys(message, actions, handlers) : [];
 
-  // Shift+F10 and the context menu key open the message's menu from anywhere in it.
+  // Shift+F10 and the context menu key open the message's menu from anywhere in it. Browsers
+  // follow either with a `contextmenu` event (some on the key's release, once focus is in the
+  // menu, whose events reach here through its portal), which would open their own menu over it:
+  // while the menu the key opened is open, that's cancelled. A right click is left alone.
+  const isKeyMenu = useRef(false);
   function onKeyDown(event: KeyboardEvent<HTMLLIElement>) {
     const isMenuKey = event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
     if (!isMenuKey || keys.length === 0) return;
     event.preventDefault();
+    isKeyMenu.current = true;
     setMenuOpen(true);
+  }
+  function onContextMenu(event: MouseEvent<HTMLLIElement>) {
+    if (isKeyMenu.current) event.preventDefault();
+  }
+  function openMenu(isOpen: boolean) {
+    if (!isOpen) isKeyMenu.current = false;
+    setMenuOpen(isOpen);
   }
   const showsMedia =
     tombstone === null &&
@@ -880,7 +894,7 @@ const MessageItem = memo(function MessageItem({
               keys={keys}
               describedBy={bubbleId}
               isOpen={isMenuOpen}
-              onOpenChange={setMenuOpen}
+              onOpenChange={openMenu}
               handlers={handlers}
             />
           </div>
@@ -924,7 +938,12 @@ const MessageItem = memo(function MessageItem({
   const className = item({isOwn, isGroupStart, isFirstInDay});
   if (isGroupStart && !isOwn) {
     return (
-      <li id={elementId} tabIndex={-1} onKeyDown={onKeyDown} className={className}>
+      <li
+        id={elementId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        onContextMenu={onContextMenu}
+        className={className}>
         <div className={groupStart}>
           <PersonAvatar
             name={message.authorName}
@@ -940,7 +959,12 @@ const MessageItem = memo(function MessageItem({
     );
   }
   return (
-    <li id={elementId} tabIndex={-1} onKeyDown={onKeyDown} className={className}>
+    <li
+      id={elementId}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      onContextMenu={onContextMenu}
+      className={className}>
       {visibleHeader}
       {body}
       {receiptRow}

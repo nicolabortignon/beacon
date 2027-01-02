@@ -1,5 +1,5 @@
 import {Provider} from '@react-spectrum/s2';
-import {act, render, screen, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {ReactNode} from 'react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
@@ -411,6 +411,47 @@ describe('the actions menu', () => {
     screen.getByRole('radio', {name: 'Celebrate, 1 person'}).focus();
     await user.keyboard('{ContextMenu}');
     expect(await screen.findByRole('menu')).toBeDefined();
+  });
+});
+
+describe('the context menu key', () => {
+  // Browsers follow Shift+F10 and the context menu key with a `contextmenu` event: the browser's
+  // own menu mustn't open over the message's.
+
+  it('keeps the browser’s menu away while the key’s menu is open', async () => {
+    const {user} = renderThread({
+      messages: [ada('m1', 0, 'Lunch?', {reactions: summary()})],
+      actionsFor: () => everything,
+      onReply: vi.fn(),
+      onReact: vi.fn()
+    });
+    screen.getByRole('radio', {name: 'Celebrate, 1 person'}).focus();
+
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    await screen.findByRole('menu');
+
+    // Fired where focus is now, in the menu, or where it was (hidden behind the menu).
+    expect(fireEvent.contextMenu(document.activeElement!)).toBe(false);
+    expect(fireEvent.contextMenu(screen.getAllByRole('listitem', {hidden: true})[0]!)).toBe(false);
+  });
+
+  it('leaves the browser’s menu alone otherwise', async () => {
+    const {user} = renderThread({
+      messages: [ada('m1', 0, 'Lunch?', {reactions: summary()})],
+      actionsFor: () => everything,
+      onReply: vi.fn(),
+      onReact: vi.fn()
+    });
+    expect(fireEvent.contextMenu(items()[0]!)).toBe(true);
+
+    // Once the key's menu has closed, a right click is the browser's again.
+    screen.getByRole('radio', {name: 'Celebrate, 1 person'}).focus();
+    await user.keyboard('{ContextMenu}');
+    await screen.findByRole('menu');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    expect(fireEvent.contextMenu(items()[0]!)).toBe(true);
   });
 });
 
