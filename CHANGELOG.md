@@ -7,6 +7,12 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+The post editor makes headings from its toolbar, on the web and in the mobile app, and the app's editor makes numbered lists too (Miaplacidus).
+
+### Added
+- The post editor's toolbar has a Text style picker: Paragraph, Heading 1, Heading 2 or Heading 3, for the line the cursor is on or every line selected. It shows the style where the cursor is. Typing `# `, `## ` or `### ` at the start of a line still works.
+- The mobile app's post editor has the same Text style button, which opens a menu of the four styles with the current one ticked, and a Numbered list button beside Bulleted list. A numbered list carries on from a numbered line just above it. Choosing a list or a heading for a line that's already another kind of list item or heading switches it over, as on the web; pressing a list button again takes the list away.
+
 ## [0.0.50] - 2027-01-02
 
 People who report something hear what came of it, authors hear when a moderator removes their post, comment or message, and a removed comment stays in its thread as "Removed by a moderator" with its replies (Eltanin, part 3 of 3).
