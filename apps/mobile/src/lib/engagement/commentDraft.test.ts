@@ -31,6 +31,7 @@ const comment = (id: string, author: UserSummary, overrides: Partial<Comment> = 
   editedAt: null,
   replyCount: 0,
   reactions: noReactionsFixture(),
+  removedByModerator: false,
   viewer: { canEdit: false, canDelete: false, canReply: true, canReact: true },
   ...overrides,
 });

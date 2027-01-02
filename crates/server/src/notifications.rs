@@ -1,7 +1,8 @@
 //! Notifications (Alnilam): people are told when someone mentions them in a post or a comment,
 //! comments on their post or on a post they follow, replies to their comment, or closes a poll they
 //! voted in. See `docs/plans/2027-01-01-alnilam-notifications.md`, and for following and muting,
-//! `docs/plans/2027-01-01-alpheratz-save-follow.md`.
+//! `docs/plans/2027-01-01-alpheratz-save-follow.md`. Moderation decisions tell the reporters and
+//! the author (Eltanin part 3, [`case_resolved`]): those two kinds name nobody and always show.
 //!
 //! - **Writing.** The writers call in here inside their own transactions: posts when they save
 //!   mentions ([`post_mentioned`]), comments when they're written or edited ([`comment_written`],
@@ -34,8 +35,11 @@ use crate::content;
 use crate::groups::{self, GroupPrivacy, GroupRef};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::jobs::{self, Ran};
+use crate::moderation::{CaseOutcome, ContentKind};
 use crate::page::{self, Cursor};
-use crate::policy::{sql_notification_visible, sql_notify};
+use crate::policy::{
+    sql_can_see_group, sql_content_readable, sql_notification_visible, sql_notify,
+};
 use crate::realtime::{self, Change, Scope};
 use crate::users::UserSummary;
 
@@ -79,6 +83,13 @@ pub enum NotificationKind {
     /// being reactivated, the group being restored). The actor is whoever last set the
     /// requirement. About the group itself: no post.
     RequiredGroupAdded,
+    /// A moderator decided a case the recipient reported (Eltanin): dismissed or removed. It
+    /// names nobody, and links to the content only while a dismissed report's content is still
+    /// theirs to read.
+    ReportResolved,
+    /// A moderator removed the recipient's post, comment or chat message after reports (Eltanin).
+    /// It names nobody and links to nothing.
+    ContentRemoved,
 }
 
 impl NotificationKind {
@@ -92,6 +103,8 @@ impl NotificationKind {
             Self::FollowedPostComment => "followed_post_comment",
             Self::GroupAdminAppointed => "group_admin_appointed",
             Self::RequiredGroupAdded => "required_group_added",
+            Self::ReportResolved => "report_resolved",
+            Self::ContentRemoved => "content_removed",
         }
     }
 }
@@ -109,29 +122,54 @@ impl TryFrom<String> for NotificationKind {
             "followed_post_comment" => Ok(Self::FollowedPostComment),
             "group_admin_appointed" => Ok(Self::GroupAdminAppointed),
             "required_group_added" => Ok(Self::RequiredGroupAdded),
+            "report_resolved" => Ok(Self::ReportResolved),
+            "content_removed" => Ok(Self::ContentRemoved),
             _ => Err(format!("unknown notification kind {value:?}")),
         }
     }
 }
 
-/// Something someone did that the caller is told about.
+/// What a moderation notification (`report_resolved`, `content_removed`) is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationModeration {
+    /// What was reported: a post, a comment or a chat message.
+    pub content_kind: ContentKind,
+    /// What the moderator decided; always `removed` for `content_removed`.
+    pub outcome: CaseOutcome,
+    /// The content was gone already when the moderator decided (its author had deleted it, or it
+    /// went with its post, thread or conversation), so the removal removed nothing. Only ever
+    /// `true` on a `report_resolved` whose outcome is `removed`.
+    pub content_gone: bool,
+}
+
+/// Something someone did that the caller is told about, or a moderation decision about their
+/// report or their content.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Notification {
     pub id: Uuid,
     pub kind: NotificationKind,
     /// Who did it: the author of the post or comment, whoever closed the poll (its author when it
-    /// closed by itself), whoever appointed the recipient, or whoever required the group.
-    pub actor: UserSummary,
+    /// closed by itself), whoever appointed the recipient, or whoever required the group. `null`
+    /// for the moderation kinds (`report_resolved`, `content_removed`), which name nobody.
+    #[schema(required = true)]
+    pub actor: Option<UserSummary>,
     /// The group of the post it's about, or the group it's about (`group_admin_appointed`,
-    /// `required_group_added`).
-    pub group: GroupRef,
+    /// `required_group_added`). For the moderation kinds, the reported content's group while the
+    /// caller can see it: `null` for a chat message, and for a group they can't see now (a
+    /// secret group they left, a deleted group).
+    #[schema(required = true)]
+    pub group: Option<GroupRef>,
     /// The post it's about; `null` for a notification about the group itself
-    /// (`group_admin_appointed`, `required_group_added`), which leads to the group.
+    /// (`group_admin_appointed`, `required_group_added`), which leads to the group. For
+    /// `report_resolved`, set only when the report was dismissed and the caller can still read
+    /// what they reported; `null` for `content_removed`, which leads nowhere.
     #[schema(required = true)]
     pub post_id: Option<Uuid>,
     /// The comment it's about (`comment_mention`, `post_comment`, `comment_reply`,
-    /// `followed_post_comment`); `null` for the others.
+    /// `followed_post_comment`, and a dismissed report of a comment the caller can still read);
+    /// `null` for the others.
     #[schema(required = true)]
     pub comment_id: Option<Uuid>,
     /// For a reply, the top-level comment whose thread it's in, so clients can open it; `null`
@@ -139,10 +177,15 @@ pub struct Notification {
     #[schema(required = true)]
     pub comment_parent_id: Option<Uuid>,
     /// Plain text from the comment (comment kinds) or the post (a poll's is its question), as it
-    /// is now: at most 140 characters, never Markdown or HTML. `null` when there's no text, and
-    /// for a notification about the group itself.
+    /// is now: at most 140 characters, never Markdown or HTML. `null` when there's no text, for
+    /// a notification about the group itself, and for the moderation kinds unless it links to
+    /// the content.
     #[schema(required = true, example = "Thanks @Ada Lovelace for the notes!")]
     pub excerpt: Option<String>,
+    /// For `report_resolved` and `content_removed`, what was reported and what was decided;
+    /// `null` for the other kinds.
+    #[schema(required = true)]
+    pub moderation: Option<NotificationModeration>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     /// When the caller first marked it read; `null` while it's unread.
@@ -206,6 +249,40 @@ struct NotificationCursor {
 }
 
 impl Cursor for NotificationCursor {}
+
+/// Where notifications are read from, as a literal for `concat!`, ending before `where`: `n` is
+/// the notification, `mc` the moderation case it's about (left-joined: the moderation kinds only),
+/// `p` its post or the case's (left-joined: none for a notification about a group itself, nor for
+/// a chat message's case), `g` that post's group, the group it's about or the case's (left-joined:
+/// none for a chat message's case), `vm` the recipient's membership of it, `s` their subscription
+/// to the post, `c` the comment it's about or the case's and `pc` the comment's top-level comment
+/// (the last four left-joined).
+macro_rules! notification_sources {
+    () => {
+        "from notifications n \
+         left join moderation_cases mc on mc.id = n.case_id \
+         left join posts p on p.id = coalesce(n.post_id, mc.post_id) \
+         left join groups g on g.id = coalesce(p.group_id, n.group_id, mc.group_id) \
+         left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
+         left join post_subscriptions s on s.post_id = p.id and s.user_id = n.recipient_id \
+         left join comments c on c.id = coalesce(n.comment_id, mc.comment_id) \
+         left join comments pc on pc.id = c.parent_id "
+    };
+}
+
+/// Whether a notification from [`notification_sources!`] shows to its recipient, as a literal for
+/// `concat!`: a moderation notification always does, being about their own report or content
+/// (what it shows is decided field by field, see [`NotificationRow`]); the others as
+/// [`crate::policy::show_notification`] and [`crate::policy::show_group_notification`] say.
+macro_rules! notification_shows {
+    () => {
+        concat!(
+            "(n.case_id is not null or ",
+            sql_notification_visible!(),
+            ")"
+        )
+    };
+}
 
 // Writing.
 
@@ -333,6 +410,55 @@ pub(crate) async fn required_group_added(
     announce_created(conn, &created).await
 }
 
+/// What a moderator's decision did, for [`case_resolved`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Decided {
+    /// The reports were dismissed: nothing was removed.
+    Dismissed,
+    /// The content was removed for everyone.
+    Removed,
+    /// The case resolved as removed, but the content was gone already (its author had deleted
+    /// it, or it went with its post, thread or conversation): nothing was removed.
+    AlreadyGone,
+}
+
+/// Tells the people a just-decided moderation case is about (Eltanin): each of its reporters that
+/// it was reviewed (`report_resolved`, saying whether the content was gone already), and its
+/// author that a moderator removed their content (`content_removed`), but only when this decision
+/// removed it (not when it was deleted or gone already, nor on a dismissal). Neither names
+/// anyone. Nobody is told about their own decision (the `moderator`), and only active real people
+/// are told (never sample people). One per person per case. People are locked (`for key share`)
+/// in ID order, as every writer takes them. Call it in the decision's transaction, once the case
+/// is resolved, and wake the realtime stream once it has committed.
+pub(crate) async fn case_resolved(
+    conn: &mut PgConnection,
+    case: Uuid,
+    moderator: Uuid,
+    decided: Decided,
+) -> Result<(), sqlx::Error> {
+    let created: Vec<Created> = sqlx::query_as(
+        "insert into notifications (recipient_id, kind, case_id, content_gone) \
+         select u.id, told.kind, $1, told.kind = 'report_resolved' and $4 \
+         from (select r.reporter_id as person, 'report_resolved' as kind \
+               from content_reports r where r.case_id = $1 \
+               union all \
+               select mc.author_id, 'content_removed' \
+               from moderation_cases mc where mc.id = $1 and $3) told \
+         join users u on u.id = told.person \
+         where u.id <> $2 and u.status = 'active' and not u.is_sample \
+         order by u.id for key share of u \
+         on conflict do nothing \
+         returning id, recipient_id, kind",
+    )
+    .bind(case)
+    .bind(moderator)
+    .bind(decided == Decided::Removed)
+    .bind(decided == Decided::AlreadyGone)
+    .fetch_all(&mut *conn)
+    .await?;
+    announce_created(conn, &created).await
+}
+
 /// Keeps one unread `followed_post_comment` per person per post: each one just written in
 /// `created` replaces the unread ones its recipient had about `post`, so it's about the newest
 /// comment, and, being newer than any notification already shown, marking all read "up to" one of
@@ -393,14 +519,10 @@ pub(crate) async fn showing(
         return Ok(HashSet::new());
     }
     let showing: Vec<Uuid> = sqlx::query_scalar(concat!(
-        "select n.id from notifications n left join posts p on p.id = n.post_id \
-         join groups g on g.id = coalesce(p.group_id, n.group_id) \
-         left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
-         left join post_subscriptions s on s.post_id = p.id and s.user_id = n.recipient_id \
-         left join comments c on c.id = n.comment_id \
-         left join comments pc on pc.id = c.parent_id \
-         where n.id = any($1) and ",
-        sql_notification_visible!()
+        "select n.id ",
+        notification_sources!(),
+        "where n.id = any($1) and ",
+        notification_shows!()
     ))
     .bind(notifications)
     .fetch_all(db)
@@ -662,7 +784,10 @@ async fn notify_poll_closed(db: &PgPool, post: Uuid) -> Result<Ran, sqlx::Error>
 
 // Reading.
 
-/// A notification as stored, with what the list shows of it, read now.
+/// A notification as stored, with what the list shows of it, read now. For the moderation kinds
+/// the query has already left out what the recipient may not see: the group unless they can see
+/// it ([`crate::policy::see_group`]), and the link and excerpt unless it's a dismissed report
+/// whose content they can still read ([`crate::policy::link_moderated_content`]).
 #[derive(sqlx::FromRow)]
 struct NotificationRow {
     id: Uuid,
@@ -673,64 +798,98 @@ struct NotificationRow {
     post_id: Option<Uuid>,
     comment_id: Option<Uuid>,
     comment_parent_id: Option<Uuid>,
-    actor_id: Uuid,
-    actor_display_name: String,
+    /// `None` for the moderation kinds, which name nobody.
+    actor_id: Option<Uuid>,
+    actor_display_name: Option<String>,
     actor_job_title: Option<String>,
     actor_department: Option<String>,
-    group_id: Uuid,
-    group_name: String,
-    #[sqlx(try_from = "String")]
-    group_privacy: GroupPrivacy,
+    /// `None` for a moderation notification whose group the recipient can't see, or a chat
+    /// message's.
+    group_id: Option<Uuid>,
+    group_name: Option<String>,
+    group_privacy: Option<String>,
     /// The start of the comment's body, or the post's: one character more than an excerpt
-    /// reads, so a cut body can be told from a whole one. `None` for the group kinds.
+    /// reads, so a cut body can be told from a whole one. `None` for the group kinds, and for the
+    /// moderation kinds unless they link to the content.
     body_start: Option<String>,
+    /// The moderation kinds' case: what it was about, what was decided, and whether the content
+    /// was gone already.
+    content_kind: Option<String>,
+    outcome: Option<String>,
+    content_gone: bool,
 }
 
 impl NotificationRow {
-    fn into_notification(self) -> Notification {
-        Notification {
-            id: self.id,
-            kind: self.kind,
-            actor: UserSummary {
-                id: self.actor_id,
-                display_name: self.actor_display_name,
+    fn into_notification(self) -> Result<Notification, ApiError> {
+        let actor = match (self.actor_id, self.actor_display_name) {
+            (Some(id), Some(display_name)) => Some(UserSummary {
+                id,
+                display_name,
                 job_title: self.actor_job_title,
                 department: self.actor_department,
-            },
-            group: GroupRef {
-                id: self.group_id,
-                name: self.group_name,
-                privacy: self.group_privacy,
-            },
+            }),
+            _ => None,
+        };
+        let group = match (self.group_id, self.group_name, self.group_privacy) {
+            (Some(id), Some(name), Some(privacy)) => Some(GroupRef {
+                id,
+                name,
+                privacy: GroupPrivacy::try_from(privacy).map_err(anyhow::Error::msg)?,
+            }),
+            _ => None,
+        };
+        let moderation = match (self.content_kind, self.outcome) {
+            (Some(kind), Some(outcome)) => Some(NotificationModeration {
+                content_kind: ContentKind::try_from(kind).map_err(anyhow::Error::msg)?,
+                outcome: CaseOutcome::try_from(outcome).map_err(anyhow::Error::msg)?,
+                content_gone: self.content_gone,
+            }),
+            _ => None,
+        };
+        Ok(Notification {
+            id: self.id,
+            kind: self.kind,
+            actor,
+            group,
             post_id: self.post_id,
             comment_id: self.comment_id,
             comment_parent_id: self.comment_parent_id,
             excerpt: self.body_start.as_deref().and_then(excerpt),
+            moderation,
             created_at: self.created_at,
             read_at: self.read_at,
-        }
+        })
     }
 }
 
 /// The notifications of the recipient `$1` that show to them, with `joins` (a literal) joined
-/// too, followed by more conditions, as a literal for `concat!`. `n` is the notification, `p` its
-/// post (left-joined: none for a notification about the group itself), `g` the post's group or
-/// the group it's about, `vm` the recipient's membership of it, `s` their subscription to the
-/// post, `c` the comment and `pc` the comment's top-level comment (the last four left-joined).
+/// after [`notification_sources!`]'s, followed by more conditions, as a literal for `concat!`.
 macro_rules! visible_notifications {
-    ($joins:literal) => {
+    ($($joins:tt)*) => {
         concat!(
-            "from notifications n left join posts p on p.id = n.post_id \
-             join groups g on g.id = coalesce(p.group_id, n.group_id) ",
-            $joins,
-            " \
-             left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
-             left join post_subscriptions s on s.post_id = p.id and s.user_id = n.recipient_id \
-             left join comments c on c.id = n.comment_id \
-             left join comments pc on pc.id = c.parent_id \
-             where n.recipient_id = $1 and ",
-            sql_notification_visible!(),
+            notification_sources!(),
+            $($joins)*,
+            " where n.recipient_id = $1 and ",
+            notification_shows!(),
             " "
+        )
+    };
+}
+
+/// What each listed notification may show, as a lateral join for [`visible_notifications!`]: `f`,
+/// with `plain` (not a moderation kind: it shows everything, as before), `opens` (a dismissed
+/// report whose content the recipient can still read: it links to it and quotes it) and
+/// `group_seen` (they can see the case's group, so it's named).
+macro_rules! notification_fields {
+    () => {
+        concat!(
+            "cross join lateral (select n.case_id is null as plain, \
+                 coalesce(n.kind = 'report_resolved' and mc.outcome = 'dismissed' and ",
+            sql_content_readable!(),
+            ", false) as opens, \
+                 coalesce(",
+            sql_can_see_group!(),
+            ", false) as group_seen) f "
         )
     };
 }
@@ -784,13 +943,22 @@ pub(crate) async fn list(
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     let cursor = NotificationCursor::decode(query.cursor.as_deref())?;
     let rows: Vec<NotificationRow> = sqlx::query_as(concat!(
-        "select n.id, n.kind, n.created_at, n.read_at, n.post_id, n.comment_id, \
-                c.parent_id as comment_parent_id, a.id as actor_id, \
-                a.display_name as actor_display_name, a.job_title as actor_job_title, \
-                a.department as actor_department, g.id as group_id, g.name as group_name, \
-                g.privacy as group_privacy, \
-                left(coalesce(c.body, p.body), $4) as body_start ",
-        visible_notifications!("join users a on a.id = n.actor_id"),
+        "select n.id, n.kind, n.created_at, n.read_at, \
+                case when f.plain then n.post_id when f.opens then p.id end as post_id, \
+                case when f.plain then n.comment_id when f.opens then c.id end as comment_id, \
+                case when f.plain or f.opens then c.parent_id end as comment_parent_id, \
+                a.id as actor_id, a.display_name as actor_display_name, \
+                a.job_title as actor_job_title, a.department as actor_department, \
+                case when f.plain or f.group_seen then g.id end as group_id, \
+                case when f.plain or f.group_seen then g.name end as group_name, \
+                case when f.plain or f.group_seen then g.privacy end as group_privacy, \
+                case when f.plain or f.opens then left(coalesce(c.body, p.body), $4) end \
+                    as body_start, \
+                mc.content_kind, mc.outcome, n.content_gone ",
+        visible_notifications!(
+            "left join users a on a.id = n.actor_id ",
+            notification_fields!()
+        ),
         "and n.id < coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
          order by n.id desc limit $3"
     ))
@@ -808,7 +976,7 @@ pub(crate) async fn list(
         items: rows
             .into_iter()
             .map(NotificationRow::into_notification)
-            .collect(),
+            .collect::<Result<_, _>>()?,
         next_cursor,
     }))
 }
