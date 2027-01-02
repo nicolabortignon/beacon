@@ -335,3 +335,32 @@ fn a_photo_is_budgeted_for_its_decode_and_its_squares() {
         "{estimate}"
     );
 }
+
+#[test]
+fn variant_sizes_are_known_before_processing() {
+    // The server checks a photo's source, an upload's `large`, by its size before any worker
+    // runs: the sizes it predicts are the ones `process_image` makes.
+    for (width, height) in [
+        (3300, 260),
+        (2000, 160),
+        (300, 200),
+        (1601, 128),
+        (200, 5000),
+    ] {
+        let image = process_image(
+            &jpeg(width, height, &JpegExtras::default()),
+            ImageFormat::Jpeg,
+            &ImageLimits::default(),
+        )
+        .unwrap();
+        for variant in &image.variants {
+            assert_eq!(
+                variant.name.size_for(u32::from(width), u32::from(height)),
+                (variant.width, variant.height),
+                "{width}×{height} {:?}",
+                variant.name
+            );
+        }
+    }
+    assert_eq!(VariantName::Large.size_for(3300, 260), (1600, 126));
+}

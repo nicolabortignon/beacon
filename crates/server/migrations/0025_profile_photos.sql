@@ -6,7 +6,10 @@
 -- when clients show the person's initials. Every query that lists people already reads `users`,
 -- so the photo comes with them, with no join.
 alter table users add column photo_media_id uuid references media (id) on delete set null;
--- One person per photo, and how serving finds whose photo a media row is.
+-- One person per photo, and how serving finds whose photo a media row is. It must stay partial:
+-- Postgres counts a column under a full (non-partial) unique index as a key column, so every
+-- update of `photo_media_id` would lock the person's row `for update`, and chat's `for key share`
+-- reads of people (and every foreign key check on `users`) would wait for it.
 create unique index users_photo_idx on users (photo_media_id) where photo_media_id is not null;
 
 -- For Dubhe (the Entra sync), decided by the owner: where the current photo came from, and

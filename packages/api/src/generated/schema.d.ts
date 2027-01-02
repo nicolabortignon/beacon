@@ -294,8 +294,8 @@ export interface paths {
          *     at least 96 px. The media worker remakes it, from the upload's `large` variant, as two
          *     lossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,
          *     centred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The
-         *     logo is media of its own; the upload is deleted. A logo it replaces stops being served at
-         *     once. For owners and admins; audited (`instance.updated`); counted against the limit of 20
+         *     logo is media of its own; the upload stops being served, and is deleted with its files 30
+         *     days later. A logo it replaces stops being served at once. For owners and admins; audited (`instance.updated`); counted against the limit of 20
          *     changes a minute before the image is processed.
          */
         put: operations["setOrganisationLogo"];
@@ -2561,13 +2561,14 @@ export interface paths {
         /**
          * Set my profile photo
          * @description Makes one of the caller's uploads their profile photo. Upload it first (`POST /uploads`:
-         *     JPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there); it must be at least 128
-         *     px on each side. The media worker remakes it, from the upload's `large` variant (an
-         *     animation's first frame), as two JPEG squares cropped from the centre, laid over white, with
-         *     no metadata but the colour profile: `large`, up to 512 px, and `thumb`, 128 px. Nothing is
-         *     scaled up. The photo is media of its own; the upload is deleted. A photo it replaces stops
-         *     being served at once. Audited (`user.updated` with `photo`). At most 10 new photos an hour,
-         *     counted before the image is processed.
+         *     JPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). It must be at least 128
+         *     px on each side, both as uploaded and in its `large` variant (at most 1,600 px long), which
+         *     the media worker remakes (an animation's first frame) as two JPEG squares cropped from the
+         *     centre, laid over white, with no metadata but the colour profile: `large`, up to 512 px, and
+         *     `thumb`, 128 px. Nothing is scaled up. The photo is media of its own; the upload stops being
+         *     served, and is deleted with its files 30 days later. A photo it replaces stops being served
+         *     at once. Audited (`user.updated` with `photo`). At most 10 new photos an hour, counted before
+         *     the image is processed.
          */
         put: operations["setMyPhoto"];
         post?: never;
@@ -2620,8 +2621,9 @@ export interface paths {
          *     for its owner), deactivated people's included. It stops being served at once, and Entra's
          *     photo (when Beacon syncs them) isn't brought back until the person uploads one of their own.
          *     Nobody sets someone else's photo. Audited (`user.photo_removed`, with where the photo came
-         *     from: `upload` or `entra`). To remove their own, owners and admins use
-         *     `DELETE /users/me/photo`.
+         *     from: `upload` or `entra`). With the caller's own ID, anyone active removes their own photo,
+         *     exactly as `DELETE /users/me/photo` does (audited as `user.updated`, no block on Entra's
+         *     photo, and 204 even without a photo); that route also returns the account.
          */
         delete: operations["removePhoto"];
         options?: never;
@@ -13241,7 +13243,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, or an image the worker refused or couldn't process. */
+            /** @description `forbidden`: the caller was deactivated while the request waited. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13290,6 +13301,15 @@ export interface operations {
             };
             /** @description `unauthorized`. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller was deactivated while the request waited. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13368,7 +13388,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `forbidden`: not an owner or admin. */
+            /** @description `forbidden`: not an owner or admin (or no longer one when the removal's turn came), or, with the caller's own ID, deactivated while the request waited. */
             403: {
                 headers: {
                     [name: string]: unknown;

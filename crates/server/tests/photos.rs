@@ -19,7 +19,9 @@ use beacon_server::jobs;
 use beacon_server::media::sandbox::{WORKER_NAME, Worker};
 use common::accounts::{Call, TestApp, test_media};
 use common::body_bytes;
-use common::groups::{Person, answer, group_uri, post_uri, send_in_background};
+use common::groups::{
+    Person, answer, group_uri, id_of, post_uri, send_in_background, until_waiting_for_locks,
+};
 use common::media::{GPS_SECRET, PDF, SVG, contains, media_uri, phone_photo, transparent_logo};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -137,6 +139,30 @@ fn stored_files(app: &TestApp) -> usize {
     count(&app.media_root().join("objects"))
 }
 
+/// Whether media `id` is detached, or `None` when it's gone.
+async fn detached(app: &TestApp, id: Uuid) -> Option<bool> {
+    sqlx::query_scalar("select detached_at is not null from media where id = $1")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await
+        .unwrap()
+}
+
+/// Moves every media row 40 days into the past, as if it were made then and detached (if it is)
+/// 31 days ago, then runs the clean-up.
+async fn clean_up_a_month_later(app: &TestApp) {
+    sqlx::query(
+        "update media set created_at = now() - interval '40 days', \
+                          detached_at = detached_at - interval '31 days'",
+    )
+    .execute(&app.db)
+    .await
+    .unwrap();
+    cleanup::run(&app.db, app.state.media().unwrap())
+        .await
+        .unwrap();
+}
+
 async fn media_ids(app: &TestApp) -> Vec<Uuid> {
     sqlx::query_scalar("select id from media order by id")
         .fetch_all(&app.db)
@@ -193,15 +219,21 @@ async fn a_photo_is_two_jpeg_squares_served_to_anyone_signed_in(db: PgPool) {
     let (status, _, _) = fetch(&app, None, photo["thumb"].as_str().unwrap()).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    // The upload it came from is gone, files and all; the photo is its own media, attached.
+    // The photo is its own media, attached. The upload it came from is detached: it answers 404
+    // at once, and the clean-up takes its row and files together, 30 days later.
     let upload_id: Uuid = upload["id"].as_str().unwrap().parse().unwrap();
-    assert_eq!(media_ids(&app).await, [id]);
+    assert_ne!(upload_id, id);
+    assert_eq!(detached(&app, id).await, Some(false), "the photo");
+    assert_eq!(detached(&app, upload_id).await, Some(true), "the upload");
     assert_eq!(
         status_of(&app, &ada, &media_uri(&upload, "large")).await,
         StatusCode::NOT_FOUND
     );
-    assert_ne!(upload_id, id);
-    assert_eq!(stored_files(&app), 2, "the photo's two squares");
+    assert_eq!(
+        stored_files(&app),
+        2 + 3,
+        "the photo's two squares, the upload's three"
+    );
     assert_eq!(
         photo_columns(&app, ada.id).await,
         (Some(id), Some("upload".to_owned()), false)
@@ -302,6 +334,11 @@ async fn removing_my_photo_leaves_my_initials(db: PgPool) {
     assert_eq!(
         status_of(&app, &ada, photo["large"].as_str().unwrap()).await,
         StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        detached(&app, media_id(&photo)).await,
+        Some(true),
+        "for the clean-up"
     );
     assert_eq!(photo_columns(&app, ada.id).await, (None, None, false));
 
@@ -455,8 +492,9 @@ async fn owners_and_admins_remove_someones_photo_on_the_record(db: PgPool) {
     let mos = photo_from(&app, &mo, "mo.jpg", &jpeg(300, 300)).await["photo"].clone();
     let owners = photo_from(&app, &owner, "owner.jpg", &jpeg(300, 300)).await["photo"].clone();
 
-    // Members remove nobody's, not even one without a photo; nobody signed out does.
-    for target in [mo.id, bo.id, owner.id] {
+    // Members remove nobody else's, not even one without a photo (their own is theirs to remove,
+    // below); nobody signed out does.
+    for target in [mo.id, owner.id, app.person("Cy Member", "member").await.id] {
         let (status, body) = answer(app.send(bo.delete(&photo_of(target))).await).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     }
@@ -480,6 +518,13 @@ async fn owners_and_admins_remove_someones_photo_on_the_record(db: PgPool) {
             let served = status_of(&app, &bo, photo[key].as_str().unwrap()).await;
             assert_eq!(served, StatusCode::NOT_FOUND, "{key}");
         }
+    }
+    for photo in [&mos, &owners] {
+        assert_eq!(
+            detached(&app, media_id(photo)).await,
+            Some(true),
+            "for the clean-up"
+        );
     }
     let (_, profile) = answer(app.send(bo.get(&format!("/api/v1/users/{}", mo.id))).await).await;
     assert_eq!(profile["photo"], Value::Null);
@@ -917,10 +962,14 @@ async fn a_photo_whose_worker_crashes_is_refused_and_nothing_changes(db: PgPool)
     let upload_id = Uuid::parse_str(upload["id"].as_str().unwrap()).unwrap();
     let mut expected = vec![media_id(&before), upload_id];
     expected.sort();
+    let in_use: Vec<Uuid> =
+        sqlx::query_scalar("select id from media where detached_at is null order by id")
+            .fetch_all(&app.db)
+            .await
+            .unwrap();
     assert_eq!(
-        media_ids(&app).await,
-        expected,
-        "the upload stays, to try again"
+        in_use, expected,
+        "the upload stays, to try again (the first photo's is detached)"
     );
     assert_eq!(stored_files(&app), files_before);
 }
@@ -947,15 +996,21 @@ async fn two_photos_set_at_once_leave_one_photo_and_both_on_the_record(db: PgPoo
     .fetch_all(&app.db)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 2, "both photos, and neither upload: {rows:?}");
-    for (id, attached, detached) in rows {
-        assert!(attached, "{id}");
+    assert_eq!(rows.len(), 4, "both photos and both uploads: {rows:?}");
+    let photos: Vec<_> = rows.iter().filter(|(_, attached, _)| *attached).collect();
+    assert_eq!(photos.len(), 2, "{rows:?}");
+    for (id, _, detached) in photos {
         assert_eq!(
-            detached,
-            id != current,
-            "only the one that lost is detached"
+            *detached,
+            *id != current,
+            "of the photos, only the one that lost is detached"
         );
     }
+    assert!(
+        rows.iter()
+            .all(|(_, attached, detached)| *attached || *detached),
+        "both uploads detached: {rows:?}"
+    );
     assert_eq!(app.audited("user.updated", ada.id).await.len(), 2);
     let (_, me) = answer(app.send(ada.get("/api/v1/auth/session")).await).await;
     assert_eq!(media_id(&me["user"]["photo"]), current);
@@ -979,7 +1034,7 @@ async fn someone_deactivated_while_their_photo_is_made_changes_nothing_and_leave
         .unwrap();
     // Made and stored by now, waiting only to become the photo.
     let waiting = send_in_background(&app, set_photo(&mo, &upload));
-    common::groups::until_waiting_for_locks(&app, 1).await;
+    until_waiting_for_locks(&app, 1).await;
     sqlx::query("update users set status = 'deactivated', deactivated_at = now() where id = $1")
         .bind(mo.id)
         .execute(&mut *held)
@@ -1013,7 +1068,7 @@ async fn an_upload_posted_while_its_photo_is_made_stays_on_its_post(db: PgPool) 
         .await
         .unwrap();
     let waiting = send_in_background(&app, set_photo(&ada, &upload));
-    common::groups::until_waiting_for_locks(&app, 1).await;
+    until_waiting_for_locks(&app, 1).await;
     // Past the checks, so only the upload's deletion can still notice.
     let group = app.group(&ada, "Engines", "open").await;
     let (status, post) = answer(
@@ -1046,27 +1101,210 @@ async fn an_upload_posted_while_its_photo_is_made_stays_on_its_post(db: PgPool) 
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn the_clean_up_keeps_the_photo_and_removes_replaced_ones_after_30_days(db: PgPool) {
+async fn the_clean_up_keeps_current_photos_and_takes_every_other_one_with_its_upload(db: PgPool) {
     let app = TestApp::new(db);
-    let ada = app.organisation().await;
-    photo_from(&app, &ada, "one.png", &solid_png(200, 200)).await;
-    let second = photo_from(&app, &ada, "two.png", &solid_png(300, 300)).await["photo"].clone();
-    sqlx::query(
-        "update media set created_at = now() - interval '40 days', \
-                          detached_at = detached_at - interval '31 days'",
-    )
-    .execute(&app.db)
-    .await
-    .unwrap();
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let mo = app.person("Mo Member", "member").await;
+    // Replaced, removed by its owner, removed by an admin, and current.
+    photo_from(&app, &ada, "replaced.png", &solid_png(200, 200)).await;
+    let current =
+        photo_from(&app, &ada, "current.png", &solid_png(300, 300)).await["photo"].clone();
+    photo_from(&app, &mo, "mine.png", &solid_png(200, 200)).await;
+    let (status, _) = answer(app.send(mo.delete(MY_PHOTO)).await).await;
+    assert_eq!(status, StatusCode::OK);
+    photo_from(&app, &owner, "theirs.png", &solid_png(200, 200)).await;
+    let (status, _) = answer(app.send(ada.delete(&photo_of(owner.id))).await).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a member");
+    let admin = app.person("Ada Admin", "admin").await;
+    let (status, _) = answer(app.send(admin.delete(&photo_of(owner.id))).await).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        media_ids(&app).await.len(),
+        4 + 4,
+        "four photos and the uploads they came from"
+    );
 
-    cleanup::run(&app.db, app.state.media().unwrap())
+    clean_up_a_month_later(&app).await;
+
+    assert_eq!(media_ids(&app).await, [media_id(&current)]);
+    assert_eq!(
+        stored_files(&app),
+        2,
+        "the current photo's files, and no others"
+    );
+    assert_eq!(
+        status_of(&app, &ada, current["large"].as_str().unwrap()).await,
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_admin_demoted_while_a_removal_waits_removes_nothing(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let admin = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let photo = photo_from(&app, &mo, "mo.jpg", &jpeg(300, 300)).await["photo"].clone();
+    // Hold the people console's lock, which every owner's and admin's change to people takes.
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query("select pg_advisory_xact_lock(1346719568, 1)")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let waiting = send_in_background(&app, admin.delete(&photo_of(mo.id)));
+    until_waiting_for_locks(&app, 1).await;
+    sqlx::query("update users set org_role = 'member' where id = $1")
+        .bind(admin.id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held.commit().await.unwrap();
+
+    let (status, body) = waiting.await.unwrap();
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        photo_columns(&app, mo.id).await,
+        (Some(media_id(&photo)), Some("upload".to_owned()), false)
+    );
+    assert_eq!(detached(&app, media_id(&photo)).await, Some(false));
+    assert!(app.audit("user.photo_removed").await.is_empty());
+    assert_eq!(
+        status_of(&app, &mo, photo["thumb"].as_str().unwrap()).await,
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn removing_your_own_photo_by_your_id_is_removing_your_own(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let admin = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+
+    for person in [&admin, &mo] {
+        let photo = photo_from(&app, person, "me.jpg", &jpeg(300, 300)).await["photo"].clone();
+
+        let (status, body) = answer(app.send(person.delete(&photo_of(person.id))).await).await;
+
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        // As `DELETE /users/me/photo`: no block on Entra's photo, no moderation entry.
+        assert_eq!(photo_columns(&app, person.id).await, (None, None, false));
+        assert_eq!(detached(&app, media_id(&photo)).await, Some(true));
+        assert_eq!(
+            status_of(&app, person, photo["large"].as_str().unwrap()).await,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            app.audited("user.updated", person.id).await,
+            [json!({"fields": ["photo"]}), json!({"fields": ["photo"]})],
+            "set, then removed"
+        );
+        // Again, with nothing left: nothing changes and nothing is written.
+        let (status, _) = answer(app.send(person.delete(&photo_of(person.id))).await).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(app.audited("user.updated", person.id).await.len(), 2);
+    }
+    assert!(app.audit("user.photo_removed").await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn someone_deactivated_while_removing_their_photo_keeps_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let mo = app.person("Mo Member", "member").await;
+    let photo = photo_from(&app, &mo, "mo.jpg", &jpeg(300, 300)).await["photo"].clone();
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query("select 1 from users where id = $1 for no key update")
+        .bind(mo.id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let waiting = send_in_background(&app, mo.delete(MY_PHOTO));
+    until_waiting_for_locks(&app, 1).await;
+    sqlx::query("update users set status = 'deactivated', deactivated_at = now() where id = $1")
+        .bind(mo.id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held.commit().await.unwrap();
+
+    let (status, body) = waiting.await.unwrap();
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(photo_columns(&app, mo.id).await.0, Some(media_id(&photo)));
+    assert_eq!(detached(&app, media_id(&photo)).await, Some(false));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_image_too_long_and_thin_for_its_large_variant_is_refused_before_the_worker(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let workers = tempfile::tempdir().unwrap();
+    let log = workers.path().join("jobs.log");
+    let worker = wrapped_worker(workers.path(), &log, ":");
+    let media = test_media(root.path()).with_worker(worker);
+    let app = TestApp::with_state(AppState::for_tests().with_media(media), db);
+    let ada = app.organisation().await;
+    // 260 px tall, but its `large` is scaled to 1,600 px wide, so 126 px tall: too small.
+    let thin = app.upload(&ada, "banner.png", &solid_png(3300, 260)).await;
+    // 2,000 × 160: its `large` is 1,600 × 128, just enough.
+    let enough = app.upload(&ada, "wide.png", &solid_png(2000, 160)).await;
+    std::fs::write(&log, "").unwrap();
+
+    let (status, body) = answer(app.send(set_photo(&ada, &thin)).await).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        body["errors"],
+        json!([{
+            "field": "uploadId",
+            "message": "This photo is too long and thin. Choose one whose long side is at most 12 times its short side."
+        }])
+    );
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "",
+        "no worker was asked"
+    );
+    let (status, user) = answer(app.send(set_photo(&ada, &enough)).await).await;
+    assert_eq!(status, StatusCode::OK, "{user}");
+    let (_, _, bytes) = fetch(&app, Some(&ada), user["photo"]["large"].as_str().unwrap()).await;
+    let served = probe(&bytes, ImageFormat::Jpeg).unwrap();
+    assert_eq!((served.width, served.height), (128, 128));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_photo_row_on_a_post_is_served_only_to_those_who_can_read_the_post(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Member", "member").await;
+    let photo = photo_from(&app, &ada, "ada.jpg", &jpeg(300, 300)).await["photo"].clone();
+    // A photo is never on a post. Were one put on a post in a secret group (by a bug, say), the
+    // post's rules decide, not the photo's.
+    let secret = app.group(&owner, "Board", "secret").await;
+    let post = app.write(&owner, &secret, "Minutes").await;
+    sqlx::query("insert into post_attachments (post_id, media_id, position) values ($1, $2, 0)")
+        .bind(id_of(&post))
+        .bind(media_id(&photo))
+        .execute(&app.db)
         .await
         .unwrap();
 
-    assert_eq!(media_ids(&app).await, [media_id(&second)]);
-    assert_eq!(stored_files(&app), 2, "the photo's files, and no others");
     assert_eq!(
-        status_of(&app, &ada, second["large"].as_str().unwrap()).await,
-        StatusCode::OK
+        status_of(&app, &bo, photo["thumb"].as_str().unwrap()).await,
+        StatusCode::NOT_FOUND,
+        "not in the group"
+    );
+    assert_eq!(
+        status_of(&app, &owner, photo["thumb"].as_str().unwrap()).await,
+        StatusCode::OK,
+        "in the group"
     );
 }

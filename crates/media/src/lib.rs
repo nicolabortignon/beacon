@@ -171,6 +171,13 @@ impl VariantName {
             Self::Thumb => 400,
         }
     }
+
+    /// The size [`process_image`] gives this variant of an upright `width` × `height` still:
+    /// scaled down so its longest side is at most [`VariantName::max_side`], never up, with no side
+    /// rounded down to zero.
+    pub fn size_for(self, width: u32, height: u32) -> (u32, u32) {
+        resize::fit(width, height, self.max_side())
+    }
 }
 
 /// One stored size of an image.
