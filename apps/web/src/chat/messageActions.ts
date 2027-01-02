@@ -53,8 +53,9 @@ function filtersFor(conversationId: string) {
 
 /**
  * Saves a new body for one of the reader's messages. Once the server has it, its message takes
- * the cached one's place, and quotes of it and the list's preview show the new text. Refused, the
- * message stays as it was and a toast says why. Resolves to whether it was saved.
+ * the cached one's place, and quotes of it and the list's preview show the new text, unless it was
+ * deleted meanwhile, when its tombstone stays. Refused, the message stays as it was and a toast
+ * says why. Resolves to whether it was saved.
  */
 export async function editMessage(
   queryClient: QueryClient,
@@ -77,7 +78,11 @@ export async function editMessage(
   };
   await writeOverFetches(queryClient, filtersFor(conversationId), () =>
     notifyManager.batch(() => {
-      patchMessage(queryClient, conversationId, messageId, () => message);
+      // Deleted meanwhile (from another device, say): the tombstone stays. The server's answer
+      // is from before the deletion, and would bring the message back.
+      patchMessage(queryClient, conversationId, messageId, cached =>
+        cached.deletedAt === null ? message : cached
+      );
       applyEdit(queryClient, conversationId, edit);
     })
   );

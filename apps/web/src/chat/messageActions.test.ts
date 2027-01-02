@@ -23,6 +23,7 @@ import {
 import {summaryOf} from '../test/fixtures';
 import {json, mockApi, noContent, problem} from '../test/mockApi';
 import {announce} from '../ui/announce';
+import {applyRemoval} from './chatCache';
 import {deleteMessage, editMessage, findMessage, reactToMessage} from './messageActions';
 
 vi.mock('../lib/toast', () => ({toast: vi.fn(), closeAllToasts: vi.fn()}));
@@ -159,6 +160,32 @@ describe('editMessage', () => {
       'negative',
       'Your edit wasn’t saved. Messages can be edited for 24 hours after they’re sent.'
     );
+  });
+
+  it('leaves a message deleted while the edit was on its way as its tombstone', async () => {
+    const answer = held();
+    const edited: ConversationMessage = {...mine, body: 'Lunch at one?', editedAt: messageTime(5)};
+    mockApi({
+      routes: {
+        [EDIT]: async () => {
+          await answer.until;
+          return json(edited);
+        }
+      }
+    });
+    const saving = editMessage(queryClient, id, messageId(1), 'Lunch at one?');
+    // Deleted from another tab or device meanwhile: message.deleted arrives first.
+    const removal = {deletedAt: messageTime(6), removedByModerator: false};
+    applyRemoval(queryClient, id, messageId(1), removal);
+    const tombstone = cached()[0];
+
+    answer.release();
+    await saving;
+
+    expect(cached()[0]).toEqual(tombstone);
+    expect(cached()[0]).toMatchObject({body: '', ...removal});
+    expect(cached()[1]?.replyTo?.state).toBe('deleted');
+    expect(preview()).toMatchObject({excerpt: null, ...removal});
   });
 
   it('says what was wrong with the text', async () => {
