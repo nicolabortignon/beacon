@@ -107,31 +107,40 @@ function ChoiceRow({
 
 /** Spectrum 2's checkbox, for choosing any number of options. */
 export function Checkbox(props: ChoiceProps) {
-  const theme = useTheme();
-  const size = theme.controlSize.medium;
-  const c = checkboxColors(theme.colors, { checked: props.checked, disabled: props.disabled ?? false });
   return (
     <ChoiceRow {...props} role="checkbox">
-      {(focusVisible) => (
-        <View
-          style={[
-            {
-              width: size,
-              height: size,
-              borderRadius: theme.cornerRadius.small,
-              borderWidth: theme.borderWidth[200],
-              borderColor: c.border,
-              backgroundColor: c.fill,
-              alignItems: 'center',
-              justifyContent: 'center',
-            },
-            focusRingStyle(theme.colors, focusVisible),
-          ]}
-        >
-          {props.checked ? <Glyph name="check" color={c.tick} size={size - 4} /> : null}
-        </View>
-      )}
+      {(focusVisible) => <CheckboxBox checked={props.checked} disabled={props.disabled ?? false} focusVisible={focusVisible} />}
     </ChoiceRow>
+  );
+}
+
+/**
+ * The checkbox's box alone, for rows that are checkboxes themselves (a selectable `ListItem`). It draws
+ * S2's focus ring around itself only when asked: `Checkbox` asks, while a selectable `ListItem` rings
+ * the whole row instead, as S2's list view does.
+ */
+export function CheckboxBox({ checked, disabled, focusVisible = false }: { checked: boolean; disabled: boolean; focusVisible?: boolean }) {
+  const theme = useTheme();
+  const size = theme.controlSize.medium;
+  const c = checkboxColors(theme.colors, { checked, disabled });
+  return (
+    <View
+      style={[
+        {
+          width: size,
+          height: size,
+          borderRadius: theme.cornerRadius.small,
+          borderWidth: theme.borderWidth[200],
+          borderColor: c.border,
+          backgroundColor: c.fill,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        focusRingStyle(theme.colors, focusVisible),
+      ]}
+    >
+      {checked ? <Glyph name="check" color={c.tick} size={size - 4} /> : null}
+    </View>
   );
 }
 

@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { announcementsStore } from '../announcements';
 import type { ApiClient } from '../api';
+import { routeChatEvents } from '../chat/routing';
 import { checkSession } from '../sessionCheck';
 import { OFFLINE, type LiveValue } from './context';
 import { keepConnected } from './keepConnected';
@@ -76,6 +77,8 @@ export function useLiveConnection({ api, readerId }: LiveConnectionOptions): Liv
     });
     const stops = [
       routeLiveEvents(client, { api, readerId, announcements: liveAnnouncements }),
+      // Chat (Avior): conversations, open threads and the Chat tab's count.
+      routeChatEvents(client, { api, readerId }),
       keepConnected(client, AppState),
       () => foreground.remove(),
       client.onStatus((status) => {
