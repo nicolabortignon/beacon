@@ -3,13 +3,7 @@ import {screen, waitFor, within} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {formatDateTime} from '../lib/format';
 import {admin, member, owner, summaryOf} from '../test/fixtures';
-import {
-  adminGroup,
-  deletedGroup,
-  groupsAdminRoutes,
-  hiddenGroup,
-  memberOf
-} from '../test/groupsAdminFixtures';
+import {adminGroup, deletedGroup, groupsAdminRoutes, memberOf} from '../test/groupsAdminFixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 import {giveElementsASize, removeElementSizes} from '../test/elementSize';
@@ -47,10 +41,17 @@ const orphaned = adminGroup(3, {
   // Archived groups can't be made required.
   viewer: {canRequire: false}
 });
-const secret = hiddenGroup(4);
-/** How a hidden group's row and menu tell it apart: by when it was created, to the minute. */
-const secretCreated = formatDateTime(secret.createdAt);
-const secretMenu = `Actions for the secret group created ${secretCreated}`;
+/** A secret group the reader isn't in, named and counted like any other (Peacock). */
+const secret = adminGroup(4, {
+  name: 'Board',
+  privacy: 'secret',
+  memberCount: 6,
+  adminCount: 0,
+  lastPostAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+  viewerRole: null,
+  // It has posts, so it can't become less private.
+  viewer: {privacyOptions: []}
+});
 
 function renderGroups({
   user = owner,
@@ -133,29 +134,20 @@ describe('admin: groups', () => {
     expect(club.textContent).toContain('None');
   });
 
-  it('lists secret groups the reader is not in without their name or member count', async () => {
-    const sampleSecret = hiddenGroup(7, {isSample: true, createdAt: '2027-01-03T15:30:00Z'});
-    renderGroups({groups: [secret, sampleSecret]});
+  it('lists secret groups the reader is not in by name, with their members and last post', async () => {
+    renderGroups({groups: [company, secret]});
 
-    // Two made the same day: each row and its menu say when, to the minute.
-    const row = await rowOf(`created ${secretCreated}`);
-    expect(row.textContent).toContain('Secret group you’re not in');
-    expect(within(row).queryByRole('link')).toBeNull();
+    const row = await rowOf('Board');
+    expect(within(row).getByRole('link', {name: 'Board'}).getAttribute('href')).toBe(
+      `/groups/${secret.id}`
+    );
     expect(row.textContent).toContain('Secret');
-    // No cell shows a count: the time of day elsewhere in the row has digits in every zone.
     const cells = within(row).getAllByRole('gridcell');
-    expect(cells.some((cell) => /^\s*\d+\s*$/.test(cell.textContent ?? ''))).toBe(false);
-    expect(row.textContent?.match(/Hidden/g)).toHaveLength(2);
-    expect(row.textContent).toContain('3 Jan 2027');
-    expect(row.textContent).not.toContain('Sample');
-    expect(within(row).getByRole('button', {name: secretMenu})).toBeDefined();
-    const other = await rowOf(`created ${formatDateTime(sampleSecret.createdAt)}`);
-    expect(other.textContent).toContain('Sample');
-    expect(
-      within(other).getByRole('button', {
-        name: `Actions for the secret group created ${formatDateTime(sampleSecret.createdAt)}`
-      })
-    ).toBeDefined();
+    expect(cells.some(cell => cell.textContent?.trim() === '6')).toBe(true);
+    expect(row.textContent).toContain('2 hours ago');
+    expect(row.textContent).not.toContain('Hidden');
+    expect(row.textContent).not.toContain('not in');
+    expect(within(row).getByRole('button', {name: 'Actions for Board'})).toBeDefined();
   });
 
   it('says how many groups have no admin, and shows them', async () => {
@@ -292,21 +284,25 @@ describe('admin: groups', () => {
       expect(within(dialog).queryByRole('button', {name: 'Appoint admin'})).toBeNull();
     });
 
-    it('has Beacon pick the member in a secret group the reader is not in', async () => {
-      const {user, api} = renderGroups();
-      await openAction(user, 'Secret group you’re not in', secretMenu, 'Appoint an admin…');
+    it('appoints a member by name in a secret group the reader is not in', async () => {
+      const {user, api} = renderGroups({
+        members: {[secret.id]: [memberOf(admin, 'moderator'), memberOf(member)]}
+      });
+      await openAction(user, 'Board', 'Actions for Board', 'Appoint an admin…');
 
-      const dialog = await screen.findByRole('alertdialog');
+      const dialog = await screen.findByRole('dialog');
       expect(
-        within(dialog).getByRole('heading', {name: 'Appoint an admin for this secret group?'})
+        within(dialog).getByRole('heading', {name: 'Appoint an admin for Board'})
       ).toBeDefined();
-      expect(dialog.textContent).toContain('you can’t see who is');
-      expect(dialog.textContent).toContain('The audit log records who.');
+      await user.click(within(dialog).getByRole('combobox', {name: 'Member'}));
+      await user.keyboard('{ArrowDown}');
+      await user.click(await screen.findByRole('option', {name: /Theo Mensah/}));
       await user.click(within(dialog).getByRole('button', {name: 'Appoint admin'}));
 
-      expect(await screen.findByText('An admin was appointed')).toBeDefined();
+      expect(await screen.findByText('Theo Mensah is now an admin of Board')).toBeDefined();
       const [call] = api.calls('POST /api/v1/admin/groups/:id/admins');
-      expect(call?.body).toEqual({});
+      expect(call?.path).toBe(`/api/v1/admin/groups/${secret.id}/admins`);
+      expect(call?.body).toEqual({userId: member.id});
     });
 
     it('shows why the server refused, in the dialog', async () => {
@@ -367,15 +363,25 @@ describe('admin: groups', () => {
       expect(dialog.textContent).toContain('This group has posts, so it can only become more private');
     });
 
-    it('warns a reader outside the group that it will go out of sight once secret', async () => {
-      const {user} = renderGroups();
+    it('makes a group the reader is not in secret without warning them, as they still see it', async () => {
+      const {user, api} = renderGroups();
       await openAction(user, 'Book club', 'Actions for Book club', 'Change privacy…');
 
       const dialog = await screen.findByRole('dialog');
       await user.click(within(dialog).getByRole('radio', {name: /^Secret/}));
 
-      expect(within(dialog).getByRole('heading', {name: 'You’re not in Book club'})).toBeDefined();
-      expect(dialog.textContent).toContain('you won’t see its name or posts any more');
+      expect(within(dialog).queryByRole('heading', {name: 'You’re not in Book club'})).toBeNull();
+      expect(dialog.textContent).not.toContain('won’t see');
+      expect(dialog.textContent).toContain('Its pending requests to join are cancelled.');
+      await user.click(within(dialog).getByRole('button', {name: 'Change privacy'}));
+
+      expect(await screen.findByText('Book club is now secret')).toBeDefined();
+      expect(api.calls('PUT /api/v1/admin/groups/:id/privacy')[0]?.body).toEqual({
+        privacy: 'secret'
+      });
+      await waitFor(async () =>
+        expect((await rowOf('Book club')).textContent).toContain('Secret')
+      );
     });
 
     it('shows the server’s reason when it refuses', async () => {
@@ -452,17 +458,13 @@ describe('admin: groups', () => {
       requirement: {scope: 'people', peopleCount: 12},
       viewer: {canArchive: false, canStopRequiring: true}
     });
-    const requiredSecret = hiddenGroup(7, {
+    const requiredSecret = adminGroup(7, {
+      name: 'Board',
+      privacy: 'secret',
+      viewerRole: null,
       isRequired: true,
-      viewer: {
-        canAppointAdmin: false,
-        canArchive: false,
-        privacyOptions: [],
-        canRequire: false,
-        canStopRequiring: true,
-        canDelete: false,
-        canRestore: false
-      }
+      requirement: {scope: 'everyone', peopleCount: null},
+      viewer: {privacyOptions: [], canArchive: false, canStopRequiring: true}
     });
     const directory = {
       'GET /api/v1/users': () => json({items: [summaryOf(member)], nextCursor: null})
@@ -623,23 +625,26 @@ describe('admin: groups', () => {
       );
     });
 
-    it('stops requiring a secret group the reader isn’t in, saying so', async () => {
+    it('changes or stops a secret group’s requirement by name, the reader in it or not', async () => {
       const {user} = renderGroups({groups: [requiredSecret]});
-      const created = formatDateTime(requiredSecret.createdAt);
-      const rowMenu = `Actions for the secret group created ${created}`;
-      await user.click(await within(await grid()).findByRole('button', {name: rowMenu}));
+      await user.click(
+        within(await rowOf('Board')).getByRole('button', {name: 'Actions for Board'})
+      );
       const menu = await screen.findByRole('menu');
       expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-        'Stop requiring…'
+        'Appoint an admin…',
+        'Edit requirement…',
+        'Stop requiring…',
+        'Delete…'
       ]);
       await user.click(within(menu).getByRole('menuitem', {name: 'Stop requiring…'}));
 
-      const dialog = await screen.findByRole('alertdialog', {
-        name: 'Stop requiring this secret group?'
-      });
-      expect(within(dialog).getByText(/^You’re not in it\./)).toBeDefined();
+      const dialog = await screen.findByRole('alertdialog', {name: 'Stop requiring Board?'});
+      expect(
+        within(dialog).getByText('Its members stay in it, and anyone can leave if they want.')
+      ).toBeDefined();
       await user.click(within(dialog).getByRole('button', {name: 'Stop requiring'}));
-      expect(await screen.findByText('The secret group is no longer required')).toBeDefined();
+      expect(await screen.findByText('Board is no longer required')).toBeDefined();
     });
   });
 
@@ -674,15 +679,28 @@ describe('admin: groups', () => {
       await waitFor(() => expect(screen.queryByRole('row', {name: /Design/})).toBeNull());
     });
 
-    it('never offers to delete the company group or a hidden secret group', async () => {
-      const {user} = renderGroups();
+    it('deletes a secret group the reader is not in once its name is typed', async () => {
+      const {user, api} = renderGroups();
+      await openAction(user, 'Board', 'Actions for Board', 'Delete…');
+
+      const dialog = await screen.findByRole('alertdialog', {name: 'Delete Board?'});
+      await user.type(
+        within(dialog).getByRole('textbox', {name: 'Type the group’s name to confirm'}),
+        'board'
+      );
+      await user.click(within(dialog).getByRole('button', {name: 'Delete'}));
+
+      expect(await screen.findByText('Board deleted')).toBeDefined();
+      expect(api.calls('POST /api/v1/admin/groups/:id/delete')[0]?.body).toEqual({
+        confirmName: 'board'
+      });
+    });
+
+    it('never offers to delete the company group', async () => {
+      renderGroups();
 
       const everyone = await rowOf('Everyone');
       expect(within(everyone).queryByRole('button', {name: /Actions for/})).toBeNull();
-      const hidden = await rowOf(`created ${secretCreated}`);
-      await user.click(within(hidden).getByRole('button', {name: secretMenu}));
-      expect(await screen.findByRole('menuitem', {name: 'Appoint an admin…'})).toBeDefined();
-      expect(screen.queryByRole('menuitem', {name: 'Delete…'})).toBeNull();
     });
 
     it('says why a deletion was refused, without offering to try again', async () => {
@@ -741,40 +759,24 @@ describe('admin: groups', () => {
       expect(await screen.findByText('No deleted groups')).toBeDefined();
     });
 
-    it('restores a deleted secret group the reader is not in, from its hidden row', async () => {
-      const hiddenGone = deletedGroup(6, {
-        name: null,
-        privacy: 'secret',
-        isHidden: true,
-        memberCount: null,
-        deletedBy: null,
-        createdAt: '2027-01-03T09:00:00Z'
-      });
-      const created = formatDateTime(hiddenGone.createdAt);
+    it('restores a deleted secret group the reader is not in, by name', async () => {
+      const secretGone = deletedGroup(6, {name: 'Board', privacy: 'secret', viewerRole: null});
       const {user, api} = renderGroups({
-        groups: [company, hiddenGone],
+        groups: [company, secretGone],
         path: '/admin/groups?state=deleted'
       });
 
-      const row = await rowOf(`created ${created}`);
+      const row = await rowOf('Board');
       expect(row.textContent).toContain('Deleted');
-      expect(row.textContent).not.toContain(' by ');
-      await openAction(
-        user,
-        `created ${created}`,
-        `Actions for the secret group created ${created}`,
-        'Restore…'
-      );
-      const dialog = await screen.findByRole('alertdialog');
-      expect(
-        within(dialog).getByRole('heading', {name: `Restore the secret group created ${created}?`})
-      ).toBeDefined();
-      expect(dialog.textContent).toContain('you still won’t see its name or posts');
+      expect(row.textContent).toContain(`by ${owner.displayName}`);
+      await openAction(user, 'Board', 'Actions for Board', 'Restore…');
+      const dialog = await screen.findByRole('alertdialog', {name: 'Restore Board?'});
+      expect(dialog.textContent).toContain('Its members, posts and settings come back as they were.');
       await user.click(within(dialog).getByRole('button', {name: 'Restore'}));
 
-      expect(await screen.findByText('The secret group was restored')).toBeDefined();
+      expect(await screen.findByText('Board restored')).toBeDefined();
       expect(api.calls('POST /api/v1/admin/groups/:id/restore')[0]?.path).toBe(
-        `/api/v1/admin/groups/${hiddenGone.id}/restore`
+        `/api/v1/admin/groups/${secretGone.id}/restore`
       );
     });
 

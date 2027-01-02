@@ -10,7 +10,6 @@ import type {
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 import {api, contractData} from './api';
 import {errorMessage} from './errors';
-import {formatDateTime} from './format';
 import {problemOf} from './http';
 
 /** Groups the admin console asks for at a time. */
@@ -49,17 +48,13 @@ export function groupsFiltersFrom(search: Record<string, unknown>): AdminGroupsF
   };
 }
 
-/** What the console calls a group: its name, or, for a secret group the reader isn't in, that. */
-export function groupLabel(group: Pick<AdminGroup, 'name'>): string {
-  return group.name ?? 'Secret group you’re not in';
-}
-
 /**
- * When a hidden group was created, to the minute ("3 Jan 2027, 09:00"): what tells such groups
- * apart, with no name to go by, in their row and their actions menu.
+ * What the console calls a group: its name. Owners and admins see every group's name, secret
+ * groups' included (Peacock); `name` stays nullable in the contract only until the apps' cleanup
+ * of the hidden rows it once stood for.
  */
-export function hiddenCreated(group: Pick<AdminGroup, 'createdAt'>): string {
-  return formatDateTime(group.createdAt);
+export function groupLabel(group: Pick<AdminGroup, 'name'>): string {
+  return group.name ?? '';
 }
 
 /** Something the reader may do to a group, from the actions menu. */
@@ -91,8 +86,8 @@ export function groupActions(group: AdminGroup): GroupAction[] {
 }
 
 /**
- * The badge a required group gets in the list: "Required" for everyone (and for a hidden group,
- * whose list is its own), "Required for 12 people" for a list; `null` when it isn't required.
+ * The badge a required group gets in the list: "Required" for everyone, "Required for 12 people"
+ * for a list; `null` when it isn't required.
  */
 export function requirementLabel(group: Pick<AdminGroup, 'isRequired' | 'requirement'>): string | null {
   if (!group.isRequired) return null;

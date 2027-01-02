@@ -238,29 +238,23 @@ export function StopRequiring({group, onSettled}: {group: AdminGroup; onSettled:
   const refresh = useRefresh(onSettled);
   const stop = useMutation({
     mutationFn: () => groupsAdminApi.stopRequiring(group.id),
-    onSuccess: () =>
-      toast(
-        'positive',
-        group.isHidden ? 'The secret group is no longer required' : `${name} is no longer required`
-      ),
+    onSuccess: () => toast('positive', `${name} is no longer required`),
     onError: error =>
       toast(
         'negative',
-        `${group.isHidden ? 'The secret group' : name} is still required. ${refusal(error)}`,
+        `${name} is still required. ${refusal(error)}`,
         tryAgain(error, () => stop.mutate())
       ),
     onSettled: refresh
   });
   return (
     <AlertDialog
-      title={group.isHidden ? 'Stop requiring this secret group?' : `Stop requiring ${name}?`}
+      title={`Stop requiring ${name}?`}
       variant="confirmation"
       primaryActionLabel="Stop requiring"
       cancelLabel="Cancel"
       onPrimaryAction={() => stop.mutate()}>
-      {group.isHidden
-        ? 'You’re not in it. Its members stay in it, and anyone can leave if they want.'
-        : 'Its members stay in it, and anyone can leave if they want.'}
+      Its members stay in it, and anyone can leave if they want.
     </AlertDialog>
   );
 }

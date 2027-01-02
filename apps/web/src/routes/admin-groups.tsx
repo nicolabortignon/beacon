@@ -23,19 +23,12 @@ import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {useRef} from 'react';
-import {VisuallyHidden} from 'react-aria-components';
 import {PageLayout} from '../app/PageLayout';
 import {PRIVACY_LABELS, PrivacyIcon} from '../groups/privacy';
 import {GroupActions} from '../groups-admin/GroupActions';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatDateTime, formatRelativeTime, plural} from '../lib/format';
-import {
-  adminGroupsQuery,
-  groupLabel,
-  hiddenCreated,
-  requirementLabel,
-  STATE_LABELS
-} from '../lib/groupsAdmin';
+import {adminGroupsQuery, groupLabel, requirementLabel, STATE_LABELS} from '../lib/groupsAdmin';
 import {groupHref} from '../lib/links';
 import {useCurrentUser} from '../lib/session';
 import {useAnnounceResults} from '../lib/useAnnounceResults';
@@ -51,9 +44,6 @@ const mono = style({
   ...metaFont(),
   color: 'gray-700'
 });
-
-// The table's own text size, quieter: a hidden group's stand-in for the name it can't show.
-const quiet = style({color: 'gray-700'});
 
 const nameCell = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8});
 // A deleted group's state, with when and by whom under it.
@@ -80,8 +70,8 @@ function announcedGroups(count: number): string {
 /**
  * Admin › Groups (Fomalhaut): every group in the organisation, filtered by what the address says
  * (see groupsFiltersFrom), with the groups nobody runs flagged, and each group's actions. Secret
- * groups the reader isn't in are listed without their name. Deleted groups are listed only under
- * the Deleted state, to be restored.
+ * groups are listed, named and acted on as any other: owners and admins see every group
+ * (Peacock). Deleted groups are listed only under the Deleted state, to be restored.
  */
 export function AdminGroupsPage() {
   const user = useCurrentUser();
@@ -277,13 +267,7 @@ export function AdminGroupsPage() {
                   <Cell>
                     <State group={group} />
                   </Cell>
-                  <Cell>
-                    {group.memberCount === null ? (
-                      <span className={mono}>Hidden</span>
-                    ) : (
-                      group.memberCount.toLocaleString('en-GB')
-                    )}
-                  </Cell>
+                  <Cell>{group.memberCount?.toLocaleString('en-GB')}</Cell>
                   <Cell>
                     {group.adminCount === 0 ? (
                       <StatusLight variant="notice">No admin</StatusLight>
@@ -336,9 +320,7 @@ export function AdminGroupsPage() {
 
 /**
  * The row header: a link to the group, with what kind of group it is, and whether it's required
- * (for everyone, or for how many people). A secret group the reader isn't in says so, quietly, in
- * place of the name they can't see, and screen readers also hear when it was created, so two such
- * rows never sound the same.
+ * (for everyone, or for how many people).
  */
 function Name({group}: {group: AdminGroup}) {
   const required = requirementLabel(group);
@@ -361,17 +343,6 @@ function Name({group}: {group: AdminGroup}) {
       )}
     </>
   );
-  if (group.isHidden) {
-    return (
-      <span className={nameCell}>
-        <span className={quiet}>
-          {groupLabel(group)}
-          <VisuallyHidden elementType="span">{`, created ${hiddenCreated(group)}`}</VisuallyHidden>
-        </span>
-        {badges}
-      </span>
-    );
-  }
   return (
     <span className={nameCell}>
       {/* A deleted group's page is gone until it's restored. */}
@@ -409,9 +380,8 @@ function State({group}: {group: AdminGroup}) {
   );
 }
 
-/** When the latest post was written, briefly; "None" without posts, "Hidden" where it's secret. */
+/** When the latest post was written, briefly; "None" without posts. */
 function LastPost({group}: {group: AdminGroup}) {
-  if (group.isHidden) return <span className={mono}>Hidden</span>;
   if (!group.lastPostAt) return <span className={mono}>None</span>;
   return (
     <time dateTime={group.lastPostAt} className={mono}>

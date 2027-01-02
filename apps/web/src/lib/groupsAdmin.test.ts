@@ -1,6 +1,6 @@
 import {ApiProblemError} from './http';
 import {describe, expect, it} from 'vitest';
-import {adminGroup, deletedGroup, hiddenGroup} from '../test/groupsAdminFixtures';
+import {adminGroup, deletedGroup} from '../test/groupsAdminFixtures';
 import {
   groupActions,
   groupLabel,
@@ -35,7 +35,7 @@ describe('groupsFiltersFrom', () => {
 });
 
 describe('requirementLabel', () => {
-  it('says who a required group is for, and nothing about who for a hidden one', () => {
+  it('says who a required group is for', () => {
     expect(requirementLabel(adminGroup(1))).toBeNull();
     expect(
       requirementLabel(
@@ -52,14 +52,15 @@ describe('requirementLabel', () => {
         adminGroup(1, {isRequired: true, requirement: {scope: 'people', peopleCount: 1}})
       )
     ).toBe('Required for 1 person');
-    expect(requirementLabel(hiddenGroup(2, {isRequired: true}))).toBe('Required');
   });
 });
 
 describe('groupLabel', () => {
-  it('is the name, or says it is a secret group the reader is not in', () => {
+  it('is the name, secret groups’ included: owners and admins see every group', () => {
     expect(groupLabel(adminGroup(1, {name: 'Design'}))).toBe('Design');
-    expect(groupLabel(hiddenGroup(2))).toBe('Secret group you’re not in');
+    expect(groupLabel(adminGroup(2, {name: 'Board', privacy: 'secret', viewerRole: null}))).toBe(
+      'Board'
+    );
   });
 });
 
@@ -77,7 +78,6 @@ describe('groupActions', () => {
         adminGroup(1, {archivedAt: '2027-01-01T00:00:00Z', viewer: {canRequire: false}})
       )
     ).toEqual(['appoint-admin', 'change-privacy', 'unarchive', 'delete']);
-    expect(groupActions(hiddenGroup(2))).toEqual(['appoint-admin']);
     expect(
       groupActions(
         adminGroup(3, {
@@ -106,23 +106,6 @@ describe('groupActions', () => {
         })
       )
     ).toEqual(['edit-requirement', 'stop-requiring']);
-    // A hidden row that's required: only stopping.
-    expect(
-      groupActions(
-        hiddenGroup(2, {
-          isRequired: true,
-          viewer: {
-            canAppointAdmin: false,
-            canArchive: false,
-            privacyOptions: [],
-            canRequire: false,
-            canStopRequiring: true,
-            canDelete: false,
-            canRestore: false
-          }
-        })
-      )
-    ).toEqual(['stop-requiring']);
   });
 
   it('offers only restoring a deleted group, and nothing when the reader may not', () => {

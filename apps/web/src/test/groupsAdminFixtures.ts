@@ -11,7 +11,11 @@ import type {
 import {owner, summaryOf} from './fixtures';
 import {json, type MockRoutes} from './mockApi';
 
-/** A group as the admin console lists it: `number` tells groups apart. */
+/**
+ * A group as the admin console lists it: `number` tells groups apart. Secret groups the reader
+ * isn't in are listed like any other (Peacock); `isHidden` is always `false`, and the app never
+ * reads it.
+ */
 export function adminGroup(
   number: number,
   fields: Partial<Omit<AdminGroup, 'viewer'>> & {viewer?: Partial<AdminGroupViewer>} = {}
@@ -48,28 +52,6 @@ export function adminGroup(
   };
 }
 
-/** A secret group the reader isn't in, as the console lists it. */
-export function hiddenGroup(number: number, fields: Partial<AdminGroup> = {}): AdminGroup {
-  return adminGroup(number, {
-    name: null,
-    privacy: 'secret',
-    isHidden: true,
-    createdAt: '2027-01-03T09:00:00Z',
-    memberCount: null,
-    adminCount: 0,
-    viewer: {
-      canAppointAdmin: true,
-      canArchive: false,
-      privacyOptions: [],
-      canRequire: false,
-      canStopRequiring: false,
-      canDelete: false,
-      canRestore: false
-    },
-    ...fields
-  });
-}
-
 /** `user` in a group as `role`, as `GET /groups/{id}/members` lists them. */
 export function memberOf(user: User, role: GroupRole = 'member'): GroupMember {
   return {user: summaryOf(user), role, joinedAt: '2026-12-02T09:00:00Z', isRequired: null};
@@ -99,7 +81,7 @@ export function deletedGroup(
 
 /**
  * A server holding `groups`, as `GET /admin/groups` lists them (filtered by `privacy`, `state`,
- * `needsAdmin`, `required` and `q`, by name with hidden groups last, `limit` at a time; deleted
+ * `needsAdmin`, `required` and `q`, by name, secret groups included, `limit` at a time; deleted
  * groups only with `state=deleted`), with `members` of each group by ID, the people on each
  * required group's list (`lists`, by ID), and changing them as the console's endpoints would. A
  * requirement adds `added` people.
@@ -115,7 +97,7 @@ export function groupsAdminRoutes(
     groups = groups.map(group => (group.id === id ? {...group, ...change} : group));
     return groups.find(group => group.id === id);
   };
-  const sortKey = (group: AdminGroup) => `${group.isHidden ? 1 : 0}${group.name?.toLowerCase() ?? ''}`;
+  const sortKey = (group: AdminGroup) => group.name?.toLowerCase() ?? '';
   const routes: MockRoutes = {
     'GET /api/v1/admin/groups': ({url}) => {
       const privacy = url.searchParams.get('privacy');
@@ -152,12 +134,7 @@ export function groupsAdminRoutes(
     },
     'POST /api/v1/admin/groups/:id/admins': ({params}) => {
       const group = groups.find(candidate => candidate.id === params.id)!;
-      return json(
-        update(params.id!, {
-          adminCount: group.adminCount + 1,
-          viewer: {...group.viewer, canAppointAdmin: !group.isHidden}
-        })
-      );
+      return json(update(params.id!, {adminCount: group.adminCount + 1}));
     },
     'PUT /api/v1/admin/groups/:id/privacy': ({params, body}) =>
       json(update(params.id!, {privacy: (body as ChangeGroupPrivacyRequest).privacy})),
@@ -197,12 +174,11 @@ export function groupsAdminRoutes(
         })
       );
     },
-    'POST /api/v1/admin/groups/:id/delete': ({params}) => {
-      const group = groups.find(candidate => candidate.id === params.id)!;
-      return json(
+    'POST /api/v1/admin/groups/:id/delete': ({params}) =>
+      json(
         update(params.id!, {
           deletedAt: '2027-01-02T12:00:00Z',
-          deletedBy: group.isHidden ? null : summaryOf(owner),
+          deletedBy: summaryOf(owner),
           viewer: {
             canAppointAdmin: false,
             canArchive: false,
@@ -213,8 +189,7 @@ export function groupsAdminRoutes(
             canRestore: true
           }
         })
-      );
-    },
+      ),
     'POST /api/v1/admin/groups/:id/restore': ({params}) => {
       const group = groups.find(candidate => candidate.id === params.id)!;
       return json(

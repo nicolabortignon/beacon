@@ -34,7 +34,6 @@ import {
   groupActions,
   groupLabel,
   groupsAdminApi,
-  hiddenCreated,
   PRIVACIES,
   refusal
 } from '../lib/groupsAdmin';
@@ -73,12 +72,12 @@ export function GroupActions({group, onSettled}: {group: AdminGroup; onSettled: 
   const actions = groupActions(group);
   if (actions.length === 0) return null;
   const close = () => setOpen(null);
-  const label = group.isHidden
-    ? `Actions for the secret group created ${hiddenCreated(group)}`
-    : `Actions for ${groupLabel(group)}`;
   return (
     <>
-      <ActionMenu isQuiet aria-label={label} onAction={(key: Key) => setOpen(key as GroupAction)}>
+      <ActionMenu
+        isQuiet
+        aria-label={`Actions for ${groupLabel(group)}`}
+        onAction={(key: Key) => setOpen(key as GroupAction)}>
         {actions.map(action => (
           <MenuItem key={action} id={action} textValue={MENU_LABELS[action].replace('…', '')}>
             <Text slot="label">{MENU_LABELS[action]}</Text>
@@ -86,12 +85,9 @@ export function GroupActions({group, onSettled}: {group: AdminGroup; onSettled: 
         ))}
       </ActionMenu>
       <DialogContainer onDismiss={close}>
-        {open === 'appoint-admin' &&
-          (group.isHidden ? (
-            <AppointInHidden group={group} onSettled={onSettled} />
-          ) : (
-            <AppointAdmin group={group} onDone={close} onSettled={onSettled} />
-          ))}
+        {open === 'appoint-admin' && (
+          <AppointAdmin group={group} onDone={close} onSettled={onSettled} />
+        )}
         {open === 'change-privacy' && (
           <ChangePrivacy group={group} onDone={close} onSettled={onSettled} />
         )}
@@ -158,7 +154,7 @@ function candidatesQuery(id: string, q: string) {
   });
 }
 
-/** Appointing a member the reader picks, in a group they can see. */
+/** Appointing a member the reader picks: owners and admins see every group's members. */
 function AppointAdmin({
   group,
   onDone,
@@ -268,36 +264,6 @@ function AppointAdmin({
   );
 }
 
-/**
- * Appointing an admin in a secret group the reader isn't in: they can't see who's there, so
- * Beacon picks the member there longest.
- */
-function AppointInHidden({group, onSettled}: {group: AdminGroup; onSettled: () => void}) {
-  const refresh = useRefresh(onSettled);
-  const appoint = useMutation({
-    mutationFn: () => groupsAdminApi.appointAdmin(group.id),
-    onSuccess: () => toast('positive', 'An admin was appointed'),
-    onError: error =>
-      toast(
-        'negative',
-        `No admin was appointed. ${refusal(error)}`,
-        tryAgain(error, () => appoint.mutate())
-      ),
-    onSettled: refresh
-  });
-  return (
-    <AlertDialog
-      title="Appoint an admin for this secret group?"
-      variant="confirmation"
-      primaryActionLabel="Appoint admin"
-      cancelLabel="Cancel"
-      onPrimaryAction={() => appoint.mutate()}>
-      {`You’re not in it, so you can’t see who is. Beacon makes the member who has been in it ` +
-        `longest an admin, a moderator if it has one. The audit log records who.`}
-    </AlertDialog>
-  );
-}
-
 /** Choosing a group's privacy, among those it may move to. */
 function ChangePrivacy({
   group,
@@ -347,14 +313,6 @@ function ChangePrivacy({
               </Radio>
             ))}
           </RadioGroup>
-          {goesSecret && group.viewerRole === null && (
-            <InlineAlert variant="notice">
-              <Heading>{`You’re not in ${name}`}</Heading>
-              <Content>
-                Once it’s secret, you won’t see its name or posts any more, here or anywhere.
-              </Content>
-            </InlineAlert>
-          )}
           {goesSecret && (
             <p className={body}>Its pending requests to join are cancelled.</p>
           )}
@@ -467,17 +425,13 @@ function DeleteGroup({group, onSettled}: {group: AdminGroup; onSettled: () => vo
   );
 }
 
-/**
- * Restoring a deleted group, as it was. A deleted secret group the reader isn't in can be
- * restored too (whoever deleted it may have lost their role since): it stays hidden from them.
- */
+/** Restoring a deleted group, as it was, secret groups included, whoever deleted them. */
 function RestoreGroup({group, onSettled}: {group: AdminGroup; onSettled: () => void}) {
-  const name = group.isHidden ? 'The secret group' : groupLabel(group);
+  const name = groupLabel(group);
   const refresh = useRefresh(onSettled);
   const restore = useMutation({
     mutationFn: () => groupsAdminApi.restoreGroup(group.id),
-    onSuccess: () =>
-      toast('positive', group.isHidden ? `${name} was restored` : `${name} restored`),
+    onSuccess: () => toast('positive', `${name} restored`),
     onError: error =>
       toast(
         'negative',
@@ -489,19 +443,12 @@ function RestoreGroup({group, onSettled}: {group: AdminGroup; onSettled: () => v
   const archived = group.archivedAt ? ' It stays archived.' : '';
   return (
     <AlertDialog
-      title={
-        group.isHidden
-          ? `Restore the secret group created ${hiddenCreated(group)}?`
-          : `Restore ${name}?`
-      }
+      title={`Restore ${name}?`}
       variant="confirmation"
       primaryActionLabel="Restore"
       cancelLabel="Cancel"
       onPrimaryAction={() => restore.mutate()}>
-      {group.isHidden
-        ? `It comes back as it was, for its members. You’re not in it, so you still ` +
-          `won’t see its name or posts.${archived}`
-        : `Its members, posts and settings come back as they were.${archived}`}
+      {`Its members, posts and settings come back as they were.${archived}`}
     </AlertDialog>
   );
 }
