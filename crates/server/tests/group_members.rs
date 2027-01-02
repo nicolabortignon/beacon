@@ -317,8 +317,8 @@ async fn org_owners_and_admins_join_closed_groups_without_asking(db: PgPool) {
         app.audited("group.joined_as_org_admin", id_of(&group))
             .await,
         [
-            json!({"orgRole": "owner", "role": "member", "requestId": null}),
-            json!({"orgRole": "admin", "role": "member", "requestId": null}),
+            json!({"orgRole": "owner", "role": "member", "requestId": null, "privacy": "closed"}),
+            json!({"orgRole": "admin", "role": "member", "requestId": null, "privacy": "closed"}),
         ]
     );
     assert!(app.audit("group.member_added").await.is_empty());
@@ -415,27 +415,30 @@ async fn an_org_owners_pending_request_ends_when_they_join(db: PgPool) {
     assert_eq!(
         app.audited("group.joined_as_org_admin", id_of(&group))
             .await,
-        [json!({"orgRole": "owner", "role": "member", "requestId": request})]
+        [json!({"orgRole": "owner", "role": "member", "requestId": request, "privacy": "closed"})]
     );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn org_owners_and_admins_still_cant_find_secret_groups_or_join_archived_ones(db: PgPool) {
+async fn members_cant_find_secret_groups_and_org_owners_and_admins_cant_join_archived_ones(
+    db: PgPool,
+) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let admin = app.person("Priya", "admin").await;
     let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
     let secret = app.group(&ada, "Skunkworks", "secret").await;
     let archived = app.group(&ada, "Old engines", "closed").await;
     let response = app.send(ada.post(&group_uri(&archived, "/archive"))).await;
     assert_eq!(response.status(), StatusCode::OK);
 
+    assert_eq!(
+        code(app.send(grace.post(&group_uri(&secret, "/join"))).await).await,
+        (StatusCode::NOT_FOUND, json!("not_found"))
+    );
     for person in [&owner, &admin] {
-        assert_eq!(
-            code(app.send(person.post(&group_uri(&secret, "/join"))).await).await,
-            (StatusCode::NOT_FOUND, json!("not_found"))
-        );
         assert_eq!(
             code(app.send(person.post(&group_uri(&archived, "/join"))).await).await,
             (StatusCode::CONFLICT, json!("group_archived"))

@@ -39,8 +39,8 @@ use crate::groups::{self, GroupPrivacy, GroupRef, GroupSummary};
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::page::{self, Cursor};
 use crate::photos::PersonPhoto;
-use crate::policy::{sql_can_read_posts, sql_can_see_group, sql_comment_listed};
-use crate::users::{self, DirectoryFilters, PersonAfter, UserSummary};
+use crate::policy::{self, sql_can_read_posts, sql_can_see_group, sql_comment_listed};
+use crate::users::{self, DirectoryFilters, OrgRole, PersonAfter, UserSummary};
 
 /// Longest query, in characters.
 pub const MAX_QUERY: usize = 200;
@@ -451,8 +451,8 @@ async fn has_words(conn: &mut PgConnection, text: &str) -> Result<bool, sqlx::Er
 /// Search
 ///
 /// Searches people, groups, posts and comments for `q`, finding only what the caller may see:
-/// active people; open and closed groups, and secret groups they're in; posts and comments they
-/// may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in
+/// active people; open and closed groups, and secret groups they're in (every group, for the
+/// organisation's owners and admins); posts and comments they may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in
 /// UTF-16 code units, never HTML. `#hashtags` in `q` find posts with every one of them, newest
 /// first. 60 searches a minute per person.
 #[utoipa::path(
@@ -771,7 +771,7 @@ struct Hit {
 }
 
 /// The posts the caller may read now, not deleted, matching `$2` as full text. `$1` is the
-/// caller; `$3` the time ages count from. The score is the full-text rank, weighted by age: a
+/// caller, who reads every group when `$7`; `$3` the time ages count from. The score is the full-text rank, weighted by age: a
 /// match 60 days (5,184,000 seconds) old counts half as much as a new one.
 macro_rules! post_hits {
     () => {
@@ -785,7 +785,7 @@ macro_rules! post_hits {
              left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
              where p.deleted_at is null \
                and p.search_vector @@ websearch_to_tsquery('english', $2) and ",
-            sql_can_read_posts!()
+            sql_can_read_posts!("$7")
         )
     };
 }
@@ -808,7 +808,7 @@ macro_rules! comment_hits {
              where c.deleted_at is null and p.deleted_at is null and ",
             sql_comment_listed!("parent"),
             " and c.search_vector @@ websearch_to_tsquery('english', $2) and ",
-            sql_can_read_posts!()
+            sql_can_read_posts!("$7")
         )
     };
 }
@@ -851,13 +851,15 @@ async fn ranked_content(
         .bind(cursor.and_then(SearchCursor::score))
         .bind(cursor.map(|cursor| cursor.id))
         .bind(limit)
+        .bind(policy::reads_every_group(auth.user.org_role))
         .fetch_all(conn)
         .await
 }
 
-/// Posts the caller may read with every hashtag in `$2` (the first is `$2[1]`) and, when `$3`
-/// is true, matching `$4` as full text; newest first, before the post `$5`, at most `$6`. The
-/// walk follows the first hashtag's index from the cursor, as the hashtag feed does.
+/// Posts the caller (who reads every group when `$7`) may read with every hashtag in `$2` (the
+/// first is `$2[1]`) and, when `$3` is true, matching `$4` as full text; newest first, before the
+/// post `$5`, at most `$6`. The walk follows the first hashtag's index from the cursor, as the
+/// hashtag feed does.
 const TAGGED_POSTS: &str = concat!(
     "select p.id, 'post' as kind, 0::float8 as score \
      from post_hashtags h \
@@ -865,7 +867,7 @@ const TAGGED_POSTS: &str = concat!(
      join groups g on g.id = p.group_id \
      left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
      where h.tag = ($2::text[])[1] and p.deleted_at is null and ",
-    sql_can_read_posts!(),
+    sql_can_read_posts!("$7"),
     " and (cardinality($2::text[]) = 1 \
           or (select count(*) from post_hashtags o where o.post_id = p.id and o.tag = any($2)) \
              = cardinality($2::text[])) \
@@ -889,6 +891,7 @@ async fn tagged_posts(
         .bind(&query.text)
         .bind(cursor.map(|cursor| cursor.id))
         .bind(limit)
+        .bind(policy::reads_every_group(auth.user.org_role))
         .fetch_all(conn)
         .await
 }
@@ -926,7 +929,8 @@ macro_rules! marked_text {
     };
 }
 
-/// The posts `$2` the caller (`$1`) may still read, as results show them.
+/// The posts `$2` the caller (`$1`, who reads every group when `$5`) may still read, as results
+/// show them.
 const LOAD_POSTS: &str = concat!(
     "select p.id, p.id as post_id, null::uuid as parent_id, p.created_at, p.edited_at, \
         g.id as group_id, g.name as group_name, g.privacy as group_privacy, \
@@ -938,10 +942,11 @@ const LOAD_POSTS: &str = concat!(
      join users u on u.id = p.author_id \
      left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
      where p.id = any($2) and p.deleted_at is null and ",
-    sql_can_read_posts!()
+    sql_can_read_posts!("$5")
 );
 
-/// The comments `$2` the caller (`$1`) may still read, as results show them.
+/// The comments `$2` the caller (`$1`, who reads every group when `$5`) may still read, as
+/// results show them.
 const LOAD_COMMENTS: &str = concat!(
     "select c.id, c.post_id, c.parent_id, c.created_at, c.edited_at, \
         g.id as group_id, g.name as group_name, g.privacy as group_privacy, \
@@ -957,7 +962,7 @@ const LOAD_COMMENTS: &str = concat!(
      where c.id = any($2) and c.deleted_at is null and p.deleted_at is null and ",
     sql_comment_listed!("parent"),
     " and ",
-    sql_can_read_posts!()
+    sql_can_read_posts!("$5")
 );
 
 /// Loads the posts and comments of `hits`, in their order, with snippets. Any the caller can no
@@ -982,6 +987,7 @@ async fn load_content(
             .bind(&ids)
             .bind(text)
             .bind(highlight::HEADLINE_OPTIONS)
+            .bind(policy::reads_every_group(auth.user.org_role))
             .fetch_all(&mut *conn)
             .await?;
         rows.extend(loaded.into_iter().map(|row| (row.id, row)));
@@ -1057,9 +1063,10 @@ struct GroupHit {
     score: f64,
 }
 
-/// Groups the caller (`$1`) can see whose names match `$2` (the query's names, with `$3` their
-/// LIKE pattern) by substring or trigram, or, when `$4` is true, whose names or descriptions
-/// match `$5` as full text; best first, after the cursor `($6, $7, $8)`, at most `$9`.
+/// Groups the caller (`$1`, who reads every group when `$10`) can see whose names match `$2` (the
+/// query's names, with `$3` their LIKE pattern) by substring or trigram, or, when `$4` is true,
+/// whose names or descriptions match `$5` as full text; best first, after the cursor
+/// `($6, $7, $8)`, at most `$9`.
 const FIND_GROUPS: &str = concat!(
     "select id, sort_name, score from ( \
          select g.id, lower(g.name) as sort_name, \
@@ -1070,7 +1077,7 @@ const FIND_GROUPS: &str = concat!(
          from groups g \
          left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
          where ",
-    sql_can_see_group!(),
+    sql_can_see_group!("$10"),
     " and (lower(g.name) like $3 or $2 <% lower(g.name) \
               or ($4 and g.search_vector @@ websearch_to_tsquery('english', $5))) \
      ) matches \
@@ -1099,12 +1106,13 @@ async fn find_groups(
         .bind(cursor.and_then(|cursor| cursor.name.as_deref()))
         .bind(cursor.map(|cursor| cursor.id))
         .bind(limit)
+        .bind(policy::reads_every_group(auth.user.org_role))
         .fetch_all(conn)
         .await
 }
 
-/// The descriptions of the groups `$2` the caller (`$1`) can see, marked where they match `$3`
-/// as full text (when `$3` isn't empty).
+/// The descriptions of the groups `$2` the caller (`$1`, who reads every group when `$5`) can
+/// see, marked where they match `$3` as full text (when `$3` isn't empty).
 const MARK_DESCRIPTIONS: &str = concat!(
     "select g.id, case when $3 = '' then g.description \
          else ts_headline('english', g.description, websearch_to_tsquery('english', $3), $4) \
@@ -1112,7 +1120,7 @@ const MARK_DESCRIPTIONS: &str = concat!(
      from groups g \
      left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
      where g.id = any($2) and ",
-    sql_can_see_group!()
+    sql_can_see_group!("$5")
 );
 
 /// Loads the groups of `hits`, in their order, as results show them. Any the caller can no longer
@@ -1140,6 +1148,7 @@ async fn load_groups(
             .bind(&ids)
             .bind(if words { query.text.as_str() } else { "" })
             .bind(highlight::HEADLINE_OPTIONS)
+            .bind(policy::reads_every_group(auth.user.org_role))
             .fetch_all(&mut *conn)
             .await?
             .into_iter()
@@ -1163,8 +1172,9 @@ async fn load_groups(
 }
 
 /// The plan Postgres runs for a first page of posts and comments (`kind` `all`, `posts` or
-/// `comments`) searching `q` as `viewer`, with `EXPLAIN (ANALYZE, BUFFERS)`: for the timing test
-/// and for checking plans by hand. Not part of the API.
+/// `comments`) searching `q` as `viewer` (with their organisation role, so an owner's or admin's
+/// plan reads every group), with `EXPLAIN (ANALYZE, BUFFERS)`: for the timing test and for
+/// checking plans by hand. Not part of the API.
 #[doc(hidden)]
 pub async fn explain(
     db: &PgPool,
@@ -1183,6 +1193,11 @@ pub async fn explain(
         ),
     };
     let mut tx = begin(db).await?;
+    let org_role: String = sqlx::query_scalar("select org_role from users where id = $1")
+        .bind(viewer)
+        .fetch_one(&mut *tx)
+        .await?;
+    let reads_all = OrgRole::try_from(org_role).is_ok_and(policy::reads_every_group);
     let lines: Vec<String> = sqlx::query_scalar(sql)
         .bind(viewer)
         .bind(q)
@@ -1190,6 +1205,7 @@ pub async fn explain(
         .bind(None::<f64>)
         .bind(None::<Uuid>)
         .bind(page::DEFAULT_LIMIT + 1)
+        .bind(reads_all)
         .fetch_all(&mut *tx)
         .await?;
     Ok(lines.join("\n"))

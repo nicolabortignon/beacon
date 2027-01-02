@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::net::IpAddr;
 
 use serde_json::Value;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
 use utoipa::{PartialSchema, ToSchema};
@@ -53,10 +53,17 @@ pub enum Action {
     /// An admin or moderator added someone (joining by oneself isn't logged), or Beacon added
     /// someone who became active to a group required for them (`via: "requirement"`).
     GroupMemberAdded,
-    /// An organisation owner or admin joined a closed group without asking, the one way of
-    /// joining by oneself that is logged (with their organisation role, and the pending request
-    /// it closed, if any).
+    /// An organisation owner or admin joined a closed or secret group without asking, the one
+    /// way of joining by oneself that is logged (with their organisation role, the group's
+    /// privacy, and the pending request it closed, if any: secret groups take none); or a
+    /// requirement added them to a secret group (`via: "requirement"`, Peacock), which is logged
+    /// the same way, with them as the actor.
     GroupJoinedAsOrgAdmin,
+    /// An organisation owner or admin who isn't a member opened a secret group: its page, its
+    /// feed, or a post or comment thread in it (Peacock: the owner's "Seen by and audit log"),
+    /// with their organisation role and the group's privacy. At most one an hour per person and
+    /// group ([`READ_AUDIT_WINDOW_SECONDS`]). Closed groups' reads, and members', aren't logged.
+    GroupReadAsOrgAdmin,
     /// An admin or moderator removed someone (leaving isn't logged).
     GroupMemberRemoved,
     GroupRoleChanged,
@@ -115,7 +122,7 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -136,6 +143,7 @@ impl Action {
         Self::GroupUnarchived,
         Self::GroupMemberAdded,
         Self::GroupJoinedAsOrgAdmin,
+        Self::GroupReadAsOrgAdmin,
         Self::GroupMemberRemoved,
         Self::GroupRoleChanged,
         Self::GroupRequestApproved,
@@ -195,6 +203,7 @@ impl Action {
             | Self::GroupUnarchived
             | Self::GroupMemberAdded
             | Self::GroupJoinedAsOrgAdmin
+            | Self::GroupReadAsOrgAdmin
             | Self::GroupMemberRemoved
             | Self::GroupRoleChanged
             | Self::GroupRequestApproved
@@ -238,6 +247,7 @@ impl Action {
             Self::GroupUnarchived => "group.unarchived",
             Self::GroupMemberAdded => "group.member_added",
             Self::GroupJoinedAsOrgAdmin => "group.joined_as_org_admin",
+            Self::GroupReadAsOrgAdmin => "group.read_as_org_admin",
             Self::GroupMemberRemoved => "group.member_removed",
             Self::GroupRoleChanged => "group.role_changed",
             Self::GroupRequestApproved => "group.request_approved",
@@ -376,6 +386,64 @@ pub async fn record_all(conn: &mut PgConnection, entries: &[Entry]) -> Result<()
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// How long one `group.read_as_org_admin` entry stands for the same reader and group, in
+/// seconds: reading again within it (refetches, pages, live updates, another tab) adds nothing,
+/// so the log says who looked and when without flooding. The one place to change it.
+pub const READ_AUDIT_WINDOW_SECONDS: i32 = 60 * 60;
+
+/// The lock that makes [`record_unless_recent`] write one entry when two requests ask at once, in
+/// the two-key form (a class of its own), keyed by a hash of the actor, action and target.
+const RECENT_LOCK_CLASS: i32 = 0x4155_5245; // "AURE"
+
+/// Appends `entry` unless its actor already has an entry of the same action about the same
+/// target written in the last `window_seconds`; returns whether it wrote one. In a transaction of
+/// its own (so a reader's request stays read-only and a failure here fails nothing else), holding
+/// a lock for that actor, action and target, so two requests at once write one entry: the check
+/// runs after the lock, in a statement of its own, and sees whatever the other wrote.
+pub async fn record_unless_recent(
+    db: &PgPool,
+    entry: Entry,
+    window_seconds: i32,
+) -> Result<bool, sqlx::Error> {
+    debug_assert!(
+        Action::ALL.contains(&entry.action),
+        "add {:?} to audit::Action::ALL",
+        entry.action
+    );
+    let mut tx = db.begin().await?;
+    sqlx::query(
+        "select pg_advisory_xact_lock($1, hashtext(concat_ws(':', $2::text, $3, $4::text)))",
+    )
+    .bind(RECENT_LOCK_CLASS)
+    .bind(entry.actor)
+    .bind(entry.action.as_str())
+    .bind(entry.target_id)
+    .execute(&mut *tx)
+    .await?;
+    let written = sqlx::query(
+        "insert into audit_log (id, actor_user_id, action, target_type, target_id, details, ip) \
+         select $1, $2, $3, $4, $5, $6, $7::inet \
+         where not exists (select 1 from audit_log a \
+             where a.target_type = $4 and a.target_id = $5 and a.action = $3 \
+               and a.actor_user_id = $2 \
+               and a.created_at > statement_timestamp() - make_interval(secs => $8))",
+    )
+    .bind(Uuid::now_v7())
+    .bind(entry.actor)
+    .bind(entry.action.as_str())
+    .bind(entry.action.target_type())
+    .bind(entry.target_id)
+    .bind(entry.details)
+    .bind(entry.ip.map(|ip| ip.to_string()))
+    .bind(f64::from(window_seconds))
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    tx.commit().await?;
+    Ok(written)
 }
 
 /// Appends an entry.

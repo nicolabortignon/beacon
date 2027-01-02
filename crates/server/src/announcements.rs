@@ -888,7 +888,7 @@ pub(crate) async fn list(
     let rows: Vec<AnnouncementRow> = sqlx::query_as(concat!(
         select_announcements!(),
         "and ",
-        sql_can_read_posts!(),
+        sql_can_read_posts!("$5"),
         " and (a.published_at, a.id) < (coalesce($2::timestamptz, 'infinity'), \
                coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff')) \
          order by a.published_at desc, a.id desc limit $4"
@@ -897,6 +897,7 @@ pub(crate) async fn list(
     .bind(cursor.as_ref().map(|cursor| cursor.published_at))
     .bind(cursor.as_ref().map(|cursor| cursor.id))
     .bind(limit + 1)
+    .bind(policy::reads_every_group(auth.user.org_role))
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) =
@@ -931,10 +932,11 @@ pub(crate) async fn pending(auth: AuthSession) -> Result<Json<PendingAnnouncemen
     let rows: Vec<AnnouncementRow> = sqlx::query_as(concat!(
         select_announcements!(),
         "and a.ended_at is null and p.author_id <> $1 and k.acknowledged_at is null and ",
-        sql_can_read_posts!(),
+        sql_can_read_posts!("$2"),
         " order by a.published_at desc, a.id desc"
     ))
     .bind(auth.user.id)
+    .bind(policy::reads_every_group(auth.user.org_role))
     .fetch_all(&auth.db)
     .await?;
     let mut conn = auth.db.acquire().await?;

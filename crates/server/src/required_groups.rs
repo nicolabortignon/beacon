@@ -2,10 +2,9 @@
 //! for everyone or for chosen people; the people it covers are members and stay members until
 //! it's no longer required. See `docs/plans/2027-01-02-gacrux-required-groups.md`.
 //!
-//! - **Who.** Organisation owners and admins (`policy::require_group`, `policy::stop_requiring`).
-//!   A secret group they aren't in can't be made required (`404`, refused before its lock, as the
-//!   console refuses hidden rows), but its requirement can be stopped: that reveals nothing and
-//!   only relaxes a rule.
+//! - **Who.** Organisation owners and admins (`policy::require_group`, `policy::stop_requiring`),
+//!   on any group, secret ones included: they see every group (Peacock, the plan's open question
+//!   7). A deleted group answers `404`, refused before its lock.
 //! - **Who it covers** is `policy::required_for`, with its SQL twin `sql_required_for!`: everyone
 //!   active, or the people on the list; never across the sample line (a real group's covers
 //!   only real people, a sample group's only sample people).
@@ -21,6 +20,9 @@
 //! - **Telling them.** Everyone a requirement adds is told (`required_group_added`, one statement
 //!   for all of them: `notifications::required_group_added`), naming whoever set it; not sample
 //!   people, nor whoever set it, about adding themselves.
+//! - **Owners and admins it adds to a secret group** joined it as they might have with their admin
+//!   rights, so it's audited and told to its members as such a join is (Peacock:
+//!   [`record_org_admin_joins`]): a requirement is never a quiet way into a secret group.
 //! - **Deleted groups** can't be made required, and keep their requirement, inert: nobody joins a
 //!   deleted group. Restoring one adds whoever became active meanwhile ([`restored`]).
 //!
@@ -52,13 +54,13 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
-use crate::groups::{self, GroupRole};
+use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRole};
 use crate::groups_admin::{self, AdminGroup};
 use crate::http::{ApiError, ApiJson, FieldError, Problem};
 use crate::notifications;
-use crate::policy::{self, sql_group_live, sql_required_for};
+use crate::policy::{self, GroupFacts, sql_group_live, sql_required_for};
 use crate::realtime::{self, Change, Scope};
-use crate::users::UserSummary;
+use crate::users::{OrgRole, UserSummary};
 
 /// Most people a group can be required for by name. For more, it's required for everyone
 /// (departments and locations as scopes are a later option).
@@ -324,13 +326,15 @@ async fn close_requests(
 
 /// Adds every active person `group`'s requirement covers who isn't a member yet, as a member, in
 /// one statement (never while it's deleted); closes their pending requests to join as approved by
-/// `by`, and tells each of them (`membership.changed`, and the `required_group_added`
-/// notification). Call it holding the group's lock and the required-groups lock, and wake the
+/// `by`, tells each of them (`membership.changed`, and the `required_group_added` notification),
+/// and records the organisation owners and admins among them ([`record_org_admin_joins`]; `ip`
+/// is `by`'s). Call it holding the group's lock and the required-groups lock, and wake the
 /// realtime stream once committed. Returns who was added.
 async fn add_covered(
     conn: &mut PgConnection,
     group: Uuid,
     by: Uuid,
+    ip: Option<IpAddr>,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     let added: Vec<Uuid> = sqlx::query_scalar(concat!(
         "insert into group_members (group_id, user_id, role) \
@@ -358,7 +362,108 @@ async fn add_covered(
     realtime::emit(conn, changes).await?;
     let told: Vec<(Uuid, Uuid)> = added.iter().map(|user| (group, *user)).collect();
     notifications::required_group_added(conn, &told, by).await?;
+    record_org_admin_joins(conn, &told, by, ip).await?;
     Ok(added)
+}
+
+/// A group someone was just added to, as [`record_org_admin_joins`] needs it.
+#[derive(sqlx::FromRow)]
+struct JoinedGroup {
+    id: Uuid,
+    #[sqlx(try_from = "String")]
+    privacy: GroupPrivacy,
+    #[sqlx(try_from = "String")]
+    posting: GroupPosting,
+    is_company: bool,
+    archived: bool,
+    deleted: bool,
+}
+
+/// Someone just added to a group, with their organisation role now.
+#[derive(sqlx::FromRow)]
+struct Joiner {
+    id: Uuid,
+    #[sqlx(try_from = "String")]
+    org_role: OrgRole,
+}
+
+/// Peacock: the organisation owners and admins among `added` (groups, each with someone a
+/// requirement just added to it) joined a group they could read without being in it, as they
+/// might have with their admin rights. Where such a join is told
+/// ([`policy::org_admin_join_is_told`]: a secret group), each is audited as
+/// `group.joined_as_org_admin` with `via: "requirement"` and told to the group's members
+/// (`org_admin_joined`), as joining by themselves is; so a requirement, set by themselves or by
+/// another admin, is never a quiet way into a secret group. The entry's actor is who joined, as
+/// when they join by themselves (whoever set the requirement, or made them active, has an entry
+/// of their own); it carries `ip` only when that's `by`, whose request it is. Call it in the
+/// transaction that added them, once they're members, and wake the realtime stream once committed.
+async fn record_org_admin_joins(
+    conn: &mut PgConnection,
+    added: &[(Uuid, Uuid)],
+    by: Uuid,
+    ip: Option<IpAddr>,
+) -> Result<(), sqlx::Error> {
+    if added.is_empty() {
+        return Ok(());
+    }
+    let group_ids: Vec<Uuid> = added.iter().map(|&(group, _)| group).collect();
+    let people: Vec<Uuid> = added.iter().map(|&(_, person)| person).collect();
+    let groups: HashMap<Uuid, GroupFacts> = sqlx::query_as::<_, JoinedGroup>(
+        "select id, privacy, posting, is_company, archived_at is not null as archived, \
+         deleted_at is not null as deleted from groups where id = any($1)",
+    )
+    .bind(&group_ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|group| {
+        let facts = GroupFacts {
+            privacy: group.privacy,
+            posting: group.posting,
+            is_company: group.is_company,
+            archived: group.archived,
+            deleted: group.deleted,
+        };
+        (group.id, facts)
+    })
+    .collect();
+    let roles: HashMap<Uuid, OrgRole> =
+        sqlx::query_as::<_, Joiner>("select id, org_role from users where id = any($1)")
+            .bind(&people)
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .map(|joiner| (joiner.id, joiner.org_role))
+            .collect();
+    let mut joins = Vec::new();
+    let mut entries = Vec::new();
+    for &(group, person) in added {
+        let (Some(facts), Some(&org_role)) = (groups.get(&group), roles.get(&person)) else {
+            continue;
+        };
+        if !(policy::reads_every_group(org_role) && policy::org_admin_join_is_told(facts)) {
+            continue;
+        }
+        joins.push((group, person));
+        entries.push(audit::Entry {
+            actor: Some(person),
+            action: Action::GroupJoinedAsOrgAdmin,
+            target_id: Some(group),
+            details: json!({
+                "orgRole": org_role.as_str(),
+                "role": GroupRole::Member.as_str(),
+                "requestId": null,
+                "privacy": facts.privacy.as_str(),
+                "via": "requirement",
+            }),
+            ip: if person == by { ip } else { None },
+        });
+    }
+    audit::record_all(conn, &entries).await?;
+    for (group, person) in joins {
+        notifications::org_admin_joined(conn, group, person).await?;
+    }
+    Ok(())
 }
 
 /// How many active people `group`'s requirement covers.
@@ -377,7 +482,9 @@ async fn covered(conn: &mut PgConnection, group: Uuid) -> Result<i64, sqlx::Erro
 /// deleted group, which [`restored`] catches up with), as a member; closes their pending requests
 /// to those groups; tells them (`membership.changed`, and the `required_group_added`
 /// notification, naming whoever set each requirement); and audits each addition as
-/// `group.member_added` with `via: "requirement"`, all in one statement each. `actor` is whoever
+/// `group.member_added` with `via: "requirement"`, all in one statement each. If they're an
+/// organisation owner or admin, joining a secret group this way is also recorded and told as
+/// joining it by themselves would be ([`record_org_admin_joins`]). `actor` is whoever
 /// made them active: they themselves when they accept an invite, the admin reactivating them.
 ///
 /// Call it in the transaction that made them active, right after, and wake the realtime stream
@@ -422,6 +529,7 @@ pub(crate) async fn join_required(
     notifications::required_group_added(conn, &told, actor).await?;
     let entries: Vec<(Uuid, Uuid)> = joined.iter().map(|group| (*group, person)).collect();
     record_additions(conn, &entries, actor, ip).await?;
+    record_org_admin_joins(conn, &entries, actor, ip).await?;
     Ok(joined)
 }
 
@@ -467,7 +575,7 @@ pub(crate) async fn restored(
         return Ok(());
     }
     lock(conn, true).await?;
-    let added = add_covered(conn, group, actor).await?;
+    let added = add_covered(conn, group, actor, ip).await?;
     let entries: Vec<(Uuid, Uuid)> = added.iter().map(|person| (group, *person)).collect();
     record_additions(conn, &entries, actor, ip).await
 }
@@ -507,7 +615,8 @@ fn entry(
 /// Who a group is required for
 ///
 /// Whether a group is required, for everyone or for a list of people, with the list's people by
-/// name (deactivated people on it included). For owners and admins, on groups they can see.
+/// name (deactivated people on it included). For owners and admins, on any group but a deleted
+/// one.
 #[utoipa::path(
     get,
     path = "/v1/admin/groups/{id}/requirement",
@@ -519,7 +628,7 @@ fn entry(
         (status = 200, description = "The requirement.", body = GroupRequirement),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a deleted group.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn get(
@@ -531,6 +640,7 @@ pub(crate) async fn get(
     let mut conn = auth.db.acquire().await?;
     let (_, hidden) = groups_admin::peek(&mut conn, &auth, id).await?;
     if hidden {
+        // A deleted group.
         return Err(ApiError::NotFound);
     }
     let scope = current(&mut conn, id).await?.map(|(scope, _)| scope);
@@ -561,7 +671,7 @@ pub(crate) async fn get(
         (status = 200, description = "What it would do.", body = GroupRequirementPreview),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a deleted group.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`company_group` or `group_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: `userIds` missing, given for everyone, empty, over 500, or naming someone who can't be on the list, each named.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -608,9 +718,8 @@ pub(crate) async fn preview(
 /// had. Everyone it covers who isn't a member is added as a member, now; they can't leave, and
 /// the group's admins can't remove them, until it's no longer required. Memberships are never
 /// taken away: people taken off a list stay in the group. Everyone added is told
-/// (`required_group_added`). Not the company group, an archived group, a secret group the caller
-/// isn't in, or a deleted group. Setting the requirement a group has, with nobody to add, changes
-/// nothing.
+/// (`required_group_added`). Not the company group, an archived group, or a deleted group.
+/// Setting the requirement a group has, with nobody to add, changes nothing.
 #[utoipa::path(
     put,
     path = "/v1/admin/groups/{id}/requirement",
@@ -623,7 +732,7 @@ pub(crate) async fn preview(
         (status = 200, description = "The group, and how many members the requirement added.", body = SetGroupRequirementResponse),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a deleted group.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`company_group` or `group_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: `userIds` missing, given for everyone, empty, over 500, or naming someone who can't be on the list, each named.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
@@ -640,7 +749,8 @@ pub(crate) async fn set(
     let mut tx = auth.db.begin().await?;
     let (_, hidden) = groups_admin::peek(&mut tx, &auth, id).await?;
     if hidden {
-        // A group they can't see, refused before the lock, as everywhere.
+        // A group they can't see (for owners and admins, a deleted one), refused before the
+        // lock, as everywhere.
         return Err(ApiError::NotFound);
     }
     let (org_role, group) = groups_admin::lock_group(&mut tx, &auth, id).await?;
@@ -660,7 +770,7 @@ pub(crate) async fn set(
         groups_admin::rate_limit(&state, &auth)?;
         write(&mut tx, group.id, &after, auth.user.id).await?;
     }
-    let added = add_covered(&mut tx, group.id, auth.user.id).await?;
+    let added = add_covered(&mut tx, group.id, auth.user.id, auth.meta.ip).await?;
     let added = i64::try_from(added.len()).unwrap_or(i64::MAX);
     if changes || added > 0 {
         if !changes {
@@ -695,9 +805,8 @@ pub(crate) async fn set(
 
 /// Stop requiring a group
 ///
-/// The group is no longer required. Everyone stays in it, and can leave if they want. Also for a
-/// secret group the caller isn't in, which reveals nothing; not for a deleted group, whose
-/// requirement waits for it to be restored. Stopping the requirement of a group that isn't
+/// The group is no longer required. Everyone stays in it, and can leave if they want. Not for a
+/// deleted group, whose requirement waits for it to be restored. Stopping the requirement of a group that isn't
 /// required changes nothing.
 #[utoipa::path(
     delete,
@@ -723,16 +832,8 @@ pub(crate) async fn stop(
     let id = groups::parse_id(&id)?;
     let mut tx = auth.db.begin().await?;
     let (seen, _) = groups_admin::peek(&mut tx, &auth, id).await?;
-    let actor = seen.actor(auth.user.org_role)?;
     // A deleted group, refused before the lock.
-    policy::stop_requiring(&seen.facts(), &actor)?;
-    if policy::hidden_by_privacy(&seen.facts(), &actor) && current(&mut tx, id).await?.is_none() {
-        // Nothing to stop in a group they can't see, answered before the lock: the console
-        // already shows that it isn't required.
-        let shown = groups_admin::load(&mut tx, id, auth.user.id, auth.user.org_role).await?;
-        tx.commit().await?;
-        return Ok(Json(shown));
-    }
+    policy::stop_requiring(&seen.facts(), &seen.actor(auth.user.org_role)?)?;
     let (org_role, group) = groups_admin::lock_group(&mut tx, &auth, id).await?;
     policy::stop_requiring(&group.facts(), &group.actor(org_role)?)?;
     if let Some((from, _)) = current(&mut tx, group.id).await? {

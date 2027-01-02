@@ -448,6 +448,62 @@ async fn only_active_people_who_can_read_the_post_are_told(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn org_owners_and_admins_outside_a_secret_group_are_told_as_its_readers(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let cal = app.person("Cal", "admin").await;
+    let otto = app.person("Otto", "member").await;
+    let secret = app.group(&ada, "Secret", "secret").await;
+
+    let post = app
+        .write(
+            &ada,
+            &secret,
+            &format!(
+                "Psst {} {} {}",
+                mention(&owner, "Owner"),
+                mention(&cal, "Cal"),
+                mention(&otto, "Otto")
+            ),
+        )
+        .await;
+    app.comment(&ada, &post, &format!("And {}", mention(&cal, "Cal")))
+        .await;
+
+    assert_eq!(
+        kinds_of(&app, &cal).await,
+        told(&[("comment_mention", "Ada"), ("post_mention", "Ada")])
+    );
+    let for_owner = notifications_of(&app, &owner).await;
+    assert_eq!(for_owner.len(), 1, "{for_owner:?}");
+    assert_eq!(for_owner[0]["group"]["name"], "Secret");
+    assert_eq!(for_owner[0]["postId"], post["id"]);
+    assert_eq!(
+        stored_for(&app, &otto).await,
+        0,
+        "a plain member outside is never told"
+    );
+
+    // Cal stops being an admin: what he was told hides, as when a member leaves.
+    sqlx::query("update users set org_role = 'member' where id = $1")
+        .bind(cal.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert!(notifications_of(&app, &cal).await.is_empty());
+    assert_eq!(unread(&app, &cal).await, 0);
+    // Otto becoming one doesn't bring back what he was never told.
+    sqlx::query("update users set org_role = 'admin' where id = $1")
+        .bind(otto.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert!(notifications_of(&app, &otto).await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn each_person_hears_of_a_comment_once_in_its_most_specific_way(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;

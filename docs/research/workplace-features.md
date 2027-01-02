@@ -241,11 +241,13 @@ Announcement groups restrict posting to group admins (and comms admins for compa
 | Create groups | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ (org setting) | |
 | Post / comment / chat | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ (joined spaces only) |
 
+*Note (2027-01-02, Peacock): the row "Read private chats / secret groups" now holds for private chats only; Beacon's owners and admins read every group, secret ones included (see principle 4 below).*
+
 ### Governance safeguards (common sense for running a whole company's comms)
 1. **Audit everything.** Every admin and moderator action lands in an append-only audit log (who, what, when, from where, before/after). It's visible to owners and security admins and can be exported.
 2. **Never orphan the org.** The last owner can't be demoted or deactivated. Owner changes notify every owner.
 3. **Undo before delete.** Removals, group deletions and deactivations are soft and restorable for 30 days. Only retention jobs hard-delete.
-4. **Private stays private.** Admins can't read 1:1 chats or secret groups. Access happens only through an explicit compliance flow, which is audited and surfaced to owners.
+4. **Private stays private.** Admins can't read 1:1 chats or secret groups. Access happens only through an explicit compliance flow, which is audited and surfaced to owners. *(2027-01-02, Peacock: by the owner's decision, organisation owners and admins read every group, secret ones included, without joining; joining a secret group is audited and told to its members, and opening one they aren't in is audited. Private chats stay private. See `docs/plans/2027-01-02-peacock-admins-see-secret-groups.md`.)*
 5. **Least privilege.** Use granular roles over blanket admin. Mass actions (bulk deactivate, company-wide announcement) need the matching role and an explicit confirmation.
 6. **Transparent moderation.** Removed content shows a placeholder with the reason category, and the author is notified.
 7. **Scoped automation.** Service tokens are scoped, expiring and attributable to the person who created them.

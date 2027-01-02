@@ -445,11 +445,12 @@ async fn archiving_freezes_posting_and_joining_until_unarchived(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn org_owners_and_admins_archive_groups_they_can_see(db: PgPool) {
+async fn org_owners_and_admins_archive_any_group_secret_ones_included(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let admin = app.person("Ann Admin", "admin").await;
     let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
     let closed = app.group(&ada, "Closed", "closed").await;
     let secret = app.group(&ada, "Secret", "secret").await;
 
@@ -461,20 +462,18 @@ async fn org_owners_and_admins_archive_groups_they_can_see(db: PgPool) {
         let response = app.send(overseer.post(&group_uri(&closed, uri))).await;
         assert_eq!(response.status(), StatusCode::OK, "{uri}");
     }
-    for overseer in [&admin, &owner] {
-        assert_eq!(
-            code(
-                app.send(overseer.post(&group_uri(&secret, "/archive")))
-                    .await
-            )
-            .await,
-            (StatusCode::NOT_FOUND, json!("not_found")),
-            "secret groups stay private to their members"
-        );
+    assert_eq!(
+        code(app.send(bo.post(&group_uri(&secret, "/archive"))).await).await,
+        (StatusCode::NOT_FOUND, json!("not_found")),
+        "secret groups stay hidden from plain members outside"
+    );
+    for (overseer, uri) in [(&admin, "/archive"), (&owner, "/unarchive")] {
+        let response = app.send(overseer.post(&group_uri(&secret, uri))).await;
+        assert_eq!(response.status(), StatusCode::OK, "secret {uri}");
     }
     let entries = app.audit("group.archived").await;
     let actors: Vec<_> = entries.iter().map(|entry| entry.actor_user_id).collect();
-    assert_eq!(actors, [Some(admin.id), Some(owner.id)]);
+    assert_eq!(actors, [Some(admin.id), Some(owner.id), Some(admin.id)]);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

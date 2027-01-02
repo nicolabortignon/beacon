@@ -212,7 +212,10 @@ async fn members_do_not_publish_and_nobody_publishes_someone_elses_post(db: PgPo
         (&member, json!({"id": members_post}), StatusCode::FORBIDDEN),
         (&admin, owners_post.clone(), StatusCode::FORBIDDEN),
         (&owner, elsewhere, StatusCode::FORBIDDEN),
-        (&owner, hidden, StatusCode::NOT_FOUND),
+        // The owner reads the secret group's post, but it isn't in the company group; a plain
+        // member outside can't read it at all.
+        (&owner, hidden.clone(), StatusCode::FORBIDDEN),
+        (&member, hidden, StatusCode::NOT_FOUND),
         (&owner, deleted, StatusCode::NOT_FOUND),
         (&owner, json!({"id": Uuid::now_v7()}), StatusCode::NOT_FOUND),
     ] {
@@ -982,10 +985,18 @@ async fn announcements_follow_the_visibility_of_their_posts(db: PgPool) {
     assert_eq!(pending(&app, &owner).await, ["Hidden"]);
     let (status, seen) = read(&app, &owner, &hidden).await;
     assert_eq!(status, StatusCode::OK, "{seen}");
-    for (by, expected) in [
-        (&outsider, StatusCode::NOT_FOUND),
-        (&admin, StatusCode::NOT_FOUND),
-    ] {
+    // The organisation's admins read every group's posts, so its announcements too.
+    assert_eq!(pending(&app, &admin).await, ["Hidden"]);
+    assert_eq!(read(&app, &admin, &hidden).await.0, StatusCode::OK);
+    assert_eq!(
+        acknowledgements(&app, &admin, &hidden, "status=pending")
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(acknowledge(&app, &admin, &hidden).await.0, StatusCode::OK);
+    {
+        let (by, expected) = (&outsider, StatusCode::NOT_FOUND);
         assert!(pending(&app, by).await.is_empty());
         assert_eq!(read(&app, by, &hidden).await.0, expected);
         assert_eq!(acknowledge(&app, by, &hidden).await.0, expected);

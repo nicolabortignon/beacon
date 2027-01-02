@@ -97,9 +97,10 @@ async fn reports_of_posts_the_reporter_cannot_read_are_ignored_without_a_word(db
         assert!(viewers(&app, post).await.is_empty(), "{}", post["body"]);
     }
     assert_eq!(viewers(&app, &public).await, [outsider.id]);
-    // The organisation's owner is no exception.
-    app.send(report(&owner, &[&hidden])).await;
-    assert!(viewers(&app, &hidden).await.is_empty());
+    // The organisation's owners and admins read every group, so their views count.
+    app.send(report(&owner, &[&hidden, &members_only])).await;
+    assert_eq!(viewers(&app, &hidden).await, [owner.id]);
+    assert_eq!(viewers(&app, &members_only).await, [owner.id]);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

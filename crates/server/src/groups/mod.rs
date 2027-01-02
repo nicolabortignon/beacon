@@ -2,12 +2,14 @@
 //! everyone belongs to. Membership is in [`members`], join requests in [`requests`].
 //!
 //! Who may do what is decided in [`crate::policy`]. A group the caller can't see answers
-//! `404 not_found` on every endpoint, so secret groups never show that they exist.
+//! `404 not_found` on every endpoint, so secret groups never show that they exist to anyone
+//! outside them but the organisation's owners and admins, who see and read every group
+//! (`policy::reads_every_group`, Peacock) and take part only once they join.
 
 pub(crate) mod members;
 pub(crate) mod requests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
 use axum::Json;
@@ -203,8 +205,9 @@ pub struct GroupViewer {
     /// Add members and answer join requests.
     pub can_manage_members: bool,
     pub can_change_roles: bool,
-    /// Join straight away: open groups, and closed ones for organisation owners and admins, even
-    /// with a pending request (joining closes it).
+    /// Join straight away: open groups, and closed and secret ones for organisation owners and
+    /// admins, even with a pending request (joining closes it). Their joining a closed or secret
+    /// group is audited, and a secret group's members are told (`org_admin_joined`).
     pub can_join: bool,
     /// Ask to join: closed groups, for everyone but organisation owners and admins.
     pub can_request: bool,
@@ -420,8 +423,8 @@ pub(crate) async fn load(
     Ok(Some(group))
 }
 
-/// The groups `ids` that `viewer` can see, as listed, in no particular order. Search loads its
-/// results with it.
+/// The groups `ids` that `viewer` can see (every live group, when they read every group), as
+/// listed, in no particular order. Search loads its results with it.
 pub(crate) async fn visible_summaries(
     conn: &mut PgConnection,
     viewer: &User,
@@ -432,10 +435,11 @@ pub(crate) async fn visible_summaries(
         group_columns!(),
         " from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
          where g.id = any($2) and ",
-        sql_can_see_group!()
+        sql_can_see_group!("$3")
     ))
     .bind(viewer.id)
     .bind(ids)
+    .bind(policy::reads_every_group(viewer.org_role))
     .fetch_all(&mut *conn)
     .await?;
     count_members(&mut *conn, &mut rows).await?;
@@ -463,6 +467,50 @@ pub(crate) async fn visible(auth: &AuthSession, id: &str) -> Result<GroupRow, Ap
         .ok_or(ApiError::NotFound)?;
     policy::see_group(&group.facts(), &group.actor(auth.user.org_role)?)?;
     Ok(group)
+}
+
+/// Records that the caller opened `group` (its page, its feed, or a post or comment thread in
+/// it) when the rules say so ([`policy::audit_reading`]: an owner or admin outside a secret
+/// group), as `group.read_as_org_admin`, at most once per person and group within
+/// [`audit::READ_AUDIT_WINDOW_SECONDS`]. Call it once the read has succeeded, outside any
+/// transaction of the read's: it writes in one of its own, and a failure is logged, never the
+/// read's failure.
+pub(crate) async fn audit_reading(
+    auth: &AuthSession,
+    group: Uuid,
+    facts: &GroupFacts,
+    actor: &Actor,
+) {
+    if !policy::audit_reading(facts, actor) {
+        return;
+    }
+    let entry = audit::Entry {
+        actor: Some(auth.user.id),
+        action: Action::GroupReadAsOrgAdmin,
+        target_id: Some(group),
+        details: json!({
+            "orgRole": actor.org_role.as_str(),
+            "privacy": facts.privacy.as_str(),
+        }),
+        ip: auth.meta.ip,
+    };
+    if let Err(error) =
+        audit::record_unless_recent(&auth.db, entry, audit::READ_AUDIT_WINDOW_SECONDS).await
+    {
+        tracing::warn!(%error, %group, "couldn't audit an owner or admin reading a secret group");
+    }
+}
+
+/// [`audit_reading`] for each group of a page of posts `viewer` has just been answered (a
+/// hashtag's feed, Saved): each group once, whatever its posts on the page. Only the secret
+/// groups an owner or admin reads without being in them are recorded, at most once an hour each.
+pub(crate) async fn audit_page_reading(auth: &AuthSession, groups: &[(Uuid, GroupFacts, Actor)]) {
+    let mut seen = HashSet::new();
+    for (group, facts, actor) in groups {
+        if seen.insert(*group) {
+            audit_reading(auth, *group, facts, actor).await;
+        }
+    }
 }
 
 /// Like [`visible`], then locks the group's row (see [`lock_row`]) and loads it again, so what
@@ -600,7 +648,8 @@ pub(crate) async fn join_company_group(
 pub enum GroupScope {
     /// Every group the caller is in.
     Mine,
-    /// Open and closed groups the caller isn't in.
+    /// Open and closed groups the caller isn't in; secret ones too for the organisation's owners
+    /// and admins.
     Discover,
 }
 
@@ -648,8 +697,8 @@ impl Cursor for NameCursor {}
 /// `scope=mine` (the default): every group the caller is in, up to 500, archived ones included:
 /// the company group first, then by latest post (newest first, groups without posts last), then
 /// by name. `scope=discover`: open and closed groups the caller isn't in and that aren't
-/// archived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.
-/// Deleted groups are never listed.
+/// archived (secret ones too, for the organisation's owners and admins), by name, paginated with
+/// `cursor` and `limit`; `q` matches names, forgiving typos. Deleted groups are never listed.
 #[utoipa::path(
     get,
     path = "/v1/groups",
@@ -693,7 +742,8 @@ pub(crate) async fn list(
     }))
 }
 
-/// Open and closed groups the caller isn't in and that aren't archived, by name.
+/// Open and closed groups the caller isn't in and that aren't archived, by name; secret ones too
+/// for whoever reads every group ([`policy::reads_every_group`]).
 async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPage, ApiError> {
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     // Control characters are spaces, as in search (a NUL can't even reach Postgres).
@@ -720,7 +770,7 @@ async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPag
         ", lower(g.name) as sort_name \
          from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
          where vm.user_id is null and g.archived_at is null and g.deleted_at is null \
-           and g.privacy in ('open', 'closed') \
+           and (g.privacy in ('open', 'closed') or $7) \
            and ($2::text is null or lower(g.name) like $3 or $2 <% lower(g.name)) \
            and (lower(g.name), g.id) > (coalesce($4::text, ''), coalesce($5::uuid, '00000000-0000-0000-0000-000000000000')) \
          order by lower(g.name), g.id limit $6"
@@ -731,6 +781,7 @@ async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPag
     .bind(cursor.as_ref().map(|cursor| cursor.name.as_str()))
     .bind(cursor.as_ref().map(|cursor| cursor.id))
     .bind(limit + 1)
+    .bind(policy::reads_every_group(auth.user.org_role))
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -869,7 +920,9 @@ pub(crate) async fn create(
 
 /// A group
 ///
-/// A group the caller can see, with what they may do in it.
+/// A group the caller can see, with what they may do in it. The organisation's owners and
+/// admins see every group, secret ones included; an owner or admin opening a secret group they
+/// aren't in is audited (`group.read_as_org_admin`, at most once an hour per group).
 #[utoipa::path(
     get,
     path = "/v1/groups/{id}",
@@ -880,7 +933,7 @@ pub(crate) async fn create(
     responses(
         (status = 200, description = "The group.", body = Group),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, or a secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a secret group the caller isn't in (and isn't an owner or admin of the organisation).", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn get(
@@ -888,7 +941,10 @@ pub(crate) async fn get(
     Path(id): Path<String>,
 ) -> Result<Json<Group>, ApiError> {
     let group = visible(&auth, &id).await?;
-    Ok(Json(group.into_group(auth.user.org_role)?))
+    let (id, facts, actor) = (group.id, group.facts(), group.actor(auth.user.org_role)?);
+    let shown = group.into_group(auth.user.org_role)?;
+    audit_reading(&auth, id, &facts, &actor).await;
+    Ok(Json(shown))
 }
 
 /// Changes to a group's settings. Fields left out stay as they are.

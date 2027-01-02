@@ -291,13 +291,13 @@
           "admin"
         ],
         "summary": "Groups",
-        "description": "Every group in the organisation, for owners and admins: by name, a page at a time, filtered\nby privacy, state, whether it has an active admin, whether it's required and a search of\nnames. Secret groups the caller isn't in are listed without their name or last post, after the\nothers, and never match a search. Deleted groups are listed only with `state=deleted`, and\n`withoutAdmin` leaves them out.",
+        "description": "Every group in the organisation, for owners and admins: by name, a page at a time, filtered\nby privacy, state, whether it has an active admin, whether it's required and a search of\nnames. Secret groups are listed, named and matched as the others are: owners and admins see\nevery group. Deleted groups are listed only with `state=deleted`, and `withoutAdmin` leaves\nthem out.",
         "operationId": "listAdminGroups",
         "parameters": [
           {
             "name": "q",
             "in": "query",
-            "description": "Matches group names anywhere, ignoring case. Secret groups the caller isn't in never\nmatch.",
+            "description": "Matches group names anywhere, ignoring case, secret groups' included.",
             "required": false,
             "schema": {
               "type": "string"
@@ -420,7 +420,7 @@
           "admin"
         ],
         "summary": "Appoint a group admin",
-        "description": "Makes a member of a group its admin. In a group the caller can see, they name an active\nmember (`userId`); in a group without an active admin they may leave it out, and the member\nthere longest (a moderator first) is appointed. In a secret group the caller isn't in, only\nthe latter, and only while it has no active admin. Never the company group, nor a deleted\ngroup. Appointing someone already an admin changes nothing. The new admin is told (a\n`group_admin_appointed` notification), unless they appointed themselves.",
+        "description": "Makes a member of a group its admin, secret groups included. The caller names an active\nmember (`userId`); in a group without an active admin they may leave it out, and the member\nthere longest (a moderator first) is appointed. Never the company group, nor a deleted\ngroup. Appointing someone already an admin changes nothing. The new admin is told (a\n`group_admin_appointed` notification), unless they appointed themselves.",
         "operationId": "appointGroupAdmin",
         "parameters": [
           {
@@ -466,7 +466,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`: not an owner or admin; in a secret group the caller isn't in, a member named, or an admin there already; or nobody left who could be appointed.",
+            "description": "`forbidden`: not an owner or admin, or nobody left who could be appointed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -532,7 +532,7 @@
           "admin"
         ],
         "summary": "Delete a group",
-        "description": "Deletes a group the caller can see, after they type its name (`confirmName`: compared\ntrimmed, in Unicode NFC and ignoring case), whatever it holds. Deleting is soft: nobody sees\nthe group anywhere (its page, posts, comments, search, hashtags, notifications, saved posts,\nevents) until it's restored (`POST /admin/groups/{id}/restore`), and nothing in it is removed.\nMembers are told (`membership.changed` with `role: null`). Archived groups can be deleted;\nthe company group can't (`company_group`). A secret group the caller isn't in is `not_found`,\nbefore its name is compared. Deleting a deleted group changes nothing. Audited\n(`group.deleted`).",
+        "description": "Deletes a group, secret ones included, after the caller types its name (`confirmName`:\ncompared trimmed, in Unicode NFC and ignoring case), whatever it holds. Deleting is soft: nobody sees\nthe group anywhere (its page, posts, comments, search, hashtags, notifications, saved posts,\nevents) until it's restored (`POST /admin/groups/{id}/restore`), and nothing in it is removed.\nMembers are told (`membership.changed` with `role: null`). Archived groups can be deleted;\nthe company group can't (`company_group`). Deleting a deleted group changes nothing. Audited\n(`group.deleted`).",
         "operationId": "deleteGroup",
         "parameters": [
           {
@@ -588,7 +588,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "description": "`not_found`: no such group.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -644,7 +644,7 @@
           "admin"
         ],
         "summary": "Change a group's privacy",
-        "description": "Moves a group the caller can see to another privacy, by the group admins' own rule: it can\nalways become more private, and less private only while it has no posts\n(`privacy_widening`). The company group stays open (`company_group`). Making it secret\ncancels its pending requests to join; a caller who isn't a member then sees it as hidden.\nSetting the privacy it has changes nothing.",
+        "description": "Moves a group to another privacy, by the group admins' own rule: it can always become more\nprivate, and less private only while it has no posts (`privacy_widening`). The company group\nstays open (`company_group`). Making it secret cancels its pending requests to join. Setting\nthe privacy it has changes nothing.",
         "operationId": "changeGroupPrivacy",
         "parameters": [
           {
@@ -700,7 +700,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "description": "`not_found`: no such group, or a deleted group.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -756,7 +756,7 @@
           "admin"
         ],
         "summary": "Who a group is required for",
-        "description": "Whether a group is required, for everyone or for a list of people, with the list's people by\nname (deactivated people on it included). For owners and admins, on groups they can see.",
+        "description": "Whether a group is required, for everyone or for a list of people, with the list's people by\nname (deactivated people on it included). For owners and admins, on any group but a deleted\none.",
         "operationId": "getGroupRequirement",
         "parameters": [
           {
@@ -802,7 +802,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.",
+            "description": "`not_found`: no such group, or a deleted group.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -826,7 +826,7 @@
           "admin"
         ],
         "summary": "Require a group",
-        "description": "Makes a group required, for everyone (every active person, and whoever becomes active later;\nnever across the sample line: real people for a real group, sample people for a sample group)\nor for a list of people, replacing the requirement it\nhad. Everyone it covers who isn't a member is added as a member, now; they can't leave, and\nthe group's admins can't remove them, until it's no longer required. Memberships are never\ntaken away: people taken off a list stay in the group. Everyone added is told\n(`required_group_added`). Not the company group, an archived group, a secret group the caller\nisn't in, or a deleted group. Setting the requirement a group has, with nobody to add, changes\nnothing.",
+        "description": "Makes a group required, for everyone (every active person, and whoever becomes active later;\nnever across the sample line: real people for a real group, sample people for a sample group)\nor for a list of people, replacing the requirement it\nhad. Everyone it covers who isn't a member is added as a member, now; they can't leave, and\nthe group's admins can't remove them, until it's no longer required. Memberships are never\ntaken away: people taken off a list stay in the group. Everyone added is told\n(`required_group_added`). Not the company group, an archived group, or a deleted group.\nSetting the requirement a group has, with nobody to add, changes nothing.",
         "operationId": "setGroupRequirement",
         "parameters": [
           {
@@ -882,7 +882,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.",
+            "description": "`not_found`: no such group, or a deleted group.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -936,7 +936,7 @@
           "admin"
         ],
         "summary": "Stop requiring a group",
-        "description": "The group is no longer required. Everyone stays in it, and can leave if they want. Also for a\nsecret group the caller isn't in, which reveals nothing; not for a deleted group, whose\nrequirement waits for it to be restored. Stopping the requirement of a group that isn't\nrequired changes nothing.",
+        "description": "The group is no longer required. Everyone stays in it, and can leave if they want. Not for a\ndeleted group, whose requirement waits for it to be restored. Stopping the requirement of a group that isn't\nrequired changes nothing.",
         "operationId": "stopRequiringGroup",
         "parameters": [
           {
@@ -1074,7 +1074,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.",
+            "description": "`not_found`: no such group, or a deleted group.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1120,7 +1120,7 @@
           "admin"
         ],
         "summary": "Restore a group",
-        "description": "Brings a deleted group back exactly as it was: its members and their roles, posts, comments,\nsaves, requests to join and announcements, archived if it was archived. Members are told\n(`membership.changed` with their role). A required group's requirement applies again, so\nwhoever it covers who became active meanwhile is added, told and audited, as when they join\nit by becoming active. A deleted secret group the caller isn't in is\nrestored too, so it can't be stranded when whoever deleted it loses their role; the answer is\nits hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group\nthat isn't deleted changes nothing. Audited (`group.restored`).",
+        "description": "Brings a deleted group back exactly as it was: its members and their roles, posts, comments,\nsaves, requests to join and announcements, archived if it was archived. Members are told\n(`membership.changed` with their role). A required group's requirement applies again, so\nwhoever it covers who became active meanwhile is added, told and audited, as when they join\nit by becoming active. Secret groups too, whoever deleted them. Restoring a group that isn't\ndeleted changes nothing. Audited (`group.restored`).",
         "operationId": "restoreGroup",
         "parameters": [
           {
@@ -1166,7 +1166,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, or a live secret group the caller isn't in.",
+            "description": "`not_found`: no such group.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3809,7 +3809,7 @@
           "comments"
         ],
         "summary": "A comment's replies",
-        "description": "The replies to a comment the caller can read, oldest first, tombstones included in their\nplace. A comment a moderator removed still lists its replies. Replies have no replies of\ntheir own, so for a reply the list is empty.",
+        "description": "The replies to a comment the caller can read, oldest first, tombstones included in their\nplace. A comment a moderator removed still lists its replies. Replies have no replies of\ntheir own, so for a reply the list is empty. An owner or admin reading a secret group they\naren't in is audited (`group.read_as_org_admin`, at most once an hour per group).",
         "operationId": "listReplies",
         "parameters": [
           {
@@ -5812,7 +5812,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`: a post in a closed group the caller isn't in.",
+            "description": "`forbidden`: a post in a closed group the caller isn't in (unless they're an owner or admin of the organisation).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5868,7 +5868,7 @@
           "groups"
         ],
         "summary": "Groups",
-        "description": "`scope=mine` (the default): every group the caller is in, up to 500, archived ones included:\nthe company group first, then by latest post (newest first, groups without posts last), then\nby name. `scope=discover`: open and closed groups the caller isn't in and that aren't\narchived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.\nDeleted groups are never listed.",
+        "description": "`scope=mine` (the default): every group the caller is in, up to 500, archived ones included:\nthe company group first, then by latest post (newest first, groups without posts last), then\nby name. `scope=discover`: open and closed groups the caller isn't in and that aren't\narchived (secret ones too, for the organisation's owners and admins), by name, paginated with\n`cursor` and `limit`; `q` matches names, forgiving typos. Deleted groups are never listed.",
         "operationId": "listGroups",
         "parameters": [
           {
@@ -6033,7 +6033,7 @@
           "groups"
         ],
         "summary": "A group",
-        "description": "A group the caller can see, with what they may do in it.",
+        "description": "A group the caller can see, with what they may do in it. The organisation's owners and\nadmins see every group, secret ones included; an owner or admin opening a secret group they\naren't in is audited (`group.read_as_org_admin`, at most once an hour per group).",
         "operationId": "getGroup",
         "parameters": [
           {
@@ -6069,7 +6069,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "description": "`not_found`: no such group, or a secret group the caller isn't in (and isn't an owner or admin of the organisation).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6297,7 +6297,7 @@
           "groups"
         ],
         "summary": "Join a group",
-        "description": "Joins an open group straight away (`request` is `null`). For a closed group, asks to join\nand returns the pending request; asking again returns the same request. Organisation owners\nand admins join closed groups straight away instead, as members, which closes any request\nthey'd made and is audited. Calling it as a member changes nothing. Archived groups can't be\njoined (`group_archived`).",
+        "description": "Joins an open group straight away (`request` is `null`). For a closed group, asks to join\nand returns the pending request; asking again returns the same request. Organisation owners\nand admins join closed and secret groups straight away instead, as members, which closes any\nrequest they'd made and is audited (`group.joined_as_org_admin`, with the group's `privacy`);\na secret group's other members are told who joined (`org_admin_joined`). Calling it as a\nmember changes nothing. Archived groups can't be joined (`group_archived`).",
         "operationId": "joinGroup",
         "parameters": [
           {
@@ -6696,7 +6696,7 @@
           "groups"
         ],
         "summary": "A group's members",
-        "description": "Active members of a group the caller can see: admins, then moderators, then members, each\nby name. Paginated with `cursor` and `limit`. Whether each is required (`isRequired`) shows\nto those who may manage the group's members.",
+        "description": "Active members of a group the caller can see: admins, then moderators, then members, each\nby name. Paginated with `cursor` and `limit`. Whether each is required (`isRequired`) shows\nto those who may manage the group's members. For the organisation's owners and admins, the\nmembers of a secret group they aren't in are audited as reading it (`group.read_as_org_admin`,\nat most once an hour per group).",
         "operationId": "listGroupMembers",
         "parameters": [
           {
@@ -7114,7 +7114,7 @@
           "feeds"
         ],
         "summary": "A group's posts",
-        "description": "Posts in a group the caller may read. The first page (without `cursor`) also carries the\npinned posts, which `items` leaves out.",
+        "description": "Posts in a group the caller may read. The first page (without `cursor`) also carries the\npinned posts, which `items` leaves out. An owner or admin reading a secret group they aren't\nin is audited (`group.read_as_org_admin`, at most once an hour per group).",
         "operationId": "listGroupPosts",
         "parameters": [
           {
@@ -7171,7 +7171,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`: a closed group the caller isn't in.",
+            "description": "`forbidden`: a closed group the caller isn't in, unless they're an owner or admin of the organisation.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7505,7 +7505,7 @@
           "feeds"
         ],
         "summary": "A hashtag's posts",
-        "description": "Posts with a hashtag that the caller may read, newest first. The tag is normalised, so\n`Launch` and `launch` are the same; a leading `#` is optional.",
+        "description": "Posts with a hashtag that the caller may read, newest first. The tag is normalised, so\n`Launch` and `launch` are the same; a leading `#` is optional. For the organisation's owners\nand admins, a page with posts of a secret group they aren't in is audited as reading it\n(`group.read_as_org_admin`, at most once an hour per group).",
         "operationId": "listHashtagPosts",
         "parameters": [
           {
@@ -8036,7 +8036,7 @@
           "notifications"
         ],
         "summary": "Notifications",
-        "description": "The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in\nposts and comments, comments on their posts and on posts they follow, replies to their\ncomments, polls they voted in closing, being made a group's admin, and being added to a\nrequired group. Only those they can\nstill read show: one about a deleted post or comment, in a group they can no longer read (or\nthat's been deleted), or about a post they've muted, is left out (and not counted as unread).",
+        "description": "The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in\nposts and comments, comments on their posts and on posts they follow, replies to their\ncomments, polls they voted in closing, being made a group's admin, being added to a required\ngroup, and an organisation owner or admin joining a secret group they're in. Only those they\ncan still read show: one about a deleted post or comment, in a group they can no longer read\n(or that's been deleted), or about a post they've muted, is left out (and not counted as\nunread).",
         "operationId": "listNotifications",
         "parameters": [
           {
@@ -8439,7 +8439,7 @@
           "feeds"
         ],
         "summary": "Saved posts",
-        "description": "The caller's saved posts, most recently saved first, paginated with `cursor` and `limit`.\nOnly those they can still read show: a post in a group they've left, or that became more\nprivate, is left out until they can read it again.",
+        "description": "The caller's saved posts, most recently saved first, paginated with `cursor` and `limit`.\nOnly those they can still read show: a post in a group they've left, or that became more\nprivate, is left out until they can read it again. For the organisation's owners and admins,\na page with posts of a secret group they aren't in is audited as reading it\n(`group.read_as_org_admin`, at most once an hour per group).",
         "operationId": "listSavedPosts",
         "parameters": [
           {
@@ -9694,7 +9694,7 @@
           "posts"
         ],
         "summary": "A post",
-        "description": "A post the caller may read: any in open groups, and in closed and secret groups they're a\nmember of. One a moderator removed answers `410 content_removed` to those who could read it,\nso they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.",
+        "description": "A post the caller may read: any in open groups, and in closed and secret groups they're a\nmember of; the organisation's owners and admins read them in every group (opening one in a\nsecret group they aren't in is audited: `group.read_as_org_admin`, at most once an hour per\ngroup). One a moderator removed answers `410 content_removed` to those who could read it, so\nthey can show that it was removed; to everyone else it's `not_found`, as a deleted post is.",
         "operationId": "getPost",
         "parameters": [
           {
@@ -9730,7 +9730,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`: a closed group the caller isn't in.",
+            "description": "`forbidden`: a closed group the caller isn't in, unless they're an owner or admin of the organisation.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9740,7 +9740,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such post, deleted, or in a secret group the caller isn't in.",
+            "description": "`not_found`: no such post, deleted, or in a secret group the caller isn't in (and isn't an owner or admin of the organisation).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9959,7 +9959,7 @@
           "comments"
         ],
         "summary": "A post's comments",
-        "description": "The top-level comments of a post the caller can read: the newest page first, oldest first\nwithin each page. `olderCursor` loads the page before. Replies are loaded per comment with\n`GET /comments/{id}/replies`. A comment a moderator removed is listed in its place as a\ntombstone (`removedByModerator`), with its replies still under it.",
+        "description": "The top-level comments of a post the caller can read: the newest page first, oldest first\nwithin each page. `olderCursor` loads the page before. Replies are loaded per comment with\n`GET /comments/{id}/replies`. A comment a moderator removed is listed in its place as a\ntombstone (`removedByModerator`), with its replies still under it. An owner or admin reading\na secret group they aren't in is audited (`group.read_as_org_admin`, at most once an hour per\ngroup).",
         "operationId": "listComments",
         "parameters": [
           {
@@ -11813,7 +11813,7 @@
           "search"
         ],
         "summary": "Search",
-        "description": "Searches people, groups, posts and comments for `q`, finding only what the caller may see:\nactive people; open and closed groups, and secret groups they're in; posts and comments they\nmay read now, never deleted ones. Results carry plain-text snippets with highlight ranges in\nUTF-16 code units, never HTML. `#hashtags` in `q` find posts with every one of them, newest\nfirst. 60 searches a minute per person.",
+        "description": "Searches people, groups, posts and comments for `q`, finding only what the caller may see:\nactive people; open and closed groups, and secret groups they're in (every group, for the\norganisation's owners and admins); posts and comments they may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in\nUTF-16 code units, never HTML. `#hashtags` in `q` find posts with every one of them, newest\nfirst. 60 searches a minute per person.",
         "operationId": "search",
         "parameters": [
           {
@@ -13080,7 +13080,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/UserSummary",
-                "description": "Who deleted it; `null` unless it's deleted, for hidden groups (the audit log says who), and\nonce their account is gone."
+                "description": "Who deleted it; `null` unless it's deleted, and once their account is gone."
               },
               {
                 "type": "null"
@@ -13096,11 +13096,11 @@
           },
           "isHidden": {
             "type": "boolean",
-            "description": "A secret group the caller isn't in: no name, member count or last post, and the only thing\nto do is have an admin appointed while it has none."
+            "description": "Always `false`: owners and admins see every group (Peacock). It was a secret group the\ncaller wasn't in, listed without its name, member count or last post; kept until the apps\nstop reading it."
           },
           "isRequired": {
             "type": "boolean",
-            "description": "The group is required (Gacrux), hidden groups included."
+            "description": "The group is required (Gacrux)."
           },
           "isSample": {
             "type": "boolean",
@@ -13112,7 +13112,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When the latest post was written; `null` without posts, and for hidden groups."
+            "description": "When the latest post was written; `null` without posts."
           },
           "memberCount": {
             "type": [
@@ -13120,14 +13120,14 @@
               "null"
             ],
             "format": "int64",
-            "description": "Active members; `null` for hidden groups (joining an open group and leaving aren't\naudited, so the count would say more than the audit log does)."
+            "description": "Active members. Always given (it was `null` for hidden groups, until Peacock)."
           },
           "name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "`null` for a secret group the caller isn't in: they see that it exists, not what it's\ncalled.",
+            "description": "Always given: owners and admins see every group's name, secret ones included. (It was\n`null` for a secret group the caller wasn't in, until Peacock.)",
             "example": "Design"
           },
           "privacy": {
@@ -13137,7 +13137,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AdminGroupRequirement",
-                "description": "Who it's required for; `null` when it isn't required, and for hidden groups (who it's\nrequired for is the group's own business, and a count would bound its member count)."
+                "description": "Who it's required for; `null` when it isn't required."
               },
               {
                 "type": "null"
@@ -13211,11 +13211,11 @@
           },
           "canRestore": {
             "type": "boolean",
-            "description": "Restore it (`POST /admin/groups/{id}/restore`): any deleted group, hidden ones included."
+            "description": "Restore it (`POST /admin/groups/{id}/restore`): any deleted group."
           },
           "canStopRequiring": {
             "type": "boolean",
-            "description": "Stop requiring it (`DELETE /admin/groups/{id}/requirement`): while it's required, hidden\ngroups included."
+            "description": "Stop requiring it (`DELETE /admin/groups/{id}/requirement`): while it's required."
           },
           "privacyOptions": {
             "type": "array",
@@ -13240,7 +13240,7 @@
             "items": {
               "$ref": "#/components/schemas/AdminGroup"
             },
-            "description": "By name; secret groups the caller isn't in come last, by creation."
+            "description": "By name, secret groups included."
           },
           "nextCursor": {
             "type": [
@@ -13720,7 +13720,7 @@
           "userId": {
             "type": "string",
             "format": "uuid",
-            "description": "An active member of the group. Leave it out, in a group without an active admin, to\nappoint the member there longest (a moderator first); in a secret group you aren't in,\nthat's the only way."
+            "description": "An active member of the group. Leave it out, in a group without an active admin, to\nappoint the member there longest (a moderator first)."
           }
         },
         "additionalProperties": false
@@ -13847,6 +13847,7 @@
           "group.unarchived",
           "group.member_added",
           "group.joined_as_org_admin",
+          "group.read_as_org_admin",
           "group.member_removed",
           "group.role_changed",
           "group.request_approved",
@@ -13945,7 +13946,7 @@
               "string",
               "null"
             ],
-            "description": "A name for what it was about, where there's one: a group's (unless it's a secret group\nthe caller isn't in), a person's, an invite's email address or an announcement's title.\n`null` for everything else, and once the target is gone.",
+            "description": "A name for what it was about, where there's one: a group's (secret ones included), a\nperson's, an invite's email address or an announcement's title.\n`null` for everything else, and once the target is gone.",
             "example": "Engineering"
           },
           "targetType": {
@@ -16180,7 +16181,7 @@
           },
           "canJoin": {
             "type": "boolean",
-            "description": "Join straight away: open groups, and closed ones for organisation owners and admins, even\nwith a pending request (joining closes it)."
+            "description": "Join straight away: open groups, and closed and secret ones for organisation owners and\nadmins, even with a pending request (joining closes it). Their joining a closed or secret\ngroup is audited, and a secret group's members are told (`org_admin_joined`)."
           },
           "canLeave": {
             "type": "boolean",
@@ -17397,7 +17398,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/UserSummary",
-                "description": "Who did it: the author of the post or comment, whoever closed the poll (its author when it\nclosed by itself), whoever appointed the recipient, or whoever required the group. `null`\nfor the moderation kinds (`report_resolved`, `content_removed`), which name nobody."
+                "description": "Who did it: the author of the post or comment, whoever closed the poll (its author when it\nclosed by itself), whoever appointed the recipient, whoever required the group, or the\nowner or admin who joined it (`org_admin_joined`). `null` for the moderation kinds\n(`report_resolved`, `content_removed`), which name nobody."
               },
               {
                 "type": "null"
@@ -17436,7 +17437,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/GroupRef",
-                "description": "The group of the post it's about, or the group it's about (`group_admin_appointed`,\n`required_group_added`). For the moderation kinds, the reported content's group while the\ncaller can see it: `null` for a chat message, and for a group they can't see now (a\nsecret group they left, a deleted group)."
+                "description": "The group of the post it's about, or the group it's about (`group_admin_appointed`,\n`required_group_added`, `org_admin_joined`). For the moderation kinds, the reported content's group while the\ncaller can see it: `null` for a chat message, and for a group they can't see now (a\nsecret group they left, a deleted group)."
               },
               {
                 "type": "null"
@@ -17467,7 +17468,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The post it's about; `null` for a notification about the group itself\n(`group_admin_appointed`, `required_group_added`), which leads to the group. For\n`report_resolved`, set only when the report was dismissed and the caller can still read\nwhat they reported; `null` for `content_removed`, which leads nowhere."
+            "description": "The post it's about; `null` for a notification about the group itself\n(`group_admin_appointed`, `required_group_added`, `org_admin_joined`), which leads to the\ngroup. For\n`report_resolved`, set only when the report was dismissed and the caller can still read\nwhat they reported; `null` for `content_removed`, which leads nowhere."
           },
           "readAt": {
             "type": [
@@ -17509,7 +17510,8 @@
           "group_admin_appointed",
           "required_group_added",
           "report_resolved",
-          "content_removed"
+          "content_removed",
+          "org_admin_joined"
         ]
       },
       "NotificationModeration": {

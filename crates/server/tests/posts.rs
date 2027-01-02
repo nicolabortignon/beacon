@@ -211,6 +211,7 @@ async fn an_invalid_body_is_reported_only_to_those_who_may_write_it(db: PgPool) 
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
     let open = app.group(&ada, "Open", "open").await;
     let secret = app.group(&ada, "Secret", "secret").await;
     let archived = app.group(&ada, "Archived", "open").await;
@@ -219,7 +220,9 @@ async fn an_invalid_body_is_reported_only_to_those_who_may_write_it(db: PgPool) 
     let empty = "  ";
 
     let answers = [
-        (posting(&owner, &secret, empty), StatusCode::NOT_FOUND),
+        (posting(&bo, &secret, empty), StatusCode::NOT_FOUND),
+        // The organisation's owner reads it, and isn't a member.
+        (posting(&owner, &secret, empty), StatusCode::FORBIDDEN),
         (posting(&owner, &open, empty), StatusCode::FORBIDDEN),
         (posting(&ada, &archived, empty), StatusCode::CONFLICT),
         (

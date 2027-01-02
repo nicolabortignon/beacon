@@ -284,82 +284,67 @@ async fn groups_without_an_active_admin_are_flagged_counted_and_filtered(db: PgP
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn secret_groups_outside_the_reader_are_listed_without_their_name(db: PgPool) {
+async fn secret_groups_are_listed_named_and_searched_as_any_group(db: PgPool) {
+    // Peacock: owners and admins see every group, so a secret group they aren't in is a row like
+    // any other (until 2027-01-02 it was a hidden row, without its name).
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada Admin", "admin").await;
     let mo = app.person("Mo Member", "member").await;
     let secret = app.group(&owner, "Skunkworks", "secret").await;
     app.make_member(&secret, &mo, "member").await;
-    app.write(&owner, &secret, "The plan").await;
+    let post = app.write(&owner, &secret, "The plan").await;
     app.group(&owner, "Zebra", "open").await;
 
     let page = list(&app, &ada, "").await;
-    // Hidden groups come after every named one, so their place says nothing of their name.
-    assert_eq!(names(&page), ["Everyone", "Zebra", "(hidden)"]);
-    let hidden = &page["items"][2];
+    assert_eq!(names(&page), ["Everyone", "Skunkworks", "Zebra"]);
+    let shown = &page["items"][1];
     assert_eq!(
-        hidden,
+        shown,
         &json!({
             "id": secret["id"],
-            "name": null,
+            "name": "Skunkworks",
             "privacy": "secret",
             "isCompany": false,
             "isSample": false,
-            "isHidden": true,
+            "isHidden": false,
             "archivedAt": null,
             "deletedAt": null,
             "deletedBy": null,
             "createdAt": secret["createdAt"],
-            // How many are in it isn't shown: joining an open group and leaving aren't audited,
-            // so the count would say more than the audit log does.
-            "memberCount": null,
+            "memberCount": 2,
             "adminCount": 1,
-            "lastPostAt": null,
+            "lastPostAt": post["createdAt"],
             "viewerRole": null,
             "isRequired": false,
             "requirement": null,
             "viewer": {
-                "canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
-                "canRequire": false, "canStopRequiring": false,
-                "canDelete": false, "canRestore": false,
+                // It has a post, so it can't become less private.
+                "canAppointAdmin": true, "canArchive": true, "privacyOptions": [],
+                "canRequire": true, "canStopRequiring": false,
+                "canDelete": true, "canRestore": false,
             },
         })
     );
-    let text = page.to_string();
-    assert!(
-        !text.contains("Skunkworks") && !text.contains("The plan"),
-        "{text}"
-    );
 
-    // Search never matches it, even by its real name.
-    for q in ["skunk", "works", "s"] {
-        let found = list(&app, &ada, &format!("?q={q}")).await;
-        assert!(
-            found["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|row| row["id"] != secret["id"]),
-            "{q}: {found}"
+    // Search matches it by its name.
+    for q in ["skunk", "works"] {
+        assert_eq!(
+            names(&list(&app, &ada, &format!("?q={q}")).await),
+            ["Skunkworks"],
+            "{q}"
         );
     }
-    // Filters by privacy, state and admins still count it.
     assert_eq!(
         names(&list(&app, &ada, "?privacy=secret").await),
-        ["(hidden)"]
+        ["Skunkworks"]
     );
     assert_eq!(
         names(&list(&app, &ada, "?state=active&needsAdmin=false").await),
-        ["Everyone", "Zebra", "(hidden)"]
+        ["Everyone", "Skunkworks", "Zebra"]
     );
-
-    // Its members see it whole.
-    let inside = row(&app, &owner, &secret).await;
-    assert_eq!(inside["name"], "Skunkworks");
-    assert_eq!(inside["isHidden"], false);
-    assert!(inside["lastPostAt"].is_string());
-    assert_eq!(names(&list(&app, &owner, "?q=skunk").await), ["Skunkworks"]);
+    // As its members see it.
+    assert_eq!(row(&app, &owner, &secret).await["name"], "Skunkworks");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -376,7 +361,7 @@ async fn the_list_filters_by_privacy_state_and_search(db: PgPool) {
     app.group(&owner, "snakeXcase", "secret").await;
     let old = app.group(&owner, "Old design", "closed").await;
     answer(app.send(owner.post(&group_uri(&old, "/archive"))).await).await;
-    // A secret group the owner isn't in, to show filters keep hidden rows apart from names.
+    // A secret group the owner isn't in: filtered and matched as the others are.
     app.group(&mo, "Mo's secret", "secret").await;
 
     let cases = [
@@ -387,7 +372,7 @@ async fn the_list_filters_by_privacy_state_and_search(db: PgPool) {
         ("?privacy=closed", vec!["Design ops", "Old design"]),
         (
             "?privacy=secret",
-            vec!["snake_case", "snakeXcase", "(hidden)"],
+            vec!["snake_case", "snakeXcase", "Mo's secret"],
         ),
         ("?state=archived", vec!["Old design"]),
         ("?q=DESIGN", vec!["Design", "Design ops", "Old design"]),
@@ -395,6 +380,7 @@ async fn the_list_filters_by_privacy_state_and_search(db: PgPool) {
         ("?q=design&privacy=closed&state=active", vec!["Design ops"]),
         ("?q=50%25", vec!["50% club"]),
         ("?q=snake_", vec!["snake_case"]),
+        ("?q=mo's", vec!["Mo's secret"]),
         (
             "?q=%20%20&privacy=",
             vec![
@@ -406,7 +392,7 @@ async fn the_list_filters_by_privacy_state_and_search(db: PgPool) {
                 "Old design",
                 "snake_case",
                 "snakeXcase",
-                "(hidden)",
+                "Mo's secret",
             ],
         ),
     ];
@@ -436,13 +422,21 @@ async fn pages_have_no_repeats_or_gaps(db: PgPool) {
     let all: Vec<Value> = everything(&app, &ada).await;
     let all_ids: Vec<&Value> = all.iter().map(|row| &row["id"]).collect();
     assert_eq!(all.len(), 9);
+    // Secret groups too, in their place by name: owners and admins see every group.
     assert_eq!(
         all.iter()
             .map(|row| row["name"].as_str().unwrap_or("(hidden)"))
             .collect::<Vec<_>>(),
         [
-            "alpha", "Beta", "Delta", "epsilon", "Everyone", "gamma", "(hidden)", "(hidden)",
-            "(hidden)"
+            "alpha",
+            "Beta",
+            "Delta",
+            "epsilon",
+            "Everyone",
+            "gamma",
+            "Secret one",
+            "Secret three",
+            "Secret two"
         ]
     );
 
@@ -458,13 +452,16 @@ async fn pages_have_no_repeats_or_gaps(db: PgPool) {
             seen.extend(page["items"].as_array().unwrap().iter().cloned());
             match page["nextCursor"].as_str() {
                 Some(next) => {
-                    // A cursor after a hidden group carries no name.
+                    // No hidden rows: every cursor carries its group's sort name.
                     let decoded: Value =
                         serde_json::from_slice(&URL_SAFE_NO_PAD.decode(next).unwrap()).unwrap();
                     let last = page["items"].as_array().unwrap().last().unwrap().clone();
-                    if last["isHidden"] == true {
-                        assert_eq!(decoded["gn"], "", "{decoded}");
-                    }
+                    assert_eq!(decoded["gh"], false, "{decoded}");
+                    assert_eq!(
+                        decoded["gn"],
+                        last["name"].as_str().unwrap().to_lowercase(),
+                        "{decoded}"
+                    );
                     cursor = Some(next.to_owned());
                 }
                 None => break,
@@ -686,26 +683,24 @@ async fn beacon_appoints_the_member_there_longest_a_moderator_first(db: PgPool) 
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn leaving_the_member_out_needs_a_group_without_an_admin(db: PgPool) {
     let app = TestApp::new(db);
-    let owner = app.organisation().await;
+    app.organisation().await;
     let ada = app.person("Ada Admin", "admin").await;
     let mo = app.person("Mo Member", "member").await;
     let visible = app.group(&mo, "Design", "open").await;
-    let hidden = app.group(&mo, "Skunkworks", "secret").await;
-    app.make_member(&hidden, &owner, "member").await;
+    // A secret group Ada isn't in answers as any group does.
+    let secret = app.group(&mo, "Skunkworks", "secret").await;
 
-    let (status, problem) = answer(app.send(appoint(&ada, &visible, json!({}))).await).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
-    assert_eq!(problem["errors"][0]["field"], "userId");
-    assert_eq!(
-        code(app.send(appoint(&ada, &hidden, json!({}))).await).await,
-        (StatusCode::FORBIDDEN, json!("forbidden"))
-    );
+    for group in [&visible, &secret] {
+        let (status, problem) = answer(app.send(appoint(&ada, group, json!({}))).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+        assert_eq!(problem["errors"][0]["field"], "userId");
+    }
     assert!(app.audit("group.admin_appointed").await.is_empty());
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn secret_groups_outside_the_reader_get_an_admin_only_by_beacons_choice(db: PgPool) {
+async fn org_admins_appoint_in_a_secret_group_they_arent_in_as_in_any_group(db: PgPool) {
     let app = TestApp::new(db);
     app.organisation().await;
     let ada = app.person("Ada Admin", "admin").await;
@@ -713,43 +708,41 @@ async fn secret_groups_outside_the_reader_get_an_admin_only_by_beacons_choice(db
         app.person("Mo Member", "member").await,
         app.person("Mel Member", "member").await,
     );
-    let hidden = orphan(&app, "Skunkworks", "secret").await;
-    joined(&app, &hidden, &mo, "member", 20).await;
-    joined(&app, &hidden, &mel, "member", 10).await;
+    let secret = orphan(&app, "Skunkworks", "secret").await;
+    joined(&app, &secret, &mo, "member", 20).await;
+    joined(&app, &secret, &mel, "member", 10).await;
     assert_eq!(
-        row(&app, &ada, &hidden).await["viewer"]["canAppointAdmin"],
+        row(&app, &ada, &secret).await["viewer"]["canAppointAdmin"],
         true
     );
 
-    // Naming someone would confirm who's in it.
-    assert_eq!(
-        code(
-            app.send(appoint(&ada, &hidden, json!({"userId": mo.id})))
-                .await
-        )
-        .await,
-        (StatusCode::FORBIDDEN, json!("forbidden"))
-    );
-    let (status, appointed) = answer(app.send(appoint(&ada, &hidden, json!({}))).await).await;
+    // By name.
+    let (status, appointed) = answer(
+        app.send(appoint(&ada, &secret, json!({"userId": mel.id})))
+            .await,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{appointed}");
-    assert_eq!(appointed["name"], Value::Null);
-    assert_eq!(appointed["isHidden"], true);
+    assert_eq!(appointed["name"], "Skunkworks");
+    assert_eq!(appointed["isHidden"], false);
     assert_eq!(appointed["adminCount"], 1);
-    assert_eq!(appointed["viewer"]["canAppointAdmin"], false);
-    assert_eq!(role_in(&app, &hidden, &mo).await.as_deref(), Some("admin"));
-    // Its admin runs it now.
-    assert_eq!(
-        code(app.send(appoint(&ada, &hidden, json!({}))).await).await,
-        (StatusCode::FORBIDDEN, json!("forbidden"))
-    );
+    assert_eq!(role_in(&app, &secret, &mel).await.as_deref(), Some("admin"));
+    // With an admin there, leaving the member out is refused, as anywhere.
+    let (status, _) = answer(app.send(appoint(&ada, &secret, json!({}))).await).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Or left to Beacon, without an admin.
+    let other = orphan(&app, "Board", "secret").await;
+    joined(&app, &other, &mo, "member", 20).await;
+    let (status, appointed) = answer(app.send(appoint(&ada, &other, json!({}))).await).await;
+    assert_eq!(status, StatusCode::OK, "{appointed}");
+    assert_eq!(role_in(&app, &other, &mo).await.as_deref(), Some("admin"));
 
     // Nobody active left: nobody to appoint.
     let empty = orphan(&app, "Empty secret", "secret").await;
     joined(&app, &empty, &mel, "member", 5).await;
     app.deactivate(&mel).await;
-    let listed = row(&app, &ada, &empty).await;
-    assert_eq!(listed["memberCount"], Value::Null);
-    assert_eq!(listed["viewer"]["canAppointAdmin"], false);
+    assert_eq!(row(&app, &ada, &empty).await["memberCount"], 0);
     let (status, problem) = answer(app.send(appoint(&ada, &empty, json!({}))).await).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
 }
@@ -895,31 +888,27 @@ async fn an_appointment_tells_only_the_appointee_and_only_while_they_see_the_gro
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn an_outsider_is_refused_before_waiting_for_a_secret_groups_lock(db: PgPool) {
+async fn a_deleted_group_is_refused_before_waiting_for_its_lock(db: PgPool) {
+    // Owners and admins see every live group (Peacock), so the only group the console's readers
+    // can't see is a deleted one: whatever they may never do there is refused at once.
     let app = TestApp::new(db);
-    app.organisation().await;
+    let owner = app.organisation().await;
     let ada = app.person("Ada Admin", "admin").await;
     let mo = app.person("Mo Member", "member").await;
     let secret = app.group(&mo, "Skunkworks", "secret").await;
-    // Its members are busy: the group's row is held, as posting, joining or leaving holds it.
+    let (status, _) = answer(app.send(delete_group(&owner, &secret, "Skunkworks")).await).await;
+    assert_eq!(status, StatusCode::OK);
     let held = hold_row(&app, "groups", id_of(&secret)).await;
 
-    // Whatever an outside admin may never do there is refused at once, so the time an answer
-    // takes says nothing about what's happening inside.
-    let refusals = [
-        (set_privacy(&ada, &secret, "closed"), StatusCode::NOT_FOUND),
-        (
-            appoint(&ada, &secret, json!({"userId": mo.id})),
-            StatusCode::FORBIDDEN,
-        ),
-        // It has an admin, so Beacon won't pick another.
-        (appoint(&ada, &secret, json!({})), StatusCode::FORBIDDEN),
-    ];
-    for (call, expected) in refusals {
+    for call in [
+        set_privacy(&ada, &secret, "closed"),
+        appoint(&ada, &secret, json!({"userId": mo.id})),
+        appoint(&ada, &secret, json!({})),
+    ] {
         let answered = tokio::time::timeout(Duration::from_secs(5), app.send(call))
             .await
             .expect("answered without waiting for the group's lock");
-        assert_eq!(answered.status(), expected);
+        assert_eq!(answered.status(), StatusCode::NOT_FOUND);
     }
     held.rollback().await.unwrap();
 }
@@ -992,31 +981,28 @@ async fn beacon_passes_over_a_member_deactivated_while_it_chooses(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn an_automatic_appointment_in_a_hidden_group_shows_owners_who_was_appointed(db: PgPool) {
-    // A disclosure made on purpose (plan, decision 4): owners and admins must know who holds
-    // admin power in a secret group, as `group.role_changed` already shows them, so the audit
-    // entry names the new admin, though never the group.
+async fn an_appointment_in_a_secret_group_is_logged_with_its_name(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada Admin", "admin").await;
     let mo = app.person("Mo Member", "member").await;
-    let hidden = orphan(&app, "Skunkworks", "secret").await;
-    joined(&app, &hidden, &mo, "member", 10).await;
-    let (status, _) = answer(app.send(appoint(&ada, &hidden, json!({}))).await).await;
+    let secret = orphan(&app, "Skunkworks", "secret").await;
+    joined(&app, &secret, &mo, "member", 10).await;
+    let (status, _) = answer(app.send(appoint(&ada, &secret, json!({}))).await).await;
     assert_eq!(status, StatusCode::OK);
 
     for reader in [&owner, &ada] {
         let (status, page) = answer(
             app.send(reader.get(&format!(
                 "/api/v1/admin/audit?action=group.admin_appointed&targetId={}&targetType=group",
-                id_of(&hidden)
+                id_of(&secret)
             )))
             .await,
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{page}");
         let entry = &page["items"][0];
-        assert_eq!(entry["targetLabel"], Value::Null, "{entry}");
+        assert_eq!(entry["targetLabel"], "Skunkworks", "{entry}");
         assert_eq!(
             entry["details"],
             json!({"userId": mo.id, "from": "member", "automatic": true})
@@ -1063,7 +1049,7 @@ async fn org_admins_make_groups_more_private_and_less_only_without_posts(db: PgP
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn going_secret_cancels_requests_and_hides_the_group_from_an_outsider(db: PgPool) {
+async fn going_secret_cancels_requests_and_hides_the_group_from_members_outside(db: PgPool) {
     let app = TestApp::new(db);
     app.organisation().await;
     let ada = app.person("Ada Admin", "admin").await;
@@ -1076,8 +1062,9 @@ async fn going_secret_cancels_requests_and_hides_the_group_from_an_outsider(db: 
     let (status, secret) = answer(app.send(set_privacy(&ada, &group, "secret")).await).await;
 
     assert_eq!(status, StatusCode::OK, "{secret}");
-    assert_eq!(secret["isHidden"], true);
-    assert_eq!(secret["name"], Value::Null);
+    // Still in Ada's sight: owners and admins see every group.
+    assert_eq!(secret["isHidden"], false);
+    assert_eq!(secret["name"], "Book club");
     let (request_status, decided_by): (String, Option<Uuid>) =
         sqlx::query_as("select status, decided_by from group_join_requests where group_id = $1")
             .bind(id_of(&group))
@@ -1088,14 +1075,20 @@ async fn going_secret_cancels_requests_and_hides_the_group_from_an_outsider(db: 
         (request_status.as_str(), decided_by),
         ("cancelled", Some(ada.id))
     );
-    // Now it's out of sight, as everywhere.
-    assert_eq!(
-        code(app.send(set_privacy(&ada, &group, "closed")).await).await,
-        (StatusCode::NOT_FOUND, json!("not_found"))
-    );
     assert_eq!(
         app.send(ada.get(&group_uri(&group, ""))).await.status(),
+        StatusCode::OK
+    );
+    // Out of sight of anyone else outside it.
+    assert_eq!(
+        app.send(asker.get(&group_uri(&group, ""))).await.status(),
         StatusCode::NOT_FOUND
+    );
+    // It has no posts, so it can open up again.
+    let (status, closed) = answer(app.send(set_privacy(&ada, &group, "closed")).await).await;
+    assert_eq!(
+        (status, &closed["privacy"]),
+        (StatusCode::OK, &json!("closed"))
     );
 }
 
@@ -1283,12 +1276,10 @@ async fn restoring_brings_a_group_back_archived_if_it_was(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn hidden_rows_and_the_company_group_are_never_deleted(db: PgPool) {
+async fn missing_groups_and_the_company_group_are_never_deleted(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
     let ada = app.person("Ada Admin", "admin").await;
-    let mo = app.person("Mo Member", "member").await;
-    let secret = app.group(&mo, "Skunkworks", "secret").await;
     let company = app.company_group(&owner).await;
     let nothing = code(
         app.send(
@@ -1309,22 +1300,6 @@ async fn hidden_rows_and_the_company_group_are_never_deleted(db: PgPool) {
     .await;
     assert_eq!(not_an_id, nothing);
 
-    // Its members are busy: the group's row is held. An outside admin is answered at once, with
-    // the right name or any other, as for a group that doesn't exist; restoring a live secret
-    // group too, so restore can't probe its lock either.
-    let held = hold_row(&app, "groups", id_of(&secret)).await;
-    for call in [
-        delete_group(&ada, &secret, "Skunkworks"),
-        delete_group(&ada, &secret, "Guess"),
-        restore_group(&ada, &secret),
-    ] {
-        let answered = tokio::time::timeout(Duration::from_secs(5), app.send(call))
-            .await
-            .expect("answered without waiting for the group's lock");
-        assert_eq!(code(answered).await, nothing);
-    }
-    held.rollback().await.unwrap();
-
     // The company group, whatever name is typed.
     for name in ["Everyone", "nope"] {
         assert_eq!(
@@ -1333,6 +1308,30 @@ async fn hidden_rows_and_the_company_group_are_never_deleted(db: PgPool) {
         );
     }
     assert!(app.audit("group.deleted").await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn org_admins_delete_a_secret_group_they_arent_in_by_its_name(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let secret = app.group(&mo, "Skunkworks", "secret").await;
+
+    assert_eq!(
+        code(app.send(delete_group(&ada, &secret, "Guess")).await).await,
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("validation_failed"))
+    );
+    let (status, deleted) = answer(app.send(delete_group(&ada, &secret, "skunkworks")).await).await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted["name"], "Skunkworks");
+    assert!(deleted["deletedAt"].is_string());
+    assert_eq!(deleted["deletedBy"]["id"], json!(ada.id));
+    assert_eq!(
+        app.audited("group.deleted", id_of(&secret)).await,
+        [json!({"name": "Skunkworks"})]
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -1367,7 +1366,7 @@ async fn a_deleted_group_is_only_restored_and_counts_for_no_alert(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn a_deleted_secret_group_is_restored_from_its_hidden_row_after_its_deleter_is_demoted(
+async fn a_deleted_secret_group_is_restored_by_anyone_who_oversees_after_its_deleter_is_demoted(
     db: PgPool,
 ) {
     let app = TestApp::new(db);
@@ -1379,19 +1378,18 @@ async fn a_deleted_secret_group_is_restored_from_its_hidden_row_after_its_delete
     app.write(&bob, &board, "Minutes").await;
     let (status, _) = answer(app.send(delete_group(&bob, &board, "Board")).await).await;
     assert_eq!(status, StatusCode::OK);
-    // Bob is demoted: nobody left who can restore it sees it.
+    // Bob is demoted.
     set_role(&app, &bob, "member").await;
 
-    // The owner sees a hidden row, with when it was deleted but not by whom (the audit log says
-    // who), and may restore it, without a name to type.
+    // The owner, who was never in it, sees it named, with who deleted it, and restores it.
     let gone = list(&app, &owner, "?state=deleted").await;
     let row = &gone["items"][0];
     assert_eq!(
         (&row["isHidden"], &row["name"]),
-        (&json!(true), &Value::Null)
+        (&json!(false), &json!("Board"))
     );
     assert!(row["deletedAt"].is_string(), "{row}");
-    assert_eq!(row["deletedBy"], Value::Null);
+    assert_eq!(row["deletedBy"]["id"], json!(bob.id));
     assert_eq!(
         row["viewer"],
         json!({"canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
@@ -1406,10 +1404,8 @@ async fn a_deleted_secret_group_is_restored_from_its_hidden_row_after_its_delete
             &restored["name"],
             &restored["deletedAt"]
         ),
-        (&json!(true), &Value::Null, &Value::Null),
-        "still a hidden row to her"
+        (&json!(false), &json!("Board"), &Value::Null)
     );
-    assert!(!restored.to_string().contains("Board") && !restored.to_string().contains("Bob"));
 
     // It's back as it was: Bob's an admin of it again, and Mo reads its post.
     let (status, group) = answer(app.send(bob.get(&group_uri(&board, ""))).await).await;
@@ -1418,7 +1414,7 @@ async fn a_deleted_secret_group_is_restored_from_its_hidden_row_after_its_delete
     let (status, posts) = answer(app.send(mo.get(&group_uri(&board, "/posts"))).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(posts["items"][0]["body"], "Minutes");
-    // The audit log keeps its name from her.
+    // The audit log names it to her.
     let (_, log) = answer(
         app.send(owner.get(&format!(
             "/api/v1/admin/audit?action=group.restored&targetType=group&targetId={}",
@@ -1431,11 +1427,7 @@ async fn a_deleted_secret_group_is_restored_from_its_hidden_row_after_its_delete
     assert_eq!(entry["actor"]["id"], json!(owner.id));
     assert_eq!(
         (&entry["targetLabel"], &entry["details"]),
-        (&Value::Null, &json!({}))
-    );
-    assert_eq!(
-        app.audited("group.restored", id_of(&board)).await,
-        [json!({"name": "Board"})]
+        (&json!("Board"), &json!({"name": "Board"}))
     );
 }
 
@@ -1770,7 +1762,8 @@ async fn groups_admin_query_plans(db: PgPool) {
                 .bind(None::<String>)
                 .bind(None::<Uuid>)
                 .bind(101_i64)
-                .bind(None::<bool>),
+                .bind(None::<bool>)
+                .bind(true),
             "counts" => {
                 let ids: Vec<Uuid> =
                     sqlx::query_scalar("select id from groups order by lower(name) limit 100")

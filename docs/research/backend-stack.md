@@ -618,14 +618,14 @@ For the resolver, there is `reqwest-ssrf-guard` 0.3.0, which filters DNS results
 | Bot / integration | Scoped | API token with explicit scopes |
 | Group Admin / Group Moderator / Member | Group | Manage settings and members / moderate posts / take part |
 
-Common sense for company communications: **moderators do not automatically see secret groups or DMs.** A report includes a snapshot of the reported content, so moderation never needs blanket access.
+Common sense for company communications: **moderators do not automatically see secret groups or DMs.** A report includes a snapshot of the reported content, so moderation never needs blanket access. *(2027-01-02, Peacock: Beacon has no organisation moderator role; the organisation's owners and admins now read every group, secret ones included, by the owner's decision. DMs stay private.)*
 
 ### 9.2 Resource model and enforcement
 
 - **Group visibility:**
   - `public`: anyone in the org can read.
   - `closed`: discoverable, but only members read the content.
-  - `secret`: invisible to non-members; return 404.
+  - `secret`: invisible to non-members; return 404. *(2027-01-02, Peacock: except the organisation's owners and admins, who read every group, secret ones included, by the owner's decision; see `docs/plans/2027-01-02-peacock-admins-see-secret-groups.md`.)*
 - Posts inherit their group's visibility, comments inherit the post's, and conversations are visible to members only.
 - **Enforce in the service layer, with queries scoped by construction.**
   - Each request loads an `Actor`: user ID, roles and a permission bitset, cached briefly.
@@ -729,7 +729,7 @@ Common sense for company communications: **moderators do not automatically see s
 | Self-contained integration | testcontainers 0.29.2 + testcontainers-modules 0.16.0 (`postgres` feature) | Start one `postgres:18` container per test binary, then run `sqlx::test` against it, so tests need no local setup. |
 | HTTP | axum-test 21.1.0 (requires axum 0.8.8 or later; `ws` feature for WebSockets), or `tower::ServiceExt::oneshot` | Cookie jar, JSON shape assertions |
 | WebSocket end-to-end | A real port plus a tokio-tungstenite 0.30.0 client | Covers resume after a dropped socket, `resync_required`, overflow handling, and close 1001 on shutdown |
-| Property tests | proptest 1.12.0 | Authorization invariants ("no non-member ever sees a secret group's post"), cursor round-trips, sanitizer safety, the SCIM filter parser |
+| Property tests | proptest 1.12.0 | Authorization invariants ("no non-member ever sees a secret group's post"; since Peacock, 2027-01-02: "…but the organisation's owners and admins"), cursor round-trips, sanitizer safety, the SCIM filter parser |
 | Snapshot tests | insta 1.49.0 | The OpenAPI document, problem+json shapes, rendered emails |
 | External HTTP mocks | wiremock 0.6.5 | APNs, FCM, OIDC identity providers, link-preview targets |
 | Load tests | k6 (HTTP and WebSocket) | Check the section 14 estimates on the actual NAS before launch |

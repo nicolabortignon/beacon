@@ -40,6 +40,7 @@ use crate::page::{self, Cursor};
 use crate::photos::PersonPhoto;
 use crate::policy::{
     sql_can_see_group, sql_content_readable, sql_notification_visible, sql_notify,
+    sql_reads_every_group,
 };
 use crate::realtime::{self, Change, Scope};
 use crate::users::UserSummary;
@@ -91,6 +92,9 @@ pub enum NotificationKind {
     /// A moderator removed the recipient's post, comment or chat message after reports (Eltanin).
     /// It names nobody and links to nothing.
     ContentRemoved,
+    /// An organisation owner or admin joined a secret group the recipient is a member of, using
+    /// their admin rights (Peacock): the actor is who joined. About the group itself: no post.
+    OrgAdminJoined,
 }
 
 impl NotificationKind {
@@ -106,6 +110,7 @@ impl NotificationKind {
             Self::RequiredGroupAdded => "required_group_added",
             Self::ReportResolved => "report_resolved",
             Self::ContentRemoved => "content_removed",
+            Self::OrgAdminJoined => "org_admin_joined",
         }
     }
 }
@@ -125,6 +130,7 @@ impl TryFrom<String> for NotificationKind {
             "required_group_added" => Ok(Self::RequiredGroupAdded),
             "report_resolved" => Ok(Self::ReportResolved),
             "content_removed" => Ok(Self::ContentRemoved),
+            "org_admin_joined" => Ok(Self::OrgAdminJoined),
             _ => Err(format!("unknown notification kind {value:?}")),
         }
     }
@@ -152,18 +158,20 @@ pub struct Notification {
     pub id: Uuid,
     pub kind: NotificationKind,
     /// Who did it: the author of the post or comment, whoever closed the poll (its author when it
-    /// closed by itself), whoever appointed the recipient, or whoever required the group. `null`
-    /// for the moderation kinds (`report_resolved`, `content_removed`), which name nobody.
+    /// closed by itself), whoever appointed the recipient, whoever required the group, or the
+    /// owner or admin who joined it (`org_admin_joined`). `null` for the moderation kinds
+    /// (`report_resolved`, `content_removed`), which name nobody.
     #[schema(required = true)]
     pub actor: Option<UserSummary>,
     /// The group of the post it's about, or the group it's about (`group_admin_appointed`,
-    /// `required_group_added`). For the moderation kinds, the reported content's group while the
+    /// `required_group_added`, `org_admin_joined`). For the moderation kinds, the reported content's group while the
     /// caller can see it: `null` for a chat message, and for a group they can't see now (a
     /// secret group they left, a deleted group).
     #[schema(required = true)]
     pub group: Option<GroupRef>,
     /// The post it's about; `null` for a notification about the group itself
-    /// (`group_admin_appointed`, `required_group_added`), which leads to the group. For
+    /// (`group_admin_appointed`, `required_group_added`, `org_admin_joined`), which leads to the
+    /// group. For
     /// `report_resolved`, set only when the report was dismissed and the caller can still read
     /// what they reported; `null` for `content_removed`, which leads nowhere.
     #[schema(required = true)]
@@ -252,7 +260,9 @@ struct NotificationCursor {
 impl Cursor for NotificationCursor {}
 
 /// Where notifications are read from, as a literal for `concat!`, ending before `where`: `n` is
-/// the notification, `mc` the moderation case it's about (left-joined: the moderation kinds only),
+/// the notification, `nr` its recipient (whose organisation role says whether they read every
+/// group: [`crate::policy::reads_every_group`], as it is now), `mc` the moderation case it's about
+/// (left-joined: the moderation kinds only),
 /// `p` its post or the case's (left-joined: none for a notification about a group itself, nor for
 /// a chat message's case), `g` that post's group, the group it's about or the case's (left-joined:
 /// none for a chat message's case), `vm` the recipient's membership of it, `s` their subscription
@@ -261,6 +271,7 @@ impl Cursor for NotificationCursor {}
 macro_rules! notification_sources {
     () => {
         "from notifications n \
+         join users nr on nr.id = n.recipient_id \
          left join moderation_cases mc on mc.id = n.case_id \
          left join posts p on p.id = coalesce(n.post_id, mc.post_id) \
          left join groups g on g.id = coalesce(p.group_id, n.group_id, mc.group_id) \
@@ -279,7 +290,7 @@ macro_rules! notification_shows {
     () => {
         concat!(
             "(n.case_id is not null or ",
-            sql_notification_visible!(),
+            sql_notification_visible!(sql_reads_every_group!("nr")),
             ")"
         )
     };
@@ -406,6 +417,33 @@ pub(crate) async fn required_group_added(
     .bind(&people)
     .bind(NotificationKind::RequiredGroupAdded.as_str())
     .bind(by)
+    .fetch_all(&mut *conn)
+    .await?;
+    announce_created(conn, &created).await
+}
+
+/// Tells the members of `group` that the organisation owner or admin `joiner` just joined it
+/// using their admin rights (`org_admin_joined`, Peacock), all in one statement: every active
+/// member but the joiner, never sample people. Only for groups where such a join is told
+/// ([`crate::policy::org_admin_join_is_told`]: secret ones). People are locked (`for key share`)
+/// in ID order, as every writer takes them. Call it in the join's transaction, once they're a
+/// member, and wake the realtime stream once it has committed.
+pub(crate) async fn org_admin_joined(
+    conn: &mut PgConnection,
+    group: Uuid,
+    joiner: Uuid,
+) -> Result<(), sqlx::Error> {
+    let created: Vec<Created> = sqlx::query_as(
+        "insert into notifications (recipient_id, kind, actor_id, group_id) \
+         select u.id, $3, $2, m.group_id \
+         from group_members m join users u on u.id = m.user_id \
+         where m.group_id = $1 and u.id <> $2 and u.status = 'active' and not u.is_sample \
+         order by u.id for key share of u \
+         returning id, recipient_id, kind",
+    )
+    .bind(group)
+    .bind(joiner)
+    .bind(NotificationKind::OrgAdminJoined.as_str())
     .fetch_all(&mut *conn)
     .await?;
     announce_created(conn, &created).await
@@ -888,10 +926,10 @@ macro_rules! notification_fields {
         concat!(
             "cross join lateral (select n.case_id is null as plain, \
                  coalesce(n.kind = 'report_resolved' and mc.outcome = 'dismissed' and ",
-            sql_content_readable!(),
+            sql_content_readable!(sql_reads_every_group!("nr")),
             ", false) as opens, \
                  coalesce(",
-            sql_can_see_group!(),
+            sql_can_see_group!(sql_reads_every_group!("nr")),
             ", false) as group_seen) f "
         )
     };
@@ -922,10 +960,11 @@ pub(crate) async fn unread_counts(
 ///
 /// The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
 /// posts and comments, comments on their posts and on posts they follow, replies to their
-/// comments, polls they voted in closing, being made a group's admin, and being added to a
-/// required group. Only those they can
-/// still read show: one about a deleted post or comment, in a group they can no longer read (or
-/// that's been deleted), or about a post they've muted, is left out (and not counted as unread).
+/// comments, polls they voted in closing, being made a group's admin, being added to a required
+/// group, and an organisation owner or admin joining a secret group they're in. Only those they
+/// can still read show: one about a deleted post or comment, in a group they can no longer read
+/// (or that's been deleted), or about a post they've muted, is left out (and not counted as
+/// unread).
 #[utoipa::path(
     get,
     path = "/v1/me/notifications",
@@ -1194,6 +1233,9 @@ mod tests {
             NotificationKind::FollowedPostComment,
             NotificationKind::GroupAdminAppointed,
             NotificationKind::RequiredGroupAdded,
+            NotificationKind::ReportResolved,
+            NotificationKind::ContentRemoved,
+            NotificationKind::OrgAdminJoined,
         ] {
             assert_eq!(
                 NotificationKind::try_from(kind.as_str().to_owned()),

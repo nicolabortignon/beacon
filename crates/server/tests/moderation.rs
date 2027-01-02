@@ -680,8 +680,9 @@ async fn nobody_sees_cases_about_what_they_wrote(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn owners_and_admins_outside_a_secret_group_see_only_that_its_a_secret_group(db: PgPool) {
+async fn owners_and_admins_outside_a_secret_group_see_it_named_in_its_cases(db: PgPool) {
     let (app, owner) = org(db).await;
+    let olive = app.person("Olive", "admin").await;
     let ana = app.person("Ana", "member").await;
     let ben = app.person("Ben", "member").await;
     let secret = app.group(&ben, "Hush", "secret").await;
@@ -693,27 +694,31 @@ async fn owners_and_admins_outside_a_secret_group_see_only_that_its_a_secret_gro
     reported(&app, report_comment(&ana, &comment, spam())).await;
     let case = case_about(&app, &comment).await;
 
-    let listed = &queue(&app, &owner, "").await["items"][0];
-    let opened = app.read(&owner, &case_uri(case, "")).await;
+    for overseer in [&owner, &olive] {
+        let listed = &queue(&app, overseer, "").await["items"][0];
+        let opened = app.read(overseer, &case_uri(case, "")).await;
 
-    for case in [listed, &opened] {
+        for case in [listed, &opened] {
+            assert_eq!(
+                case["place"],
+                json!({
+                    "kind": "group",
+                    "group": {"id": id_of(&secret), "name": "Hush", "privacy": "secret"},
+                    "conversationKind": null,
+                })
+            );
+        }
         assert_eq!(
-            case["place"],
-            json!({"kind": "secret_group", "group": null, "conversationKind": null})
+            opened["live"],
+            json!({
+                "state": "visible",
+                "editedAt": null,
+                "postId": post["id"],
+                "commentId": comment["id"],
+                "commentParentId": null,
+            })
         );
     }
-    assert_eq!(
-        opened["live"],
-        json!({
-            "state": "visible",
-            "editedAt": null,
-            "postId": null,
-            "commentId": null,
-            "commentParentId": null,
-        })
-    );
-    assert!(!opened.to_string().contains("Hush"));
-    assert!(!opened.to_string().contains(&id_of(&secret).to_string()));
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -1619,7 +1624,8 @@ async fn owners_and_admins_decide_cases_in_secret_groups_they_arent_in(db: PgPoo
 
     let removed = decided(&app, remove(&owner, case, json!({}))).await;
 
-    assert_eq!(removed["place"]["kind"], "secret_group");
+    assert_eq!(removed["place"]["kind"], "group");
+    assert_eq!(removed["place"]["group"]["name"], "Hush");
     let comments = app.read(&ana, &post_uri(&post, "/comments")).await;
     let items = comments["items"].as_array().unwrap();
     assert_eq!(items.len(), 1, "its tombstone (Eltanin part 3)");

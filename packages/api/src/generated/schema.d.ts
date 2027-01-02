@@ -104,9 +104,9 @@ export interface paths {
          * Groups
          * @description Every group in the organisation, for owners and admins: by name, a page at a time, filtered
          *     by privacy, state, whether it has an active admin, whether it's required and a search of
-         *     names. Secret groups the caller isn't in are listed without their name or last post, after the
-         *     others, and never match a search. Deleted groups are listed only with `state=deleted`, and
-         *     `withoutAdmin` leaves them out.
+         *     names. Secret groups are listed, named and matched as the others are: owners and admins see
+         *     every group. Deleted groups are listed only with `state=deleted`, and `withoutAdmin` leaves
+         *     them out.
          */
         get: operations["listAdminGroups"];
         put?: never;
@@ -128,10 +128,9 @@ export interface paths {
         put?: never;
         /**
          * Appoint a group admin
-         * @description Makes a member of a group its admin. In a group the caller can see, they name an active
+         * @description Makes a member of a group its admin, secret groups included. The caller names an active
          *     member (`userId`); in a group without an active admin they may leave it out, and the member
-         *     there longest (a moderator first) is appointed. In a secret group the caller isn't in, only
-         *     the latter, and only while it has no active admin. Never the company group, nor a deleted
+         *     there longest (a moderator first) is appointed. Never the company group, nor a deleted
          *     group. Appointing someone already an admin changes nothing. The new admin is told (a
          *     `group_admin_appointed` notification), unless they appointed themselves.
          */
@@ -153,13 +152,12 @@ export interface paths {
         put?: never;
         /**
          * Delete a group
-         * @description Deletes a group the caller can see, after they type its name (`confirmName`: compared
-         *     trimmed, in Unicode NFC and ignoring case), whatever it holds. Deleting is soft: nobody sees
+         * @description Deletes a group, secret ones included, after the caller types its name (`confirmName`:
+         *     compared trimmed, in Unicode NFC and ignoring case), whatever it holds. Deleting is soft: nobody sees
          *     the group anywhere (its page, posts, comments, search, hashtags, notifications, saved posts,
          *     events) until it's restored (`POST /admin/groups/{id}/restore`), and nothing in it is removed.
          *     Members are told (`membership.changed` with `role: null`). Archived groups can be deleted;
-         *     the company group can't (`company_group`). A secret group the caller isn't in is `not_found`,
-         *     before its name is compared. Deleting a deleted group changes nothing. Audited
+         *     the company group can't (`company_group`). Deleting a deleted group changes nothing. Audited
          *     (`group.deleted`).
          */
         post: operations["deleteGroup"];
@@ -179,11 +177,10 @@ export interface paths {
         get?: never;
         /**
          * Change a group's privacy
-         * @description Moves a group the caller can see to another privacy, by the group admins' own rule: it can
-         *     always become more private, and less private only while it has no posts
-         *     (`privacy_widening`). The company group stays open (`company_group`). Making it secret
-         *     cancels its pending requests to join; a caller who isn't a member then sees it as hidden.
-         *     Setting the privacy it has changes nothing.
+         * @description Moves a group to another privacy, by the group admins' own rule: it can always become more
+         *     private, and less private only while it has no posts (`privacy_widening`). The company group
+         *     stays open (`company_group`). Making it secret cancels its pending requests to join. Setting
+         *     the privacy it has changes nothing.
          */
         put: operations["changeGroupPrivacy"];
         post?: never;
@@ -203,7 +200,8 @@ export interface paths {
         /**
          * Who a group is required for
          * @description Whether a group is required, for everyone or for a list of people, with the list's people by
-         *     name (deactivated people on it included). For owners and admins, on groups they can see.
+         *     name (deactivated people on it included). For owners and admins, on any group but a deleted
+         *     one.
          */
         get: operations["getGroupRequirement"];
         /**
@@ -214,17 +212,15 @@ export interface paths {
          *     had. Everyone it covers who isn't a member is added as a member, now; they can't leave, and
          *     the group's admins can't remove them, until it's no longer required. Memberships are never
          *     taken away: people taken off a list stay in the group. Everyone added is told
-         *     (`required_group_added`). Not the company group, an archived group, a secret group the caller
-         *     isn't in, or a deleted group. Setting the requirement a group has, with nobody to add, changes
-         *     nothing.
+         *     (`required_group_added`). Not the company group, an archived group, or a deleted group.
+         *     Setting the requirement a group has, with nobody to add, changes nothing.
          */
         put: operations["setGroupRequirement"];
         post?: never;
         /**
          * Stop requiring a group
-         * @description The group is no longer required. Everyone stays in it, and can leave if they want. Also for a
-         *     secret group the caller isn't in, which reveals nothing; not for a deleted group, whose
-         *     requirement waits for it to be restored. Stopping the requirement of a group that isn't
+         * @description The group is no longer required. Everyone stays in it, and can leave if they want. Not for a
+         *     deleted group, whose requirement waits for it to be restored. Stopping the requirement of a group that isn't
          *     required changes nothing.
          */
         delete: operations["stopRequiringGroup"];
@@ -269,10 +265,8 @@ export interface paths {
          *     saves, requests to join and announcements, archived if it was archived. Members are told
          *     (`membership.changed` with their role). A required group's requirement applies again, so
          *     whoever it covers who became active meanwhile is added, told and audited, as when they join
-         *     it by becoming active. A deleted secret group the caller isn't in is
-         *     restored too, so it can't be stranded when whoever deleted it loses their role; the answer is
-         *     its hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group
-         *     that isn't deleted changes nothing. Audited (`group.restored`).
+         *     it by becoming active. Secret groups too, whoever deleted them. Restoring a group that isn't
+         *     deleted changes nothing. Audited (`group.restored`).
          */
         post: operations["restoreGroup"];
         delete?: never;
@@ -869,7 +863,8 @@ export interface paths {
          * A comment's replies
          * @description The replies to a comment the caller can read, oldest first, tombstones included in their
          *     place. A comment a moderator removed still lists its replies. Replies have no replies of
-         *     their own, so for a reply the list is empty.
+         *     their own, so for a reply the list is empty. An owner or admin reading a secret group they
+         *     aren't in is audited (`group.read_as_org_admin`, at most once an hour per group).
          */
         get: operations["listReplies"];
         put?: never;
@@ -1272,8 +1267,8 @@ export interface paths {
          * @description `scope=mine` (the default): every group the caller is in, up to 500, archived ones included:
          *     the company group first, then by latest post (newest first, groups without posts last), then
          *     by name. `scope=discover`: open and closed groups the caller isn't in and that aren't
-         *     archived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.
-         *     Deleted groups are never listed.
+         *     archived (secret ones too, for the organisation's owners and admins), by name, paginated with
+         *     `cursor` and `limit`; `q` matches names, forgiving typos. Deleted groups are never listed.
          */
         get: operations["listGroups"];
         put?: never;
@@ -1298,7 +1293,9 @@ export interface paths {
         };
         /**
          * A group
-         * @description A group the caller can see, with what they may do in it.
+         * @description A group the caller can see, with what they may do in it. The organisation's owners and
+         *     admins see every group, secret ones included; an owner or admin opening a secret group they
+         *     aren't in is audited (`group.read_as_org_admin`, at most once an hour per group).
          */
         get: operations["getGroup"];
         put?: never;
@@ -1353,9 +1350,10 @@ export interface paths {
          * Join a group
          * @description Joins an open group straight away (`request` is `null`). For a closed group, asks to join
          *     and returns the pending request; asking again returns the same request. Organisation owners
-         *     and admins join closed groups straight away instead, as members, which closes any request
-         *     they'd made and is audited. Calling it as a member changes nothing. Archived groups can't be
-         *     joined (`group_archived`).
+         *     and admins join closed and secret groups straight away instead, as members, which closes any
+         *     request they'd made and is audited (`group.joined_as_org_admin`, with the group's `privacy`);
+         *     a secret group's other members are told who joined (`org_admin_joined`). Calling it as a
+         *     member changes nothing. Archived groups can't be joined (`group_archived`).
          */
         post: operations["joinGroup"];
         delete?: never;
@@ -1457,7 +1455,9 @@ export interface paths {
          * A group's members
          * @description Active members of a group the caller can see: admins, then moderators, then members, each
          *     by name. Paginated with `cursor` and `limit`. Whether each is required (`isRequired`) shows
-         *     to those who may manage the group's members.
+         *     to those who may manage the group's members. For the organisation's owners and admins, the
+         *     members of a secret group they aren't in are audited as reading it (`group.read_as_org_admin`,
+         *     at most once an hour per group).
          */
         get: operations["listGroupMembers"];
         put?: never;
@@ -1514,7 +1514,8 @@ export interface paths {
         /**
          * A group's posts
          * @description Posts in a group the caller may read. The first page (without `cursor`) also carries the
-         *     pinned posts, which `items` leaves out.
+         *     pinned posts, which `items` leaves out. An owner or admin reading a secret group they aren't
+         *     in is audited (`group.read_as_org_admin`, at most once an hour per group).
          */
         get: operations["listGroupPosts"];
         put?: never;
@@ -1590,7 +1591,9 @@ export interface paths {
         /**
          * A hashtag's posts
          * @description Posts with a hashtag that the caller may read, newest first. The tag is normalised, so
-         *     `Launch` and `launch` are the same; a leading `#` is optional.
+         *     `Launch` and `launch` are the same; a leading `#` is optional. For the organisation's owners
+         *     and admins, a page with posts of a secret group they aren't in is audited as reading it
+         *     (`group.read_as_org_admin`, at most once an hour per group).
          */
         get: operations["listHashtagPosts"];
         put?: never;
@@ -1733,10 +1736,11 @@ export interface paths {
          * Notifications
          * @description The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
          *     posts and comments, comments on their posts and on posts they follow, replies to their
-         *     comments, polls they voted in closing, being made a group's admin, and being added to a
-         *     required group. Only those they can
-         *     still read show: one about a deleted post or comment, in a group they can no longer read (or
-         *     that's been deleted), or about a post they've muted, is left out (and not counted as unread).
+         *     comments, polls they voted in closing, being made a group's admin, being added to a required
+         *     group, and an organisation owner or admin joining a secret group they're in. Only those they
+         *     can still read show: one about a deleted post or comment, in a group they can no longer read
+         *     (or that's been deleted), or about a post they've muted, is left out (and not counted as
+         *     unread).
          */
         get: operations["listNotifications"];
         put?: never;
@@ -1856,7 +1860,9 @@ export interface paths {
          * Saved posts
          * @description The caller's saved posts, most recently saved first, paginated with `cursor` and `limit`.
          *     Only those they can still read show: a post in a group they've left, or that became more
-         *     private, is left out until they can read it again.
+         *     private, is left out until they can read it again. For the organisation's owners and admins,
+         *     a page with posts of a secret group they aren't in is audited as reading it
+         *     (`group.read_as_org_admin`, at most once an hour per group).
          */
         get: operations["listSavedPosts"];
         put?: never;
@@ -2268,8 +2274,10 @@ export interface paths {
         /**
          * A post
          * @description A post the caller may read: any in open groups, and in closed and secret groups they're a
-         *     member of. One a moderator removed answers `410 content_removed` to those who could read it,
-         *     so they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
+         *     member of; the organisation's owners and admins read them in every group (opening one in a
+         *     secret group they aren't in is audited: `group.read_as_org_admin`, at most once an hour per
+         *     group). One a moderator removed answers `410 content_removed` to those who could read it, so
+         *     they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
          */
         get: operations["getPost"];
         put?: never;
@@ -2308,7 +2316,9 @@ export interface paths {
          * @description The top-level comments of a post the caller can read: the newest page first, oldest first
          *     within each page. `olderCursor` loads the page before. Replies are loaded per comment with
          *     `GET /comments/{id}/replies`. A comment a moderator removed is listed in its place as a
-         *     tombstone (`removedByModerator`), with its replies still under it.
+         *     tombstone (`removedByModerator`), with its replies still under it. An owner or admin reading
+         *     a secret group they aren't in is audited (`group.read_as_org_admin`, at most once an hour per
+         *     group).
          */
         get: operations["listComments"];
         put?: never;
@@ -2642,8 +2652,8 @@ export interface paths {
         /**
          * Search
          * @description Searches people, groups, posts and comments for `q`, finding only what the caller may see:
-         *     active people; open and closed groups, and secret groups they're in; posts and comments they
-         *     may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in
+         *     active people; open and closed groups, and secret groups they're in (every group, for the
+         *     organisation's owners and admins); posts and comments they may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in
          *     UTF-16 code units, never HTML. `#hashtags` in `q` find posts with every one of them, newest
          *     first. 60 searches a minute per person.
          */
@@ -2992,28 +3002,28 @@ export interface components {
             id: string;
             isCompany: boolean;
             /**
-             * @description A secret group the caller isn't in: no name, member count or last post, and the only thing
-             *     to do is have an admin appointed while it has none.
+             * @description Always `false`: owners and admins see every group (Peacock). It was a secret group the
+             *     caller wasn't in, listed without its name, member count or last post; kept until the apps
+             *     stop reading it.
              */
             isHidden: boolean;
-            /** @description The group is required (Gacrux), hidden groups included. */
+            /** @description The group is required (Gacrux). */
             isRequired: boolean;
             /** @description Made-up groups from sample data. */
             isSample: boolean;
             /**
              * Format: date-time
-             * @description When the latest post was written; `null` without posts, and for hidden groups.
+             * @description When the latest post was written; `null` without posts.
              */
             lastPostAt: string | null;
             /**
              * Format: int64
-             * @description Active members; `null` for hidden groups (joining an open group and leaving aren't
-             *     audited, so the count would say more than the audit log does).
+             * @description Active members. Always given (it was `null` for hidden groups, until Peacock).
              */
             memberCount: number | null;
             /**
-             * @description `null` for a secret group the caller isn't in: they see that it exists, not what it's
-             *     called.
+             * @description Always given: owners and admins see every group's name, secret ones included. (It was
+             *     `null` for a secret group the caller wasn't in, until Peacock.)
              * @example Design
              */
             name: string | null;
@@ -3050,19 +3060,16 @@ export interface components {
              *     (`PUT /admin/groups/{id}/requirement`).
              */
             canRequire: boolean;
-            /** @description Restore it (`POST /admin/groups/{id}/restore`): any deleted group, hidden ones included. */
+            /** @description Restore it (`POST /admin/groups/{id}/restore`): any deleted group. */
             canRestore: boolean;
-            /**
-             * @description Stop requiring it (`DELETE /admin/groups/{id}/requirement`): while it's required, hidden
-             *     groups included.
-             */
+            /** @description Stop requiring it (`DELETE /admin/groups/{id}/requirement`): while it's required. */
             canStopRequiring: boolean;
             /** @description The privacies it may move to, most open first; empty when none. */
             privacyOptions: components["schemas"]["GroupPrivacy"][];
         };
         /** @description A page of the admin console's groups. */
         AdminGroupsPage: {
-            /** @description By name; secret groups the caller isn't in come last, by creation. */
+            /** @description By name, secret groups included. */
             items: components["schemas"]["AdminGroup"][];
             /** @description Pass as `cursor` for the next page; `null` on the last page. */
             nextCursor: string | null;
@@ -3271,8 +3278,7 @@ export interface components {
             /**
              * Format: uuid
              * @description An active member of the group. Leave it out, in a group without an active admin, to
-             *     appoint the member there longest (a moderator first); in a secret group you aren't in,
-             *     that's the only way.
+             *     appoint the member there longest (a moderator first).
              */
             userId?: string;
         };
@@ -3323,7 +3329,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.photo_removed" | "user.password_changed" | "user.password_reset_link_created" | "user.password_reset_link_revoked" | "user.password_reset" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.photo_removed" | "user.password_changed" | "user.password_reset_link_created" | "user.password_reset_link_revoked" | "user.password_reset" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.read_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -3353,8 +3359,8 @@ export interface components {
              */
             targetId: string | null;
             /**
-             * @description A name for what it was about, where there's one: a group's (unless it's a secret group
-             *     the caller isn't in), a person's, an invite's email address or an announcement's title.
+             * @description A name for what it was about, where there's one: a group's (secret ones included), a
+             *     person's, an invite's email address or an announcement's title.
              *     `null` for everything else, and once the target is gone.
              * @example Engineering
              */
@@ -4392,8 +4398,9 @@ export interface components {
             /** @description Change the name, description, privacy and posting. */
             canEdit: boolean;
             /**
-             * @description Join straight away: open groups, and closed ones for organisation owners and admins, even
-             *     with a pending request (joining closes it).
+             * @description Join straight away: open groups, and closed and secret ones for organisation owners and
+             *     admins, even with a pending request (joining closes it). Their joining a closed or secret
+             *     group is audited, and a secret group's members are told (`org_admin_joined`).
              */
             canJoin: boolean;
             /**
@@ -4912,7 +4919,8 @@ export interface components {
             /**
              * Format: uuid
              * @description The post it's about; `null` for a notification about the group itself
-             *     (`group_admin_appointed`, `required_group_added`), which leads to the group. For
+             *     (`group_admin_appointed`, `required_group_added`, `org_admin_joined`), which leads to the
+             *     group. For
              *     `report_resolved`, set only when the report was dismissed and the caller can still read
              *     what they reported; `null` for `content_removed`, which leads nowhere.
              */
@@ -4933,7 +4941,7 @@ export interface components {
          * @description What a notification is about.
          * @enum {string}
          */
-        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment" | "group_admin_appointed" | "required_group_added" | "report_resolved" | "content_removed";
+        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment" | "group_admin_appointed" | "required_group_added" | "report_resolved" | "content_removed" | "org_admin_joined";
         /** @description What a moderation notification (`report_resolved`, `content_removed`) is about. */
         NotificationModeration: {
             /**
@@ -6479,8 +6487,7 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Matches group names anywhere, ignoring case. Secret groups the caller isn't in never
-                 *     match.
+                 * @description Matches group names anywhere, ignoring case, secret groups' included.
                  * @example design
                  */
                 q?: string;
@@ -6578,7 +6585,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `forbidden`: not an owner or admin; in a secret group the caller isn't in, a member named, or an admin there already; or nobody left who could be appointed. */
+            /** @description `forbidden`: not an owner or admin, or nobody left who could be appointed. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6668,7 +6675,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            /** @description `not_found`: no such group. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -6749,7 +6756,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            /** @description `not_found`: no such group, or a deleted group. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -6826,7 +6833,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, a secret group the caller isn't in, or a deleted group. */
+            /** @description `not_found`: no such group, or a deleted group. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -6880,7 +6887,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, a secret group the caller isn't in, or a deleted group. */
+            /** @description `not_found`: no such group, or a deleted group. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -7020,7 +7027,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, a secret group the caller isn't in, or a deleted group. */
+            /** @description `not_found`: no such group, or a deleted group. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -7088,7 +7095,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, or a live secret group the caller isn't in. */
+            /** @description `not_found`: no such group. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -10341,7 +10348,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `forbidden`: a post in a closed group the caller isn't in. */
+            /** @description `forbidden`: a post in a closed group the caller isn't in (unless they're an owner or admin of the organisation). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10510,7 +10517,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            /** @description `not_found`: no such group, or a secret group the caller isn't in (and isn't an owner or admin of the organisation). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -11272,7 +11279,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `forbidden`: a closed group the caller isn't in. */
+            /** @description `forbidden`: a closed group the caller isn't in, unless they're an owner or admin of the organisation. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13043,7 +13050,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `forbidden`: a closed group the caller isn't in. */
+            /** @description `forbidden`: a closed group the caller isn't in, unless they're an owner or admin of the organisation. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13052,7 +13059,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such post, deleted, or in a secret group the caller isn't in. */
+            /** @description `not_found`: no such post, deleted, or in a secret group the caller isn't in (and isn't an owner or admin of the organisation). */
             404: {
                 headers: {
                     [name: string]: unknown;

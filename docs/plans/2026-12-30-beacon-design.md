@@ -179,7 +179,7 @@ Defined in `docs/research/workplace-features.md` §4:
 
 - **Org roles:** owner, admin, people admin, comms admin, moderator, security admin, compliance officer, analyst, integrations admin, member, guest (P1), frontline (P2), bot (P1).
 - **Group roles:** admin, moderator, member.
-- **Safeguards:** audit everything; the last owner can't be removed; 30-day soft delete; admins can't read private chats or secret groups except through an audited compliance flow; mass actions need explicit confirmation.
+- **Safeguards:** audit everything; the last owner can't be removed; 30-day soft delete; admins can't read private chats except through an audited compliance flow; organisation owners and admins read every group, secret ones included, and joining a secret group is audited and told to its members, and opening one they aren't in is audited (the owner, 2027-01-02; Peacock); mass actions need explicit confirmation.
 
 **First-run setup:** the first person to open a fresh instance creates the organisation and becomes its owner. A one-time setup token, printed in the server log, guards this so nobody else on the network can claim the instance.
 

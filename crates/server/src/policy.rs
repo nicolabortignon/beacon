@@ -37,7 +37,8 @@ pub fn can_manage_sample_data(actor: OrgRole) -> bool {
 }
 
 /// Whether `actor` may read the audit log: owners and admins, who answer for the organisation.
-/// Entries about a secret group they aren't in leave out its name (see [`see_group`]).
+/// They see every group ([`reads_every_group`]), so every group's entries are labelled; only a
+/// group that's gone leaves out its name ([`hidden_by_privacy`]).
 pub fn can_read_audit_log(actor: OrgRole) -> bool {
     matches!(actor, OrgRole::Owner | OrgRole::Admin)
 }
@@ -260,9 +261,11 @@ pub fn can_reinvite_as(actor: OrgRole, from: InviteRole, to: InviteRole) -> bool
 // Groups and posts.
 //
 // Each rule answers for one person and one group. Someone who can't see the group always gets
-// `NotFound`, whatever they ask, so a secret group never shows that it exists. Someone who can
-// see it but may not act gets `Forbidden`. The group's state (archived, the company group) is
-// checked last, so its answer goes only to people who could otherwise act.
+// `NotFound`, whatever they ask, so a secret group never shows that it exists to anyone outside
+// it but the organisation's owners and admins, who see and read every group
+// ([`reads_every_group`]) and take part only once they join. Someone who can see it but may not
+// act gets `Forbidden`. The group's state (archived, the company group) is checked last, so its
+// answer goes only to people who could otherwise act.
 
 /// Most pinned posts a group can have.
 pub const MAX_PINNED: i64 = 3;
@@ -270,7 +273,8 @@ pub const MAX_PINNED: i64 = 3;
 /// Why a rule said no. Each reason answers with its own problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Denied {
-    /// They can't see the group: `404 not_found`, never 403, so secret groups don't leak.
+    /// They can't see the group: `404 not_found`, never 403, so secret groups don't leak to
+    /// anyone who doesn't read every group.
     NotFound,
     /// They can see the group but may not do this: `403 forbidden`, saying why.
     Forbidden(&'static str),
@@ -358,6 +362,11 @@ impl Actor {
     fn is_org_admin(&self) -> bool {
         matches!(self.org_role, OrgRole::Owner | OrgRole::Admin)
     }
+
+    /// Reads every group as its members do ([`reads_every_group`]).
+    fn reads_every_group(&self) -> bool {
+        reads_every_group(self.org_role)
+    }
 }
 
 fn allow_if(allowed: bool, why: &'static str) -> Decision {
@@ -383,8 +392,8 @@ pub fn create_group(_org_role: OrgRole) -> Decision {
 }
 
 /// Seeing a group, its members and its settings: open and closed groups are visible to everyone,
-/// secret groups only to their members ([`hidden_by_privacy`]). Organisation admins get no
-/// exception: secret groups stay private to their members.
+/// secret groups to their members and to whoever reads every group, the organisation's owners
+/// and admins ([`hidden_by_privacy`], [`reads_every_group`]).
 ///
 /// **A deleted group is seen by nobody**, whatever their roles, until it's restored. Every rule
 /// that takes a group asks this first (directly, or through [`read_posts`] and
@@ -401,10 +410,11 @@ pub fn see_group(group: &GroupFacts, actor: &Actor) -> Decision {
 }
 
 /// Whether `group`'s privacy hides it from `actor`: a secret group they aren't in, deleted or
-/// not. The console and the audit log, which show owners and admins deleted groups, go by this
-/// alone; everything else asks [`see_group`].
+/// not, unless they read every group ([`reads_every_group`]). The console and the audit log,
+/// which show owners and admins deleted groups, go by this alone (for their readers it's never
+/// true); everything else asks [`see_group`].
 pub fn hidden_by_privacy(group: &GroupFacts, actor: &Actor) -> bool {
-    group.privacy == GroupPrivacy::Secret && !actor.is_member()
+    group.privacy == GroupPrivacy::Secret && !actor.is_member() && !actor.reads_every_group()
 }
 
 /// `NotFound` for a deleted group, for the console's rules, which look at deleted groups'
@@ -417,12 +427,14 @@ fn unless_deleted(group: &GroupFacts) -> Decision {
     }
 }
 
-/// Reading a group's posts: anyone in an open group, only members in closed and secret ones.
+/// Reading a group's posts: anyone in an open group; in closed and secret ones, their members and
+/// whoever reads every group ([`reads_every_group`]). Closed groups too, or a secret group would
+/// be more readable to owners and admins than a closed one.
 pub fn read_posts(group: &GroupFacts, actor: &Actor) -> Decision {
     see_group(group, actor)?;
     allow_if(
-        group.privacy == GroupPrivacy::Open || actor.is_member(),
-        "Only members can read this group's posts.",
+        group.privacy == GroupPrivacy::Open || actor.is_member() || actor.reads_every_group(),
+        "Only the group's members, and the organisation's owners and admins, can read its posts.",
     )
 }
 
@@ -472,49 +484,41 @@ fn privacy_move(group: &GroupFacts, to: GroupPrivacy, has_posts: bool) -> Decisi
     }
 }
 
+/// Whether someone with organisation role `org_role` sees and reads every group as its members
+/// do, secret ones included, without joining: the organisation's owners and admins (Peacock, the
+/// owner's decision of 2027-01-02: "an admin should always see all groups (even the one marked as
+/// secret)"). It makes [`hidden_by_privacy`] false and opens [`read_posts`] for them, so
+/// everything built on those follows: the group page and its members, posts, comments, polls and
+/// attachments, search, discover, realtime events, notifications, the console and the audit log.
+/// Taking part (posting, commenting, reacting, voting, settings, members, pins, who has seen a
+/// post) still needs joining, and answers `Forbidden` with the rule's reason until they do.
+/// Chats aren't groups: nothing here reads them. Not group admins or moderators (members of their
+/// own groups already), nor anyone else: the one place a later compliance or comms role would
+/// join.
+pub fn reads_every_group(org_role: OrgRole) -> bool {
+    matches!(org_role, OrgRole::Owner | OrgRole::Admin)
+}
+
 // Groups oversight (Fomalhaut's admin console). Owners and admins list every group and act on it
-// within the group rules. A secret group they aren't in stays hidden, as everywhere: the console
-// shows that it exists, when it was created, whether it's archived, how many active admins it has
-// and whether anyone is left to appoint, never its name, content or member count. (The audit log
-// shows them its membership changes, but joining an open group and leaving aren't audited, so the
-// console's admin counts say a little more than the log.) The one thing they may do there is have
-// an admin appointed when it has none; the audit log then names the member Beacon picked, so it
-// reveals one member to owners and admins, on purpose: they must know who holds admin power.
+// within the group rules. Every overseer reads every group ([`reads_every_group`]; a unit test
+// holds the two together), so the console names every group, secret ones included, and every
+// action works on a secret group they aren't in as on any other (Peacock; until then such a group
+// was a hidden row, listed without its name).
 
 const OVERSEERS: &str = "Only the organisation's owners and admins can oversee groups.";
 
-/// Whether `actor` may use the admin console for groups: list every group (secret groups they
-/// aren't in without their name or anything written in them) and act on groups as the rules
-/// below allow.
+/// Whether `actor` may use the admin console for groups: list every group and act on groups as
+/// the rules below allow.
 pub fn can_oversee_groups(actor: OrgRole) -> bool {
     matches!(actor, OrgRole::Owner | OrgRole::Admin)
 }
 
-/// Appointing a member of `group` as its admin from the console: `named` when the actor names
-/// the member, otherwise Beacon picks the active member there longest; `has_active_admin` when
-/// the group has one. In a group they can see, they may name anyone (or, without an active
-/// admin, leave it to Beacon). In a secret group they aren't in they can't see who's there, so
-/// only Beacon picks, and only while nobody runs it. Never the company group, whose admins follow
-/// organisation roles.
-pub fn appoint_group_admin(
-    group: &GroupFacts,
-    actor: &Actor,
-    named: bool,
-    has_active_admin: bool,
-) -> Decision {
+/// Appointing a member of `group` as its admin from the console: one the actor names, or, without
+/// an active admin, the active member there longest (the caller checks both). Never a deleted
+/// group, nor the company group, whose admins follow organisation roles.
+pub fn appoint_group_admin(group: &GroupFacts, actor: &Actor) -> Decision {
     allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
     unless_deleted(group)?;
-    if hidden_by_privacy(group, actor) {
-        allow_if(
-            !named,
-            "You can't see who's in this secret group. Leave the member out, and Beacon \
-             appoints the one who has been in it longest.",
-        )?;
-        allow_if(
-            !has_active_admin,
-            "This secret group has an admin, who runs it.",
-        )?;
-    }
     if group.is_company {
         Err(Denied::CompanyGroup(
             "The company group's admins are the organisation's owners and admins.",
@@ -524,9 +528,9 @@ pub fn appoint_group_admin(
     }
 }
 
-/// Moving `group` from its privacy to `to` from the console: a group the actor can see (a secret
-/// group they aren't in is `NotFound`, as everywhere), by the group admins' own rule
-/// ([`privacy_move`]), so oversight is no way around it.
+/// Moving `group` from its privacy to `to` from the console: a group the actor can see (every
+/// live group, for overseers), by the group admins' own rule ([`privacy_move`]), so oversight is
+/// no way around it.
 pub fn oversee_privacy(
     group: &GroupFacts,
     actor: &Actor,
@@ -538,16 +542,12 @@ pub fn oversee_privacy(
     privacy_move(group, to, has_posts)
 }
 
-/// Deleting a group from the console (Fomalhaut part 2): organisation owners and admins, on a
-/// group they'd see by its privacy, never the company group. A secret group they aren't in is
-/// `NotFound`, as everywhere: they can't type a name they can't see. Deleting a group that's
-/// deleted already is allowed and changes nothing. Group admins can't delete their own group
-/// (the research's roles give them archiving, not deleting).
+/// Deleting a group from the console (Fomalhaut part 2): organisation owners and admins, secret
+/// groups included, never the company group. Deleting a group that's deleted already is allowed
+/// and changes nothing. Group admins can't delete their own group (the research's roles give
+/// them archiving, not deleting).
 pub fn delete_group(group: &GroupFacts, actor: &Actor) -> Decision {
     allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
-    if hidden_by_privacy(group, actor) {
-        return Err(Denied::NotFound);
-    }
     if group.is_company {
         Err(Denied::CompanyGroup("The company group can't be deleted."))
     } else {
@@ -555,19 +555,10 @@ pub fn delete_group(group: &GroupFacts, actor: &Actor) -> Decision {
     }
 }
 
-/// Restoring a deleted group from the console: organisation owners and admins, **deleted secret
-/// groups they aren't in included**. Otherwise a secret group whose deleter was demoted or
-/// deactivated since could never come back, as nobody could join it or be added to it. It reveals
-/// nothing: the answer is the hidden row, the audit entry keeps its name from them, and a deleted
-/// group has no activity to time. A live secret group they aren't in stays `NotFound`, refused
-/// before its lock, as everywhere. Restoring a group that isn't deleted changes nothing.
-pub fn restore_group(group: &GroupFacts, actor: &Actor) -> Decision {
-    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
-    if !group.deleted && hidden_by_privacy(group, actor) {
-        Err(Denied::NotFound)
-    } else {
-        Ok(())
-    }
+/// Restoring a deleted group from the console: organisation owners and admins, secret groups
+/// included, whoever deleted them. Restoring a group that isn't deleted changes nothing.
+pub fn restore_group(_group: &GroupFacts, actor: &Actor) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)
 }
 
 // Required groups (Gacrux). Owners and admins make a group required, from the console, for
@@ -577,12 +568,12 @@ pub fn restore_group(group: &GroupFacts, actor: &Actor) -> Decision {
 // [`sql_required_for!`].
 
 /// Making `group` required, changing who it's required for, or previewing either, from the
-/// console: owners and admins, on a group they can see. A secret group they aren't in is
-/// `NotFound`, as everywhere: its members are its own, and adding people would reveal it to them
-/// on an outsider's say-so; so is a deleted group, as everywhere ([`see_group`]). Never the
-/// company group, which everyone is in, nor an archived group (and a required group can't be
-/// archived: [`archive_required_group`]). Deleting a required group is allowed: its requirement
-/// stays, inert (nobody joins a deleted group), and applies again once it's restored.
+/// console: owners and admins, on a group they can see: every live group, secret ones included
+/// (Peacock, the plan's open question 7); a deleted group is `NotFound`, as everywhere
+/// ([`see_group`]). Never the company group, which everyone is in, nor an archived group (and a
+/// required group can't be archived: [`archive_required_group`]). Deleting a required group is
+/// allowed: its requirement stays, inert (nobody joins a deleted group), and applies again once
+/// it's restored.
 pub fn require_group(group: &GroupFacts, actor: &Actor) -> Decision {
     allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
     see_group(group, actor)?;
@@ -594,11 +585,10 @@ pub fn require_group(group: &GroupFacts, actor: &Actor) -> Decision {
     unless_archived(group)
 }
 
-/// Stopping a group's requirement from the console: owners and admins, on any group, a secret
-/// group they aren't in included. That reveals nothing (the console already shows that it's
-/// required, and nothing about whom), only relaxes a rule, and is the way out when no owner or
-/// admin is left in the group. Stopping a requirement there isn't changes nothing. Not a deleted
-/// group, where every action but restoring is `NotFound`: its requirement waits for a restore.
+/// Stopping a group's requirement from the console: owners and admins, on any group. It only
+/// relaxes a rule, and is the way out when no owner or admin is left in the group. Stopping a
+/// requirement there isn't changes nothing. Not a deleted group, where every action but restoring
+/// is `NotFound`: its requirement waits for a restore.
 pub fn stop_requiring(group: &GroupFacts, actor: &Actor) -> Decision {
     allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
     unless_deleted(group)
@@ -680,7 +670,8 @@ pub fn unarchive(group: &GroupFacts, actor: &Actor) -> Decision {
 }
 
 /// Joining straight away: anyone who isn't a member, when the group is open and not archived.
-/// Organisation owners and admins join closed groups straight away too ([`joins_as_org_admin`]).
+/// Organisation owners and admins join closed and secret groups straight away too
+/// ([`joins_as_org_admin`]).
 pub fn join(group: &GroupFacts, actor: &Actor) -> Decision {
     see_group(group, actor)?;
     allow_if(!actor.is_member(), "You're already a member.")?;
@@ -691,12 +682,33 @@ pub fn join(group: &GroupFacts, actor: &Actor) -> Decision {
     unless_archived(group)
 }
 
-/// Whether `actor`, who isn't a member, gets into the closed `group` as an organisation owner or
-/// admin: by joining without asking, where everyone else asks, so a group's admins (away, or
-/// made up in sample data) never keep them out. It's audited. [`join`] still refuses archived
-/// groups, and secret groups stay hidden from them as from everyone.
+/// Whether `actor`, who isn't a member, gets into the closed or secret `group` as an
+/// organisation owner or admin: by joining without asking, where everyone else asks (closed) or
+/// waits to be added (secret), so a group's admins (away, or made up in sample data) never keep
+/// them out. It's audited, and a secret group's members are told who joined (Peacock). [`join`]
+/// still refuses archived groups.
 pub fn joins_as_org_admin(group: &GroupFacts, actor: &Actor) -> bool {
-    group.privacy == GroupPrivacy::Closed && actor.is_org_admin() && !actor.is_member()
+    group.privacy != GroupPrivacy::Open && actor.is_org_admin() && !actor.is_member()
+}
+
+/// Whether `actor` opening `group` (its page, its feed, or a post or comment thread in it) is
+/// written to the audit log (`group.read_as_org_admin`): a secret group they aren't in, which
+/// they read only because they read every group ([`reads_every_group`]). The owner's answer to
+/// Peacock's open question 5, "Seen by and audit log". Not closed groups, which everyone could
+/// find and see into before, nor members, nor search results, notifications or the console (the
+/// callers decide which reads open the group). How often is `crate::audit`'s
+/// `READ_AUDIT_WINDOW_SECONDS`.
+pub fn audit_reading(group: &GroupFacts, actor: &Actor) -> bool {
+    group.privacy == GroupPrivacy::Secret && !actor.is_member() && actor.reads_every_group()
+}
+
+/// Whether an organisation owner or admin joining `group` as one ([`joins_as_org_admin`]) is told
+/// to its other members (`org_admin_joined`): in a secret group, whose members were promised it
+/// was theirs (the owner: "Yes, and it's recorded"). Not in a closed group, whose members anyone
+/// can see already, and where Kochab made these joins quiet (both are audited). Peacock's open
+/// question 3: this is the one place to change that answer.
+pub fn org_admin_join_is_told(group: &GroupFacts) -> bool {
+    group.privacy == GroupPrivacy::Secret
 }
 
 /// Asking to join: anyone who isn't a member, when the group is closed and not archived. Not
@@ -977,10 +989,11 @@ pub fn show_notification(
     content_visible && !muted && read_posts(group, recipient).is_ok()
 }
 
-/// Whether a notification about `group` itself (not one of its posts: `group_admin_appointed`)
-/// is listed and counted for its recipient: while they can see the group. The appointee is a
-/// member, so a secret group shows to them; it stops showing if they leave a secret group, and
-/// while the group is deleted.
+/// Whether a notification about `group` itself (not one of its posts: `group_admin_appointed`,
+/// `required_group_added`, `org_admin_joined`) is listed and counted for its recipient: while
+/// they can see the group. Its recipients are members, so a secret group shows to them; it stops
+/// showing if they leave a secret group (unless they read every group), and while the group is
+/// deleted.
 pub fn show_group_notification(group: &GroupFacts, recipient: &Actor) -> bool {
     see_group(group, recipient).is_ok()
 }
@@ -1493,8 +1506,10 @@ pub fn audit_case_view(kind: ContentKind) -> bool {
     kind == ContentKind::Message
 }
 
-/// Whether a moderator sees which group a case is in: as they see the group ([`see_group`]), so a
-/// secret group's cases show organisation admins outside it that it's a secret group, not which.
+/// Whether a moderator sees which group a case is in: as they see the group ([`see_group`]).
+/// Organisation owners and admins see every group, and a group's moderators are its members, so
+/// every live group's cases name it (Peacock); until then a secret group's cases showed
+/// organisation admins outside it that it was a secret group, not which.
 pub fn see_case_group(group: &GroupFacts, actor: &Actor) -> bool {
     see_group(group, actor).is_ok()
 }
@@ -1502,8 +1517,8 @@ pub fn see_case_group(group: &GroupFacts, actor: &Actor) -> bool {
 /// SQL for the part of [`see_group`] every read path shares: group `g` isn't deleted. It's in
 /// [`sql_can_see_group!`] and [`sql_can_read_posts!`] (and so in [`sql_notify!`] and
 /// [`sql_notification_visible!`]); lists that go by membership alone (the home feed, your
-/// groups, discover, the console's count of groups without an admin) use it directly. A literal
-/// for `concat!`.
+/// groups, the console's count of groups without an admin) and discover use it directly. A
+/// literal for `concat!`.
 macro_rules! sql_group_live {
     () => {
         "g.deleted_at is null"
@@ -1511,31 +1526,49 @@ macro_rules! sql_group_live {
 }
 pub(crate) use sql_group_live;
 
+/// SQL for [`reads_every_group`] of the person whose `users` row is `$person` (an alias, such as
+/// `"u"`), for queries about people other than the caller: who is told about something, whose
+/// notifications show. Queries for the caller bind `reads_every_group(auth.user.org_role)` as a
+/// parameter instead. A literal for `concat!`.
+macro_rules! sql_reads_every_group {
+    ($person:literal) => {
+        concat!("(", $person, ".org_role in ('owner', 'admin'))")
+    };
+}
+pub(crate) use sql_reads_every_group;
+
 /// SQL for [`read_posts`], so lists and feeds filter exactly as single posts are checked:
 /// whether the caller may read posts in group `g`, where `vm` is the caller's membership row,
-/// left-joined (null when they aren't a member). A literal for `concat!`.
+/// left-joined (null when they aren't a member), and `$reads_all` an SQL boolean saying whether
+/// they read every group ([`reads_every_group`]): a bound parameter (such as `"$7"`) in queries
+/// for the caller, or [`sql_reads_every_group!`] in queries about others. Never built from a
+/// string. Written so that where `g` is left-joined and missing (null) it's still not true, as
+/// before the flag: `$reads_all` opens only a group that's there. A literal for `concat!`.
 macro_rules! sql_can_read_posts {
-    () => {
+    ($reads_all:expr) => {
         concat!(
             "(",
             $crate::policy::sql_group_live!(),
-            " and (g.privacy = 'open' or vm.user_id is not null))"
+            " and (g.privacy = 'open' or vm.user_id is not null or (g.privacy <> 'open' and ",
+            $reads_all,
+            ")))"
         )
     };
 }
 pub(crate) use sql_can_read_posts;
 
 /// SQL for [`notify`], so notifications are written exactly as the rule says: whether person `u`
-/// is told about what the person `$actor` (a parameter, such as `"$2"`) did in a post of group
-/// `g`, where `vm` is `u`'s membership row and `s` their subscription to the post, each
-/// left-joined. A literal for `concat!`.
+/// (a `users` row) is told about what the person `$actor` (a parameter, such as `"$2"`) did in a
+/// post of group `g`, where `vm` is `u`'s membership row and `s` their subscription to the post,
+/// each left-joined. Whether `u` reads every group is their own role's
+/// ([`sql_reads_every_group!`]). A literal for `concat!`.
 macro_rules! sql_notify {
     ($actor:literal) => {
         concat!(
             "(u.id <> ",
             $actor,
             " and u.status = 'active' and s.state is distinct from 'muted' and ",
-            $crate::policy::sql_can_read_posts!(),
+            $crate::policy::sql_can_read_posts!($crate::policy::sql_reads_every_group!("u")),
             ")"
         )
     };
@@ -1566,16 +1599,17 @@ pub(crate) use sql_comment_listed;
 /// recipient, where `p` is the post it's about (left-joined: null for a notification about the
 /// group itself), `vm` the recipient's membership row, `s` their subscription to the post, and
 /// `c` the comment it's about with `pc` that comment's top-level comment, each left-joined (null
-/// when there's none). A literal for `concat!`.
+/// when there's none), and `$reads_all` whether the recipient reads every group (as in
+/// [`sql_can_read_posts!`]). A literal for `concat!`.
 macro_rules! sql_notification_visible {
-    () => {
+    ($reads_all:expr) => {
         concat!(
             "(case when p.id is null then ",
-            $crate::policy::sql_can_see_group!(),
+            $crate::policy::sql_can_see_group!($reads_all),
             " else p.deleted_at is null and c.deleted_at is null and ",
             $crate::policy::sql_comment_listed!("pc"),
             " and s.state is distinct from 'muted' and ",
-            $crate::policy::sql_can_read_posts!(),
+            $crate::policy::sql_can_read_posts!($reads_all),
             " end)"
         )
     };
@@ -1585,15 +1619,16 @@ pub(crate) use sql_notification_visible;
 /// SQL for [`link_moderated_content`] once the report is known to be dismissed: whether the
 /// recipient may read the reported content now, where `p` is its post (left-joined: null for a
 /// chat message), `c` the comment with `pc` its top-level comment (left-joined), `g` the post's
-/// group and `vm` the recipient's membership of it. [`show_notification`] without muting. A
-/// literal for `concat!`.
+/// group, `vm` the recipient's membership of it, and `$reads_all` whether the recipient reads
+/// every group (as in [`sql_can_read_posts!`]). [`show_notification`] without muting. A literal
+/// for `concat!`.
 macro_rules! sql_content_readable {
-    () => {
+    ($reads_all:expr) => {
         concat!(
             "(p.id is not null and p.deleted_at is null and c.deleted_at is null and ",
             $crate::policy::sql_comment_listed!("pc"),
             " and ",
-            $crate::policy::sql_can_read_posts!(),
+            $crate::policy::sql_can_read_posts!($reads_all),
             ")"
         )
     };
@@ -1602,15 +1637,16 @@ pub(crate) use sql_content_readable;
 
 /// SQL for [`see_group`], so search finds groups exactly as single groups are checked: whether
 /// the caller may see group `g`, where `vm` is the caller's membership row, left-joined (null
-/// when they aren't a member). A deleted group is seen by nobody ([`sql_group_live!`]). A
-/// literal for `concat!`.
+/// when they aren't a member), and `$reads_all` whether they read every group (as in
+/// [`sql_can_read_posts!`]). A deleted group is seen by nobody ([`sql_group_live!`]). A literal
+/// for `concat!`.
 macro_rules! sql_can_see_group {
-    () => {
+    ($reads_all:expr) => {
         concat!(
             "(",
             $crate::policy::sql_group_live!(),
             " and ",
-            $crate::policy::sql_privacy_shows_group!(),
+            $crate::policy::sql_privacy_shows_group!($reads_all),
             ")"
         )
     };
@@ -1618,11 +1654,18 @@ macro_rules! sql_can_see_group {
 pub(crate) use sql_can_see_group;
 
 /// SQL for `not` [`hidden_by_privacy`]: whether group `g`'s privacy lets the caller see it,
-/// deleted or not, where `vm` is their membership row, left-joined. Only the console and the
-/// audit log, which show owners and admins deleted groups, use it. A literal for `concat!`.
+/// deleted or not, where `vm` is their membership row, left-joined, and `$reads_all` whether
+/// they read every group (as in [`sql_can_read_posts!`]). Where `g` is left-joined and missing
+/// it's null, as before the flag, so the audit log still takes a group that's gone for a hidden
+/// one. Only the console and the audit log, which show owners and admins deleted groups, use it
+/// directly. A literal for `concat!`.
 macro_rules! sql_privacy_shows_group {
-    () => {
-        "(g.privacy <> 'secret' or vm.user_id is not null)"
+    ($reads_all:expr) => {
+        concat!(
+            "(g.privacy <> 'secret' or vm.user_id is not null or (g.privacy = 'secret' and ",
+            $reads_all,
+            "))"
+        )
     };
 }
 pub(crate) use sql_privacy_shows_group;
@@ -2269,6 +2312,27 @@ mod group_tests {
     }
 
     #[test]
+    fn only_owners_and_admins_read_every_group() {
+        let readers: Vec<OrgRole> = EVERYONE
+            .into_iter()
+            .filter(|role| reads_every_group(*role))
+            .collect();
+
+        assert_eq!(readers, ORG_ADMINS);
+    }
+
+    #[test]
+    fn only_joining_a_secret_group_as_an_org_admin_is_told_to_its_members() {
+        // Whether a join is by an owner or admin at all is `joins_as_org_admin`'s question.
+        let told: Vec<&str> = KINDS
+            .into_iter()
+            .filter(|kind| org_admin_join_is_told(&group(kind, GroupPosting::Members)))
+            .collect();
+
+        assert_eq!(told, ["secret", "secret archived"]);
+    }
+
+    #[test]
     fn every_active_person_creates_groups() {
         let answers: Vec<char> = EVERYONE
             .into_iter()
@@ -2283,7 +2347,7 @@ mod group_tests {
         check(
             cancel_request,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "Y Y Y Y"),
@@ -2295,14 +2359,29 @@ mod group_tests {
                 ("company archived", "Y Y Y Y"),
             ],
         );
+        check(
+            cancel_request,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
     }
 
     #[test]
-    fn secret_groups_are_visible_to_members_only() {
+    fn secret_groups_are_visible_to_members_and_org_admins() {
         check(
             see_group,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 // admin moderator member non-member
                 ("open", "Y Y Y Y"),
@@ -2315,14 +2394,30 @@ mod group_tests {
                 ("company archived", "Y Y Y Y"),
             ],
         );
+        check(
+            see_group,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                // admin moderator member non-member
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
     }
 
     #[test]
-    fn open_groups_are_read_by_everyone_others_by_members() {
+    fn open_groups_are_read_by_everyone_others_by_members_and_org_admins() {
         check(
             read_posts,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "Y Y Y Y"),
@@ -2330,6 +2425,21 @@ mod group_tests {
                 ("closed archived", "Y Y Y F"),
                 ("secret", "Y Y Y N"),
                 ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+        check(
+            read_posts,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
                 ("company", "Y Y Y Y"),
                 ("company archived", "Y Y Y Y"),
             ],
@@ -2348,7 +2458,7 @@ mod group_tests {
                 }
             },
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "Y Y Y Y"),
@@ -2356,6 +2466,27 @@ mod group_tests {
                 ("closed archived", "Y Y Y N"),
                 ("secret", "Y Y Y N"),
                 ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+        check(
+            |group, actor| {
+                if receive_group_events(group, actor) {
+                    Ok(())
+                } else {
+                    Err(Denied::NotFound)
+                }
+            },
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
                 ("company", "Y Y Y Y"),
                 ("company archived", "Y Y Y Y"),
             ],
@@ -2387,7 +2518,7 @@ mod group_tests {
         check(
             edit_group,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y F F F"),
                 ("open archived", "Y F F F"),
@@ -2395,6 +2526,21 @@ mod group_tests {
                 ("closed archived", "Y F F F"),
                 ("secret", "Y F F N"),
                 ("secret archived", "Y F F N"),
+                ("company", "Y F F F"),
+                ("company archived", "Y F F F"),
+            ],
+        );
+        check(
+            edit_group,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y F F F"),
+                ("open archived", "Y F F F"),
+                ("closed", "Y F F F"),
+                ("closed archived", "Y F F F"),
+                ("secret", "Y F F F"),
+                ("secret archived", "Y F F F"),
                 ("company", "Y F F F"),
                 ("company archived", "Y F F F"),
             ],
@@ -2427,8 +2573,8 @@ mod group_tests {
                 ("open archived", "Y Y Y Y"),
                 ("closed", "Y Y Y Y"),
                 ("closed archived", "Y Y Y Y"),
-                ("secret", "Y Y Y N"),
-                ("secret archived", "Y Y Y N"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
                 ("company", "C C C C"),
                 ("company archived", "C C C C"),
             ],
@@ -2461,8 +2607,8 @@ mod group_tests {
                 ("open archived", "Y Y Y Y"),
                 ("closed", "Y Y Y Y"),
                 ("closed archived", "Y Y Y Y"),
-                ("secret", "Y Y Y N"),
-                ("secret archived", "Y Y Y N"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
                 ("company", "Y Y Y Y"),
                 ("company archived", "Y Y Y Y"),
             ],
@@ -2470,7 +2616,7 @@ mod group_tests {
     }
 
     #[test]
-    fn non_members_join_open_groups_and_org_owners_and_admins_closed_ones() {
+    fn non_members_join_open_groups_and_org_owners_and_admins_closed_and_secret_ones() {
         check(
             join,
             &ANY_POSTING,
@@ -2496,8 +2642,8 @@ mod group_tests {
                 ("open archived", "F F F A"),
                 ("closed", "F F F Y"),
                 ("closed archived", "F F F A"),
-                ("secret", "F F F N"),
-                ("secret archived", "F F F N"),
+                ("secret", "F F F Y"),
+                ("secret archived", "F F F A"),
                 ("company", "F F F Y"),
                 ("company archived", "F F F A"),
             ],
@@ -2530,8 +2676,8 @@ mod group_tests {
                 ("open archived", "F F F F"),
                 ("closed", "F F F F"),
                 ("closed archived", "F F F F"),
-                ("secret", "F F F N"),
-                ("secret archived", "F F F N"),
+                ("secret", "F F F F"),
+                ("secret archived", "F F F F"),
                 ("company", "F F F F"),
                 ("company archived", "F F F F"),
             ],
@@ -2539,7 +2685,7 @@ mod group_tests {
     }
 
     #[test]
-    fn org_owners_and_admins_outside_closed_groups_join_them_as_org_admins() {
+    fn org_owners_and_admins_outside_closed_and_secret_groups_join_them_as_org_admins() {
         // Whether they may join at all is `join`'s answer: not when the group is archived.
         let joins_as_org_admin = |g: &GroupFacts, a: &Actor| {
             allow_if(
@@ -2571,8 +2717,8 @@ mod group_tests {
                 ("open archived", "F F F F"),
                 ("closed", "F F F Y"),
                 ("closed archived", "F F F Y"),
-                ("secret", "F F F F"),
-                ("secret archived", "F F F F"),
+                ("secret", "F F F Y"),
+                ("secret archived", "F F F Y"),
                 ("company", "F F F F"),
                 ("company archived", "F F F F"),
             ],
@@ -2606,7 +2752,7 @@ mod group_tests {
         check(
             manage_members,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y F F"),
                 ("open archived", "Y Y F F"),
@@ -2618,6 +2764,21 @@ mod group_tests {
                 ("company archived", "Y Y F F"),
             ],
         );
+        check(
+            manage_members,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "Y Y F F"),
+                ("secret", "Y Y F F"),
+                ("secret archived", "Y Y F F"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
     }
 
     #[test]
@@ -2625,7 +2786,7 @@ mod group_tests {
         check(
             change_roles,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y F F F"),
                 ("open archived", "Y F F F"),
@@ -2633,6 +2794,21 @@ mod group_tests {
                 ("closed archived", "Y F F F"),
                 ("secret", "Y F F N"),
                 ("secret archived", "Y F F N"),
+                ("company", "C F F F"),
+                ("company archived", "C F F F"),
+            ],
+        );
+        check(
+            change_roles,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y F F F"),
+                ("open archived", "Y F F F"),
+                ("closed", "Y F F F"),
+                ("closed archived", "Y F F F"),
+                ("secret", "Y F F F"),
+                ("secret archived", "Y F F F"),
                 ("company", "C F F F"),
                 ("company archived", "C F F F"),
             ],
@@ -2645,7 +2821,7 @@ mod group_tests {
         check(
             removing(GroupRole::Member),
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y F F"),
                 ("open archived", "Y Y F F"),
@@ -2657,11 +2833,26 @@ mod group_tests {
                 ("company archived", "C C F F"),
             ],
         );
+        check(
+            removing(GroupRole::Member),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "Y Y F F"),
+                ("secret", "Y Y F F"),
+                ("secret archived", "Y Y F F"),
+                ("company", "C C F F"),
+                ("company archived", "C C F F"),
+            ],
+        );
         for target in [GroupRole::Moderator, GroupRole::Admin] {
             check(
                 removing(target),
                 &ANY_POSTING,
-                &EVERYONE,
+                &[OrgRole::Member],
                 [
                     ("open", "Y F F F"),
                     ("open archived", "Y F F F"),
@@ -2669,6 +2860,21 @@ mod group_tests {
                     ("closed archived", "Y F F F"),
                     ("secret", "Y F F N"),
                     ("secret archived", "Y F F N"),
+                    ("company", "C F F F"),
+                    ("company archived", "C F F F"),
+                ],
+            );
+            check(
+                removing(target),
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y F F F"),
+                    ("open archived", "Y F F F"),
+                    ("closed", "Y F F F"),
+                    ("closed archived", "Y F F F"),
+                    ("secret", "Y F F F"),
+                    ("secret archived", "Y F F F"),
                     ("company", "C F F F"),
                     ("company archived", "C F F F"),
                 ],
@@ -2700,7 +2906,7 @@ mod group_tests {
         check(
             post,
             &[GroupPosting::Members],
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y F"),
                 ("open archived", "A A A F"),
@@ -2712,6 +2918,21 @@ mod group_tests {
                 ("company archived", "A A A F"),
             ],
         );
+        check(
+            post,
+            &[GroupPosting::Members],
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y F"),
+                ("open archived", "A A A F"),
+                ("closed", "Y Y Y F"),
+                ("closed archived", "A A A F"),
+                ("secret", "Y Y Y F"),
+                ("secret archived", "A A A F"),
+                ("company", "Y Y Y F"),
+                ("company archived", "A A A F"),
+            ],
+        );
     }
 
     #[test]
@@ -2719,7 +2940,7 @@ mod group_tests {
         check(
             post,
             &[GroupPosting::Admins],
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y F F"),
                 ("open archived", "A A F F"),
@@ -2731,6 +2952,21 @@ mod group_tests {
                 ("company archived", "A A F F"),
             ],
         );
+        check(
+            post,
+            &[GroupPosting::Admins],
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "A A F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "A A F F"),
+                ("secret", "Y Y F F"),
+                ("secret archived", "A A F F"),
+                ("company", "Y Y F F"),
+                ("company archived", "A A F F"),
+            ],
+        );
     }
 
     #[test]
@@ -2738,7 +2974,7 @@ mod group_tests {
         check(
             |g, a| edit_post(g, a, true),
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "A A A A"),
@@ -2750,10 +2986,26 @@ mod group_tests {
                 ("company archived", "A A A A"),
             ],
         );
+        // An owner's or admin's own post in a group they've left: they still read it.
+        check(
+            |g, a| edit_post(g, a, true),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "A A A A"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "A A A A"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "A A A A"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "A A A A"),
+            ],
+        );
         check(
             |g, a| edit_post(g, a, false),
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "F F F F"),
                 ("open archived", "F F F F"),
@@ -2761,6 +3013,21 @@ mod group_tests {
                 ("closed archived", "F F F F"),
                 ("secret", "F F F N"),
                 ("secret archived", "F F F N"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+        check(
+            |g, a| edit_post(g, a, false),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F F"),
+                ("closed archived", "F F F F"),
+                ("secret", "F F F F"),
+                ("secret archived", "F F F F"),
                 ("company", "F F F F"),
                 ("company archived", "F F F F"),
             ],
@@ -2773,7 +3040,7 @@ mod group_tests {
         check(
             |g, a| delete_post(g, a, true),
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "Y Y Y Y"),
@@ -2785,6 +3052,21 @@ mod group_tests {
                 ("company archived", "Y Y Y Y"),
             ],
         );
+        check(
+            |g, a| delete_post(g, a, true),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
     }
 
     #[test]
@@ -2792,7 +3074,7 @@ mod group_tests {
         check(
             |g, a| delete_post(g, a, false),
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y F F"),
                 ("open archived", "Y Y F F"),
@@ -2804,6 +3086,21 @@ mod group_tests {
                 ("company archived", "Y Y F F"),
             ],
         );
+        check(
+            |g, a| delete_post(g, a, false),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "Y Y F F"),
+                ("secret", "Y Y F F"),
+                ("secret archived", "Y Y F F"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
     }
 
     #[test]
@@ -2811,7 +3108,7 @@ mod group_tests {
         check(
             pin_post,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y F F"),
                 ("open archived", "Y Y F F"),
@@ -2819,6 +3116,21 @@ mod group_tests {
                 ("closed archived", "Y Y F F"),
                 ("secret", "Y Y F N"),
                 ("secret archived", "Y Y F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
+        check(
+            pin_post,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "Y Y F F"),
+                ("secret", "Y Y F F"),
+                ("secret archived", "Y Y F F"),
                 ("company", "Y Y F F"),
                 ("company archived", "Y Y F F"),
             ],
@@ -2902,7 +3214,7 @@ mod group_tests {
                     decision => decision,
                 },
                 &ANY_POSTING,
-                &EVERYONE,
+                &[OrgRole::Member],
                 [
                     ("open", "Y F F F"),
                     ("open archived", "Y F F F"),
@@ -2910,6 +3222,26 @@ mod group_tests {
                     ("closed archived", "Y F F F"),
                     ("secret", "Y F F N"),
                     ("secret archived", "Y F F N"),
+                    ("company", "Y F F F"),
+                    ("company archived", "Y F F F"),
+                ],
+            );
+            check(
+                |g, a| match change_privacy(g, a, to, false) {
+                    // Allowed changes to a company group are refused for being the company
+                    // group; only the permission matters here.
+                    Err(Denied::CompanyGroup(_)) => Ok(()),
+                    decision => decision,
+                },
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y F F F"),
+                    ("open archived", "Y F F F"),
+                    ("closed", "Y F F F"),
+                    ("closed archived", "Y F F F"),
+                    ("secret", "Y F F F"),
+                    ("secret archived", "Y F F F"),
                     ("company", "Y F F F"),
                     ("company archived", "Y F F F"),
                 ],
@@ -2930,71 +3262,43 @@ mod group_tests {
     }
 
     #[test]
-    fn members_appoint_nobody_from_the_console() {
-        for named in [true, false] {
-            for has_active_admin in [true, false] {
-                check(
-                    |g, a| appoint_group_admin(g, a, named, has_active_admin),
-                    &ANY_POSTING,
-                    &[OrgRole::Member],
-                    [
-                        ("open", "F F F F"),
-                        ("open archived", "F F F F"),
-                        ("closed", "F F F F"),
-                        ("closed archived", "F F F F"),
-                        ("secret", "F F F F"),
-                        ("secret archived", "F F F F"),
-                        ("company", "F F F F"),
-                        ("company archived", "F F F F"),
-                    ],
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn org_admins_name_a_new_admin_in_groups_they_can_see() {
-        // Named, whether or not the group has an admin already.
-        for has_active_admin in [true, false] {
-            check(
-                |g, a| appoint_group_admin(g, a, true, has_active_admin),
-                &ANY_POSTING,
-                &ORG_ADMINS,
-                [
-                    ("open", "Y Y Y Y"),
-                    ("open archived", "Y Y Y Y"),
-                    ("closed", "Y Y Y Y"),
-                    ("closed archived", "Y Y Y Y"),
-                    ("secret", "Y Y Y F"),
-                    ("secret archived", "Y Y Y F"),
-                    ("company", "C C C C"),
-                    ("company archived", "C C C C"),
-                ],
+    fn every_overseer_reads_every_group() {
+        // The console names every group and lets every action work on secret groups because
+        // nobody oversees groups without reading them all: the hidden rows this allowed to go
+        // would be needed again for anyone who did.
+        for role in EVERYONE {
+            assert!(
+                !can_oversee_groups(role) || reads_every_group(role),
+                "{role:?} oversees groups without reading every group"
             );
         }
     }
 
     #[test]
-    fn beacon_picks_the_new_admin_of_secret_groups_only_when_nobody_runs_them() {
-        // Without naming anyone. Whether it's needed in a visible group (a group with an admin
-        // needs a name) is the request's question, not a permission.
+    fn members_appoint_nobody_from_the_console() {
         check(
-            |g, a| appoint_group_admin(g, a, false, true),
+            appoint_group_admin,
             &ANY_POSTING,
-            &ORG_ADMINS,
+            &[OrgRole::Member],
             [
-                ("open", "Y Y Y Y"),
-                ("open archived", "Y Y Y Y"),
-                ("closed", "Y Y Y Y"),
-                ("closed archived", "Y Y Y Y"),
-                ("secret", "Y Y Y F"),
-                ("secret archived", "Y Y Y F"),
-                ("company", "C C C C"),
-                ("company archived", "C C C C"),
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F F"),
+                ("closed archived", "F F F F"),
+                ("secret", "F F F F"),
+                ("secret archived", "F F F F"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
             ],
         );
+    }
+
+    #[test]
+    fn org_admins_appoint_a_new_admin_in_any_group_secret_ones_included() {
+        // By name, or left to Beacon without an active admin: which one the request may use is
+        // its own question, not a permission.
         check(
-            |g, a| appoint_group_admin(g, a, false, false),
+            appoint_group_admin,
             &ANY_POSTING,
             &ORG_ADMINS,
             [
@@ -3044,14 +3348,7 @@ mod group_tests {
                 );
             }
         }
-        for named in bools {
-            for has_admin in bools {
-                add(
-                    format!("appoint_group_admin {named} {has_admin}"),
-                    Box::new(move |g, a| appoint_group_admin(g, a, named, has_admin)),
-                );
-            }
-        }
+        add("appoint_group_admin".into(), Box::new(appoint_group_admin));
         add("archive".into(), Box::new(archive));
         add("unarchive".into(), Box::new(unarchive));
         add("join".into(), Box::new(join));
@@ -3183,12 +3480,12 @@ mod group_tests {
     }
 
     #[test]
-    fn hidden_by_privacy_is_a_secret_group_the_actor_isnt_in_deleted_or_not() {
+    fn hidden_by_privacy_is_a_secret_group_a_plain_member_isnt_in_deleted_or_not() {
         for deleted in [false, true] {
             check(
                 |g, a| yes_or_no(!hidden_by_privacy(&GroupFacts { deleted, ..*g }, a)),
                 &ANY_POSTING,
-                &EVERYONE,
+                &[OrgRole::Member],
                 [
                     ("open", "Y Y Y Y"),
                     ("open archived", "Y Y Y Y"),
@@ -3200,16 +3497,29 @@ mod group_tests {
                     ("company archived", "Y Y Y Y"),
                 ],
             );
+            check(
+                |g, a| yes_or_no(!hidden_by_privacy(&GroupFacts { deleted, ..*g }, a)),
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y Y"),
+                    ("secret archived", "Y Y Y Y"),
+                    ("company", "Y Y Y Y"),
+                    ("company archived", "Y Y Y Y"),
+                ],
+            );
         }
     }
 
     #[test]
-    fn org_admins_delete_and_restore_groups_they_would_see_but_the_company_group() {
+    fn org_admins_delete_and_restore_any_group_but_the_company_group() {
         // Deleted or not: deleting a deleted group, or restoring a live one, changes nothing.
-        // A deleted secret group they aren't in is restored too (it reveals nothing, and its
-        // deleter may have lost their role since); a live one stays not found.
+        // Secret groups they aren't in too: they see every group.
         for deleted in [false, true] {
-            let hidden_secret = if deleted { "Y Y Y Y" } else { "Y Y Y N" };
             let as_stored = move |g: &GroupFacts| GroupFacts { deleted, ..*g };
             check(
                 |g, a| delete_group(&as_stored(g), a),
@@ -3220,8 +3530,8 @@ mod group_tests {
                     ("open archived", "Y Y Y Y"),
                     ("closed", "Y Y Y Y"),
                     ("closed archived", "Y Y Y Y"),
-                    ("secret", "Y Y Y N"),
-                    ("secret archived", "Y Y Y N"),
+                    ("secret", "Y Y Y Y"),
+                    ("secret archived", "Y Y Y Y"),
                     ("company", "C C C C"),
                     ("company archived", "C C C C"),
                 ],
@@ -3235,8 +3545,8 @@ mod group_tests {
                     ("open archived", "Y Y Y Y"),
                     ("closed", "Y Y Y Y"),
                     ("closed archived", "Y Y Y Y"),
-                    ("secret", hidden_secret),
-                    ("secret archived", hidden_secret),
+                    ("secret", "Y Y Y Y"),
+                    ("secret archived", "Y Y Y Y"),
                     ("company", "Y Y Y Y"),
                     ("company archived", "Y Y Y Y"),
                 ],
@@ -3266,7 +3576,7 @@ mod group_tests {
         check(
             |g, a| yes_or_no(show_group_notification(g, a)),
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "Y Y Y Y"),
@@ -3278,10 +3588,25 @@ mod group_tests {
                 ("company archived", "Y Y Y Y"),
             ],
         );
+        check(
+            |g, a| yes_or_no(show_group_notification(g, a)),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
     }
 
     #[test]
-    fn org_admins_change_the_privacy_of_groups_they_can_see() {
+    fn org_admins_change_the_privacy_of_any_group_secret_ones_included() {
         for to in [
             GroupPrivacy::Open,
             GroupPrivacy::Closed,
@@ -3300,8 +3625,8 @@ mod group_tests {
                     ("open archived", "Y Y Y Y"),
                     ("closed", "Y Y Y Y"),
                     ("closed archived", "Y Y Y Y"),
-                    ("secret", "Y Y Y N"),
-                    ("secret archived", "Y Y Y N"),
+                    ("secret", "Y Y Y Y"),
+                    ("secret archived", "Y Y Y Y"),
                     ("company", "Y Y Y Y"),
                     ("company archived", "Y Y Y Y"),
                 ],
@@ -3349,23 +3674,12 @@ mod group_tests {
                     let as_member =
                         oversee_privacy(&group, &group_admin(OrgRole::Admin), to, has_posts);
                     assert_eq!(theirs, as_member, "{kind} to {to:?}, posts {has_posts}");
-                    if group.privacy != GroupPrivacy::Secret {
-                        let outside = oversee_privacy(&group, &overseer, to, has_posts);
-                        assert_eq!(theirs, outside, "{kind} to {to:?}, posts {has_posts}");
-                    }
+                    // Outside the group too, secret ones included: overseers see every group.
+                    let outside = oversee_privacy(&group, &overseer, to, has_posts);
+                    assert_eq!(theirs, outside, "{kind} to {to:?}, posts {has_posts}");
                 }
             }
         }
-        let secret = group("secret", GroupPosting::Members);
-        assert_eq!(
-            letter(oversee_privacy(
-                &secret,
-                &overseer,
-                GroupPrivacy::Open,
-                false
-            )),
-            'N'
-        );
     }
 
     #[test]
@@ -3390,7 +3704,7 @@ mod group_tests {
     }
 
     #[test]
-    fn org_admins_require_groups_they_can_see_but_not_the_company_group_or_archived_ones() {
+    fn org_admins_require_any_group_but_the_company_group_or_archived_ones() {
         check(
             require_group,
             &ANY_POSTING,
@@ -3401,8 +3715,8 @@ mod group_tests {
                 ("open archived", "A A A A"),
                 ("closed", "Y Y Y Y"),
                 ("closed archived", "A A A A"),
-                ("secret", "Y Y Y N"),
-                ("secret archived", "A A A N"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "A A A A"),
                 ("company", "C C C C"),
                 ("company archived", "C C C C"),
             ],
@@ -3534,14 +3848,16 @@ mod group_tests {
     }
 
     /// Checks a rule about something someone wrote (a comment, or the post of a poll or of its
-    /// views) against one table for its author and one for everyone else.
+    /// views) against one table for its author and one for everyone else, for the organisation
+    /// roles `org_roles`.
     fn check_authorship(
         rule: impl Fn(&GroupFacts, &Actor, bool) -> Decision,
+        org_roles: &[OrgRole],
         author: Table,
         others: Table,
     ) {
-        check(|g, a| rule(g, a, true), &ANY_POSTING, &EVERYONE, author);
-        check(|g, a| rule(g, a, false), &ANY_POSTING, &EVERYONE, others);
+        check(|g, a| rule(g, a, true), &ANY_POSTING, org_roles, author);
+        check(|g, a| rule(g, a, false), &ANY_POSTING, org_roles, others);
     }
 
     #[test]
@@ -3551,7 +3867,7 @@ mod group_tests {
         check(
             read_engagement,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "Y Y Y Y"),
@@ -3559,6 +3875,21 @@ mod group_tests {
                 ("closed archived", "Y Y Y N"),
                 ("secret", "Y Y Y N"),
                 ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+        check(
+            read_engagement,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
                 ("company", "Y Y Y Y"),
                 ("company archived", "Y Y Y Y"),
             ],
@@ -3574,7 +3905,7 @@ mod group_tests {
             check(
                 rule,
                 &ANY_POSTING,
-                &EVERYONE,
+                &[OrgRole::Member],
                 [
                     ("open", "Y Y Y F"),
                     ("open archived", "A A A F"),
@@ -3582,6 +3913,21 @@ mod group_tests {
                     ("closed archived", "A A A N"),
                     ("secret", "Y Y Y N"),
                     ("secret archived", "A A A N"),
+                    ("company", "Y Y Y F"),
+                    ("company archived", "A A A F"),
+                ],
+            );
+            check(
+                rule,
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y F"),
+                    ("open archived", "A A A F"),
+                    ("closed", "Y Y Y F"),
+                    ("closed archived", "A A A F"),
+                    ("secret", "Y Y Y F"),
+                    ("secret archived", "A A A F"),
                     ("company", "Y Y Y F"),
                     ("company archived", "A A A F"),
                 ],
@@ -3595,7 +3941,7 @@ mod group_tests {
         check(
             |g, a| vote(g, a, false),
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "X X X F"),
                 ("open archived", "A A A F"),
@@ -3607,12 +3953,28 @@ mod group_tests {
                 ("company archived", "A A A F"),
             ],
         );
+        check(
+            |g, a| vote(g, a, false),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "X X X F"),
+                ("open archived", "A A A F"),
+                ("closed", "X X X F"),
+                ("closed archived", "A A A F"),
+                ("secret", "X X X F"),
+                ("secret archived", "A A A F"),
+                ("company", "X X X F"),
+                ("company archived", "A A A F"),
+            ],
+        );
     }
 
     #[test]
     fn authors_edit_comments_while_they_can_read_the_post_unless_archived() {
         check_authorship(
             edit_comment,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "A A A A"),
@@ -3634,12 +3996,37 @@ mod group_tests {
                 ("company archived", "F F F F"),
             ],
         );
+        check_authorship(
+            edit_comment,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "A A A A"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "A A A A"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "A A A A"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "A A A A"),
+            ],
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F F"),
+                ("closed archived", "F F F F"),
+                ("secret", "F F F F"),
+                ("secret archived", "F F F F"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
     }
 
     #[test]
     fn authors_admins_and_moderators_delete_comments_even_in_archived_groups() {
         check_authorship(
             delete_comment,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "Y Y Y Y"),
@@ -3661,12 +4048,37 @@ mod group_tests {
                 ("company archived", "Y Y F F"),
             ],
         );
+        check_authorship(
+            delete_comment,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "Y Y F F"),
+                ("secret", "Y Y F F"),
+                ("secret archived", "Y Y F F"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
     }
 
     #[test]
     fn the_author_admins_and_moderators_close_polls_unless_archived() {
         check_authorship(
             close_poll,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "A A A A"),
@@ -3688,12 +4100,37 @@ mod group_tests {
                 ("company archived", "A A F F"),
             ],
         );
+        check_authorship(
+            close_poll,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "A A A A"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "A A A A"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "A A A A"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "A A A A"),
+            ],
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "A A F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "A A F F"),
+                ("secret", "Y Y F F"),
+                ("secret archived", "A A F F"),
+                ("company", "Y Y F F"),
+                ("company archived", "A A F F"),
+            ],
+        );
     }
 
     #[test]
     fn the_author_admins_and_moderators_see_who_has_seen_a_post() {
         check_authorship(
             see_seen_by,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "Y Y Y Y"),
@@ -3715,6 +4152,30 @@ mod group_tests {
                 ("company archived", "Y Y F F"),
             ],
         );
+        check_authorship(
+            see_seen_by,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "Y Y F F"),
+                ("secret", "Y Y F F"),
+                ("secret archived", "Y Y F F"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
     }
 
     #[test]
@@ -3729,6 +4190,7 @@ mod group_tests {
         };
         check_authorship(
             counts,
+            &[OrgRole::Member],
             [
                 ("open", "N N N N"),
                 ("open archived", "N N N N"),
@@ -3746,6 +4208,30 @@ mod group_tests {
                 ("closed archived", "Y Y Y N"),
                 ("secret", "Y Y Y N"),
                 ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+        check_authorship(
+            counts,
+            &ORG_ADMINS,
+            [
+                ("open", "N N N N"),
+                ("open archived", "N N N N"),
+                ("closed", "N N N N"),
+                ("closed archived", "N N N N"),
+                ("secret", "N N N N"),
+                ("secret archived", "N N N N"),
+                ("company", "N N N N"),
+                ("company archived", "N N N N"),
+            ],
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
                 ("company", "Y Y Y Y"),
                 ("company archived", "Y Y Y Y"),
             ],
@@ -3768,6 +4254,7 @@ mod group_tests {
         ("company archived", "N N N N"),
     ];
 
+    /// Who reads a group's posts, for someone whose organisation role is member.
     const POST_READERS: Table<'static> = [
         ("open", "Y Y Y Y"),
         ("open archived", "Y Y Y Y"),
@@ -3775,6 +4262,19 @@ mod group_tests {
         ("closed archived", "Y Y Y N"),
         ("secret", "Y Y Y N"),
         ("secret archived", "Y Y Y N"),
+        ("company", "Y Y Y Y"),
+        ("company archived", "Y Y Y Y"),
+    ];
+
+    /// Who reads a group's posts, for the organisation's owners and admins: everyone, in every
+    /// group ([`reads_every_group`]).
+    const POST_READERS_FOR_ORG_ADMINS: Table<'static> = [
+        ("open", "Y Y Y Y"),
+        ("open archived", "Y Y Y Y"),
+        ("closed", "Y Y Y Y"),
+        ("closed archived", "Y Y Y Y"),
+        ("secret", "Y Y Y Y"),
+        ("secret archived", "Y Y Y Y"),
         ("company", "Y Y Y Y"),
         ("company archived", "Y Y Y Y"),
     ];
@@ -3787,8 +4287,14 @@ mod group_tests {
         check(
             rule(false, true, false),
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             POST_READERS,
+        );
+        check(
+            rule(false, true, false),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            POST_READERS_FOR_ORG_ADMINS,
         );
         for (is_actor, active, muted) in [
             (true, true, false),
@@ -3814,7 +4320,18 @@ mod group_tests {
                 yes_or_no(show_notification(g, a, content_visible, muted))
             }
         };
-        check(rule(true, false), &ANY_POSTING, &EVERYONE, POST_READERS);
+        check(
+            rule(true, false),
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            POST_READERS,
+        );
+        check(
+            rule(true, false),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            POST_READERS_FOR_ORG_ADMINS,
+        );
         check(rule(false, false), &ANY_POSTING, &EVERYONE, NOBODY);
         check(rule(true, true), &ANY_POSTING, &EVERYONE, NOBODY);
         check(rule(false, true), &ANY_POSTING, &EVERYONE, NOBODY);
@@ -3827,7 +4344,18 @@ mod group_tests {
                 yes_or_no(link_moderated_content(g, a, dismissed, content_visible))
             }
         };
-        check(rule(true, true), &ANY_POSTING, &EVERYONE, POST_READERS);
+        check(
+            rule(true, true),
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            POST_READERS,
+        );
+        check(
+            rule(true, true),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            POST_READERS_FOR_ORG_ADMINS,
+        );
         // Removed (or an author's notification), or the content gone since.
         check(rule(false, true), &ANY_POSTING, &EVERYONE, NOBODY);
         check(rule(true, false), &ANY_POSTING, &EVERYONE, NOBODY);
@@ -3841,7 +4369,7 @@ mod group_tests {
         check(
             track_post,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "Y Y Y Y"),
@@ -3849,6 +4377,21 @@ mod group_tests {
                 ("closed archived", "Y Y Y N"),
                 ("secret", "Y Y Y N"),
                 ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+        check(
+            track_post,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
                 ("company", "Y Y Y Y"),
                 ("company archived", "Y Y Y Y"),
             ],
@@ -3885,6 +4428,27 @@ mod group_tests {
         ]
     }
 
+    /// [`readers_answer`] for the organisation's owners and admins, who read every group
+    /// ([`reads_every_group`]): every group answers `readers` to everyone.
+    fn readers_answer_for_org_admins(readers: &str) -> Table<'static> {
+        let all: &'static str = match readers {
+            "Y" => "Y Y Y Y",
+            "F" => "F F F F",
+            "E" => "E E E E",
+            _ => panic!("no table for {readers}"),
+        };
+        [
+            ("open", all),
+            ("open archived", all),
+            ("closed", all),
+            ("closed archived", all),
+            ("secret", all),
+            ("secret archived", all),
+            ("company", all),
+            ("company archived", all),
+        ]
+    }
+
     #[test]
     fn owners_and_admins_publish_announcements() {
         let allowed: Vec<OrgRole> = EVERYONE
@@ -3906,15 +4470,20 @@ mod group_tests {
             [
                 ("open", "F F F F"),
                 ("open archived", "F F F F"),
-                ("closed", "F F F N"),
-                ("closed archived", "F F F N"),
-                ("secret", "F F F N"),
-                ("secret archived", "F F F N"),
+                ("closed", "F F F F"),
+                ("closed archived", "F F F F"),
+                ("secret", "F F F F"),
+                ("secret archived", "F F F F"),
                 ("company", "Y Y Y Y"),
                 ("company archived", "Y Y Y Y"),
             ],
         );
-        check(not_author, &ANY_POSTING, &ORG_ADMINS, readers_answer("F"));
+        check(
+            not_author,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            readers_answer_for_org_admins("F"),
+        );
         for rule in [author, not_author] {
             check(rule, &ANY_POSTING, &[OrgRole::Member], readers_answer("F"));
         }
@@ -3926,7 +4495,7 @@ mod group_tests {
             manage_announcement,
             &ANY_POSTING,
             &ORG_ADMINS,
-            readers_answer("Y"),
+            readers_answer_for_org_admins("Y"),
         );
         check(
             manage_announcement,
@@ -3941,8 +4510,24 @@ mod group_tests {
         let author = |g: &GroupFacts, a: &Actor| see_announcement_report(g, a, true);
         let not_author = |g: &GroupFacts, a: &Actor| see_announcement_report(g, a, false);
         // Even an author who is no longer an owner or admin.
-        check(author, &ANY_POSTING, &EVERYONE, readers_answer("Y"));
-        check(not_author, &ANY_POSTING, &ORG_ADMINS, readers_answer("Y"));
+        check(
+            author,
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            readers_answer("Y"),
+        );
+        check(
+            author,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            readers_answer_for_org_admins("Y"),
+        );
+        check(
+            not_author,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            readers_answer_for_org_admins("Y"),
+        );
         check(
             not_author,
             &ANY_POSTING,
@@ -3956,24 +4541,21 @@ mod group_tests {
         let rule = |is_author: bool, live: bool| {
             move |g: &GroupFacts, a: &Actor| acknowledge_announcement(g, a, is_author, live)
         };
-        check(
-            rule(false, true),
-            &ANY_POSTING,
-            &EVERYONE,
-            readers_answer("Y"),
-        );
-        check(
-            rule(false, false),
-            &ANY_POSTING,
-            &EVERYONE,
-            readers_answer("E"),
-        );
-        for live in [true, false] {
+        for (is_author, live, readers) in [(false, true, "Y"), (false, false, "E")]
+            .into_iter()
+            .chain([true, false].map(|live| (true, live, "F")))
+        {
             check(
-                rule(true, live),
+                rule(is_author, live),
                 &ANY_POSTING,
-                &EVERYONE,
-                readers_answer("F"),
+                &[OrgRole::Member],
+                readers_answer(readers),
+            );
+            check(
+                rule(is_author, live),
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                readers_answer_for_org_admins(readers),
             );
         }
     }
@@ -4452,9 +5034,59 @@ mod group_tests {
         }
     }
 
+    /// `sql_reads_every_group!`, which the queries about other people (who is told, whose
+    /// notifications show) go by, agrees with [`reads_every_group`] for every organisation role.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_reading_every_group_is_the_rule(db: sqlx::PgPool) {
+        for org_role in EVERYONE {
+            let reads_all: bool = sqlx::query_scalar(concat!(
+                "with u as (select $1::text as org_role) select ",
+                sql_reads_every_group!("u"),
+                " from u"
+            ))
+            .bind(org_role.as_str())
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            assert_eq!(reads_all, reads_every_group(org_role), "{org_role:?}");
+        }
+    }
+
+    /// Where a query left-joins the group and there's none (a group that's gone, a chat
+    /// message's case), reading every group doesn't make it seen or readable: the audit log
+    /// takes a gone group's entries as hidden, and notifications never name a missing group.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_never_shows_a_group_that_isnt_there(db: sqlx::PgPool) {
+        for reads_all in [false, true] {
+            let (shown, seen, readable): (Option<bool>, Option<bool>, Option<bool>) =
+                sqlx::query_as(concat!(
+                    "select ",
+                    sql_privacy_shows_group!("$1"),
+                    ", ",
+                    sql_can_see_group!("$1"),
+                    ", ",
+                    sql_can_read_posts!("$1"),
+                    " from (select 1) nothing left join groups g on false \
+                     left join group_members vm on false"
+                ))
+                .bind(reads_all)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+            assert_eq!(
+                (shown, seen, readable),
+                (None, None, None),
+                "reads all: {reads_all}"
+            );
+        }
+    }
+
     /// `sql_can_read_posts!`, which the feeds, hashtag counts and search filter by, agrees with
     /// [`read_posts`] for every kind of group that can be stored, posting mode, group role and
-    /// organisation role.
+    /// organisation role, with whether the reader reads every group bound as `$3`, as the
+    /// queries for the caller bind it.
     #[sqlx::test(migrator = "crate::db::MIGRATOR")]
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
     async fn the_sql_for_reading_posts_agrees_with_the_rule(db: sqlx::PgPool) {
@@ -4462,17 +5094,18 @@ mod group_tests {
             db,
             concat!(
                 "select ",
-                sql_can_read_posts!(),
+                sql_can_read_posts!("$3"),
                 " from groups g left join group_members vm \
                  on vm.group_id = g.id and vm.user_id = $2 where g.id = $1"
             ),
+            ReadsAll::Bound,
             read_posts,
         )
         .await;
     }
 
-    /// `sql_can_see_group!`, which search filters groups by, agrees with [`see_group`] in the
-    /// same way.
+    /// `sql_can_see_group!`, which search and its group loading filter by, agrees with
+    /// [`see_group`] in the same way.
     #[sqlx::test(migrator = "crate::db::MIGRATOR")]
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
     async fn the_sql_for_seeing_groups_agrees_with_the_rule(db: sqlx::PgPool) {
@@ -4480,10 +5113,11 @@ mod group_tests {
             db,
             concat!(
                 "select ",
-                sql_can_see_group!(),
+                sql_can_see_group!("$3"),
                 " from groups g left join group_members vm \
                  on vm.group_id = g.id and vm.user_id = $2 where g.id = $1"
             ),
+            ReadsAll::Bound,
             see_group,
         )
         .await;
@@ -4498,17 +5132,19 @@ mod group_tests {
             db,
             concat!(
                 "select ",
-                sql_privacy_shows_group!(),
+                sql_privacy_shows_group!("$3"),
                 " from groups g left join group_members vm \
                  on vm.group_id = g.id and vm.user_id = $2 where g.id = $1"
             ),
+            ReadsAll::Bound,
             |g, a| yes_or_no(!hidden_by_privacy(g, a)),
         )
         .await;
     }
 
     /// `sql_notification_visible!` for a notification about the group itself (no post) agrees
-    /// with [`show_group_notification`].
+    /// with [`show_group_notification`], with whether the recipient reads every group taken from
+    /// their own row, as the notification queries take it.
     #[sqlx::test(migrator = "crate::db::MIGRATOR")]
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
     async fn the_sql_for_showing_group_notifications_agrees_with_the_rule(db: sqlx::PgPool) {
@@ -4516,12 +5152,13 @@ mod group_tests {
             db,
             concat!(
                 "select ",
-                sql_notification_visible!(),
-                " from groups g left join group_members vm \
+                sql_notification_visible!(sql_reads_every_group!("nr")),
+                " from groups g join users nr on nr.id = $2 left join group_members vm \
                  on vm.group_id = g.id and vm.user_id = $2 \
                  left join posts p on false left join post_subscriptions s on false \
                  left join comments c on false left join comments pc on false where g.id = $1"
             ),
+            ReadsAll::FromTheirRow,
             |g, a| yes_or_no(show_group_notification(g, a)),
         )
         .await;
@@ -4624,11 +5261,23 @@ mod group_tests {
         }
     }
 
-    /// Checks that `sql` (which answers for group `$1` and person `$2`) agrees with `rule` for
-    /// every kind of group that can be stored, posting mode, group role and organisation role.
+    /// Where a query checked by [`assert_sql_agrees`] learns whether the person reads every
+    /// group.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum ReadsAll {
+        /// `$3`, bound to [`reads_every_group`] of their role, as queries for the caller do.
+        Bound,
+        /// Their own `users` row ([`sql_reads_every_group!`]), as queries about others do.
+        FromTheirRow,
+    }
+
+    /// Checks that `sql` (which answers for group `$1` and person `$2`, learning whether they
+    /// read every group as `reads_all` says) agrees with `rule` for every kind of group that can
+    /// be stored, posting mode, group role and organisation role.
     async fn assert_sql_agrees(
         db: sqlx::PgPool,
         sql: &'static str,
+        reads_all: ReadsAll,
         rule: fn(&GroupFacts, &Actor) -> Decision,
     ) {
         let mut people = Vec::new();
@@ -4693,12 +5342,11 @@ mod group_tests {
                     }
                 }
                 for (person, actor) in &people {
-                    let allowed: bool = sqlx::query_scalar(sql)
-                        .bind(group)
-                        .bind(person)
-                        .fetch_one(&mut *tx)
-                        .await
-                        .unwrap();
+                    let mut query = sqlx::query_scalar(sql).bind(group).bind(person);
+                    if reads_all == ReadsAll::Bound {
+                        query = query.bind(reads_every_group(actor.org_role));
+                    }
+                    let allowed: bool = query.fetch_one(&mut *tx).await.unwrap();
                     assert_eq!(
                         allowed,
                         rule(&facts, actor).is_ok(),
@@ -4950,8 +5598,9 @@ mod group_tests {
                         set_subscription(&mut tx, post, *person, state).await;
                         let shown: bool = sqlx::query_scalar(concat!(
                             "select ",
-                            sql_notification_visible!(),
+                            sql_notification_visible!(sql_reads_every_group!("nr")),
                             " from posts p join groups g on g.id = p.group_id \
+                             join users nr on nr.id = $2 \
                              left join group_members vm on vm.group_id = g.id and vm.user_id = $2 \
                              left join post_subscriptions s on s.post_id = p.id and s.user_id = $2 \
                              left join comments c on c.id = $3 \
@@ -4973,8 +5622,9 @@ mod group_tests {
                         );
                         let readable: bool = sqlx::query_scalar(concat!(
                             "select ",
-                            sql_content_readable!(),
+                            sql_content_readable!(sql_reads_every_group!("nr")),
                             " from posts p join groups g on g.id = p.group_id \
+                             join users nr on nr.id = $2 \
                              left join group_members vm on vm.group_id = g.id and vm.user_id = $2 \
                              left join comments c on c.id = $3 \
                              left join comments pc on pc.id = c.parent_id \
@@ -5188,6 +5838,7 @@ mod moderation_tests {
     use super::*;
 
     const EVERYONE: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
+    const ORG_ADMINS: [OrgRole; 2] = [OrgRole::Owner, OrgRole::Admin];
     const GROUP_ROLES: [Option<GroupRole>; 4] = [
         Some(GroupRole::Admin),
         Some(GroupRole::Moderator),
@@ -5210,16 +5861,19 @@ mod moderation_tests {
         }
     }
 
-    /// `rule`'s letters for each kind of group (archived or not, with either posting mode,
-    /// whatever the organisation role: none of them changes the answer), one per group role.
-    fn table(rule: impl Fn(&GroupFacts, &Actor) -> Decision) -> Vec<(&'static str, String)> {
+    /// `rule`'s letters for each kind of group (archived or not, with either posting mode, and
+    /// each of `org_roles`: none of them changes the answer), one per group role.
+    fn table(
+        org_roles: &[OrgRole],
+        rule: impl Fn(&GroupFacts, &Actor) -> Decision,
+    ) -> Vec<(&'static str, String)> {
         KINDS
             .iter()
             .map(|&(privacy, is_company, name)| {
                 let mut answers = Vec::new();
                 for archived in [false, true] {
                     for posting in [GroupPosting::Members, GroupPosting::Admins] {
-                        for org_role in EVERYONE {
+                        for &org_role in org_roles {
                             let group = GroupFacts {
                                 privacy,
                                 posting,
@@ -5259,7 +5913,9 @@ mod moderation_tests {
     #[test]
     fn people_report_posts_they_can_read_but_not_their_own() {
         assert_eq!(
-            table(|group, actor| report_post(group, actor, false)),
+            table(&[OrgRole::Member], |group, actor| report_post(
+                group, actor, false
+            )),
             expected([
                 ("open", "Y Y Y Y"),
                 ("closed", "Y Y Y N"),
@@ -5268,11 +5924,32 @@ mod moderation_tests {
             ])
         );
         assert_eq!(
-            table(|group, actor| report_post(group, actor, true)),
+            table(&[OrgRole::Member], |group, actor| report_post(
+                group, actor, true
+            )),
             expected([
                 ("open", "F F F F"),
                 ("closed", "F F F N"),
                 ("secret", "F F F N"),
+                ("company", "F F F F"),
+            ])
+        );
+        // Owners and admins read every group.
+        assert_eq!(
+            table(&ORG_ADMINS, |group, actor| report_post(group, actor, false)),
+            expected([
+                ("open", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("company", "Y Y Y Y"),
+            ])
+        );
+        assert_eq!(
+            table(&ORG_ADMINS, |group, actor| report_post(group, actor, true)),
+            expected([
+                ("open", "F F F F"),
+                ("closed", "F F F F"),
+                ("secret", "F F F F"),
                 ("company", "F F F F"),
             ])
         );
@@ -5281,7 +5958,9 @@ mod moderation_tests {
     #[test]
     fn people_report_comments_they_can_read_but_not_their_own() {
         assert_eq!(
-            table(|group, actor| report_comment(group, actor, false)),
+            table(&[OrgRole::Member], |group, actor| report_comment(
+                group, actor, false
+            )),
             expected([
                 ("open", "Y Y Y Y"),
                 ("closed", "Y Y Y N"),
@@ -5290,11 +5969,36 @@ mod moderation_tests {
             ])
         );
         assert_eq!(
-            table(|group, actor| report_comment(group, actor, true)),
+            table(&[OrgRole::Member], |group, actor| report_comment(
+                group, actor, true
+            )),
             expected([
                 ("open", "F F F F"),
                 ("closed", "F F F N"),
                 ("secret", "F F F N"),
+                ("company", "F F F F"),
+            ])
+        );
+        // Owners and admins read every group.
+        assert_eq!(
+            table(&ORG_ADMINS, |group, actor| report_comment(
+                group, actor, false
+            )),
+            expected([
+                ("open", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("company", "Y Y Y Y"),
+            ])
+        );
+        assert_eq!(
+            table(&ORG_ADMINS, |group, actor| report_comment(
+                group, actor, true
+            )),
+            expected([
+                ("open", "F F F F"),
+                ("closed", "F F F F"),
+                ("secret", "F F F F"),
                 ("company", "F F F F"),
             ])
         );
@@ -5411,16 +6115,29 @@ mod moderation_tests {
 
     #[test]
     fn moderators_see_a_cases_group_as_they_see_the_group() {
-        assert_eq!(
-            table(|group, actor| if see_case_group(group, actor) {
+        let sees = |group: &GroupFacts, actor: &Actor| {
+            if see_case_group(group, actor) {
                 Ok(())
             } else {
                 Err(Denied::NotFound)
-            }),
+            }
+        };
+        assert_eq!(
+            table(&[OrgRole::Member], sees),
             expected([
                 ("open", "Y Y Y Y"),
                 ("closed", "Y Y Y Y"),
                 ("secret", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+            ])
+        );
+        // Owners and admins see every group, so every case names its group to them.
+        assert_eq!(
+            table(&ORG_ADMINS, sees),
+            expected([
+                ("open", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
                 ("company", "Y Y Y Y"),
             ])
         );
