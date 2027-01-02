@@ -204,6 +204,1072 @@
         ]
       }
     },
+    "/api/v1/admin/groups": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Groups",
+        "description": "Every group in the organisation, for owners and admins: by name, a page at a time, filtered\nby privacy, state, whether it has an active admin and a search of names. Secret groups the\ncaller isn't in are listed without their name or last post, after the others, and never match\na search.",
+        "operationId": "listAdminGroups",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches group names anywhere, ignoring case. Secret groups the caller isn't in never\nmatch.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "design"
+          },
+          {
+            "name": "privacy",
+            "in": "query",
+            "description": "Only groups with this privacy.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/GroupPrivacy"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only active groups, or only archived ones.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/GroupState"
+            }
+          },
+          {
+            "name": "needsAdmin",
+            "in": "query",
+            "description": "`true`: only groups without an active admin; `false`: only groups with one.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 100 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of groups.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGroupsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `q`, `privacy`, `state`, `needsAdmin`, `cursor` or `limit`, each named.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{id}/admins": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Appoint a group admin",
+        "description": "Makes a member of a group its admin. In a group the caller can see, they name an active\nmember (`userId`); in a group without an active admin they may leave it out, and the member\nthere longest (a moderator first) is appointed. In a secret group the caller isn't in, only\nthe latter, and only while it has no active admin. Never the company group. Appointing\nsomeone already an admin changes nothing.",
+        "operationId": "appointGroupAdmin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppointGroupAdminRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The group, with its new admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGroup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin; in a secret group the caller isn't in, a member named, or an admin there already; or nobody left who could be appointed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `userId` isn't an active member, or is needed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{id}/privacy": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change a group's privacy",
+        "description": "Moves a group the caller can see to another privacy, by the group admins' own rule: it can\nalways become more private, and less private only while it has no posts\n(`privacy_widening`). The company group stays open (`company_group`). Making it secret\ncancels its pending requests to join; a caller who isn't a member then sees it as hidden.\nSetting the privacy it has changes nothing.",
+        "operationId": "changeGroupPrivacy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeGroupPrivacyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The group, as the caller now sees it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGroup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`privacy_widening` or `company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/people": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "People",
+        "description": "Everyone in the organisation, whatever their status, for owners and admins: by name (people\nwithout a name yet by their email address), filtered by status, role and a search, a page at\na time.",
+        "operationId": "listAdminPeople",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches names, email addresses, job titles and departments, anywhere, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "ada"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only people with this status.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/UserStatus"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "Only people with this organisation role.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/OrgRole"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 100 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of people.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPeoplePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `q`, `status`, `role`, `cursor` or `limit`, each named.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/people/import": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Import people",
+        "description": "Imports a CSV file of people, all of it or nothing: new people are invited (their links are\nin `resultCsv`, and nowhere else), invited people are updated and get a new link when theirs\nmust change, and active people's job title, department, location and manager are updated.\nNames of people who have joined, roles and status are never changed. Refuses a file with\nany problem (preview it to see them). Importing the same file again changes nothing. For\nowners and admins; only owners import admins.",
+        "operationId": "importPeople",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportPeopleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the import did, and the result file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`email_taken`: someone was added with one of the file's new addresses while it was importing. Nothing changed; preview it again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `csv`: the file can't be read, or rows have problems. Nothing changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: 10 imports an hour.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/people/import/preview": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Preview an import",
+        "description": "Reads a CSV file of people and says what importing it would do, row by row: who would be\ninvited, who updated and who left as they are, and any problems to fix first, with the\nfile's line numbers. Changes nothing. For owners and admins.",
+        "operationId": "previewPeopleImport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportPeopleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What importing the file would do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `csv`: the file can't be read as a whole (too large, empty, unknown or missing columns, too many rows).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: 30 previews a minute.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/people/{id}/deactivate": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Deactivate someone",
+        "description": "Signs an active person out everywhere and stops them signing in; their content stays, under\ntheir name. Invites they sent stop working, and group chats they were the last active admin\nof get a new one. Nobody deactivates themselves; only owners deactivate owners.\nDeactivating someone already deactivated changes nothing.",
+        "operationId": "deactivatePerson",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person, deactivated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPerson"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not allowed, yourself, a sample person, or someone invited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_owner`: nobody else is an active owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/people/{id}/invite": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get a new invite link",
+        "description": "For an invited person: a new invite link, valid for 7 days, from the caller. Their previous\nlink stops working. Owners renew anyone's invite, admins members' invites.",
+        "operationId": "renewInvite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The invited person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The new invite and its link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateInviteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not allowed, or someone who isn't invited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke an invite and remove the invited person",
+        "description": "For an invited person: their link stops working, and they're removed, since they never\njoined. Owners revoke anyone's invite, admins members' invites.",
+        "operationId": "revokePersonInvite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The invited person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked, and removed."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not allowed, or someone who isn't invited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/people/{id}/reactivate": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Reactivate someone",
+        "description": "Lets a deactivated person sign in again, with their existing password; their old sessions\nstay ended. Only owners reactivate owners. Reactivating someone active changes nothing.",
+        "operationId": "reactivatePerson",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person, active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPerson"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not allowed, a sample person, or someone invited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/people/{id}/role": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change someone's role",
+        "description": "Moves an active person between member, admin and owner. Owners and admins move people\nbetween member and admin; only owners make someone an owner or change an owner's role; the\norganisation always keeps an active owner. Their role in the company group follows. Setting\nthe role they have changes nothing.",
+        "operationId": "changeOrgRole",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeOrgRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The person, with their role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPerson"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not allowed, a sample person, or someone who isn't active.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_owner`: nobody else is an active owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/sample-data": {
       "get": {
         "tags": [
@@ -4879,7 +5945,7 @@
           "invites"
         ],
         "summary": "Invite someone",
-        "description": "Creates an invite and returns its link, valid for 7 days. Owners and admins can invite;\nonly owners can invite admins.",
+        "description": "Creates the invited person and an invite, and returns its link, valid for 7 days. Owners and\nadmins can invite; only owners can invite admins. Inviting someone already invited whose link\nno longer works (expired, or its sender was deactivated) gives them a new one. Limited to 60\nchanges to people a minute per person.",
         "operationId": "createInvite",
         "requestBody": {
           "content": {
@@ -4941,6 +6007,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4959,7 +6035,7 @@
           "invites"
         ],
         "summary": "Revoke an invite",
-        "description": "Stops a pending invite's link from working. Owners revoke any invite, admins invites for\nmembers.",
+        "description": "Stops a pending invite's link from working, and removes the invited person, who never joined.\nOwners revoke any invite, admins invites for members.",
         "operationId": "revokeInvite",
         "parameters": [
           {
@@ -5006,6 +6082,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5024,7 +6110,7 @@
           "invites"
         ],
         "summary": "Accept an invite",
-        "description": "Creates the invitee's account with the invite's email and role, puts them in the company\ngroup, and signs them in: web clients get the session cookie, mobile clients a token.\nLimited to 10 attempts a minute per IP address and per invite.",
+        "description": "Makes the invited person an active account with the invite's role and the name they enter,\nkeeping what was set for them, puts them in the company group, and signs them in: web clients\nget the session cookie, mobile clients a token.\nLimited to 10 attempts a minute per IP address and per invite.",
         "operationId": "acceptInvite",
         "parameters": [
           {
@@ -5117,7 +6203,7 @@
           "invites"
         ],
         "summary": "Preview an invite",
-        "description": "The organisation and email address an invite link is for, so the invitee can check before\ncreating their account.",
+        "description": "The organisation and email address an invite link is for, so the invitee can check before\ncreating their account, and the name they were invited with, if any.",
         "operationId": "previewInvite",
         "parameters": [
           {
@@ -9356,7 +10442,7 @@
           "people"
         ],
         "summary": "A person's profile",
-        "description": "Anyone's profile by ID, with their manager and the people who report to them.",
+        "description": "Anyone's profile by ID, with their manager and the people who report to them. Invited people\nhaven't joined, so they have no profile yet (`404`).",
         "operationId": "getUser",
         "parameters": [
           {
@@ -9562,6 +10648,275 @@
           }
         },
         "additionalProperties": false
+      },
+      "AdminGroup": {
+        "type": "object",
+        "description": "A group as the admin console lists it.",
+        "required": [
+          "id",
+          "name",
+          "privacy",
+          "isCompany",
+          "isSample",
+          "isHidden",
+          "archivedAt",
+          "createdAt",
+          "memberCount",
+          "adminCount",
+          "lastPostAt",
+          "viewerRole",
+          "viewer"
+        ],
+        "properties": {
+          "adminCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active admins (in a real group, sample people don't count). 0: nobody runs the group."
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isCompany": {
+            "type": "boolean"
+          },
+          "isHidden": {
+            "type": "boolean",
+            "description": "A secret group the caller isn't in: no name, member count or last post, and the only thing\nto do is have an admin appointed while it has none."
+          },
+          "isSample": {
+            "type": "boolean",
+            "description": "Made-up groups from sample data."
+          },
+          "lastPostAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the latest post was written; `null` without posts, and for hidden groups."
+          },
+          "memberCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Active members; `null` for hidden groups (joining an open group and leaving aren't\naudited, so the count would say more than the audit log does)."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a secret group the caller isn't in: they see that it exists, not what it's\ncalled.",
+            "example": "Design"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/AdminGroupViewer"
+          },
+          "viewerRole": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupRole",
+                "description": "The caller's role in the group, or `null` when they aren't a member."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AdminGroupViewer": {
+        "type": "object",
+        "description": "What the caller may do to a group from the console. The server decides; the console offers\nonly these, and the server still has the final say.",
+        "required": [
+          "canAppointAdmin",
+          "canArchive",
+          "privacyOptions"
+        ],
+        "properties": {
+          "canAppointAdmin": {
+            "type": "boolean"
+          },
+          "canArchive": {
+            "type": "boolean",
+            "description": "Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`)."
+          },
+          "privacyOptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupPrivacy"
+            },
+            "description": "The privacies it may move to, most open first; empty when none."
+          }
+        }
+      },
+      "AdminGroupsPage": {
+        "type": "object",
+        "description": "A page of the admin console's groups.",
+        "required": [
+          "items",
+          "nextCursor",
+          "withoutAdmin"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminGroup"
+            },
+            "description": "By name; secret groups the caller isn't in come last, by creation."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "withoutAdmin": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many groups have no active admin, across the organisation, whatever the filters."
+          }
+        }
+      },
+      "AdminPeoplePage": {
+        "type": "object",
+        "description": "A page of the admin console's people.",
+        "required": [
+          "items",
+          "nextCursor",
+          "activeOwners"
+        ],
+        "properties": {
+          "activeOwners": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many active owners the organisation has (sample people never count). It always keeps\nat least one."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminPerson"
+            },
+            "description": "By name (people without a name yet by their email address)."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "AdminPerson": {
+        "type": "object",
+        "description": "A person as the admin console lists them.",
+        "required": [
+          "id",
+          "email",
+          "displayName",
+          "jobTitle",
+          "department",
+          "orgRole",
+          "status",
+          "createdAt",
+          "deactivatedAt",
+          "lastActiveAt",
+          "isSample",
+          "invite"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When they joined, or for invited people, when they were first invited."
+          },
+          "deactivatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Engines"
+          },
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for an invited person whose name isn't known yet.",
+            "example": "Ada Lovelace"
+          },
+          "email": {
+            "type": "string",
+            "example": "ada@example.com"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invite": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonInvite",
+                "description": "An invited person's latest invite; `null` for everyone else."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isSample": {
+            "type": "boolean",
+            "description": "Made-up people from sample data: listed, never changed."
+          },
+          "jobTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Analyst"
+          },
+          "lastActiveAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When they last used Beacon, from their signed-in devices; `null` if not known."
+          },
+          "orgRole": {
+            "$ref": "#/components/schemas/OrgRole"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UserStatus"
+          }
+        }
       },
       "Announcement": {
         "type": "object",
@@ -9826,6 +11181,7 @@
           "announcement_exists",
           "announcement_limit",
           "announcement_ended",
+          "last_owner",
           "saved_limit",
           "content_removed",
           "case_resolved"
@@ -9873,6 +11229,18 @@
             "example": "about:blank"
           }
         }
+      },
+      "AppointGroupAdminRequest": {
+        "type": "object",
+        "description": "Appoint a group admin.",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "An active member of the group. Leave it out, in a group without an active admin, to\nappoint the member there longest (a moderator first); in a secret group you aren't in,\nthat's the only way."
+          }
+        },
+        "additionalProperties": false
       },
       "Attachment": {
         "type": "object",
@@ -9982,6 +11350,9 @@
           "invite.accepted",
           "session.revoked",
           "user.updated",
+          "user.role_changed",
+          "user.deactivated",
+          "user.reactivated",
           "group.created",
           "group.updated",
           "group.archived",
@@ -9992,6 +11363,7 @@
           "group.role_changed",
           "group.request_approved",
           "group.request_declined",
+          "group.admin_appointed",
           "post.removed",
           "post.pinned",
           "post.unpinned",
@@ -10004,7 +11376,8 @@
           "announcement.unpublished",
           "moderation.removed",
           "moderation.dismissed",
-          "moderation.message_viewed"
+          "moderation.message_viewed",
+          "people.imported"
         ]
       },
       "AuditDetails": {
@@ -10229,6 +11602,33 @@
         "properties": {
           "role": {
             "$ref": "#/components/schemas/ChatRole"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangeGroupPrivacyRequest": {
+        "type": "object",
+        "description": "A group's new privacy.",
+        "required": [
+          "privacy"
+        ],
+        "properties": {
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy",
+            "description": "A group can always become more private; it becomes less private only while it has no\nposts."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangeOrgRoleRequest": {
+        "type": "object",
+        "description": "A new organisation role for someone.",
+        "required": [
+          "orgRole"
+        ],
+        "properties": {
+          "orgRole": {
+            "$ref": "#/components/schemas/OrgRole"
           }
         },
         "additionalProperties": false
@@ -10979,6 +12379,11 @@
           "email"
         ],
         "properties": {
+          "displayName": {
+            "type": "string",
+            "description": "The name to suggest when they accept, where they can change it. Up to 100 characters.",
+            "example": "Grace Hopper"
+          },
           "email": {
             "type": "string",
             "example": "grace@example.com"
@@ -11350,6 +12755,14 @@
           "member"
         ]
       },
+      "GroupState": {
+        "type": "string",
+        "description": "Whether a group is archived, as a filter.",
+        "enum": [
+          "active",
+          "archived"
+        ]
+      },
       "GroupSummary": {
         "type": "object",
         "description": "A group as listed.",
@@ -11625,6 +13038,208 @@
           }
         }
       },
+      "ImportColumn": {
+        "type": "string",
+        "description": "A column Beacon imports.",
+        "enum": [
+          "email",
+          "name",
+          "title",
+          "department",
+          "location",
+          "managerEmail",
+          "role"
+        ]
+      },
+      "ImportCounts": {
+        "type": "object",
+        "description": "How many rows have each outcome.",
+        "required": [
+          "create",
+          "update",
+          "unchanged",
+          "problem"
+        ],
+        "properties": {
+          "create": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "problem": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "update": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ImportOutcome": {
+        "type": "string",
+        "description": "What would happen to a row.",
+        "enum": [
+          "create",
+          "update",
+          "unchanged",
+          "problem"
+        ]
+      },
+      "ImportPeopleRequest": {
+        "type": "object",
+        "description": "A file to import.",
+        "required": [
+          "csv"
+        ],
+        "properties": {
+          "csv": {
+            "type": "string",
+            "description": "The CSV file's text: UTF-8, at most 1 MiB, with a header row.",
+            "example": "email,name,title\nada@example.com,Ada Lovelace,Analyst\n"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImportPreview": {
+        "type": "object",
+        "description": "What importing a file would do: every row, in the file's order.",
+        "required": [
+          "rows",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ImportCounts"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            }
+          }
+        }
+      },
+      "ImportProblem": {
+        "type": "object",
+        "description": "Something in a row that must be fixed.",
+        "required": [
+          "column",
+          "message"
+        ],
+        "properties": {
+          "column": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImportColumn",
+                "description": "The cell at fault; `null` for the row as a whole."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportResult": {
+        "type": "object",
+        "description": "What an import did.",
+        "required": [
+          "rows",
+          "counts",
+          "invitesSent",
+          "resultCsv"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ImportCounts"
+          },
+          "invitesSent": {
+            "type": "integer",
+            "description": "Invite links sent: one per new person, and per invited person given a new link.",
+            "minimum": 0
+          },
+          "resultCsv": {
+            "type": "string",
+            "description": "The result file, CSV: each row's email, name and result, and the new invite links with\nwhen they expire. The links are nowhere else: Beacon keeps only their fingerprints."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            }
+          }
+        }
+      },
+      "ImportRow": {
+        "type": "object",
+        "description": "A row of the file, and what importing it would do.",
+        "required": [
+          "line",
+          "email",
+          "name",
+          "outcome",
+          "changes",
+          "newLink",
+          "problems",
+          "notes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportColumn"
+            },
+            "description": "What it sets on someone new, or changes on someone already in Beacon."
+          },
+          "email": {
+            "type": "string",
+            "description": "As the file gives it.",
+            "example": "ada@example.com"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The file's line where the row starts (the header is line 1).",
+            "example": 2,
+            "minimum": 1
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the row gives, or the person's own.",
+            "example": "Ada Lovelace"
+          },
+          "newLink": {
+            "type": "boolean",
+            "description": "Whether they get a new invite link: everyone new, and invited people whose role changes\nor whose link no longer works."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the row says that's left as it is, and why."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ImportOutcome"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportProblem"
+            }
+          }
+        }
+      },
       "Invite": {
         "type": "object",
         "description": "A pending invite.",
@@ -11683,9 +13298,18 @@
         "description": "What an invite link is for, shown before accepting.",
         "required": [
           "orgName",
-          "email"
+          "email",
+          "displayName"
         ],
         "properties": {
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name given when they were invited, to suggest; `null` if none was.",
+            "example": "Grace Hopper"
+          },
           "email": {
             "type": "string",
             "example": "grace@example.com"
@@ -12597,6 +14221,38 @@
           "viewerCanPublish": {
             "type": "boolean",
             "description": "Whether the caller may publish announcements (organisation owners and admins), so clients\nknow whether to offer it on the caller's own posts in the company group."
+          }
+        }
+      },
+      "PersonInvite": {
+        "type": "object",
+        "description": "An invited person's latest invite.",
+        "required": [
+          "id",
+          "invitedBy",
+          "createdAt",
+          "expiresAt",
+          "usable"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invitedBy": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "usable": {
+            "type": "boolean",
+            "description": "Whether the link still works: false once it has expired, its sender was deactivated, or its\nsender no longer holds a role that may send it (an admin link from someone no longer an\nowner)."
           }
         }
       },
@@ -14958,6 +16614,7 @@
         "description": "Whether an account can be used.",
         "enum": [
           "active",
+          "invited",
           "deactivated"
         ]
       },
@@ -15160,7 +16817,7 @@
     },
     {
       "name": "admin",
-      "description": "Running the organisation: sample data, for owners, and the audit log, for owners and admins."
+      "description": "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy) and the audit log, for owners and admins, and sample data, for owners."
     }
   ]
 }

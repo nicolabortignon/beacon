@@ -6,7 +6,7 @@ use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::ApiError;
 use crate::invites::InviteRole;
 use crate::moderation::{ContentKind, ModerationScope};
-use crate::users::OrgRole;
+use crate::users::{OrgRole, UserStatus};
 
 /// Whether `actor` may invite people, see pending invites and revoke them.
 pub fn can_manage_invites(actor: OrgRole) -> bool {
@@ -49,6 +49,108 @@ pub fn can_see_org_chart(actor: OrgRole) -> bool {
     }
 }
 
+// People (Enif's admin console). Owners and admins run it; only owners touch the owner role, and
+// the organisation always keeps an active owner.
+
+/// Whether `actor` may use the admin console for people: list everyone, whatever their status,
+/// and change roles and statuses as the rules below allow.
+pub fn can_manage_people(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
+/// Moving someone from organisation role `from` to `to`: owners and admins move people between
+/// member and admin (themselves included); only owners make someone an owner or change an
+/// owner's role. Not changing the role is allowed to whoever manages people. (Whether an owner
+/// would be left is [`keep_an_owner`]'s question.)
+pub fn change_org_role(actor: OrgRole, from: OrgRole, to: OrgRole) -> Decision {
+    allow_if(
+        can_manage_people(actor),
+        "Only owners and admins can change roles.",
+    )?;
+    let touches_owner = from != to && (from == OrgRole::Owner || to == OrgRole::Owner);
+    allow_if(
+        !touches_owner || actor == OrgRole::Owner,
+        "Only owners can make someone an owner or change an owner's role.",
+    )?;
+    // An admin sees an owner's row but may not act on it, even to set the role it has.
+    allow_if(
+        from != OrgRole::Owner || actor == OrgRole::Owner,
+        "Only owners can make someone an owner or change an owner's role.",
+    )
+}
+
+/// Deactivating someone whose role is `target` (`is_self` when it's the actor): owners
+/// deactivate anyone, admins everyone but owners, and nobody deactivates themselves, so the
+/// console can't lock out the person using it. (The last owner is covered twice: only an owner
+/// deactivates an owner, and never themselves; [`keep_an_owner`] checks anyway.)
+pub fn deactivate_person(actor: OrgRole, target: OrgRole, is_self: bool) -> Decision {
+    allow_if(
+        can_manage_people(actor),
+        "Only owners and admins can deactivate people.",
+    )?;
+    allow_if(
+        !is_self,
+        "You can't deactivate yourself. Ask another owner or admin.",
+    )?;
+    allow_if(
+        target != OrgRole::Owner || actor == OrgRole::Owner,
+        "Only owners can deactivate or reactivate an owner.",
+    )
+}
+
+/// Reactivating someone whose role is `target`: whoever could have deactivated them.
+pub fn reactivate_person(actor: OrgRole, target: OrgRole) -> Decision {
+    allow_if(
+        can_manage_people(actor),
+        "Only owners and admins can reactivate people.",
+    )?;
+    allow_if(
+        target != OrgRole::Owner || actor == OrgRole::Owner,
+        "Only owners can deactivate or reactivate an owner.",
+    )
+}
+
+/// An active person moving from organisation role `from` to `to` (`None`: deactivated), when
+/// the organisation has `other_owners` other active owners. The organisation always keeps one.
+pub fn keep_an_owner(from: OrgRole, to: Option<OrgRole>, other_owners: i64) -> Decision {
+    let loses_an_owner = from == OrgRole::Owner && to != Some(OrgRole::Owner);
+    if loses_an_owner && other_owners == 0 {
+        Err(Denied::LastOwner)
+    } else {
+        Ok(())
+    }
+}
+
+/// What an import may change about someone already in Beacon (Enif part 2, decision 14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportScope {
+    /// Nothing: deactivated people (reactivated first, one at a time) and sample people.
+    Nothing,
+    /// The organisation's facts: job title, department, location and manager. Active people's
+    /// names are their own, and their roles and status change one at a time from the list.
+    Directory,
+    /// Everything an invite sets (name, role) and the organisation's facts: invited people, who
+    /// haven't joined.
+    Everything,
+}
+
+/// What an import may change about someone with `status` (`is_sample`: made-up sample people).
+pub fn import_scope(status: UserStatus, is_sample: bool) -> ImportScope {
+    match status {
+        _ if is_sample => ImportScope::Nothing,
+        UserStatus::Invited => ImportScope::Everything,
+        UserStatus::Active => ImportScope::Directory,
+        UserStatus::Deactivated => ImportScope::Nothing,
+    }
+}
+
+/// Whether `actor` may change an invited person's invite from role `from` to `to`, or give them a
+/// new link (`from == to`): whoever may send both, so only owners touch an admin's invite, as
+/// with renewing and revoking one.
+pub fn can_reinvite_as(actor: OrgRole, from: InviteRole, to: InviteRole) -> bool {
+    can_invite_as(actor, from) && can_invite_as(actor, to)
+}
+
 // Groups and posts.
 //
 // Each rule answers for one person and one group. Someone who can't see the group always gets
@@ -82,6 +184,8 @@ pub enum Denied {
     AnnouncementEnded,
     /// [`MAX_LIVE_ANNOUNCEMENTS`] announcements are live already: `409 announcement_limit`.
     AnnouncementLimit,
+    /// It would leave the organisation without an active owner: `409 last_owner`.
+    LastOwner,
     /// The person has [`MAX_SAVED`] saved posts already: `409 saved_limit`.
     SavedLimit,
 }
@@ -102,6 +206,7 @@ impl From<Denied> for ApiError {
             Denied::PollClosed => Self::PollClosed,
             Denied::AnnouncementEnded => Self::AnnouncementEnded,
             Denied::AnnouncementLimit => Self::AnnouncementLimit,
+            Denied::LastOwner => Self::LastOwner,
             Denied::SavedLimit => Self::SavedLimit,
         }
     }
@@ -215,6 +320,14 @@ pub fn change_privacy(
     has_posts: bool,
 ) -> Decision {
     edit_group(group, actor)?;
+    privacy_move(group, to, has_posts)
+}
+
+/// Whether a group may move from its privacy to `to`, whoever asks: more private always; less
+/// private only while it has no posts (`has_posts`), which were written for the smaller
+/// audience. The company group stays open. [`change_privacy`] and [`oversee_privacy`] both use
+/// it, so oversight moves privacy by exactly the group admins' rule.
+fn privacy_move(group: &GroupFacts, to: GroupPrivacy, has_posts: bool) -> Decision {
     if to == group.privacy {
         Ok(())
     } else if group.is_company {
@@ -224,6 +337,71 @@ pub fn change_privacy(
     } else {
         Ok(())
     }
+}
+
+// Groups oversight (Fomalhaut's admin console). Owners and admins list every group and act on it
+// within the group rules. A secret group they aren't in stays hidden, as everywhere: the console
+// shows that it exists, when it was created, whether it's archived, how many active admins it has
+// and whether anyone is left to appoint, never its name, content or member count. (The audit log
+// shows them its membership changes, but joining an open group and leaving aren't audited, so the
+// console's admin counts say a little more than the log.) The one thing they may do there is have
+// an admin appointed when it has none; the audit log then names the member Beacon picked, so it
+// reveals one member to owners and admins, on purpose: they must know who holds admin power.
+
+const OVERSEERS: &str = "Only the organisation's owners and admins can oversee groups.";
+
+/// Whether `actor` may use the admin console for groups: list every group (secret groups they
+/// aren't in without their name or anything written in them) and act on groups as the rules
+/// below allow.
+pub fn can_oversee_groups(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
+/// Appointing a member of `group` as its admin from the console: `named` when the actor names
+/// the member, otherwise Beacon picks the active member there longest; `has_active_admin` when
+/// the group has one. In a group they can see, they may name anyone (or, without an active
+/// admin, leave it to Beacon). In a secret group they aren't in they can't see who's there, so
+/// only Beacon picks, and only while nobody runs it. Never the company group, whose admins follow
+/// organisation roles.
+pub fn appoint_group_admin(
+    group: &GroupFacts,
+    actor: &Actor,
+    named: bool,
+    has_active_admin: bool,
+) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    if see_group(group, actor).is_err() {
+        allow_if(
+            !named,
+            "You can't see who's in this secret group. Leave the member out, and Beacon \
+             appoints the one who has been in it longest.",
+        )?;
+        allow_if(
+            !has_active_admin,
+            "This secret group has an admin, who runs it.",
+        )?;
+    }
+    if group.is_company {
+        Err(Denied::CompanyGroup(
+            "The company group's admins are the organisation's owners and admins.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Moving `group` from its privacy to `to` from the console: a group the actor can see (a secret
+/// group they aren't in is `NotFound`, as everywhere), by the group admins' own rule
+/// ([`privacy_move`]), so oversight is no way around it.
+pub fn oversee_privacy(
+    group: &GroupFacts,
+    actor: &Actor,
+    to: GroupPrivacy,
+    has_posts: bool,
+) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    see_group(group, actor)?;
+    privacy_move(group, to, has_posts)
 }
 
 const ARCHIVERS: &str = "Only the group's admins, and the organisation's owners and admins, can \
@@ -945,6 +1123,41 @@ mod tests {
     const ROLES: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
 
     #[test]
+    fn imports_change_what_each_status_allows() {
+        use ImportScope::*;
+        assert_eq!(import_scope(UserStatus::Invited, false), Everything);
+        assert_eq!(import_scope(UserStatus::Active, false), Directory);
+        assert_eq!(import_scope(UserStatus::Deactivated, false), Nothing);
+        for status in [
+            UserStatus::Invited,
+            UserStatus::Active,
+            UserStatus::Deactivated,
+        ] {
+            assert_eq!(import_scope(status, true), Nothing, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn only_owners_touch_an_invited_admins_invite() {
+        use InviteRole::{Admin, Member};
+        let pairs = [
+            (Member, Member),
+            (Member, Admin),
+            (Admin, Member),
+            (Admin, Admin),
+        ];
+        let allowed = |actor| -> Vec<(InviteRole, InviteRole)> {
+            pairs
+                .into_iter()
+                .filter(|(from, to)| can_reinvite_as(actor, *from, *to))
+                .collect()
+        };
+        assert_eq!(allowed(OrgRole::Owner), pairs);
+        assert_eq!(allowed(OrgRole::Admin), [(Member, Member)]);
+        assert_eq!(allowed(OrgRole::Member), []);
+    }
+
+    #[test]
     fn everyone_sees_the_org_chart() {
         let allowed: Vec<OrgRole> = ROLES
             .into_iter()
@@ -1029,6 +1242,131 @@ mod tests {
             assert_eq!(invites_someone, can_manage_invites(actor), "{actor:?}");
         }
     }
+
+    #[test]
+    fn owners_and_admins_manage_people() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_manage_people(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
+    }
+
+    /// `O`, `A`, `M`: may move someone to owner, admin or member; `.`: may not; `=`: no change,
+    /// which the rule allows to whoever manages people.
+    fn role_moves(actor: OrgRole, from: OrgRole) -> String {
+        ROLES
+            .into_iter()
+            .map(|to| match (change_org_role(actor, from, to), to) {
+                (Ok(()), _) if to == from => '=',
+                (Ok(()), OrgRole::Owner) => 'O',
+                (Ok(()), OrgRole::Admin) => 'A',
+                (Ok(()), OrgRole::Member) => 'M',
+                (Err(_), _) => '.',
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_owners_grant_or_remove_the_owner_role() {
+        let table: Vec<(OrgRole, [String; 3])> = ROLES
+            .into_iter()
+            .map(|actor| (actor, ROLES.map(|from| role_moves(actor, from))))
+            .collect();
+
+        // For each actor, moves from an owner, an admin and a member, to owner, admin, member.
+        assert_eq!(
+            table,
+            [
+                (OrgRole::Owner, ["=AM".into(), "O=M".into(), "OA=".into()]),
+                (OrgRole::Admin, ["...".into(), ".=M".into(), ".A=".into()]),
+                (OrgRole::Member, ["...".into(), "...".into(), "...".into()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn owners_deactivate_anyone_but_themselves_and_admins_everyone_but_owners() {
+        let table: Vec<(OrgRole, [bool; 3], [bool; 3])> = ROLES
+            .into_iter()
+            .map(|actor| {
+                (
+                    actor,
+                    ROLES.map(|target| deactivate_person(actor, target, false).is_ok()),
+                    ROLES.map(|target| deactivate_person(actor, target, true).is_ok()),
+                )
+            })
+            .collect();
+
+        // Others, then themselves: an owner, an admin, a member.
+        assert_eq!(
+            table,
+            [
+                (OrgRole::Owner, [true, true, true], [false, false, false]),
+                (OrgRole::Admin, [false, true, true], [false, false, false]),
+                (
+                    OrgRole::Member,
+                    [false, false, false],
+                    [false, false, false]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn reactivating_follows_deactivating() {
+        for actor in ROLES {
+            for target in ROLES {
+                assert_eq!(
+                    reactivate_person(actor, target).is_ok(),
+                    deactivate_person(actor, target, false).is_ok(),
+                    "{actor:?} reactivating {target:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn denials_say_why() {
+        assert_eq!(
+            deactivate_person(OrgRole::Owner, OrgRole::Member, true),
+            Err(Denied::Forbidden(
+                "You can't deactivate yourself. Ask another owner or admin."
+            ))
+        );
+        assert_eq!(
+            change_org_role(OrgRole::Admin, OrgRole::Member, OrgRole::Owner),
+            Err(Denied::Forbidden(
+                "Only owners can make someone an owner or change an owner's role."
+            ))
+        );
+        assert_eq!(
+            deactivate_person(OrgRole::Admin, OrgRole::Owner, false),
+            Err(Denied::Forbidden(
+                "Only owners can deactivate or reactivate an owner."
+            ))
+        );
+    }
+
+    #[test]
+    fn the_organisation_keeps_an_owner() {
+        use OrgRole::{Admin, Member, Owner};
+        // Losing an owner needs another one.
+        assert_eq!(keep_an_owner(Owner, Some(Admin), 0), Err(Denied::LastOwner));
+        assert_eq!(
+            keep_an_owner(Owner, Some(Member), 0),
+            Err(Denied::LastOwner)
+        );
+        assert_eq!(keep_an_owner(Owner, None, 0), Err(Denied::LastOwner));
+        assert_eq!(keep_an_owner(Owner, Some(Member), 1), Ok(()));
+        assert_eq!(keep_an_owner(Owner, None, 2), Ok(()));
+        // Nothing else loses one.
+        assert_eq!(keep_an_owner(Owner, Some(Owner), 0), Ok(()));
+        assert_eq!(keep_an_owner(Admin, Some(Owner), 0), Ok(()));
+        assert_eq!(keep_an_owner(Admin, None, 0), Ok(()));
+        assert_eq!(keep_an_owner(Member, Some(Admin), 0), Ok(()));
+    }
 }
 
 #[cfg(test)]
@@ -1078,6 +1416,7 @@ mod group_tests {
             Err(Denied::PollClosed) => 'X',
             Err(Denied::AnnouncementEnded) => 'E',
             Err(Denied::AnnouncementLimit) => 'M',
+            Err(Denied::LastOwner) => 'O',
             Err(Denied::SavedLimit) => 'S',
         }
     }
@@ -1789,6 +2128,187 @@ mod group_tests {
         }
     }
 
+    // Groups oversight (Fomalhaut).
+
+    #[test]
+    fn owners_and_admins_oversee_groups() {
+        let allowed: Vec<OrgRole> = EVERYONE
+            .into_iter()
+            .filter(|role| can_oversee_groups(*role))
+            .collect();
+
+        assert_eq!(allowed, ORG_ADMINS);
+    }
+
+    #[test]
+    fn members_appoint_nobody_from_the_console() {
+        for named in [true, false] {
+            for has_active_admin in [true, false] {
+                check(
+                    |g, a| appoint_group_admin(g, a, named, has_active_admin),
+                    &ANY_POSTING,
+                    &[OrgRole::Member],
+                    [
+                        ("open", "F F F F"),
+                        ("open archived", "F F F F"),
+                        ("closed", "F F F F"),
+                        ("closed archived", "F F F F"),
+                        ("secret", "F F F F"),
+                        ("secret archived", "F F F F"),
+                        ("company", "F F F F"),
+                        ("company archived", "F F F F"),
+                    ],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn org_admins_name_a_new_admin_in_groups_they_can_see() {
+        // Named, whether or not the group has an admin already.
+        for has_active_admin in [true, false] {
+            check(
+                |g, a| appoint_group_admin(g, a, true, has_active_admin),
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y F"),
+                    ("secret archived", "Y Y Y F"),
+                    ("company", "C C C C"),
+                    ("company archived", "C C C C"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn beacon_picks_the_new_admin_of_secret_groups_only_when_nobody_runs_them() {
+        // Without naming anyone. Whether it's needed in a visible group (a group with an admin
+        // needs a name) is the request's question, not a permission.
+        check(
+            |g, a| appoint_group_admin(g, a, false, true),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y F"),
+                ("secret archived", "Y Y Y F"),
+                ("company", "C C C C"),
+                ("company archived", "C C C C"),
+            ],
+        );
+        check(
+            |g, a| appoint_group_admin(g, a, false, false),
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "C C C C"),
+                ("company archived", "C C C C"),
+            ],
+        );
+    }
+
+    #[test]
+    fn org_admins_change_the_privacy_of_groups_they_can_see() {
+        for to in [
+            GroupPrivacy::Open,
+            GroupPrivacy::Closed,
+            GroupPrivacy::Secret,
+        ] {
+            check(
+                |g, a| match oversee_privacy(g, a, to, false) {
+                    // Only the permission matters here; the move is checked below.
+                    Err(Denied::CompanyGroup(_)) => Ok(()),
+                    decision => decision,
+                },
+                &ANY_POSTING,
+                &ORG_ADMINS,
+                [
+                    ("open", "Y Y Y Y"),
+                    ("open archived", "Y Y Y Y"),
+                    ("closed", "Y Y Y Y"),
+                    ("closed archived", "Y Y Y Y"),
+                    ("secret", "Y Y Y N"),
+                    ("secret archived", "Y Y Y N"),
+                    ("company", "Y Y Y Y"),
+                    ("company archived", "Y Y Y Y"),
+                ],
+            );
+            check(
+                |g, a| oversee_privacy(g, a, to, false),
+                &ANY_POSTING,
+                &[OrgRole::Member],
+                [
+                    ("open", "F F F F"),
+                    ("open archived", "F F F F"),
+                    ("closed", "F F F F"),
+                    ("closed archived", "F F F F"),
+                    ("secret", "F F F F"),
+                    ("secret archived", "F F F F"),
+                    ("company", "F F F F"),
+                    ("company archived", "F F F F"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn oversight_moves_privacy_by_the_group_admins_rule() {
+        // The same moves a group's own admin may make, no more: widening only without posts, and
+        // the company group stays open.
+        let group_admin = |org_role| Actor {
+            org_role,
+            group_role: Some(GroupRole::Admin),
+        };
+        let overseer = Actor {
+            org_role: OrgRole::Admin,
+            group_role: None,
+        };
+        for kind in ["open", "closed", "secret", "company"] {
+            let group = group(kind, GroupPosting::Members);
+            for to in [
+                GroupPrivacy::Open,
+                GroupPrivacy::Closed,
+                GroupPrivacy::Secret,
+            ] {
+                for has_posts in [false, true] {
+                    let theirs =
+                        change_privacy(&group, &group_admin(OrgRole::Member), to, has_posts);
+                    let as_member =
+                        oversee_privacy(&group, &group_admin(OrgRole::Admin), to, has_posts);
+                    assert_eq!(theirs, as_member, "{kind} to {to:?}, posts {has_posts}");
+                    if group.privacy != GroupPrivacy::Secret {
+                        let outside = oversee_privacy(&group, &overseer, to, has_posts);
+                        assert_eq!(theirs, outside, "{kind} to {to:?}, posts {has_posts}");
+                    }
+                }
+            }
+        }
+        let secret = group("secret", GroupPosting::Members);
+        assert_eq!(
+            letter(oversee_privacy(
+                &secret,
+                &overseer,
+                GroupPrivacy::Open,
+                false
+            )),
+            'N'
+        );
+    }
+
     #[test]
     fn groups_keep_at_least_one_admin() {
         use GroupRole::{Admin, Member, Moderator};
@@ -2416,6 +2936,7 @@ mod group_tests {
             (Denied::PinLimit, StatusCode::CONFLICT, "pin_limit"),
             (Denied::PollClosed, StatusCode::CONFLICT, "poll_closed"),
             (Denied::SavedLimit, StatusCode::CONFLICT, "saved_limit"),
+            (Denied::LastOwner, StatusCode::CONFLICT, "last_owner"),
         ];
         for (denied, status, code) in answers {
             let problem = ApiError::from(denied).problem();

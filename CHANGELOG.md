@@ -16,6 +16,69 @@ Reporting and moderation arrive on the server (Eltanin, part 1 of 2): people can
 - A new realtime event, `message.deleted`, tells the people in a conversation who saw a chat message that it was deleted, when and whether a moderator removed it, so the apps can show its tombstone in place: for now, when a moderator removes it. Removed posts and comments send `post.deleted` and `comment.deleted`, as deletions do.
 - `@beacon/core` has the reporting and moderation types, the reasons in words (with a line under each, ready for a radio group), where to send a report, whether to offer reporting, and the note rules.
 
+## [0.0.41] - 2027-01-02
+
+Import people from a spreadsheet: preview every row, then invite and update everyone at once (Enif, part 2 of 2).
+
+### Added
+- Admin › People › Import people: choose or drop a CSV file (up to 3,000 people and 1 MiB; a template is there to download) and see what importing it would do, row by row, before anything changes: who's new, who would be updated and how, who's unchanged, and each problem to fix, with its line in the file, such as a missing email address, a manager nobody has, or a reporting loop. Nothing is imported until every row can be.
+- Importing invites everyone new, with the name, job title, department, location, manager and role the file gives (only owners import admins), and updates the job title, department, location and manager of people already in Beacon. People who have joined keep their own name and their role; deactivated people are left alone; blank cells change nothing. Importing the same file again changes nothing.
+- The results download as a CSV file with each new person's invite link, shown once, as Beacon keeps only a fingerprint of each. Cells a spreadsheet would run as a formula are written as plain text.
+- Each import is recorded in the audit log ("Imported people", with its counts), with every invite it sends and every profile it changes; imports are limited to 10 an hour. New API: `POST /admin/people/import/preview` and `POST /admin/people/import`.
+
+### Changed
+- Sending and revoking an invite now wait for any change to people in progress, such as an import, instead of running alongside it.
+- In the audit log, "Updated their profile" now reads "Updated a profile", since an import updates other people's.
+
+## [0.0.40] - 2027-01-02
+
+Admin › Groups: owners and admins see every group, give groups nobody runs any more a new admin, archive groups and make them more private (Fomalhaut, part 1 of 3).
+
+### Added
+- Admin › Groups lists every group in the organisation by name: its privacy, whether it's active or archived, how many active members and admins it has, when its latest post was written and when it was created. Search by name, filter by privacy, by state and to groups without an admin (kept in the page's address, so a filtered list can be shared), and show more a page at a time.
+- Groups nobody runs any more, because their only admin was deactivated, show "No admin", and the page says how many there are, with a button to show them. Owners and admins appoint one of a group's members as its admin, in any group they can see, to replace an admin who left or add another. The company group is left out: its admins are always the organisation's owners and admins.
+- Secret groups stay private. A secret group you aren't in is listed as "Secret group you're not in", after the other groups, with when it was created, whether it's archived and how many admins it has, but not its name, how many members it has or when it was last posted in; searching never finds it. That's a little more than the audit log showed (an admin leaving a group isn't recorded there), so the page can find secret groups nobody runs. When such a group has no admin, you can still have one appointed: Beacon makes the member who has been in it longest an admin (a moderator first, if there is one), without showing you who's in it. The audit log then names who was appointed, as it names everyone given a role in a secret group, so this reveals one of its members to owners and admins: on purpose, since they must know who holds admin powers. Doing it again would mean deactivating that person first, which is recorded under your name.
+- Changing a group's privacy from Admin follows the same rule as for the group's own admins: a group can always become more private, and less private only while it has no posts, since they were written for a smaller audience. Making a group secret cancels its pending requests to join, and if you aren't in it, you're told first that it will go out of your sight. Archiving and unarchiving ask first, as on the group's page.
+- Appointing admins and changing privacy are recorded in the audit log ("Appointed a group admin"; a privacy change with what it was and what it became), and are limited to 60 a minute per owner or admin. When Beacon can't be reached, archiving and unarchiving offer "Try again" from their message. New API: `GET /admin/groups`, `POST /admin/groups/{id}/admins` and `PUT /admin/groups/{id}/privacy`.
+
+### Fixed
+- Archiving or unarchiving a group now goes by the person's role as it is when the change is made, not as their sign-in knew it when the request arrived: an organisation admin demoted or deactivated while the request waited can no longer archive someone else's group.
+- Joining a closed group does the same: an organisation owner or admin demoted while their request waited now asks to join, as everyone else does, instead of joining straight away.
+
+## [0.0.39] - 2027-01-02
+
+In the app, the results of what you do show as a short message at the bottom, with Try again where it helps; and group chats show who's in them, on the web and in the app.
+
+### Changed
+- In the mobile app, what became of an action now shows as a short message at the bottom of the screen, in the same words as on the web, where it used to open a box you had to dismiss, or say nothing you could see. Confirmations, such as "Post deleted.", "Post pinned.", "You joined Marketing.", "Signed out of iPhone." or "Profile saved.", close themselves after 5 seconds; a failure stays until you close it, with "Try again" when Beacon couldn't be reached or ran into a problem, and no button when Beacon refused (a group already has 3 pinned posts, say), since trying again wouldn't change the answer. This covers pinning, deleting, saving, following and muting posts; reacting; copying, editing and deleting comments; links that won't open; joining, asking to join, cancelling a request, leaving, archiving and unarchiving a group; changing members' roles and removing members; approving and declining requests to join; marking all notifications as read; signing devices out; ending and unpublishing announcements and acknowledging them; starting a chat from a profile; and saving your profile, a group's settings, a new group, an announcement or a post, whose message shows once the post editor has closed. On a post's page the messages sit above the comment bar, and above the keyboard while you type. Signing out, or your session ending, clears them, so nothing is left for the next person. Questions that need an answer, such as "Delete this post?", are still asked in a box.
+- In the chat list, on the web and in the mobile app, a group conversation now shows the avatars of two of its members, overlapping, with "+17" (or however many more there are) under them, in place of one grey circle with the group's initials. The count is of everyone in the group, not only the few people the list knows by name. The avatars take the same space as a one-to-one's, so names still line up down the list, and one-to-one conversations look as before. Screen readers skip the avatars, since the row already names the group; in the mobile app the row now also says how many people are in it ("Design team, 20 people, 3 unread").
+
+## [0.0.38] - 2027-01-02
+
+Admin › People: owners and admins see everyone, invite colleagues, change roles, and deactivate people who leave (Enif, part 1 of 2; CSV import comes next).
+
+### Added
+- Admin › People lists everyone in the organisation, whatever their status (active, invited or deactivated), by name: their email address, job title, department, role, status and when they last used Beacon. Search by name, email, job title or department, filter by status and role (kept in the page's address, so a filtered list can be shared), and show more a page at a time.
+- Changing roles: owners and admins move people between member and admin, themselves included; only owners make someone an owner or change an owner's role. The organisation always keeps at least one owner, so the only owner is told how to hand on ownership: make someone else an owner first, then change their own role. An invite link carries its sender's authority: when an owner stops being one, the admin invite links they sent stop working.
+- Deactivating someone who leaves signs them out on every device at once (web and mobile, live connections included) and stops them signing in. Their posts, comments and messages stay, under their name; they leave the directory, search, mentions, the chat pickers and the org chart, and people who reported to them keep them as manager (the org chart shows those people at the top). Invites they sent stop working, and group chats they were the last active admin of get a new one. Nobody can deactivate themselves, and only owners deactivate owners. Reactivating lets them sign in again with their existing password.
+- Invited people are people now: inviting someone creates them, with the status Invited, and accepting the link turns them into an active account. Invites can carry a name, which the invite page suggests. From the list, an invited person can get a new link (their old one stops working; links are shown once, as Beacon keeps only a fingerprint of each) or have their invite revoked, which removes them. Inviting someone again whose link expired gives them a new one.
+- Every role change, deactivation, reactivation, new link and revoked invite is recorded in the audit log, and changes to people are limited to 60 a minute per owner or admin. When Beacon can't be reached, deactivating, reactivating and revoking an invite offer "Try again" from their message. New API: `GET /admin/people`, `PUT /admin/people/{id}/role`, `POST /admin/people/{id}/deactivate` and `/reactivate`, and `POST` and `DELETE /admin/people/{id}/invite`, with the error code `last_owner`.
+
+### Fixed
+- The Admin pages' navigation no longer widens the page on narrow screens: it's now Spectrum 2 tabs, which fold into a menu when they don't fit, instead of links that ran off the edge below about 400px. It no longer shifts as the current page's name turns bold.
+- Admin › People no longer shows invites in a table of fixed height that scrolled inside the page, with email addresses cut short beside an empty Actions column: the new list grows with the page, and its actions sit in a narrow column aligned with their header.
+
+## [0.0.37] - 2027-01-02
+
+Photos and link-preview images are now read in a separate, limited process, so a decoder bug set off by a hostile image meets that process's limits instead of running inside the server.
+
+### Changed
+- Every image is now read and decoded by `beacon-media-worker`, a small program the server starts for each image: uploaded photos, GIFs and link-preview images alike, their headers included. It starts with nothing in its environment (no settings, no database password) and no open files but its input and output, with limits on memory, CPU time and how long it runs, and no core dumps. On Linux it also can't grow files or start processes, and can't look into the server or other workers. If an image makes it crash, hang or go over a limit, the upload is refused with "This image couldn't be processed. Try another file." (or "This image takes too long to process. Try a smaller one."), the preview goes without its image, and the server carries on. It isn't a full sandbox yet: it runs as the same user as the server, so a worker taken over by a decoder bug could still read, delete or empty media files, signal the server, run another program and reach the network.
+- The server checks the worker before it starts listening, and refuses to start if it's missing, if others can change its file, or if it could read the environment of the container's first process. The worker lives next to the server (`/app/beacon-media-worker` in the image); `BEACON_MEDIA_WORKER` points elsewhere and `BEACON_MEDIA_WORKER_MEMORY_MB` (passed on by both Docker stacks) caps its memory, 1024 MiB by default.
+- Every `beacon-server` command, the health check included, now keeps its process out of reach of other processes of its user on Linux, so its environment can't be read through `/proc`. A passing health check says so in Docker's health log.
+- Both Docker stacks now run Beacon without `init: true`, so the server is its container's first process. If you run Beacon from a compose file of your own, remove `init: true` from its service, or Beacon refuses to start. The NAS stack files are now version 3: run `scripts/deploy-nas.sh` to install them, and the auto-updater waits until you do.
+- Uploaded photos are no longer read into the server's memory: the worker reads the file itself.
+
 ## [0.0.36] - 2027-01-02
 
 The mobile app's building blocks take more after Spectrum 2: a blue progress circle and bar, toasts that confirm or offer Try again, a picker for choosing from a list, switches you can turn on from anywhere on their row, and overlapping avatars.

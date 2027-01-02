@@ -32,18 +32,17 @@ import {
   toastActionColors,
   toastBottomOffset,
   toastColors,
+  toastControls,
   toastGlyph,
   type Toast,
-  type ToastOptions,
-  type ToastVariant,
+  type ToastControls,
 } from './toastModel';
 
 /** Shows a toast and returns a function that closes it. */
-export type ShowToast = (variant: ToastVariant, message: string, options?: ToastOptions) => () => void;
+export type ShowToast = ToastControls['showToast'];
 
-interface ToastContextValue {
+interface ToastContextValue extends ToastControls {
   readonly queue: ToastQueue;
-  readonly showToast: ShowToast;
   readonly setBottomInset: (id: symbol, height: number | null) => void;
 }
 
@@ -67,7 +66,7 @@ export function ToastProvider({ children, insets }: ToastProviderProps) {
   const value = useMemo<ToastContextValue>(
     () => ({
       queue,
-      showToast: (variant, message, options) => queue.add(variant, message, options),
+      ...toastControls(queue),
       setBottomInset: (id, height) =>
         setDocked((current) => {
           if (height === null ? !current.has(id) : current.get(id) === height) return current;
@@ -114,6 +113,13 @@ export function useShowToast(): ShowToast {
   const context = useContext(ToastContext);
   if (context === null) throw new Error('useShowToast needs a ToastProvider above it');
   return context.showToast;
+}
+
+/** Closes every toast, shown or waiting: call it when the person signs out, so none is left for the next. */
+export function useClearToasts(): () => void {
+  const context = useContext(ToastContext);
+  if (context === null) throw new Error('useClearToasts needs a ToastProvider above it');
+  return context.clearToasts;
 }
 
 /**

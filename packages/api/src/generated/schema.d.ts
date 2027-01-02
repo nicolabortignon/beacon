@@ -68,6 +68,239 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Groups
+         * @description Every group in the organisation, for owners and admins: by name, a page at a time, filtered
+         *     by privacy, state, whether it has an active admin and a search of names. Secret groups the
+         *     caller isn't in are listed without their name or last post, after the others, and never match
+         *     a search.
+         */
+        get: operations["listAdminGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/groups/{id}/admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Appoint a group admin
+         * @description Makes a member of a group its admin. In a group the caller can see, they name an active
+         *     member (`userId`); in a group without an active admin they may leave it out, and the member
+         *     there longest (a moderator first) is appointed. In a secret group the caller isn't in, only
+         *     the latter, and only while it has no active admin. Never the company group. Appointing
+         *     someone already an admin changes nothing.
+         */
+        post: operations["appointGroupAdmin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/groups/{id}/privacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a group's privacy
+         * @description Moves a group the caller can see to another privacy, by the group admins' own rule: it can
+         *     always become more private, and less private only while it has no posts
+         *     (`privacy_widening`). The company group stays open (`company_group`). Making it secret
+         *     cancels its pending requests to join; a caller who isn't a member then sees it as hidden.
+         *     Setting the privacy it has changes nothing.
+         */
+        put: operations["changeGroupPrivacy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * People
+         * @description Everyone in the organisation, whatever their status, for owners and admins: by name (people
+         *     without a name yet by their email address), filtered by status, role and a search, a page at
+         *     a time.
+         */
+        get: operations["listAdminPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/people/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import people
+         * @description Imports a CSV file of people, all of it or nothing: new people are invited (their links are
+         *     in `resultCsv`, and nowhere else), invited people are updated and get a new link when theirs
+         *     must change, and active people's job title, department, location and manager are updated.
+         *     Names of people who have joined, roles and status are never changed. Refuses a file with
+         *     any problem (preview it to see them). Importing the same file again changes nothing. For
+         *     owners and admins; only owners import admins.
+         */
+        post: operations["importPeople"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/people/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an import
+         * @description Reads a CSV file of people and says what importing it would do, row by row: who would be
+         *     invited, who updated and who left as they are, and any problems to fix first, with the
+         *     file's line numbers. Changes nothing. For owners and admins.
+         */
+        post: operations["previewPeopleImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/people/{id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deactivate someone
+         * @description Signs an active person out everywhere and stops them signing in; their content stays, under
+         *     their name. Invites they sent stop working, and group chats they were the last active admin
+         *     of get a new one. Nobody deactivates themselves; only owners deactivate owners.
+         *     Deactivating someone already deactivated changes nothing.
+         */
+        post: operations["deactivatePerson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/people/{id}/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a new invite link
+         * @description For an invited person: a new invite link, valid for 7 days, from the caller. Their previous
+         *     link stops working. Owners renew anyone's invite, admins members' invites.
+         */
+        post: operations["renewInvite"];
+        /**
+         * Revoke an invite and remove the invited person
+         * @description For an invited person: their link stops working, and they're removed, since they never
+         *     joined. Owners revoke anyone's invite, admins members' invites.
+         */
+        delete: operations["revokePersonInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/people/{id}/reactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reactivate someone
+         * @description Lets a deactivated person sign in again, with their existing password; their old sessions
+         *     stay ended. Only owners reactivate owners. Reactivating someone active changes nothing.
+         */
+        post: operations["reactivatePerson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/people/{id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change someone's role
+         * @description Moves an active person between member, admin and owner. Owners and admins move people
+         *     between member and admin; only owners make someone an owner or change an owner's role; the
+         *     organisation always keeps an active owner. Their role in the company group follows. Setting
+         *     the role they have changes nothing.
+         */
+        put: operations["changeOrgRole"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/sample-data": {
         parameters: {
             query?: never;
@@ -1048,8 +1281,10 @@ export interface paths {
         put?: never;
         /**
          * Invite someone
-         * @description Creates an invite and returns its link, valid for 7 days. Owners and admins can invite;
-         *     only owners can invite admins.
+         * @description Creates the invited person and an invite, and returns its link, valid for 7 days. Owners and
+         *     admins can invite; only owners can invite admins. Inviting someone already invited whose link
+         *     no longer works (expired, or its sender was deactivated) gives them a new one. Limited to 60
+         *     changes to people a minute per person.
          */
         post: operations["createInvite"];
         delete?: never;
@@ -1070,8 +1305,8 @@ export interface paths {
         post?: never;
         /**
          * Revoke an invite
-         * @description Stops a pending invite's link from working. Owners revoke any invite, admins invites for
-         *     members.
+         * @description Stops a pending invite's link from working, and removes the invited person, who never joined.
+         *     Owners revoke any invite, admins invites for members.
          */
         delete: operations["revokeInvite"];
         options?: never;
@@ -1090,8 +1325,9 @@ export interface paths {
         put?: never;
         /**
          * Accept an invite
-         * @description Creates the invitee's account with the invite's email and role, puts them in the company
-         *     group, and signs them in: web clients get the session cookie, mobile clients a token.
+         * @description Makes the invited person an active account with the invite's role and the name they enter,
+         *     keeping what was set for them, puts them in the company group, and signs them in: web clients
+         *     get the session cookie, mobile clients a token.
          *     Limited to 10 attempts a minute per IP address and per invite.
          */
         post: operations["acceptInvite"];
@@ -1111,7 +1347,7 @@ export interface paths {
         /**
          * Preview an invite
          * @description The organisation and email address an invite link is for, so the invitee can check before
-         *     creating their account.
+         *     creating their account, and the name they were invited with, if any.
          */
         get: operations["previewInvite"];
         put?: never;
@@ -2118,7 +2354,8 @@ export interface paths {
         };
         /**
          * A person's profile
-         * @description Anyone's profile by ID, with their manager and the people who report to them.
+         * @description Anyone's profile by ID, with their manager and the people who report to them. Invited people
+         *     haven't joined, so they have no profile yet (`404`).
          */
         get: operations["getUser"];
         put?: never;
@@ -2190,6 +2427,117 @@ export interface components {
         /** @description Add sample data. */
         AddSampleDataRequest: {
             people: components["schemas"]["SampleDataSize"];
+        };
+        /** @description A group as the admin console lists it. */
+        AdminGroup: {
+            /**
+             * Format: int64
+             * @description Active admins (in a real group, sample people don't count). 0: nobody runs the group.
+             */
+            adminCount: number;
+            /** Format: date-time */
+            archivedAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            isCompany: boolean;
+            /**
+             * @description A secret group the caller isn't in: no name, member count or last post, and the only thing
+             *     to do is have an admin appointed while it has none.
+             */
+            isHidden: boolean;
+            /** @description Made-up groups from sample data. */
+            isSample: boolean;
+            /**
+             * Format: date-time
+             * @description When the latest post was written; `null` without posts, and for hidden groups.
+             */
+            lastPostAt: string | null;
+            /**
+             * Format: int64
+             * @description Active members; `null` for hidden groups (joining an open group and leaving aren't
+             *     audited, so the count would say more than the audit log does).
+             */
+            memberCount: number | null;
+            /**
+             * @description `null` for a secret group the caller isn't in: they see that it exists, not what it's
+             *     called.
+             * @example Design
+             */
+            name: string | null;
+            privacy: components["schemas"]["GroupPrivacy"];
+            viewer: components["schemas"]["AdminGroupViewer"];
+            viewerRole: components["schemas"]["GroupRole"] | null;
+        };
+        /**
+         * @description What the caller may do to a group from the console. The server decides; the console offers
+         *     only these, and the server still has the final say.
+         */
+        AdminGroupViewer: {
+            canAppointAdmin: boolean;
+            /** @description Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`). */
+            canArchive: boolean;
+            /** @description The privacies it may move to, most open first; empty when none. */
+            privacyOptions: components["schemas"]["GroupPrivacy"][];
+        };
+        /** @description A page of the admin console's groups. */
+        AdminGroupsPage: {
+            /** @description By name; secret groups the caller isn't in come last, by creation. */
+            items: components["schemas"]["AdminGroup"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+            /**
+             * Format: int64
+             * @description How many groups have no active admin, across the organisation, whatever the filters.
+             */
+            withoutAdmin: number;
+        };
+        /** @description A page of the admin console's people. */
+        AdminPeoplePage: {
+            /**
+             * Format: int64
+             * @description How many active owners the organisation has (sample people never count). It always keeps
+             *     at least one.
+             */
+            activeOwners: number;
+            /** @description By name (people without a name yet by their email address). */
+            items: components["schemas"]["AdminPerson"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description A person as the admin console lists them. */
+        AdminPerson: {
+            /**
+             * Format: date-time
+             * @description When they joined, or for invited people, when they were first invited.
+             */
+            createdAt: string;
+            /** Format: date-time */
+            deactivatedAt: string | null;
+            /** @example Engines */
+            department: string | null;
+            /**
+             * @description `null` for an invited person whose name isn't known yet.
+             * @example Ada Lovelace
+             */
+            displayName: string | null;
+            /** @example ada@example.com */
+            email: string;
+            /** Format: uuid */
+            id: string;
+            invite: components["schemas"]["PersonInvite"] | null;
+            /** @description Made-up people from sample data: listed, never changed. */
+            isSample: boolean;
+            /** @example Analyst */
+            jobTitle: string | null;
+            /**
+             * Format: date-time
+             * @description When they last used Beacon, from their signed-in devices; `null` if not known.
+             */
+            lastActiveAt: string | null;
+            orgRole: components["schemas"]["OrgRole"];
+            status: components["schemas"]["UserStatus"];
         };
         /** @description A company announcement: a post in the company group, published by its author. */
         Announcement: {
@@ -2305,7 +2653,7 @@ export interface components {
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "saved_limit" | "content_removed" | "case_resolved";
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "last_owner" | "saved_limit" | "content_removed" | "case_resolved";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */
@@ -2330,6 +2678,16 @@ export interface components {
              * @example about:blank
              */
             type: string;
+        };
+        /** @description Appoint a group admin. */
+        AppointGroupAdminRequest: {
+            /**
+             * Format: uuid
+             * @description An active member of the group. Leave it out, in a group without an active admin, to
+             *     appoint the member there longest (a moderator first); in a secret group you aren't in,
+             *     that's the only way.
+             */
+            userId?: string;
         };
         /** @description A photo or file on a post, or an upload not attached yet. */
         Attachment: {
@@ -2377,7 +2735,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -2468,6 +2826,18 @@ export interface components {
         /** @description Change someone's role in a group conversation. */
         ChangeConversationRoleRequest: {
             role: components["schemas"]["ChatRole"];
+        };
+        /** @description A group's new privacy. */
+        ChangeGroupPrivacyRequest: {
+            /**
+             * @description A group can always become more private; it becomes less private only while it has no
+             *     posts.
+             */
+            privacy: components["schemas"]["GroupPrivacy"];
+        };
+        /** @description A new organisation role for someone. */
+        ChangeOrgRoleRequest: {
+            orgRole: components["schemas"]["OrgRole"];
         };
         /** @description Change a member's role. */
         ChangeRoleRequest: {
@@ -2806,6 +3176,11 @@ export interface components {
         };
         /** @description Invite someone. */
         CreateInviteRequest: {
+            /**
+             * @description The name to suggest when they accept, where they can change it. Up to 100 characters.
+             * @example Grace Hopper
+             */
+            displayName?: string;
             /** @example grace@example.com */
             email: string;
             /** @description Defaults to `member`. Only owners can invite admins. */
@@ -2958,6 +3333,11 @@ export interface components {
          * @enum {string}
          */
         GroupRole: "admin" | "moderator" | "member";
+        /**
+         * @description Whether a group is archived, as a filter.
+         * @enum {string}
+         */
+        GroupState: "active" | "archived";
         /** @description A group as listed. */
         GroupSummary: {
             /** Format: date-time */
@@ -3088,6 +3468,84 @@ export interface components {
             /** @example Thanks for the launch plan, @Ada Lovelace! */
             text: string;
         };
+        /**
+         * @description A column Beacon imports.
+         * @enum {string}
+         */
+        ImportColumn: "email" | "name" | "title" | "department" | "location" | "managerEmail" | "role";
+        /** @description How many rows have each outcome. */
+        ImportCounts: {
+            create: number;
+            problem: number;
+            unchanged: number;
+            update: number;
+        };
+        /**
+         * @description What would happen to a row.
+         * @enum {string}
+         */
+        ImportOutcome: "create" | "update" | "unchanged" | "problem";
+        /** @description A file to import. */
+        ImportPeopleRequest: {
+            /**
+             * @description The CSV file's text: UTF-8, at most 1 MiB, with a header row.
+             * @example email,name,title
+             *     ada@example.com,Ada Lovelace,Analyst
+             */
+            csv: string;
+        };
+        /** @description What importing a file would do: every row, in the file's order. */
+        ImportPreview: {
+            counts: components["schemas"]["ImportCounts"];
+            rows: components["schemas"]["ImportRow"][];
+        };
+        /** @description Something in a row that must be fixed. */
+        ImportProblem: {
+            column: components["schemas"]["ImportColumn"] | null;
+            message: string;
+        };
+        /** @description What an import did. */
+        ImportResult: {
+            counts: components["schemas"]["ImportCounts"];
+            /** @description Invite links sent: one per new person, and per invited person given a new link. */
+            invitesSent: number;
+            /**
+             * @description The result file, CSV: each row's email, name and result, and the new invite links with
+             *     when they expire. The links are nowhere else: Beacon keeps only their fingerprints.
+             */
+            resultCsv: string;
+            rows: components["schemas"]["ImportRow"][];
+        };
+        /** @description A row of the file, and what importing it would do. */
+        ImportRow: {
+            /** @description What it sets on someone new, or changes on someone already in Beacon. */
+            changes: components["schemas"]["ImportColumn"][];
+            /**
+             * @description As the file gives it.
+             * @example ada@example.com
+             */
+            email: string;
+            /**
+             * Format: int64
+             * @description The file's line where the row starts (the header is line 1).
+             * @example 2
+             */
+            line: number;
+            /**
+             * @description The name the row gives, or the person's own.
+             * @example Ada Lovelace
+             */
+            name: string | null;
+            /**
+             * @description Whether they get a new invite link: everyone new, and invited people whose role changes
+             *     or whose link no longer works.
+             */
+            newLink: boolean;
+            /** @description What the row says that's left as it is, and why. */
+            notes: string[];
+            outcome: components["schemas"]["ImportOutcome"];
+            problems: components["schemas"]["ImportProblem"][];
+        };
         /** @description A pending invite. */
         Invite: {
             /** Format: date-time */
@@ -3111,6 +3569,11 @@ export interface components {
         };
         /** @description What an invite link is for, shown before accepting. */
         InvitePreview: {
+            /**
+             * @description The name given when they were invited, to suggest; `null` if none was.
+             * @example Grace Hopper
+             */
+            displayName: string | null;
             /** @example grace@example.com */
             email: string;
             /** @example Example Ltd */
@@ -3473,6 +3936,22 @@ export interface components {
              *     know whether to offer it on the caller's own posts in the company group.
              */
             viewerCanPublish: boolean;
+        };
+        /** @description An invited person's latest invite. */
+        PersonInvite: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            id: string;
+            invitedBy: components["schemas"]["UserSummary"];
+            /**
+             * @description Whether the link still works: false once it has expired, its sender was deactivated, or its
+             *     sender no longer holds a role that may send it (an admin link from someone no longer an
+             *     owner).
+             */
+            usable: boolean;
         };
         /** @description A person search found. */
         PersonResult: {
@@ -4397,7 +4876,7 @@ export interface components {
          * @description Whether an account can be used.
          * @enum {string}
          */
-        UserStatus: "active" | "deactivated";
+        UserStatus: "active" | "invited" | "deactivated";
         /** @description A person as listed in the directory, an invite or a reporting line. */
         UserSummary: {
             /** @example Engines */
@@ -4556,6 +5035,746 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad filter, `limit` or `cursor`; every one is named. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listAdminGroups: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Matches group names anywhere, ignoring case. Secret groups the caller isn't in never
+                 *     match.
+                 * @example design
+                 */
+                q?: string;
+                /** @description Only groups with this privacy. */
+                privacy?: components["schemas"]["GroupPrivacy"];
+                /** @description Only active groups, or only archived ones. */
+                state?: components["schemas"]["GroupState"];
+                /** @description `true`: only groups without an active admin; `false`: only groups with one. */
+                needsAdmin?: boolean;
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of groups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGroupsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q`, `privacy`, `state`, `needsAdmin`, `cursor` or `limit`, each named. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    appointGroupAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppointGroupAdminRequest"];
+            };
+        };
+        responses: {
+            /** @description The group, with its new admin. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGroup"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin; in a secret group the caller isn't in, a member named, or an admin there already; or nobody left who could be appointed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `company_group`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `userId` isn't an active member, or is needed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    changeGroupPrivacy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeGroupPrivacyRequest"];
+            };
+        };
+        responses: {
+            /** @description The group, as the caller now sees it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGroup"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `privacy_widening` or `company_group`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listAdminPeople: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Matches names, email addresses, job titles and departments, anywhere, ignoring case.
+                 * @example ada
+                 */
+                q?: string;
+                /** @description Only people with this status. */
+                status?: components["schemas"]["UserStatus"];
+                /** @description Only people with this organisation role. */
+                role?: components["schemas"]["OrgRole"];
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of people. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPeoplePage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q`, `status`, `role`, `cursor` or `limit`, each named. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    importPeople: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportPeopleRequest"];
+            };
+        };
+        responses: {
+            /** @description What the import did, and the result file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportResult"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `email_taken`: someone was added with one of the file's new addresses while it was importing. Nothing changed; preview it again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `csv`: the file can't be read, or rows have problems. Nothing changed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: 10 imports an hour. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    previewPeopleImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportPeopleRequest"];
+            };
+        };
+        responses: {
+            /** @description What importing the file would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPreview"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `csv`: the file can't be read as a whole (too large, empty, unknown or missing columns, too many rows). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: 30 previews a minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    deactivatePerson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person, deactivated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPerson"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not allowed, yourself, a sample person, or someone invited. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `last_owner`: nobody else is an active owner. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    renewInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invited person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new invite and its link. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateInviteResponse"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not allowed, or someone who isn't invited. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    revokePersonInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invited person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked, and removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not allowed, or someone who isn't invited. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    reactivatePerson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person, active. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPerson"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not allowed, a sample person, or someone invited. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    changeOrgRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeOrgRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description The person, with their role. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPerson"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not allowed, a sample person, or someone who isn't active. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `last_owner`: nobody else is an active owner. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7839,6 +9058,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     revokeInvite: {
@@ -7880,6 +9108,15 @@ export interface operations {
             };
             /** @description `not_found`: no such pending invite. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

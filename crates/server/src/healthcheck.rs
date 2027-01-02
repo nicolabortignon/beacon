@@ -32,6 +32,19 @@ pub fn probe_address(bind: SocketAddr) -> SocketAddr {
     }
 }
 
+/// What a passing health check prints: whether it ran out of reach of other processes of its user
+/// (on Linux, not dumpable; see `beacon_media::worker::shield_server`).
+pub fn healthy_line(shielded: bool) -> String {
+    format!(
+        "healthy; this check's process is {}",
+        if shielded {
+            "out of media workers' reach"
+        } else {
+            "not shielded (only Linux can)"
+        }
+    )
+}
+
 /// Sends `GET /api/health` to `addr` and succeeds only on a `200` response.
 pub fn check(addr: SocketAddr) -> Result<(), HealthcheckError> {
     let status_line =
@@ -91,6 +104,18 @@ mod tests {
             request_line
         });
         (addr, server)
+    }
+
+    #[test]
+    fn a_passing_check_says_whether_it_ran_out_of_workers_reach() {
+        assert_eq!(
+            healthy_line(true),
+            "healthy; this check's process is out of media workers' reach"
+        );
+        assert_eq!(
+            healthy_line(false),
+            "healthy; this check's process is not shielded (only Linux can)"
+        );
     }
 
     #[test]

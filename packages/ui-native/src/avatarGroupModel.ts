@@ -21,13 +21,23 @@ export interface AvatarGroupContents<P> {
 }
 
 /**
- * Who shows: everyone, or the first `max` (at least one) and a count of the rest. Without `max`,
- * everyone shows, as in S2, whose group has no limit of its own.
+ * How many people a group stands for: `total` when it's given, for a group whose `people` are only
+ * the first few (a group chat's list has up to 5 of its members), and never fewer than `people`.
+ * Without a usable `total`, the people given.
  */
-export function avatarGroupContents<P>(people: readonly P[], max?: number): AvatarGroupContents<P> {
+export function avatarGroupTotal(peopleGiven: number, total?: number): number {
+  return total === undefined || !Number.isFinite(total) ? peopleGiven : Math.max(peopleGiven, Math.floor(total));
+}
+
+/**
+ * Who shows: everyone, or the first `max` (at least one) and a count of the rest. Without `max`,
+ * everyone shows, as in S2, whose group has no limit of its own. The rest counts from `total` when
+ * it's given ("+18" for the first 2 of 20), otherwise from `people`.
+ */
+export function avatarGroupContents<P>(people: readonly P[], max?: number, total?: number): AvatarGroupContents<P> {
   const limit = max === undefined || !Number.isFinite(max) ? people.length : Math.max(1, Math.floor(max));
   const visible = people.slice(0, limit);
-  return { visible, overflow: people.length - visible.length };
+  return { visible, overflow: visible.length === 0 ? 0 : avatarGroupTotal(people.length, total) - visible.length };
 }
 
 /** The visible count after the avatars, S2's `label` ("+12"); null when everyone shows. */
@@ -46,14 +56,20 @@ function firstName(name: string): string {
 /**
  * The group's accessible name, with first names as the playbook's person display asks (§4.6 "Groups
  * of people"): "Ada", "Ada and Ben", "Ada, Ben and Cy", then "Ada, Ben and 3 others". It counts
- * everyone, not only the avatars that show. Callers can put it in a sentence ("Seen by …").
+ * everyone, not only the avatars that show, and `total` people when it's given: the first 2 of 20
+ * are "Ada, Ben and 18 others", and "Ada, Ben and 1 other" when the third isn't among `people`.
+ * Callers can put it in a sentence ("Seen by …").
  */
-export function avatarGroupLabel(people: readonly { readonly name: string }[]): string {
+export function avatarGroupLabel(people: readonly { readonly name: string }[], total?: number): string {
   const names = people.map((person) => firstName(person.name));
-  if (names.length <= 1) return names[0] ?? '';
+  const everyone = avatarGroupTotal(names.length, total);
+  if (names.length === 0) return '';
+  if (everyone === 1) return names[0] ?? '';
   // Naming one more person is as short as "and 1 other".
-  if (names.length <= NAMED_PEOPLE + 1) return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  return `${names.slice(0, NAMED_PEOPLE).join(', ')} and ${names.length - NAMED_PEOPLE} others`;
+  if (everyone === names.length && everyone <= NAMED_PEOPLE + 1) return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  const named = names.slice(0, NAMED_PEOPLE);
+  const others = everyone - named.length;
+  return `${named.join(', ')} and ${others} ${others === 1 ? 'other' : 'others'}`;
 }
 
 /**
@@ -85,6 +101,18 @@ export function avatarRing(c: ColorPalette, background: AvatarGroupBackground): 
 
 /** The gap between the last avatar and "+N": S2's `marginStart: 8`. */
 export const OVERFLOW_LABEL_GAP = spacing[100];
+
+/**
+ * Where "+N" goes: after the avatars (`end`), as in S2, or centred under them (`below`), a Beacon
+ * arrangement for a fixed square slot such as a list row's leading avatar, where S2's row is too wide.
+ * Below, it sits straight under the avatars: its 16pt line already leaves a little space above.
+ */
+export type AvatarGroupOverflowPosition = 'end' | 'below';
+
+/** How wide the avatars of a group are, in points: S2's overlapping row of `shown` avatars `size` across. */
+export function avatarRowWidth(shown: number, size: AvatarGroupSize): number {
+  return shown <= 0 ? 0 : size + (shown - 1) * (size + avatarGroupItemOffset(1, size).marginStart);
+}
 
 // S2 sets the label in its UI font one step larger for each group size, from ui-xs at 16 to ui-3xl
 // at 40. Group sizes are absolute, so these are the steps' sizes at S2's default (desktop) scale.

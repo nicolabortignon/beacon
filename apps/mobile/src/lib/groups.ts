@@ -103,9 +103,9 @@ export function pendingRequestNote(group: Pick<Group, 'viewer'>): string | null 
     : 'You’ve asked to join. A group admin or moderator will answer your request.';
 }
 
-/** The alert's title when the header's Join group or Ask to join fails. */
+/** What didn't happen when the header's Join group or Ask to join fails, starting its toast (as on the web). */
 export function joinFailureTitle(group: Pick<Group, 'viewer'>): string {
-  return membershipAction(group) === 'join' ? 'Couldn’t join the group' : 'Couldn’t ask to join';
+  return membershipAction(group) === 'join' ? 'You didn’t join' : 'Your request wasn’t sent';
 }
 
 /** What would show a closed group's posts, when the server refuses them to the person. */

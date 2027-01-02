@@ -19,21 +19,21 @@ export interface PostSettingsCopy {
   readonly label: string;
   /** The accessibility hint: what it does. */
   readonly hint: string;
-  /** Announced once the server has it. */
+  /** Confirmed once the server has it (a toast). */
   readonly done: string;
-  /** The failure dialog's title. */
+  /** What didn't happen, starting the failure's toast (as on the web). */
   readonly failed: string;
 }
 
 export const POST_SETTINGS_COPY: Readonly<Record<PostSettingsAction, PostSettingsCopy>> = {
-  save: { setting: 'saved', on: true, label: 'Save post', hint: 'Keeps it in Saved, on the Me tab', done: 'Post saved.', failed: 'Couldn’t save the post' },
+  save: { setting: 'saved', on: true, label: 'Save post', hint: 'Keeps it in Saved, on the Me tab', done: 'Post saved.', failed: 'The post wasn’t saved' },
   unsave: {
     setting: 'saved',
     on: false,
     label: 'Remove from saved',
     hint: 'Takes it out of Saved',
     done: 'Removed from saved.',
-    failed: 'Couldn’t remove the post from Saved',
+    failed: 'The post wasn’t removed from saved',
   },
   follow: {
     setting: 'following',
@@ -41,7 +41,7 @@ export const POST_SETTINGS_COPY: Readonly<Record<PostSettingsAction, PostSetting
     label: 'Follow post',
     hint: 'Get notified about new comments',
     done: 'Following this post. You’ll be notified about new comments.',
-    failed: 'Couldn’t follow the post',
+    failed: 'The post wasn’t followed',
   },
   unfollow: {
     setting: 'following',
@@ -49,7 +49,7 @@ export const POST_SETTINGS_COPY: Readonly<Record<PostSettingsAction, PostSetting
     label: 'Unfollow post',
     hint: 'Stop notifications about new comments',
     done: 'Unfollowed. You’ll still be notified about replies and mentions.',
-    failed: 'Couldn’t unfollow the post',
+    failed: 'The post wasn’t unfollowed',
   },
   mute: {
     setting: 'muted',
@@ -57,7 +57,7 @@ export const POST_SETTINGS_COPY: Readonly<Record<PostSettingsAction, PostSetting
     label: 'Mute post',
     hint: 'No notifications about this post, even mentions',
     done: 'Post muted. You won’t be notified about it.',
-    failed: 'Couldn’t mute the post',
+    failed: 'The post wasn’t muted',
   },
   unmute: {
     setting: 'muted',
@@ -65,7 +65,7 @@ export const POST_SETTINGS_COPY: Readonly<Record<PostSettingsAction, PostSetting
     label: 'Unmute post',
     hint: 'Get notifications about it again',
     done: 'Post unmuted.',
-    failed: 'Couldn’t unmute the post',
+    failed: 'The post wasn’t unmuted',
   },
 };
 
@@ -209,9 +209,9 @@ export interface PostSettingsDeps {
   readonly api: ApiClient;
   /** The app's event bus: every screen listing the post takes the patch. */
   readonly emit: (event: AppEvent) => void;
-  /** Tells screen readers. */
+  /** Says it's done (a toast, which screen readers hear too). */
   readonly announce: (message: string) => void;
-  /** Explains a failure (a dialog). */
+  /** Explains a failure (a toast). */
   readonly fail: (title: string, error: ApiError) => void;
   /** The notifications and their badges (the app's store by default). */
   readonly notifications?: { invalidate(): void };
@@ -221,7 +221,7 @@ export interface PostSettingsDeps {
 
 /**
  * Makes one change to the person's settings for `post`: shown at once on every screen listing it,
- * then sent. Quick changes go one after another; the last one's answer stays, and is announced. If
+ * then sent. Quick changes go one after another; the last one's answer stays, and is confirmed. If
  * it fails, the settings go back to what the server last confirmed, and `fail` explains; when a
  * change to another setting has followed it, only its own setting goes back, and `fail` still
  * explains, as nothing else will. Muting or unmuting refreshes the notifications and their

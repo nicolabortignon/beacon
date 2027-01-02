@@ -49,7 +49,7 @@ describe('the chat page', () => {
     expect(await screen.findByRole('heading', {level: 1, name: 'Chat'})).toBeDefined();
     const rows = within(await list()).getAllByRole('row');
     expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
-      expect.stringMatching(/^Design team, 3 unread, .*\. Priya Raman: The new icons are in$/),
+      expect.stringMatching(/^Design team, 3 people, 3 unread, .*\. Priya Raman: The new icons are in$/),
       expect.stringMatching(/^Theo Mensah, 99\+ unread, .*\. Message number 1$/)
     ]);
   });

@@ -9,6 +9,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, Response, StatusCode, header};
 use beacon_server::media::Media;
+use beacon_server::media::sandbox::Worker;
 use beacon_server::media::store::LocalStore;
 use beacon_server::{AppState, app, setup};
 use serde_json::{Value, json};
@@ -146,12 +147,18 @@ impl TestApp {
     }
 }
 
-/// Media stored in `root`, with test servers' upload limit.
+/// Media stored in `root`, with test servers' upload limit and the real media worker.
 pub fn test_media(root: &Path) -> Media {
     Media::new(
         LocalStore::open(root).expect("the media directory can be written"),
         UPLOAD_MAX_BYTES,
     )
+    .with_worker(test_worker())
+}
+
+/// The media worker cargo built for these tests, with the default limits.
+pub fn test_worker() -> Worker {
+    Worker::new(env!("CARGO_BIN_EXE_beacon-media-worker")).expect("cargo gives an absolute path")
 }
 
 #[derive(Debug, sqlx::FromRow)]

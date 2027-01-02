@@ -17,6 +17,9 @@ export type AuditAction =
   | 'invite.accepted'
   | 'session.revoked'
   | 'user.updated'
+  | 'user.role_changed'
+  | 'user.deactivated'
+  | 'user.reactivated'
   | 'group.created'
   | 'group.updated'
   | 'group.archived'
@@ -27,6 +30,7 @@ export type AuditAction =
   | 'group.role_changed'
   | 'group.request_approved'
   | 'group.request_declined'
+  | 'group.admin_appointed'
   | 'post.removed'
   | 'post.pinned'
   | 'post.unpinned'
@@ -39,7 +43,9 @@ export type AuditAction =
   | 'announcement.unpublished'
   | 'moderation.removed'
   | 'moderation.dismissed'
-  | 'moderation.message_viewed';
+  | 'moderation.message_viewed'
+  // Enif: importing people
+  | 'people.imported';
 
 /** Every action, in the server's order (auditLog.contract.ts checks none is missing). */
 export const AUDIT_ACTIONS = [
@@ -49,6 +55,9 @@ export const AUDIT_ACTIONS = [
   'invite.accepted',
   'session.revoked',
   'user.updated',
+  'user.role_changed',
+  'user.deactivated',
+  'user.reactivated',
   'group.created',
   'group.updated',
   'group.archived',
@@ -59,6 +68,7 @@ export const AUDIT_ACTIONS = [
   'group.role_changed',
   'group.request_approved',
   'group.request_declined',
+  'group.admin_appointed',
   'post.removed',
   'post.pinned',
   'post.unpinned',
@@ -71,7 +81,8 @@ export const AUDIT_ACTIONS = [
   'announcement.unpublished',
   'moderation.removed',
   'moderation.dismissed',
-  'moderation.message_viewed'
+  'moderation.message_viewed',
+  'people.imported'
 ] as const satisfies readonly AuditAction[];
 
 /** The kind of thing an entry is about. `instance` is the organisation itself. */

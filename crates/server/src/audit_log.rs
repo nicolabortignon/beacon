@@ -355,6 +355,7 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         Action::GroupJoinedAsOrgAdmin => &["orgRole", "role", "requestId"],
         Action::GroupRoleChanged => &["userId", "from", "to"],
         Action::GroupRequestApproved | Action::GroupRequestDeclined => &["requestId", "userId"],
+        Action::GroupAdminAppointed => &["userId", "from", "automatic"],
         // Not about a group, so never hidden.
         Action::SetupCompleted
         | Action::InviteCreated
@@ -362,6 +363,9 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         | Action::InviteAccepted
         | Action::SessionRevoked
         | Action::UserUpdated
+        | Action::UserRoleChanged
+        | Action::UserDeactivated
+        | Action::UserReactivated
         | Action::PostRemoved
         | Action::PostPinned
         | Action::PostUnpinned
@@ -374,7 +378,8 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         | Action::AnnouncementUnpublished
         | Action::ModerationRemoved
         | Action::ModerationDismissed
-        | Action::ModerationMessageViewed => &[],
+        | Action::ModerationMessageViewed
+        | Action::PeopleImported => &[],
     }
 }
 

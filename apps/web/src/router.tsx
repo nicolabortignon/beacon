@@ -16,7 +16,9 @@ import {announcementQuery} from './lib/announcements';
 import {auditFiltersFrom} from './lib/auditLog';
 import {conversationQuery} from './lib/chat';
 import {groupQuery} from './lib/groups';
+import {groupsFiltersFrom} from './lib/groupsAdmin';
 import {profileQuery} from './lib/people';
+import {peopleFiltersFrom} from './lib/peopleAdmin';
 import {
   loadSession,
   safeReturnPath,
@@ -62,6 +64,11 @@ const pages = {
   ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  adminGroups: lazyRouteComponent(() => import('./routes/admin-groups'), 'AdminGroupsPage'),
+  adminPeopleImport: lazyRouteComponent(
+    () => import('./routes/admin-people-import'),
+    'AdminPeopleImportPage'
+  ),
   adminSampleData: lazyRouteComponent(
     () => import('./routes/admin-sample-data'),
     'AdminSampleDataPage'
@@ -352,10 +359,27 @@ const adminIndexRoute = createRoute({
   }
 });
 
+/** Everyone in the organisation, filtered by what its address says (see peopleFiltersFrom). */
 const adminPeopleRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'people',
+  validateSearch: peopleFiltersFrom,
   component: pages.adminPeople
+});
+
+/** Importing people from a CSV file: choose, preview, import, download the links. */
+const adminPeopleImportRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'people/import',
+  component: pages.adminPeopleImport
+});
+
+/** Every group, filtered by what its address says (see groupsFiltersFrom). */
+const adminGroupsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'groups',
+  validateSearch: groupsFiltersFrom,
+  component: pages.adminGroups
 });
 
 /** Company announcements, live and ended, each linking to its report. */
@@ -458,6 +482,8 @@ const routeTree = rootRoute.addChildren([
     adminRoute.addChildren([
       adminIndexRoute,
       adminPeopleRoute,
+      adminPeopleImportRoute,
+      adminGroupsRoute,
       adminAnnouncementsRoute,
       adminAuditRoute,
       adminSampleDataRoute

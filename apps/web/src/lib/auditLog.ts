@@ -13,7 +13,10 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'invite.revoked': 'Revoked an invite',
   'invite.accepted': 'Accepted an invite',
   'session.revoked': 'Signed out a device',
-  'user.updated': 'Updated their profile',
+  'user.updated': 'Updated a profile',
+  'user.role_changed': 'Changed someone’s role',
+  'user.deactivated': 'Deactivated someone',
+  'user.reactivated': 'Reactivated someone',
   'group.created': 'Created a group',
   'group.updated': 'Changed a group’s settings',
   'group.archived': 'Archived a group',
@@ -24,6 +27,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'group.role_changed': 'Changed someone’s group role',
   'group.request_approved': 'Approved a request to join',
   'group.request_declined': 'Declined a request to join',
+  'group.admin_appointed': 'Appointed a group admin',
   'post.removed': 'Removed a post',
   'post.pinned': 'Pinned a post',
   'post.unpinned': 'Unpinned a post',
@@ -36,7 +40,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'announcement.unpublished': 'Unpublished an announcement',
   'moderation.removed': 'Removed reported content',
   'moderation.dismissed': 'Dismissed a report',
-  'moderation.message_viewed': 'Viewed a reported chat message'
+  'moderation.message_viewed': 'Viewed a reported chat message',
+  'people.imported': 'Imported people'
 };
 
 /**
@@ -57,7 +62,7 @@ export const ACTION_KINDS = [
   {id: 'comment.', label: 'Comments'},
   {id: 'announcement.', label: 'Announcements'},
   {id: 'invite.', label: 'Invites'},
-  {id: 'user.,session.', label: 'Profiles and devices'},
+  {id: 'user.,session.,people.', label: 'People and devices'},
   {id: 'moderation.', label: 'Moderation'},
   {id: 'setup.,sample_data.', label: 'The organisation'}
 ] as const;

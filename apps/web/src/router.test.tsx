@@ -52,7 +52,7 @@ describe('route guards', () => {
     settings.unmount();
 
     const admin = renderApp('/admin');
-    expect(await screen.findByRole('heading', {level: 1, name: 'Manage people'})).toBeDefined();
+    expect(await screen.findByRole('heading', {level: 1, name: 'People'})).toBeDefined();
     expect(admin.router.state.location.pathname).toBe('/admin/people');
   });
 
