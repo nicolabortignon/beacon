@@ -19,12 +19,14 @@ import {useMediaQuery} from './useMediaQuery';
  *   L) over Beacon's `Initials`, which show while the photo loads and take its place for good, for
  *   that photo's path, if it fails (React hands the image's `load` and `error` to its parents).
  *   Without a photo, `Initials` alone, exactly as before.
- * - Tokens: the `Initials` sizes, 32px (M) and 80px (L), and in a group 20px (for groups up to
- *   24px; Beacon's are 20) or 32px; at the touch scale
- *   S2 scales them by 1.25 but draws `Avatar` at the size it's given, so the photo is given the
- *   scaled size too (S2's own `useScale` query). Inside S2's `AvatarGroup` it reads the group's size
- *   from `AvatarContext`, and overlaps by a quarter of it and draws the ring (`1`, border-width-100,
- *   in `--s2-container-bg`) itself, so a person without a photo sits in the row like the rest.
+ * - Tokens: no colour of its own; S2's grey placeholder under the photo is made transparent, as
+ *   the initials are the placeholder (`NO_PLACEHOLDER`, below). The `Initials` sizes, 32px (M)
+ *   and 80px (L), and in a group 20px (for groups up to 24px; Beacon's are 20) or 32px; at the
+ *   touch scale S2 scales them by 1.25 but draws `Avatar` at the size it's given, so the photo is
+ *   given the scaled size too (S2's own `useScale` query). Inside S2's `AvatarGroup` it reads the
+ *   group's size from `AvatarContext`, and overlaps by a quarter of it and draws the ring (`1`,
+ *   border-width-100, in `--s2-container-bg`) itself, so a person without a photo sits in the row
+ *   like the rest.
  * - Behaviour: decorative. `alt=""` and `aria-hidden`: the person's name is always next to it, or
  *   the group's label says who's in it. No focus or keyboard model of its own.
  * - Its exit: an S2 `Avatar` with a fallback (initials, or a `renderError`), and sizes that follow
@@ -78,6 +80,15 @@ const frame = style<{isInGroup: boolean}>({
 const loadingPhoto = style({position: 'absolute', top: 0, insetStart: 0, visibility: 'hidden'});
 const shownPhoto = style({position: 'absolute', top: 0, insetStart: 0, visibility: 'visible'});
 
+// S2's Image (inside its Avatar) keeps a gray-100 background under the photo, its own placeholder,
+// and fades a photo that took over 200ms to load in over 500ms: a grey circle flashed between the
+// initials and the photo. Here the initials are the placeholder, so the circle is transparent and
+// the photo fades in over them. `UNSAFE_style` because S2's `styles` can't set a background: an
+// exception to the playbook's rule 3, documented here, that adds no colour and only takes S2's
+// placeholder away. Considered: keeping the photo hidden until S2's fade ends, but nothing says
+// when it does, short of copying S2's 200ms rule.
+const NO_PLACEHOLDER = {backgroundColor: 'transparent'} as const;
+
 type PhotoState = 'loading' | 'shown' | 'failed';
 
 /**
@@ -120,6 +131,7 @@ export function PersonAvatar({name, id, photo, size = 'M'}: PersonAvatarProps) {
           alt=""
           size={PIXELS[initialsSize] * scale}
           styles={state === 'shown' ? shownPhoto : loadingPhoto}
+          UNSAFE_style={NO_PLACEHOLDER}
         />
       </AvatarContext.Provider>
     </span>

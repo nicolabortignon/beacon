@@ -85,6 +85,15 @@ describe('PersonAvatar', () => {
     expect(image(container)).not.toBeNull();
   });
 
+  it('lets the initials show through while S2 fades a slow photo in: no grey circle', () => {
+    const {container} = render(<PersonAvatar name="Maya Lindqvist" id={MAYA} photo={PHOTO} />);
+
+    fireEvent.load(image(container) as HTMLImageElement);
+
+    // S2's Image puts a grey background behind a photo it fades in; the initials are underneath.
+    expect(image(container)?.parentElement?.style.backgroundColor).toBe('transparent');
+  });
+
   it('falls back to the initials alone when the photo fails, and tries a new photo again', () => {
     const {container, rerender} = render(
       <PersonAvatar name="Maya Lindqvist" id={MAYA} photo={PHOTO} />
