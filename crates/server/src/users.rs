@@ -1,4 +1,4 @@
-//! People: accounts, profiles and the directory.
+//! People: accounts, profiles and the directory, with its department and location filters.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -16,7 +16,7 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::photos::PersonPhoto;
-use crate::{AppState, validate};
+use crate::{AppState, policy, validate};
 
 /// An organisation-wide role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -497,7 +497,15 @@ pub struct DirectoryQuery {
     /// Search: matches names, emails, job titles and departments, forgiving typos.
     #[param(example = "ada")]
     pub q: Option<String>,
-    /// The `nextCursor` of the previous page.
+    /// Only people in this department: one value, trimmed, whatever its case. Empty means
+    /// everyone.
+    #[param(example = "Engines", max_length = 100)]
+    pub department: Option<String>,
+    /// Only people in this location: one value, trimmed, whatever its case. Empty means
+    /// everyone.
+    #[param(example = "London", max_length = 100)]
+    pub location: Option<String>,
+    /// The `nextCursor` of the previous page, with the same `q`, `department` and `location`.
     pub cursor: Option<String>,
     /// Page size, 1 to 100 (default 25).
     #[param(value_type = Option<u32>, minimum = 1, maximum = 100)]
@@ -513,11 +521,74 @@ const MAX_QUERY: usize = 100;
 /// How close a fuzzy match must be (pg_trgm word similarity, 0 to 1).
 const FUZZY_THRESHOLD: &str = "0.4";
 
+/// The directory's filters: one department and one location, each trimmed, `None` for no filter.
+/// Each matches the person's field whatever its case (Postgres's `lower` on both sides).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DirectoryFilters {
+    pub department: Option<String>,
+    pub location: Option<String>,
+}
+
+impl DirectoryFilters {
+    /// The filters a request asks for: each trimmed, empty meaning none. `validation_failed` on
+    /// each parameter over 100 characters (the profile fields' own limit) or holding control
+    /// characters, which no profile field can hold.
+    fn from_query(department: Option<&str>, location: Option<&str>) -> Result<Self, ApiError> {
+        let mut errors = Vec::new();
+        let mut check = |field: &str, value: Option<&str>| {
+            validate::optional_line(value.unwrap_or_default(), validate::MAX_LINE).unwrap_or_else(
+                |message| {
+                    errors.push(FieldError::new(field, message));
+                    None
+                },
+            )
+        };
+        let filters = Self {
+            department: check("department", department),
+            location: check("location", location),
+        };
+        if errors.is_empty() {
+            Ok(filters)
+        } else {
+            Err(ApiError::Validation(errors))
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.department.is_none() && self.location.is_none()
+    }
+
+    /// What a cursor carries of the filters, so a cursor from one list is refused by another:
+    /// a 64-bit FNV-1a of the lower-cased values, with a NUL (which neither can hold) between
+    /// them. `None` without filters, so the plain directory's cursors stay as they were.
+    fn fingerprint(&self) -> Option<u64> {
+        if self.is_empty() {
+            return None;
+        }
+        let lower = |value: &Option<String>| value.as_deref().unwrap_or_default().to_lowercase();
+        let (department, location) = (lower(&self.department), lower(&self.location));
+        let bytes = department.bytes().chain([0]).chain(location.bytes());
+        Some(fnv1a(bytes))
+    }
+}
+
+/// The 64-bit FNV-1a hash of `bytes`.
+fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    bytes.into_iter().fold(OFFSET_BASIS, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(PRIME)
+    })
+}
+
 /// Where a directory page ends. Opaque to clients: base64url-encoded JSON.
 #[derive(Debug, Serialize, Deserialize)]
 struct Cursor {
     #[serde(rename = "v")]
     version: u8,
+    /// The filters' fingerprint ([`DirectoryFilters::fingerprint`]), when the list was filtered.
+    #[serde(rename = "f", default, skip_serializing_if = "Option::is_none")]
+    filters: Option<u64>,
     /// Search relevance of the last item (searches only).
     #[serde(rename = "s", default, skip_serializing_if = "Option::is_none")]
     score: Option<f32>,
@@ -550,10 +621,21 @@ struct DirectoryRow {
     score: Option<f32>,
 }
 
+/// Whether the caller may see the directory ([`policy::can_see_directory`]).
+fn allowed(auth: &AuthSession) -> Result<(), ApiError> {
+    if policy::can_see_directory(auth.user.org_role) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden("You can't see the people directory."))
+    }
+}
+
 /// People directory
 ///
-/// Active people, by name, or the best matches first when searching with `q`. Paginated with
-/// `cursor` and `limit`.
+/// Active people, by name, or the best matches first when searching with `q`; only those in one
+/// `department` and one `location` when asked (each matched whatever its case, together and with
+/// `q`). Paginated with `cursor` and `limit`: a cursor works only with the search and filters it
+/// came from.
 #[utoipa::path(
     get,
     path = "/v1/users",
@@ -564,7 +646,7 @@ struct DirectoryRow {
     responses(
         (status = 200, description = "A page of people.", body = UserPage),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed`: a bad `limit`, `cursor` or `q`.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -573,6 +655,7 @@ pub(crate) async fn list(
     auth: AuthSession,
     ApiQuery(query): ApiQuery<DirectoryQuery>,
 ) -> Result<Json<UserPage>, ApiError> {
+    allowed(&auth)?;
     let limit = match query.limit.as_deref().map(str::trim) {
         None | Some("") => DEFAULT_PAGE,
         Some(limit) => limit
@@ -591,12 +674,15 @@ pub(crate) async fn list(
     {
         return Err(ApiError::invalid("q", "Use at most 100 characters."));
     }
+    let filters =
+        DirectoryFilters::from_query(query.department.as_deref(), query.location.as_deref())?;
     let cursor = match query.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
         None => None,
         Some(text) => Some(
             Cursor::decode(text)
                 .filter(|cursor| {
                     cursor.score.is_some() == search.is_some()
+                        && cursor.filters == filters.fingerprint()
                         && crate::page::fits_cursor(&cursor.name)
                 })
                 .ok_or_else(|| {
@@ -605,21 +691,23 @@ pub(crate) async fn list(
         ),
     };
 
-    // A search reads every name, as typeahead does, and is asked for as people type.
-    if search.is_some() {
+    // A search reads every name, as typeahead does, and is asked for as people type. A filter
+    // may read every active person to fill a page of a rare department, so it counts the same.
+    if search.is_some() || !filters.is_empty() {
         state
             .rate_limiter()
             .check(&[(Limit::Typeahead, rate_limit::user_key(auth.user.id))])?;
     }
     let rows = match &search {
-        None => directory_page(&auth.db, cursor.as_ref(), limit + 1).await?,
-        Some(q) => search_page(&auth.db, q, cursor.as_ref(), limit + 1).await?,
+        None => directory_page(&auth.db, &filters, cursor.as_ref(), limit + 1).await?,
+        Some(q) => search_page(&auth.db, q, &filters, cursor.as_ref(), limit + 1).await?,
     };
     let more = rows.len() as i64 > limit;
     let page: Vec<DirectoryRow> = rows.into_iter().take(limit as usize).collect();
     let next_cursor = more.then(|| page.last()).flatten().map(|last| {
         Cursor {
             version: Cursor::VERSION,
+            filters: filters.fingerprint(),
             score: last.score,
             name: last.sort_name.clone(),
             id: last.summary.id,
@@ -632,43 +720,68 @@ pub(crate) async fn list(
     }))
 }
 
-/// Active people in name order, after `cursor`.
+/// The directory filters on `users u`, for the department `$department` and the location
+/// `$location` (each null for no filter), as a literal for `concat!`.
+macro_rules! directory_filters {
+    ($department:literal, $location:literal) => {
+        concat!(
+            " and (",
+            $department,
+            "::text is null or lower(u.department) = lower(",
+            $department,
+            ")) and (",
+            $location,
+            "::text is null or lower(u.location) = lower(",
+            $location,
+            "))"
+        )
+    };
+}
+
+/// The first page of the directory: active people in the department `$2` and the location `$3`
+/// (each null for everyone), in name order, at most `$1`. It walks `users_directory_idx` and
+/// checks the filters on each row. Public so the query-plan test can `EXPLAIN` it.
+pub const DIRECTORY_SQL: &str = concat!(
+    "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
+            lower(u.display_name) as sort_name, null::real as score \
+     from users u where u.status = 'active'",
+    directory_filters!("$2", "$3"),
+    " order by lower(u.display_name), u.id limit $1"
+);
+
+/// [`DIRECTORY_SQL`] after the cursor `($4, $5)`. Public so the query-plan test can `EXPLAIN` it.
+pub const DIRECTORY_AFTER_SQL: &str = concat!(
+    "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
+            lower(u.display_name) as sort_name, null::real as score \
+     from users u where u.status = 'active'",
+    directory_filters!("$2", "$3"),
+    " and (lower(u.display_name), u.id) > ($4, $5) \
+     order by lower(u.display_name), u.id limit $1"
+);
+
+/// Active people matching `filters`, in name order, after `cursor`.
 async fn directory_page(
     db: &PgPool,
+    filters: &DirectoryFilters,
     cursor: Option<&Cursor>,
     limit: i64,
 ) -> Result<Vec<DirectoryRow>, sqlx::Error> {
+    let query = match cursor {
+        None => sqlx::query_as(DIRECTORY_SQL),
+        Some(_) => sqlx::query_as(DIRECTORY_AFTER_SQL),
+    }
+    .bind(limit)
+    .bind(filters.department.as_deref())
+    .bind(filters.location.as_deref());
     match cursor {
-        None => {
-            sqlx::query_as(
-                "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
-                    lower(u.display_name) as sort_name, null::real as score \
-             from users u where u.status = 'active' \
-             order by lower(u.display_name), u.id limit $1",
-            )
-            .bind(limit)
-            .fetch_all(db)
-            .await
-        }
-        Some(cursor) => {
-            sqlx::query_as(
-                "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, \
-                    lower(u.display_name) as sort_name, null::real as score \
-             from users u where u.status = 'active' \
-               and (lower(u.display_name), u.id) > ($2, $3) \
-             order by lower(u.display_name), u.id limit $1",
-            )
-            .bind(limit)
-            .bind(&cursor.name)
-            .bind(cursor.id)
-            .fetch_all(db)
-            .await
-        }
+        None => query.fetch_all(db).await,
+        Some(cursor) => query.bind(&cursor.name).bind(cursor.id).fetch_all(db).await,
     }
 }
 
 /// The directory search for active people matching `$1` (the lowercase query) with `$2` (its
-/// LIKE pattern), best first, after the cursor `($4, $5, $6)`, at most `$3`.
+/// LIKE pattern), in the department `$7` and the location `$8` (each null for everyone), best
+/// first, after the cursor `($4, $5, $6)`, at most `$3`.
 macro_rules! search_sql {
     ($matches:literal) => {
         concat!(
@@ -678,17 +791,20 @@ macro_rules! search_sql {
                         word_similarity($1, u.search_text) as score \
                  from users u where u.status = 'active' and (",
             $matches,
-            ")) matches \
+            ")",
+            directory_filters!("$7", "$8"),
+            ") matches \
              where $4::real is null or score < $4 or (score = $4 and (sort_name, id) > ($5, $6)) \
              order by score desc, sort_name, id limit $3"
         )
     };
 }
 
-/// Active people matching `q` (lowercase), best first, after `cursor`.
+/// Active people matching `q` (lowercase) and `filters`, best first, after `cursor`.
 async fn search_page(
     db: &PgPool,
     q: &str,
+    filters: &DirectoryFilters,
     cursor: Option<&Cursor>,
     limit: i64,
 ) -> Result<Vec<DirectoryRow>, sqlx::Error> {
@@ -699,7 +815,7 @@ async fn search_page(
         name: &cursor.name,
         id: cursor.id,
     });
-    let rows = search_people(&mut tx, q, after, limit).await?;
+    let rows = search_people(&mut tx, q, filters, after, limit).await?;
     tx.commit().await?;
     Ok(rows
         .into_iter()
@@ -709,6 +825,128 @@ async fn search_page(
             score: Some(found.score),
         })
         .collect())
+}
+
+/// `GET /users/facets` query parameters: the directory's filters.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FacetsQuery {
+    /// The department chosen: narrows `locations` to where people in it are. One value, trimmed,
+    /// whatever its case; empty means none.
+    #[param(example = "Engines", max_length = 100)]
+    pub department: Option<String>,
+    /// The location chosen: narrows `departments` to those of people in it. One value, trimmed,
+    /// whatever its case; empty means none.
+    #[param(example = "London", max_length = 100)]
+    pub location: Option<String>,
+}
+
+/// A value of a directory filter, and how many active people have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema, sqlx::FromRow)]
+pub struct DirectoryFacet {
+    /// The value, as most of the people counted spell it (spellings that differ only in case
+    /// are one value; a tie goes to the first in code-point order, so capitals first).
+    #[schema(example = "Engines")]
+    pub value: String,
+    /// How many active people have it, in any case.
+    #[schema(example = 42, minimum = 1)]
+    pub count: i64,
+}
+
+/// The choices for the directory's filters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct DirectoryFacets {
+    /// The departments of active people in the location chosen (everyone's without one): the
+    /// 500 with the most people, in name order.
+    pub departments: Vec<DirectoryFacet>,
+    /// The locations of active people in the department chosen (everyone's without one): the
+    /// 500 with the most people, in name order.
+    pub locations: Vec<DirectoryFacet>,
+}
+
+/// One list of facets: the values of `u.$field` among active people, narrowed by `$other`
+/// against `$1` (null for everyone), as a literal for `concat!`. Case variants are one value, in
+/// its most common spelling; a tie goes to the first spelling in code-point order (collation
+/// `"C"`, the same in every database), so "London" beats "london". Empty values aren't counted.
+/// The 500 values with the most people (ties in name order), listed in name order.
+macro_rules! facets_sql {
+    ($field:literal, $other:literal) => {
+        concat!(
+            "select value, people as count from ( \
+                 select lower(u.",
+            $field,
+            ") as name, mode() within group (order by u.",
+            $field,
+            " collate \"C\") as value, count(*) as people \
+                 from users u \
+                 where u.status = 'active' and u.",
+            $field,
+            " <> '' and ($1::text is null or lower(u.",
+            $other,
+            ") = lower($1)) \
+                 group by lower(u.",
+            $field,
+            ") \
+                 order by people desc, name limit 500 \
+             ) largest order by name"
+        )
+    };
+}
+
+/// The department facets for the location `$1` (null for everyone). Public so the query-plan
+/// test can `EXPLAIN` it.
+pub const DEPARTMENT_FACETS_SQL: &str = facets_sql!("department", "location");
+
+/// The location facets for the department `$1` (null for everyone). Public so the query-plan
+/// test can `EXPLAIN` it.
+pub const LOCATION_FACETS_SQL: &str = facets_sql!("location", "department");
+
+/// Directory filter choices
+///
+/// The departments and the locations of active people, each with how many people have it, for
+/// the directory's filters. Each list is narrowed only by the other's filter, so choosing a
+/// department offers just the locations of people in it, and the other way round: never a
+/// choice that lists nobody. Spellings that differ only in case are one value, shown as most of
+/// the people counted spell it; people without a value aren't counted. Each list holds its 500
+/// largest values, in name order.
+#[utoipa::path(
+    get,
+    path = "/v1/users/facets",
+    tag = "people",
+    operation_id = "getDirectoryFacets",
+    security(("session" = []), ("bearer" = [])),
+    params(FacetsQuery),
+    responses(
+        (status = 200, description = "The departments and locations to choose from.", body = DirectoryFacets),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: a bad `department` or `location`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn facets(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    ApiQuery(query): ApiQuery<FacetsQuery>,
+) -> Result<Json<DirectoryFacets>, ApiError> {
+    allowed(&auth)?;
+    let filters =
+        DirectoryFilters::from_query(query.department.as_deref(), query.location.as_deref())?;
+    // Each list reads every active person, as a filtered page may.
+    state
+        .rate_limiter()
+        .check(&[(Limit::Typeahead, rate_limit::user_key(auth.user.id))])?;
+    let departments = sqlx::query_as(DEPARTMENT_FACETS_SQL)
+        .bind(filters.location.as_deref())
+        .fetch_all(&auth.db)
+        .await?;
+    let locations = sqlx::query_as(LOCATION_FACETS_SQL)
+        .bind(filters.department.as_deref())
+        .fetch_all(&auth.db)
+        .await?;
+    Ok(Json(DirectoryFacets {
+        departments,
+        locations,
+    }))
 }
 
 /// Prepares the rest of the transaction on `conn` for [`search_people`] (and other trigram
@@ -780,14 +1018,16 @@ pub(crate) fn like_escape(q: &str) -> String {
         .replace('_', "\\_")
 }
 
-/// Active people matching `q` (lowercase), best first, after `after`, at most `limit`: substring
-/// matches on name, email, job title and department, plus trigram matches that forgive typos
-/// (as close as [`prepare_people_search`] asks, in the transaction on `conn`). A query with `@` is
-/// an email address and must match exactly: everyone shares the domain, which would make every
-/// address a close match. Deactivated people are never found. The directory and search share it.
+/// Active people matching `q` (lowercase) and `filters`, best first, after `after`, at most
+/// `limit`: substring matches on name, email, job title and department, plus trigram matches that
+/// forgive typos (as close as [`prepare_people_search`] asks, in the transaction on `conn`). A
+/// query with `@` is an email address and must match exactly: everyone shares the domain, which
+/// would make every address a close match. Deactivated people are never found. The directory and
+/// search share it (search without filters).
 pub(crate) async fn search_people(
     conn: &mut PgConnection,
     q: &str,
+    filters: &DirectoryFilters,
     after: Option<PersonAfter<'_>>,
     limit: i64,
 ) -> Result<Vec<PersonMatch>, sqlx::Error> {
@@ -804,6 +1044,8 @@ pub(crate) async fn search_people(
         .bind(after.map(|after| after.score))
         .bind(after.map(|after| after.name))
         .bind(after.map(|after| after.id))
+        .bind(filters.department.as_deref())
+        .bind(filters.location.as_deref())
         .fetch_all(conn)
         .await
 }
@@ -859,4 +1101,83 @@ pub(crate) async fn get(
         manager,
         reports,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filters(department: Option<&str>, location: Option<&str>) -> DirectoryFilters {
+        DirectoryFilters::from_query(department, location).expect("valid filters")
+    }
+
+    #[test]
+    fn fnv1a_is_the_64_bit_variant() {
+        assert_eq!(fnv1a(*b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(*b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv1a(*b"foobar"), 0x8594_4171_f739_67e8);
+    }
+
+    #[test]
+    fn filters_are_trimmed_and_empty_means_none() {
+        assert_eq!(filters(None, None), DirectoryFilters::default());
+        assert_eq!(filters(Some(""), Some("   ")), DirectoryFilters::default());
+        assert_eq!(
+            filters(Some(" Engines "), Some("London")),
+            DirectoryFilters {
+                department: Some("Engines".to_owned()),
+                location: Some("London".to_owned()),
+            }
+        );
+        let Err(ApiError::Validation(errors)) =
+            DirectoryFilters::from_query(Some(&"a".repeat(101)), Some("a\u{2028}b"))
+        else {
+            panic!("both refused");
+        };
+        let fields: Vec<&str> = errors.iter().map(|error| error.field.as_str()).collect();
+        assert_eq!(fields, ["department", "location"]);
+    }
+
+    #[test]
+    fn fingerprints_tell_filters_apart_whatever_their_case() {
+        let engines = filters(Some("Engines"), None).fingerprint();
+
+        assert_eq!(filters(None, None).fingerprint(), None);
+        assert!(engines.is_some());
+        assert_eq!(filters(Some(" ENGINES"), Some("")).fingerprint(), engines);
+        assert_ne!(filters(None, Some("Engines")).fingerprint(), engines);
+        assert_ne!(
+            filters(Some("Engines"), Some("London")).fingerprint(),
+            engines
+        );
+        assert_ne!(
+            filters(Some("ab"), Some("c")).fingerprint(),
+            filters(Some("a"), Some("bc")).fingerprint()
+        );
+    }
+
+    #[test]
+    fn filtered_cursors_carry_the_fingerprint_and_plain_ones_dont() {
+        let cursor = |filters: Option<u64>| Cursor {
+            version: Cursor::VERSION,
+            filters,
+            score: None,
+            name: "ada lovelace".to_owned(),
+            id: Uuid::nil(),
+        };
+        let plain = URL_SAFE_NO_PAD.decode(cursor(None).encode()).unwrap();
+        assert!(!String::from_utf8(plain).unwrap().contains("\"f\""));
+
+        let fingerprint = filters(Some("Engines"), None).fingerprint();
+        let decoded = Cursor::decode(&cursor(fingerprint).encode()).unwrap();
+        assert_eq!(decoded.filters, fingerprint);
+    }
+
+    #[test]
+    fn facet_queries_narrow_each_list_by_the_other_filter() {
+        assert!(DEPARTMENT_FACETS_SQL.contains("lower(u.location) = lower($1)"));
+        assert!(DEPARTMENT_FACETS_SQL.contains("group by lower(u.department)"));
+        assert!(LOCATION_FACETS_SQL.contains("lower(u.department) = lower($1)"));
+        assert!(LOCATION_FACETS_SQL.contains("group by lower(u.location)"));
+    }
 }

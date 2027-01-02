@@ -1,4 +1,5 @@
-//! Profiles and the people directory: `PATCH /users/me`, `GET /users`, `GET /users/{id}`.
+//! Profiles and the people directory: `PATCH /users/me`, `GET /users` (with its department and
+//! location filters), `GET /users/facets`, `GET /users/{id}`.
 //!
 //! Needs Postgres: with `deploy/compose.dev.yaml` running, set
 //! `DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon`.
@@ -8,10 +9,14 @@ mod common;
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use std::time::{Duration, Instant};
+
+use beacon_server::{AppState, users};
 use common::accounts::{Call, SignedIn, TestApp};
 use common::body_json;
+use common::groups::{Person, answer};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 async fn set_profile(app: &TestApp, id: Uuid, title: &str, department: &str) {
@@ -403,6 +408,8 @@ async fn the_directory_needs_a_session(db: PgPool) {
 
     for uri in [
         "/api/v1/users",
+        "/api/v1/users?department=Engines&location=London",
+        "/api/v1/users/facets",
         "/api/v1/users/00000000-0000-7000-8000-000000000000",
     ] {
         let response = app.send(Call::get(uri)).await;
@@ -509,4 +516,591 @@ async fn personal_data_is_never_cached(db: PgPool) {
         None,
         "probes are unchanged"
     );
+}
+
+// Directory filters (Canopus slice 2): `GET /users?department=&location=` and `GET /users/facets`.
+
+/// Sets where `id` works, as the profile fields hold it (`None` for no value).
+async fn place(app: &TestApp, id: Uuid, department: Option<&str>, location: Option<&str>) {
+    sqlx::query("update users set department = $2, location = $3 where id = $1")
+        .bind(id)
+        .bind(department)
+        .bind(location)
+        .execute(&app.db)
+        .await
+        .unwrap();
+}
+
+/// The owner (no department or location) plus five colleagues across departments and locations,
+/// spelt in different cases, one of them deactivated.
+async fn placed_organisation(app: &TestApp) -> SignedIn {
+    let owner = app.set_up().await;
+    let ada = app
+        .create_user("ada@example.com", "Ada Lovelace", "member")
+        .await;
+    let alan = app
+        .create_user("alan@example.com", "Alan Turing", "member")
+        .await;
+    let grace = app
+        .create_user("grace@example.com", "grace Hopper", "admin")
+        .await;
+    let mary = app
+        .create_user("mary@example.com", "Mary Somerville", "member")
+        .await;
+    let gone = app
+        .create_user("charles@example.com", "Charles Babbage", "member")
+        .await;
+    place(app, ada, Some("Engines"), Some("London")).await;
+    place(app, alan, Some("engines"), Some("Manchester")).await;
+    place(app, grace, Some("Compilers"), Some("London")).await;
+    place(app, mary, Some("Engines"), Some("london")).await;
+    place(app, gone, Some("Engines"), Some("London")).await;
+    sqlx::query("update users set status = 'deactivated' where id = $1")
+        .bind(gone)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    owner
+}
+
+/// Every name on every page of `uri` (which has no cursor), following the cursors.
+async fn all_pages(app: &TestApp, token: &str, uri: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    let mut next = uri.to_owned();
+    loop {
+        let (page, cursor) = names(app, token, &next).await;
+        all.extend(page);
+        match cursor {
+            Some(cursor) => next = format!("{uri}&cursor={cursor}"),
+            None => return all,
+        }
+    }
+}
+
+async fn facets(app: &TestApp, token: &str, uri: &str) -> Value {
+    let response = app.send(Call::get(uri).bearer(token)).await;
+    assert_eq!(response.status(), StatusCode::OK, "{uri}");
+    body_json(response).await
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_directory_filters_by_department_and_location(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = placed_organisation(&app).await;
+    let listed = async |query: &str| {
+        names(&app, &owner.token, &format!("/api/v1/users?{query}"))
+            .await
+            .0
+    };
+
+    assert_eq!(
+        listed("department=Engines").await,
+        ["Ada Lovelace", "Alan Turing", "Mary Somerville"],
+        "a department, whatever its case, never a deactivated person"
+    );
+    assert_eq!(
+        listed("department=ENGINES").await,
+        listed("department=Engines").await
+    );
+    assert_eq!(
+        listed("location=London").await,
+        ["Ada Lovelace", "grace Hopper", "Mary Somerville"]
+    );
+    assert_eq!(
+        listed("department=engines&location=LONDON").await,
+        ["Ada Lovelace", "Mary Somerville"],
+        "both"
+    );
+    assert_eq!(
+        listed("department=%20Engines%20&location=%20london").await,
+        ["Ada Lovelace", "Mary Somerville"],
+        "trimmed"
+    );
+    assert_eq!(
+        listed("department=&location=%20%20").await,
+        [
+            "Ada Lovelace",
+            "Alan Turing",
+            "grace Hopper",
+            "Mary Somerville",
+            "Olive Owner"
+        ],
+        "empty means no filter"
+    );
+    assert_eq!(listed("department=Engine").await, Vec::<String>::new());
+    assert_eq!(
+        listed("department=Compilers&location=Manchester").await,
+        Vec::<String>::new()
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn filters_combine_with_a_search(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = placed_organisation(&app).await;
+    let listed = async |query: &str| {
+        let mut names = names(&app, &owner.token, &format!("/api/v1/users?{query}"))
+            .await
+            .0;
+        names.sort();
+        names
+    };
+
+    assert_eq!(
+        listed("q=somerville&location=London").await,
+        ["Mary Somerville"]
+    );
+    assert_eq!(
+        listed("q=somerville&location=Manchester").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        listed("q=example.com&department=engines").await,
+        ["Ada Lovelace", "Alan Turing", "Mary Somerville"]
+    );
+    assert_eq!(
+        listed("q=example.com&department=engines&location=london").await,
+        ["Ada Lovelace", "Mary Somerville"]
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn filtered_lists_page_without_repeats_or_gaps(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = placed_organisation(&app).await;
+
+    for filters in [
+        "department=engines",
+        "location=london",
+        "location=London&q=example.com",
+    ] {
+        let (whole, end) = names(
+            &app,
+            &owner.token,
+            &format!("/api/v1/users?{filters}&limit=100"),
+        )
+        .await;
+        assert_eq!(end, None);
+        assert_eq!(whole.len(), 3, "{filters}: {whole:?}");
+
+        let paged = all_pages(
+            &app,
+            &owner.token,
+            &format!("/api/v1/users?{filters}&limit=1"),
+        )
+        .await;
+
+        assert_eq!(paged, whole, "{filters}");
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_cursor_from_another_filter_is_refused(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = placed_organisation(&app).await;
+    let cursor_of = async |query: &str| {
+        names(
+            &app,
+            &owner.token,
+            &format!("/api/v1/users?{query}&limit=1"),
+        )
+        .await
+        .1
+        .expect("more people")
+    };
+    let engines = cursor_of("department=Engines").await;
+    let everyone = cursor_of("department=").await;
+    let searched = cursor_of("q=example.com&department=Engines").await;
+
+    for query in [
+        format!("department=Compilers&cursor={engines}"),
+        format!("location=Engines&cursor={engines}"),
+        format!("department=Engines&location=London&cursor={engines}"),
+        format!("cursor={engines}"),
+        format!("department=Engines&cursor={everyone}"),
+        format!("q=example.com&department=Compilers&cursor={searched}"),
+        format!("q=example.com&cursor={searched}"),
+    ] {
+        let response = app
+            .send(Call::get(&format!("/api/v1/users?{query}")).bearer(&owner.token))
+            .await;
+
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{query}"
+        );
+        let problem = body_json(response).await;
+        assert_eq!(problem["code"], "validation_failed", "{query}");
+        assert_eq!(problem["errors"][0]["field"], "cursor", "{query}");
+    }
+    // The same filters in another case, or with spaces around them, are the same list.
+    let (rest, _) = names(
+        &app,
+        &owner.token,
+        &format!("/api/v1/users?department=%20ENGINES&cursor={engines}"),
+    )
+    .await;
+    assert_eq!(rest, ["Alan Turing", "Mary Somerville"]);
+    names(
+        &app,
+        &owner.token,
+        &format!("/api/v1/users?cursor={everyone}"),
+    )
+    .await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn filters_are_validated(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = placed_organisation(&app).await;
+    let long = "a".repeat(101);
+
+    for path in ["/api/v1/users", "/api/v1/users/facets"] {
+        for (query, field) in [
+            (format!("department={long}"), "department"),
+            (format!("location={long}"), "location"),
+            ("department=Eng%07ines".to_owned(), "department"),
+            ("location=Lon%0Adon".to_owned(), "location"),
+            ("location=a%00b".to_owned(), "location"),
+            ("department=a&department=b".to_owned(), "department"),
+        ] {
+            let uri = format!("{path}?{query}");
+            let response = app.send(Call::get(&uri).bearer(&owner.token)).await;
+
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+            let problem = body_json(response).await;
+            assert_eq!(problem["code"], "validation_failed", "{uri}");
+            assert_eq!(problem["errors"][0]["field"], field, "{uri}");
+        }
+        // 100 characters, the profile fields' own limit, are fine.
+        let hundred = "%C3%A9".repeat(100);
+        let response = app
+            .send(
+                Call::get(&format!("{path}?department={hundred}&location={hundred}"))
+                    .bearer(&owner.token),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+    // Both fields wrong: both reported.
+    let response = app
+        .send(
+            Call::get(&format!("/api/v1/users?department={long}&location=a%07"))
+                .bearer(&owner.token),
+        )
+        .await;
+    let problem = body_json(response).await;
+    let fields: Vec<&str> = problem["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|error| error["field"].as_str().unwrap())
+        .collect();
+    assert_eq!(fields, ["department", "location"]);
+    assert_eq!(
+        problem["errors"][0]["message"],
+        "Use at most 100 characters."
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn facets_count_active_people_by_department_and_location(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = placed_organisation(&app).await;
+
+    let all = facets(&app, &owner.token, "/api/v1/users/facets").await;
+
+    // Case variants are one value, in its most common spelling; the owner has neither field,
+    // and Charles is deactivated.
+    assert_eq!(
+        all,
+        json!({
+            "departments": [
+                {"value": "Compilers", "count": 1},
+                {"value": "Engines", "count": 3},
+            ],
+            "locations": [
+                {"value": "London", "count": 3},
+                {"value": "Manchester", "count": 1},
+            ],
+        })
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn facets_are_cross_filtered(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = placed_organisation(&app).await;
+    let departments = json!([
+        {"value": "Compilers", "count": 1},
+        {"value": "Engines", "count": 3},
+    ]);
+    let locations = json!([
+        {"value": "London", "count": 3},
+        {"value": "Manchester", "count": 1},
+    ]);
+
+    // A location narrows the departments on offer, never the locations.
+    assert_eq!(
+        facets(&app, &owner.token, "/api/v1/users/facets?location=LONDON").await,
+        json!({
+            "departments": [
+                {"value": "Compilers", "count": 1},
+                {"value": "Engines", "count": 2},
+            ],
+            "locations": locations,
+        })
+    );
+    // And a department the locations. London is spelt "London" once and "london" once among
+    // them: a tie goes to the first in code-point order, capitals first.
+    assert_eq!(
+        facets(
+            &app,
+            &owner.token,
+            "/api/v1/users/facets?department=%20engines"
+        )
+        .await,
+        json!({
+            "departments": departments,
+            "locations": [
+                {"value": "London", "count": 2},
+                {"value": "Manchester", "count": 1},
+            ],
+        })
+    );
+    // Both: each list under the other's filter, spelt as the people it counts spell it.
+    assert_eq!(
+        facets(
+            &app,
+            &owner.token,
+            "/api/v1/users/facets?department=Engines&location=Manchester"
+        )
+        .await,
+        json!({
+            "departments": [{"value": "engines", "count": 1}],
+            "locations": [
+                {"value": "London", "count": 2},
+                {"value": "Manchester", "count": 1},
+            ],
+        })
+    );
+    assert_eq!(
+        facets(&app, &owner.token, "/api/v1/users/facets?location=Leeds").await,
+        json!({"departments": [], "locations": locations})
+    );
+    assert_eq!(
+        facets(
+            &app,
+            &owner.token,
+            "/api/v1/users/facets?department=&location="
+        )
+        .await,
+        json!({"departments": departments, "locations": locations}),
+        "empty means no filter"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn facets_leave_out_empty_values_and_list_in_name_order(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+    for (email, department) in [
+        ("b1@example.com", Some("beta")),
+        ("b2@example.com", Some("Beta")),
+        ("b3@example.com", Some("Beta")),
+        ("a1@example.com", Some("Alpha")),
+        ("z1@example.com", Some("zeta")),
+        ("e1@example.com", Some("")),
+        ("n1@example.com", None),
+    ] {
+        let id = app.create_user(email, email, "member").await;
+        place(&app, id, department, None).await;
+    }
+    place(&app, owner.id(), None, Some("")).await;
+
+    let all = facets(&app, &owner.token, "/api/v1/users/facets").await;
+
+    assert_eq!(
+        all,
+        json!({
+            "departments": [
+                {"value": "Alpha", "count": 1},
+                {"value": "Beta", "count": 3},
+                {"value": "zeta", "count": 1},
+            ],
+            "locations": [],
+        })
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn facets_hold_the_500_largest_values(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+    // 500 departments of one person each (d000 to d499), and "Zz" of two: the largest 500 are
+    // "Zz" and the first 499 of the rest in name order.
+    sqlx::query(
+        "insert into users (email, display_name, department, location, org_role) \
+         select 'p' || i || '@example.com', 'Person ' || i, 'd' || lpad(i::text, 3, '0'), \
+                'L' || lpad(i::text, 3, '0'), 'member' \
+         from generate_series(0, 499) as i \
+         union all \
+         select 'zz' || i || '@example.com', 'Zz ' || i, 'Zz', 'Lzz', 'member' \
+         from generate_series(1, 2) as i",
+    )
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    let all = facets(&app, &owner.token, "/api/v1/users/facets").await;
+
+    for (list, biggest, dropped) in [("departments", "Zz", "d499"), ("locations", "Lzz", "L499")] {
+        let values: Vec<&str> = all[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|facet| facet["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(values.len(), 500, "{list}");
+        assert_eq!(
+            values.last(),
+            Some(&biggest),
+            "{list}: the largest, in name order"
+        );
+        assert!(!values.contains(&dropped), "{list}");
+        assert!(
+            values.is_sorted_by_key(|value| value.to_lowercase()),
+            "{list}"
+        );
+    }
+}
+
+/// Adds `people` sample people as `owner` and waits until they're there.
+async fn add_sample_data(app: &TestApp, owner: &Person, people: u32) {
+    const URI: &str = "/api/v1/admin/sample-data";
+    let (status, body) = answer(
+        app.send(owner.post(URI).json(json!({"people": people})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let started = Instant::now();
+    loop {
+        let (status, body) = answer(app.send(owner.get(URI)).await).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        match body["state"].as_str() {
+            Some("ready") => return,
+            Some("adding") => {}
+            _ => panic!("sample data didn't add: {body}"),
+        }
+        assert!(started.elapsed() < Duration::from_secs(300), "still adding");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Times the filtered directory and the facets and prints their query plans at 3,000 sample
+/// people, for the plan.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[ignore = "slow: run with --ignored --nocapture to see the query plans"]
+async fn directory_filter_query_plans(db: PgPool) {
+    let app = TestApp::with_state(AppState::for_tests().with_sample_data(true), db);
+    let owner = app.organisation().await;
+    add_sample_data(&app, &owner, 3000).await;
+    sqlx::query("analyze users").execute(&app.db).await.unwrap();
+    // The most common department and location, and the rarest location.
+    let common: (String, String) = sqlx::query_as(
+        "select (select department from users where status = 'active' and department is not null \
+                 group by department order by count(*) desc limit 1), \
+                (select location from users where status = 'active' and location is not null \
+                 group by location order by count(*) desc limit 1)",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let rare: String = sqlx::query_scalar(
+        "select location from users where status = 'active' and location is not null \
+         group by location order by count(*), location limit 1",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let encode = |value: &str| -> String {
+        value
+            .bytes()
+            .map(|byte| match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(byte).to_string(),
+                _ => format!("%{byte:02X}"),
+            })
+            .collect()
+    };
+    let (department, location) = (encode(&common.0), encode(&common.1));
+
+    for (label, uri) in [
+        ("directory, unfiltered", "/api/v1/users?limit=25".to_owned()),
+        (
+            "directory, the largest department",
+            format!("/api/v1/users?limit=25&department={department}"),
+        ),
+        (
+            "directory, the rarest location",
+            format!("/api/v1/users?limit=25&location={}", encode(&rare)),
+        ),
+        (
+            "directory, department and location",
+            format!("/api/v1/users?limit=25&department={department}&location={location}"),
+        ),
+        (
+            "directory, a search in a department",
+            format!("/api/v1/users?limit=25&q=an&department={department}"),
+        ),
+        ("facets, unfiltered", "/api/v1/users/facets".to_owned()),
+        (
+            "facets, department and location",
+            format!("/api/v1/users/facets?department={department}&location={location}"),
+        ),
+    ] {
+        let (status, body) = answer(app.send(owner.get(&uri)).await).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        let started = Instant::now();
+        for _ in 0..20 {
+            app.send(owner.get(&uri)).await;
+        }
+        println!("{label}: {:?} a request", started.elapsed() / 20);
+    }
+
+    let explain = |sql: &str| AssertSqlSafe(format!("explain (analyze, buffers) {sql}"));
+    let rarest: Vec<String> = sqlx::query_scalar(explain(users::DIRECTORY_SQL))
+        .bind(26_i64)
+        .bind(None::<String>)
+        .bind(Some(&rare))
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+    let departments: Vec<String> = sqlx::query_scalar(explain(users::DEPARTMENT_FACETS_SQL))
+        .bind(Some(&common.1))
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+    let locations: Vec<String> = sqlx::query_scalar(explain(users::LOCATION_FACETS_SQL))
+        .bind(None::<String>)
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+    for (label, plan) in [
+        ("directory, the rarest location", rarest),
+        ("department facets, in the largest location", departments),
+        ("location facets, unfiltered", locations),
+    ] {
+        println!("\n{label}:\n{}", plan.join("\n"));
+    }
 }
