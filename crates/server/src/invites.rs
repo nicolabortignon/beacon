@@ -703,12 +703,20 @@ async fn usable_invite(db: &PgPool, hash: Option<TokenHash>) -> Result<OpenInvit
         (status = 200, description = "The invite can be accepted.", body = InvitePreview),
         (status = 404, description = "`invite_invalid`: unknown, used or revoked.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`invite_expired`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn preview(
+    State(state): State<AppState>,
     Db(db): Db,
+    meta: RequestMeta,
     Path(token): Path<String>,
 ) -> Result<Json<InvitePreview>, ApiError> {
+    if let Some(ip) = meta.ip {
+        state
+            .rate_limiter()
+            .check(&[(Limit::InvitePreview, rate_limit::ip_key(ip))])?;
+    }
     let invite = usable_invite(&db, token::hash_token(&token)).await?;
     let org_name: Option<String> = sqlx::query_scalar("select name from instance")
         .fetch_one(&db)
@@ -762,9 +770,19 @@ pub(crate) async fn accept(
 
     let invite = usable_invite(&db, hash).await?;
     let display_name = validate::required_line(&request.display_name, validate::MAX_LINE);
-    let weak = password::check_rules(request.password.expose(), &invite.email)
-        .err()
-        .map(|message| FieldError::new("password", message));
+    let org_name: Option<String> = sqlx::query_scalar("select name from instance")
+        .fetch_one(&db)
+        .await?;
+    let weak = password::check_rules(
+        request.password.expose(),
+        &invite.email,
+        &[
+            &request.display_name,
+            org_name.as_deref().unwrap_or_default(),
+        ],
+    )
+    .err()
+    .map(|message| FieldError::new("password", message));
     let name_error = display_name
         .as_ref()
         .err()

@@ -166,6 +166,7 @@ pub struct JoinGroupResponse {
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`group_archived`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn join(
@@ -187,9 +188,11 @@ pub(crate) async fn join(
         None
     } else if facts.privacy == GroupPrivacy::Closed && !as_org_admin {
         policy::request_to_join(&facts, &actor)?;
+        super::limit_membership(&state, &auth)?;
         Some(requests::ask(&mut tx, group.id, auth.user.id).await?)
     } else {
         policy::join(&facts, &actor)?;
+        super::limit_membership(&state, &auth)?;
         let role = if group.is_company {
             policy::company_group_role(org_role)
         } else {
@@ -369,6 +372,7 @@ pub struct AddMembersResponse {
         (status = 403, description = "`forbidden`: not a group admin or moderator.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: no one, too many, or someone who isn't an active person.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn add(
@@ -415,6 +419,7 @@ pub(crate) async fn add(
     if !unknown.is_empty() {
         return Err(ApiError::Validation(unknown));
     }
+    super::limit_membership(&state, &auth)?;
 
     let mut added = 0;
     for id in ids {
@@ -478,6 +483,7 @@ pub struct ChangeRoleRequest {
         (status = 404, description = "`not_found`: no such group or member.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`last_admin` or `company_group`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn change_role(
@@ -495,6 +501,7 @@ pub(crate) async fn change_role(
         .ok_or(ApiError::NotFound)?;
     if from != request.role {
         keep_an_admin(&mut tx, group.id, user, from, Some(request.role)).await?;
+        super::limit_membership(&state, &auth)?;
         sqlx::query("update group_members set role = $3 where group_id = $1 and user_id = $2")
             .bind(group.id)
             .bind(user)
@@ -553,6 +560,7 @@ pub(crate) async fn change_role(
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such group or member.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`last_admin`, `company_group` or `required_group`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn remove(
@@ -580,6 +588,7 @@ pub(crate) async fn remove(
     let required = required_of(&mut tx, group.id, user).await?;
     policy::stay_in_required_group(required, leaving)?;
     keep_an_admin(&mut tx, group.id, user, role, None).await?;
+    super::limit_membership(&state, &auth)?;
     sqlx::query("delete from group_members where group_id = $1 and user_id = $2")
         .bind(group.id)
         .bind(user)

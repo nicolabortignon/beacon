@@ -31,7 +31,7 @@ use crate::page::{self, Cursor};
 use crate::photos::PersonPhoto;
 use crate::policy::{
     self, Actor, GroupFacts, sql_comment_listed, sql_group_live, sql_moderates_any_case,
-    sql_moderates_group_case,
+    sql_moderates_group_case, sql_moderating_role,
 };
 use crate::users::{self, User, UserSummary};
 
@@ -555,7 +555,9 @@ fn summarise(
 async fn moderates_a_group(conn: &mut PgConnection, user: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(concat!(
         "select exists (select 1 from group_members m join groups g on g.id = m.group_id \
-                        where m.user_id = $1 and m.role in ('admin', 'moderator') and ",
+                        where m.user_id = $1 and ",
+        sql_moderating_role!("m"),
+        " and ",
         sql_group_live!(),
         ")"
     ))

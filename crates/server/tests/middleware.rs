@@ -110,16 +110,12 @@ async fn other_server_errors_are_logged_once_as_warnings() {
     assert_eq!(logs.count(Level::WARN), 1);
 }
 
-const SECURITY_HEADERS: [(&str, &str); 4] = [
+/// The content security policies, which differ between the web app and the API, and the
+/// newer headers are in `security_headers.rs`.
+const SECURITY_HEADERS: [(&str, &str); 3] = [
     ("x-content-type-options", "nosniff"),
     ("referrer-policy", "strict-origin-when-cross-origin"),
     ("x-frame-options", "DENY"),
-    (
-        "content-security-policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; \
-         base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
-    ),
 ];
 
 #[tokio::test]
