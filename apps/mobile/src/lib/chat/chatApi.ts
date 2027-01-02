@@ -8,6 +8,7 @@ import {
   CONVERSATION_KINDS,
   IDEMPOTENCY_KEY_HEADER,
   QUOTE_STATES,
+  type AttachmentInput,
   type ChatRole,
   type Conversation,
   type ConversationKind,
@@ -102,11 +103,19 @@ export function listMessages(
 }
 
 /**
- * `POST /conversations/{id}/messages`. Sending the same `Idempotency-Key` again with the same body (a
- * retry after a lost answer) returns the message already sent, not a second one.
+ * `POST /conversations/{id}/messages`. Sending the same `Idempotency-Key` again with the same body and
+ * attachments (a retry after a lost answer) returns the message already sent, not a second one.
+ * `attachments`: up to 10 of the sender's finished uploads, in display order, with descriptions for
+ * images; with some, `body` may be `''`. Left out when there are none.
  */
-export function sendMessage(api: ApiClient, id: string, body: string, idempotencyKey: string): Promise<ApiResult<ConversationMessage>> {
-  const request: RequestJson<'/conversations/{id}/messages', 'post'> = { body };
+export function sendMessage(
+  api: ApiClient,
+  id: string,
+  body: string,
+  idempotencyKey: string,
+  attachments: readonly AttachmentInput[] = [],
+): Promise<ApiResult<ConversationMessage>> {
+  const request: RequestJson<'/conversations/{id}/messages', 'post'> = attachments.length > 0 ? { body, attachments: [...attachments] } : { body };
   return api.request('POST', contractPath('/conversations/{id}/messages', { id }), {
     body: request,
     headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },

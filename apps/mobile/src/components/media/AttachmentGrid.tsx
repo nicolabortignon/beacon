@@ -2,34 +2,49 @@
 // Images come from the server with the session token and show their ThumbHash while they load.
 // Cells use `thumb` when it's sharp enough and `large` otherwise; animated GIFs are stills here
 // (the server's `large` and `thumb` are their first frame), marked "GIF", and play in the viewer.
+// A chat message's images use it too, at the thread's width and kept in memory only.
 
 import type { Attachment } from '@beacon/core';
 import { MAX_CONTENT_WIDTH, Text, useTheme } from '@beacon/ui-native';
 import { Image } from 'expo-image';
 import { useState } from 'react';
 import { PixelRatio, Pressable, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
-import { gridLayout, imageLabel, initialGridWidth, type GridCell } from '@/lib/media/grid';
+import { gridLayout, imageLabel, initialGridWidth, prefixedLabel, type GridCell } from '@/lib/media/grid';
+import { imageCachePolicy, type ImageCachePolicy } from '@/lib/media/imageCache';
 import { imagePathFor } from '@/lib/media/urls';
 import { useMediaSource, useReduceMotion } from './hooks';
 import { MediaIcon } from './MediaIcon';
 import { MediaViewer } from './MediaViewer';
 
-export function AttachmentGrid({ images }: { images: readonly Attachment[] }) {
+export interface AttachmentGridProps {
+  images: readonly Attachment[];
+  /** A set width (a chat message's attachments), in place of the width it's laid out at. */
+  fixedWidth?: number;
+  /** Chat images: kept in memory only, never on disk (lib/media/imageCache.ts), here and in the viewer. */
+  memoryOnly?: boolean;
+  /** Said before the first image's label: a chat message's label, when nothing else of it shows. */
+  labelPrefix?: string | null;
+}
+
+export function AttachmentGrid({ images, fixedWidth, memoryOnly = false, labelPrefix = null }: AttachmentGridProps) {
   const theme = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   // Measured on layout; until then, the width a post card (padding spacing-300) gives it.
-  const [width, setWidth] = useState(() => initialGridWidth(windowWidth, MAX_CONTENT_WIDTH, theme.spacing[300]));
+  const [measuredWidth, setWidth] = useState(() => initialGridWidth(windowWidth, MAX_CONTENT_WIDTH, theme.spacing[300]));
   const [viewing, setViewing] = useState<number | null>(null);
+  const width = fixedWidth ?? measuredWidth;
   const layout = gridLayout(images, width);
+  const cachePolicy = imageCachePolicy(memoryOnly);
 
   const onLayout = (event: LayoutChangeEvent) => {
     const measured = Math.round(event.nativeEvent.layout.width);
-    if (measured !== width) setWidth(measured);
+    if (measured !== measuredWidth) setWidth(measured);
   };
 
   if (images.length === 0) return null;
   return (
-    <View onLayout={onLayout} style={{ alignSelf: 'stretch' }}>
+    // With a set width it takes only what the layout needs, so a narrow single image sits where its parent puts it.
+    <View onLayout={fixedWidth === undefined ? onLayout : undefined} style={fixedWidth === undefined ? { alignSelf: 'stretch' } : undefined}>
       <View
         style={{
           width: layout.width,
@@ -41,23 +56,43 @@ export function AttachmentGrid({ images }: { images: readonly Attachment[] }) {
         }}
       >
         {layout.cells.map((cell) => (
-          <GridImage key={images[cell.index]!.id} image={images[cell.index]!} cell={cell} count={images.length} onPress={() => setViewing(cell.index)} />
+          <GridImage
+            key={images[cell.index]!.id}
+            image={images[cell.index]!}
+            cell={cell}
+            count={images.length}
+            cachePolicy={cachePolicy}
+            labelPrefix={cell.index === 0 ? labelPrefix : null}
+            onPress={() => setViewing(cell.index)}
+          />
         ))}
       </View>
-      {viewing !== null ? <MediaViewer images={images} initialIndex={viewing} onClose={() => setViewing(null)} /> : null}
+      {viewing !== null ? <MediaViewer images={images} initialIndex={viewing} memoryOnly={memoryOnly} onClose={() => setViewing(null)} /> : null}
     </View>
   );
 }
 
-function GridImage({ image, cell, count, onPress }: { image: Attachment; cell: GridCell; count: number; onPress: () => void }) {
+interface GridImageProps {
+  image: Attachment;
+  cell: GridCell;
+  count: number;
+  cachePolicy: ImageCachePolicy;
+  labelPrefix: string | null;
+  onPress: () => void;
+}
+
+function GridImage({ image, cell, count, cachePolicy, labelPrefix, onPress }: GridImageProps) {
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
   const source = useMediaSource(imagePathFor(image.urls, Math.max(cell.width, cell.height) * PixelRatio.get()));
   const [failed, setFailed] = useState(false);
   const label = imageLabel(image, cell.index, count);
-  const spoken = [label, image.animated ? 'animated GIF' : null, cell.more > 0 ? `and ${cell.more} more ${cell.more === 1 ? 'image' : 'images'}` : null]
-    .filter((part) => part !== null)
-    .join(', ');
+  const spoken = prefixedLabel(
+    labelPrefix,
+    [label, image.animated ? 'animated GIF' : null, cell.more > 0 ? `and ${cell.more} more ${cell.more === 1 ? 'image' : 'images'}` : null]
+      .filter((part) => part !== null)
+      .join(', '),
+  );
 
   return (
     <Pressable
@@ -73,6 +108,7 @@ function GridImage({ image, cell, count, onPress }: { image: Attachment; cell: G
           placeholder={image.placeholder !== null ? { thumbhash: image.placeholder } : undefined}
           placeholderContentFit="cover"
           contentFit="cover"
+          cachePolicy={cachePolicy}
           transition={reduceMotion ? 0 : 150}
           autoplay={false}
           recyclingKey={image.id}

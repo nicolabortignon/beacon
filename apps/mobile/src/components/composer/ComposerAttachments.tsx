@@ -12,8 +12,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MediaIcon } from '@/components/media/MediaIcon';
 import { useMediaSource } from '@/components/media/hooks';
 import { fileTypeFor, formatFileSize } from '@/lib/attachments/files';
-import { attachmentsStatus, cleanAltText, type DraftAttachment } from '@/lib/attachments/state';
-import type { ComposerMedia } from '@/lib/composer/useComposerMedia';
+import { attachmentsStatus, cleanAltText, type AttachmentTarget, type DraftAttachment } from '@/lib/attachments/state';
+import type { ComposerAttachments as Attachments } from '@/lib/attachments/useComposerAttachments';
 import { imagePathFor } from '@/lib/media/urls';
 
 const TILE = 88;
@@ -50,15 +50,17 @@ function statusText(item: DraftAttachment): string {
 }
 
 export interface ComposerAttachmentsProps {
-  media: ComposerMedia;
+  attachments: Attachments;
   /** While the post is being sent: nothing can be changed. */
   disabled?: boolean;
+  /** What they go on, for the status line's words: a post (the default) or a chat message. */
+  target?: AttachmentTarget;
 }
 
-export function ComposerAttachments({ media, disabled = false }: ComposerAttachmentsProps) {
+export function ComposerAttachments({ attachments, disabled = false, target = 'post' }: ComposerAttachmentsProps) {
   const theme = useTheme();
   const { spacing } = theme;
-  const { items, summary, remove, retry, setAltText } = media.attachments;
+  const { items, summary, remove, retry, setAltText } = attachments;
   const [describing, setDescribing] = useState<string | null>(null);
 
   // Read out each failure as it happens, and when the last upload has finished.
@@ -75,7 +77,7 @@ export function ComposerAttachments({ media, disabled = false }: ComposerAttachm
 
   if (items.length === 0) return null;
   const editing = describing === null ? null : (items.find((item) => item.key === describing) ?? null);
-  const status = attachmentsStatus(summary);
+  const status = attachmentsStatus(summary, target);
 
   return (
     <View style={{ gap: spacing[100] }}>
