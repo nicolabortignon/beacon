@@ -44,7 +44,10 @@ export interface GroupViewer {
   /** Add members and handle join requests. */
   canManageMembers: boolean;
   canChangeRoles: boolean;
-  /** Open groups; closed ones for org owners and admins, even with a pending request (joining closes it). */
+  /**
+   * Open groups; closed and secret ones for org owners and admins, even with a pending request
+   * (joining closes it). Their joining is audited, and a secret group's members are told.
+   */
   canJoin: boolean;
   /** Closed groups, for everyone but org owners and admins. */
   canRequest: boolean;
@@ -240,13 +243,17 @@ export type GroupState = 'active' | 'archived' | 'deleted';
 /** A group as the admin console lists it (`GET /admin/groups`, Fomalhaut). */
 export interface AdminGroup {
   id: string;
-  /** `null` for a secret group the reader isn't in: they see that it exists, not what it's called. */
+  /**
+   * Always given since Peacock: owners and admins see every group, secret ones included (it was
+   * `null` for a secret group the reader wasn't in). Becomes non-null once the apps stop reading
+   * hidden rows.
+   */
   name: string | null;
   privacy: GroupPrivacy;
   isCompany: boolean;
   /** Made-up groups from sample data. */
   isSample: boolean;
-  /** A secret group the reader isn't in: no name, member count or last post, and only an admin to appoint. */
+  /** Always `false` since Peacock (owners and admins see every group); kept until the apps stop reading it. */
   isHidden: boolean;
   archivedAt: string | null;
   /** When it was deleted; `null` unless it's deleted. Nobody sees a deleted group anywhere else until it's restored. */
@@ -254,17 +261,17 @@ export interface AdminGroup {
   /** Who deleted it; `null` unless it's deleted (or their account is gone). */
   deletedBy: UserSummary | null;
   createdAt: string;
-  /** Active members; `null` for hidden groups (joining and leaving aren't all audited). */
+  /** Active members; always given since Peacock (it was `null` for hidden groups). */
   memberCount: number | null;
   /** Active admins (in a real group, sample people don't count). 0: nobody runs the group. */
   adminCount: number;
-  /** When the latest post was written; `null` without posts, and for hidden groups. */
+  /** When the latest post was written; `null` without posts. */
   lastPostAt: string | null;
   /** The reader's role in the group, or `null` when they aren't a member. */
   viewerRole: GroupRole | null;
-  /** The group is required (Gacrux), hidden groups included. */
+  /** The group is required (Gacrux). */
   isRequired: boolean;
-  /** Who it's required for; `null` when it isn't required, and for hidden groups. */
+  /** Who it's required for; `null` when it isn't required. */
   requirement: AdminGroupRequirement | null;
   viewer: AdminGroupViewer;
 }
@@ -288,7 +295,7 @@ export interface AdminGroupViewer {
   privacyOptions: GroupPrivacy[];
   /** Make it required, or change who it's required for. */
   canRequire: boolean;
-  /** Stop requiring it (while it's required, hidden groups included). */
+  /** Stop requiring it (while it's required). */
   canStopRequiring: boolean;
   /** Delete it (`POST /admin/groups/{id}/delete`): a group the reader can see, never the company group. */
   canDelete: boolean;
@@ -296,7 +303,7 @@ export interface AdminGroupViewer {
   canRestore: boolean;
 }
 
-/** `GET /admin/groups`: by name; secret groups the reader isn't in come last, by creation. */
+/** `GET /admin/groups`: by name, secret groups included. */
 export interface AdminGroupsPage extends Page<AdminGroup> {
   /** Groups without an active admin, across the organisation, whatever the filters. */
   withoutAdmin: number;

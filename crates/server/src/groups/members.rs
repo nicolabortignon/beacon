@@ -151,9 +151,10 @@ pub struct JoinGroupResponse {
 ///
 /// Joins an open group straight away (`request` is `null`). For a closed group, asks to join
 /// and returns the pending request; asking again returns the same request. Organisation owners
-/// and admins join closed groups straight away instead, as members, which closes any request
-/// they'd made and is audited. Calling it as a member changes nothing. Archived groups can't be
-/// joined (`group_archived`).
+/// and admins join closed and secret groups straight away instead, as members, which closes any
+/// request they'd made and is audited (`group.joined_as_org_admin`, with the group's `privacy`);
+/// a secret group's other members are told who joined (`org_admin_joined`). Calling it as a
+/// member changes nothing. Archived groups can't be joined (`group_archived`).
 #[utoipa::path(
     post,
     path = "/v1/groups/{id}/join",

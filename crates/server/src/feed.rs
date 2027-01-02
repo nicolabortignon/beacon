@@ -140,7 +140,7 @@ pub struct FeedSeenRequest {
     responses(
         (status = 204, description = "Marked."),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: a post in a closed group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: a post in a closed group the caller isn't in (unless they're an owner or admin of the organisation).", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such post the caller can see.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
@@ -207,7 +207,7 @@ pub struct GroupPostsPage {
     responses(
         (status = 200, description = "A page of the group's posts.", body = GroupPostsPage),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: a closed group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: a closed group the caller isn't in, unless they're an owner or admin of the organisation.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: a bad `limit` or `cursor`.", body = Problem, content_type = "application/problem+json"),
     ),
