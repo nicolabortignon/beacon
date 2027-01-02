@@ -4,7 +4,9 @@ import {
   avatarGroupContents,
   avatarGroupItemOffset,
   avatarGroupLabel,
+  avatarGroupTotal,
   avatarRing,
+  avatarRowWidth,
   overflowLabel,
   overflowLabelFont,
   type AvatarGroupSize,
@@ -37,6 +39,30 @@ describe('avatarGroupContents', () => {
 
   it('has nothing to show for nobody', () => {
     expect(avatarGroupContents([], 3)).toEqual({ visible: [], overflow: 0 });
+    expect(avatarGroupContents([], 3, 20)).toEqual({ visible: [], overflow: 0 });
+  });
+
+  it('counts the rest from `total`, for a group whose people are only its first few', () => {
+    // A group chat of 20: the list has 5 of the 19 others; 2 show, and "+17" stands for the rest.
+    const { visible, overflow } = avatarGroupContents(people, 2, 19);
+    expect(visible.map((person) => person.name)).toEqual(['Ada Lovelace', 'Ben Okafor']);
+    expect(overflow).toBe(17);
+    expect(avatarGroupContents(people, undefined, 8)).toMatchObject({ visible: people, overflow: 3 });
+  });
+
+  it('never counts fewer people than it was given, and ignores a total it can’t use', () => {
+    expect(avatarGroupContents(people, 2, 3)).toMatchObject({ overflow: 3 });
+    expect(avatarGroupContents(people, 2, Number.NaN)).toMatchObject({ overflow: 3 });
+    expect(avatarGroupContents(people, 2, 9.7)).toMatchObject({ overflow: 7 });
+  });
+});
+
+describe('avatarGroupTotal', () => {
+  it('is `total` when given, at least the people given, and the people given without it', () => {
+    expect(avatarGroupTotal(5, 20)).toBe(20);
+    expect(avatarGroupTotal(5, 2)).toBe(5);
+    expect(avatarGroupTotal(5)).toBe(5);
+    expect(avatarGroupTotal(5, Number.POSITIVE_INFINITY)).toBe(5);
   });
 });
 
@@ -60,6 +86,20 @@ describe('avatarGroupLabel', () => {
     expect(avatarGroupLabel(people)).toBe('Ada, Ben and 3 others');
   });
 
+  it('counts from `total`, so the first 2 of 20 are "Ada, Ben and 18 others"', () => {
+    expect(avatarGroupLabel(people.slice(0, 2), 20)).toBe('Ada, Ben and 18 others');
+    expect(avatarGroupLabel(people, 20)).toBe('Ada, Ben and 18 others');
+    expect(avatarGroupLabel(people.slice(0, 3), 3)).toBe('Ada, Ben and Cy');
+  });
+
+  it('says "1 other" for one person it can’t name, and names people it has', () => {
+    expect(avatarGroupLabel(people.slice(0, 2), 3)).toBe('Ada, Ben and 1 other');
+    expect(avatarGroupLabel(people.slice(0, 1), 2)).toBe('Ada and 1 other');
+    expect(avatarGroupLabel(people.slice(0, 1), 4)).toBe('Ada and 3 others');
+    expect(avatarGroupLabel(people.slice(0, 2), 1)).toBe('Ada and Ben');
+    expect(avatarGroupLabel([], 5)).toBe('');
+  });
+
   it('uses a single-word name whole, ignores stray spaces, and is empty for nobody', () => {
     expect(avatarGroupLabel([{ name: '  Zoë   Ng ' }, { name: 'Madonna' }])).toBe('Zoë and Madonna');
     expect(avatarGroupLabel([{ name: '王小明' }])).toBe('王小明');
@@ -76,6 +116,15 @@ describe('avatarGroupItemOffset', () => {
 
   it('uses the leading edge, so the overlap flips in right-to-left layouts', () => {
     expect(Object.keys(avatarGroupItemOffset(1, 32))).toEqual(['marginStart']);
+  });
+});
+
+describe('avatarRowWidth', () => {
+  it('is one avatar, then three quarters of one for each after it', () => {
+    expect(avatarRowWidth(1, 24)).toBe(24);
+    expect(avatarRowWidth(2, 20)).toBe(35);
+    expect(avatarRowWidth(3, 16)).toBe(40);
+    expect(avatarRowWidth(0, 24)).toBe(0);
   });
 });
 
