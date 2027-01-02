@@ -172,6 +172,26 @@ export function messagesWithRemoval(
   });
 }
 
+/** A message on its way that may quote another: an outbox entry (see outbox.ts). */
+interface QuotingEntry {
+  replyTo?: ConversationMessageQuote | null;
+}
+
+/**
+ * The outbox's entries with their quotes of `messageId` saying it was deleted; the same entries
+ * when none quotes it.
+ */
+function outboxWithRemoval<T extends QuotingEntry>(entries: readonly T[], messageId: string) {
+  let changed = false;
+  const next = entries.map(entry => {
+    const quote = entry.replyTo;
+    if (quote?.id !== messageId || quote.state !== 'visible') return entry;
+    changed = true;
+    return {...entry, replyTo: deletedQuote(quote)};
+  });
+  return changed ? next : entries;
+}
+
 /** What deleting a message changes in the caches, to put back if the server refuses it. */
 export interface RemovalSnapshot {
   message: ConversationMessage;
@@ -374,8 +394,8 @@ export function mayBeUnread(
  * last message, the cached list and conversation show its preview as removed. Nothing moves: not
  * its place or the conversation's last activity. Unread counts aren't guessed at here: the server
  * doesn't count deleted messages, so the routing has them fetched again when this one may have
- * been unread (`mayBeUnread`). Only what's cached changes. Every way a deletion arrives comes
- * through here.
+ * been unread (`mayBeUnread`). Replies still in the outbox show their quote of it as deleted. Only
+ * what's cached changes. Every way a deletion arrives comes through here.
  */
 export function applyRemoval(
   queryClient: QueryClient,
@@ -386,12 +406,17 @@ export function applyRemoval(
   const key = chatKeys.messages(conversationId);
   const data = queryClient.getQueryData<MessagesData>(key);
   const removed = data && messagesWithRemoval(data, messageId, removal);
+  // Replies still on their way show "Message deleted" too.
+  const outboxKey = chatKeys.outbox(conversationId);
+  const outbox = queryClient.getQueryData<readonly QuotingEntry[]>(outboxKey);
+  const quoting = outbox && outboxWithRemoval(outbox, messageId);
   const preview = (conversation: Conversation) =>
     withRemovedPreview(conversation, messageId, removal);
   const listed = listedConversation(queryClient, conversationId);
   const open = queryClient.getQueryData<Conversation>(chatKeys.conversation(conversationId));
   notifyManager.batch(() => {
     if (removed !== data) queryClient.setQueryData<MessagesData>(key, removed);
+    if (quoting !== outbox) queryClient.setQueryData(outboxKey, quoting);
     if (listed && preview(listed) !== listed) patchListed(queryClient, conversationId, preview);
     if (open && preview(open) !== open) patchConversation(queryClient, conversationId, preview);
   });

@@ -156,6 +156,21 @@ export function discardMessage(
   return true;
 }
 
+/** Why a reply wasn't sent when the message it answers has gone, and what Try again does. */
+const REFUSED_QUOTE =
+  'The message you were replying to was deleted. Try again to send it without the quote.';
+
+/**
+ * The server refused a reply only for the message it answers (deleted since, or out of reach):
+ * nothing else about it was wrong.
+ */
+function isRefusedQuote(error: unknown): boolean {
+  const problem = problemOf(error);
+  if (problem?.code !== 'validation_failed') return false;
+  const fields = Object.keys(problem.fieldErrors);
+  return fields.length > 0 && fields.every(field => field === 'replyToId');
+}
+
 /** The server refused the key because it went with another message. */
 function isReusedKey(error: unknown): boolean {
   const problem = problemOf(error);
@@ -194,6 +209,13 @@ async function deliver(queryClient: QueryClient, conversationId: string, id: str
       message = await attempt(key);
     }
   } catch (error) {
+    if (isRefusedQuote(error)) {
+      // The message it answers was deleted before it went: it would be refused again, so it
+      // loses the quote, and Try again sends the text (and files) as a message of its own.
+      updateEntry(queryClient, conversationId, id, {status: 'failed', replyTo: null});
+      toast('negative', `Your message wasn’t sent. ${REFUSED_QUOTE}`);
+      return;
+    }
     updateEntry(queryClient, conversationId, id, {status: 'failed'});
     toast('negative', `Your message wasn’t sent. ${sendRefusal(error, entry.attachments)}`);
     return;
@@ -232,7 +254,6 @@ export function sendRefusal(error: unknown, attachments: readonly Attachment[] =
   }
   const fields = problem?.fieldErrors ?? {};
   if (problem?.code === 'validation_failed' && fields.body) return fields.body;
-  if (problem?.code === 'validation_failed' && fields.replyToId) return fields.replyToId;
   const refused = Object.entries(fields).find(([name]) => name.startsWith('attachments'));
   if (problem?.code === 'validation_failed' && refused) {
     const [name, reason] = refused;

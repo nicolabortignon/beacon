@@ -352,12 +352,12 @@ describe('retryMessage', () => {
     );
   });
 
-  it('says why the server refused the message a reply answers, in its words', async () => {
-    mockApi({
+  it('drops the quote of a message deleted before the reply went, so Try again sends the text', async () => {
+    const api = mockApi({
       routes: {
         [SEND]: () =>
           problem(422, 'validation_failed', {
-            errors: [{field: 'replyToId', message: 'That message was deleted.'}]
+            errors: [{field: 'replyToId', message: 'This message was deleted.'}]
           })
       }
     });
@@ -373,8 +373,20 @@ describe('retryMessage', () => {
 
     expect(toast).toHaveBeenCalledWith(
       'negative',
-      'Your message wasn’t sent. That message was deleted.'
+      'Your message wasn’t sent. The message you were replying to was deleted. Try again to send it without the quote.'
     );
+    const [failed] = outbox();
+    expect(failed).toMatchObject({status: 'failed', body: 'Sure'});
+    expect(failed?.replyTo ?? null).toBeNull();
+
+    api.on(SEND, sent(2));
+    await retryMessage(queryClient, id, failed?.id ?? '');
+
+    const [first, second] = api.calls(SEND);
+    expect(first?.body).toEqual({body: 'Sure', replyToId: messageId(1)});
+    expect(second?.body).toEqual({body: 'Sure'});
+    expect(outbox()).toEqual([]);
+    expect(messageIds()).toEqual([messageId(1), messageId(2)]);
   });
 
   it('does nothing for a message that isn’t failed', async () => {
@@ -403,6 +415,23 @@ describe('discardMessage', () => {
       ])
     );
     expect(messageIds()).toEqual([messageId(1)]);
+  });
+
+  it('takes out a reply that wasn’t sent, its quote with it', async () => {
+    mockApi({routes: {[SEND]: () => problem(503, 'busy')}});
+    const quote = {
+      state: 'visible' as const,
+      id: messageId(1),
+      author: messageFixture(1).author,
+      excerpt: 'Message number 1',
+      attachmentCount: 0
+    };
+    await sendMessage(queryClient, id, 'Sure', [], {replyTo: quote});
+    const [failed] = outbox();
+
+    expect(discardMessage(queryClient, id, failed?.id ?? '')).toBe(true);
+
+    expect(outbox()).toEqual([]);
   });
 
   it('leaves a message on its way alone', async () => {

@@ -19,6 +19,7 @@ import {
   messageTime
 } from '../test/chatFixtures';
 import {member, owner} from '../test/fixtures';
+import type {OutboxEntry} from './outbox';
 import {
   applyRemoval,
   mayBeUnread,
@@ -222,6 +223,34 @@ describe('applyRemoval', () => {
 
     expect(queryClient.getQueryData(chatKeys.messages(direct))).toBeUndefined();
     expect(listed(queryClient)[0]?.lastMessage).toMatchObject({excerpt: null, ...removal});
+  });
+
+  it('turns the quote of a reply still on its way into "Message deleted"', () => {
+    const queryClient = cached();
+    const quote = {
+      state: 'visible' as const,
+      id: messageId(4),
+      author: messageFixture(4).author,
+      excerpt: 'Message number 4',
+      attachmentCount: 0
+    };
+    const reply: OutboxEntry = {
+      id: 'outbox:1',
+      key: '1',
+      body: 'Sure',
+      attachments: [],
+      replyTo: quote,
+      createdAt: messageTime(5),
+      status: 'sending'
+    };
+    const other: OutboxEntry = {...reply, id: 'outbox:2', key: '2', replyTo: null};
+    queryClient.setQueryData(chatKeys.outbox(direct), [reply, other]);
+
+    applyRemoval(queryClient, direct, messageId(4), removal);
+
+    const [pending, plain] = queryClient.getQueryData<OutboxEntry[]>(chatKeys.outbox(direct)) ?? [];
+    expect(pending?.replyTo).toEqual({...quote, state: 'deleted', excerpt: null});
+    expect(plain).toBe(other);
   });
 
   it('changes nothing for a conversation that isn’t cached', () => {
