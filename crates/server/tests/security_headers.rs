@@ -116,40 +116,90 @@ async fn the_web_app_and_the_api_have_their_own_content_security_policies() {
     }
 }
 
+/// HSTS binds every port of the host name for as long as it says, so Beacon sends it only when
+/// it's been asked to (`BEACON_HSTS_MAX_AGE`), and only over HTTPS.
 #[tokio::test]
-async fn hsts_is_sent_only_when_beacon_is_reached_over_https() {
-    let plain = || app(AppState::for_tests());
+async fn hsts_is_sent_only_when_asked_for_and_reached_over_https() {
+    let with = |max_age: Option<u32>, state: AppState| app(state.with_hsts_max_age(max_age));
     let public_https = || {
-        app(AppState::for_tests()
-            .with_public_url(Some("https://beacon.example.com".parse().unwrap())))
+        AppState::for_tests().with_public_url(Some("https://beacon.example.com".parse().unwrap()))
     };
-    let public_http = || {
-        app(AppState::for_tests().with_public_url(Some("http://nas.local:8100".parse().unwrap())))
-    };
+    let public_http =
+        || AppState::for_tests().with_public_url(Some("http://nas.local:8100".parse().unwrap()));
     let behind_proxy =
-        || app(AppState::for_tests().with_trusted_proxies("172.18.0.0/16".parse().unwrap()));
+        || AppState::for_tests().with_trusted_proxies("172.18.0.0/16".parse().unwrap());
 
-    let configured = send(public_https(), get_from("/api/health", "192.0.2.7", false)).await;
-    let proxied = send(behind_proxy(), get_from("/", "172.18.0.2", true)).await;
-    assert_eq!(header(&configured, HSTS), Some("max-age=31536000"));
+    let configured = send(
+        with(Some(300), public_https()),
+        get_from("/api/health", "192.0.2.7", false),
+    )
+    .await;
+    let proxied = send(
+        with(Some(31_536_000), behind_proxy()),
+        get_from("/", "172.18.0.2", true),
+    )
+    .await;
+    let forgetting = send(
+        with(Some(0), public_https()),
+        get_from("/", "192.0.2.7", false),
+    )
+    .await;
+    assert_eq!(header(&configured, HSTS), Some("max-age=300"));
     assert_eq!(header(&proxied, HSTS), Some("max-age=31536000"));
+    assert_eq!(
+        header(&forgetting, HSTS),
+        Some("max-age=0"),
+        "0 tells browsers to forget it"
+    );
 
     let refused = [
         (
+            "HTTPS, but not asked for",
+            send(
+                with(None, public_https()),
+                get_from("/", "192.0.2.7", false),
+            )
+            .await,
+        ),
+        (
+            "a proxy's HTTPS, but not asked for",
+            send(
+                with(None, behind_proxy()),
+                get_from("/", "172.18.0.2", true),
+            )
+            .await,
+        ),
+        (
             "plain HTTP",
-            send(plain(), get_from("/api/health", "192.0.2.7", false)).await,
+            send(
+                with(Some(300), AppState::for_tests()),
+                get_from("/api/health", "192.0.2.7", false),
+            )
+            .await,
         ),
         (
             "an http public URL",
-            send(public_http(), get_from("/", "192.0.2.7", false)).await,
+            send(
+                with(Some(300), public_http()),
+                get_from("/", "192.0.2.7", false),
+            )
+            .await,
         ),
         (
             "an untrusted peer's claim",
-            send(plain(), get_from("/api/health", "192.0.2.7", true)).await,
+            send(
+                with(Some(300), AppState::for_tests()),
+                get_from("/api/health", "192.0.2.7", true),
+            )
+            .await,
         ),
         (
             "a proxy that says plain HTTP",
-            send(behind_proxy(), get_from("/", "172.18.0.2", false)).await,
+            send(
+                with(Some(300), behind_proxy()),
+                get_from("/", "172.18.0.2", false),
+            )
+            .await,
         ),
     ];
     for (case, response) in refused {

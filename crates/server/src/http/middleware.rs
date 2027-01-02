@@ -49,9 +49,6 @@ const API_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; frame-ancestors '
 /// Browser features Beacon never uses, turned off for its pages and anything they embed.
 const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), \
     serial=(), hid=(), midi=(), bluetooth=(), display-capture=()";
-/// Sent over HTTPS only, where it means something. A year, and for this host alone: no
-/// `includeSubDomains` or `preload`, which would bind the organisation's other hosts too.
-const STRICT_TRANSPORT_SECURITY: &str = "max-age=31536000";
 /// Probes log at debug level, so container health checks don't flood the logs.
 const PROBE_ROUTES: [&str; 2] = ["/api/health", "/api/ready"];
 
@@ -143,14 +140,20 @@ async fn content_security_policy(request: Request<Body>, next: Next) -> Response
     response
 }
 
-/// Adds `Strict-Transport-Security` when the client reached Beacon over HTTPS:
-/// `BEACON_PUBLIC_URL` is https, or a trusted reverse proxy says so. Outermost, so every
-/// response gets it, timeouts and panics included.
+/// Adds `Strict-Transport-Security: max-age=<BEACON_HSTS_MAX_AGE>` when that's set and the
+/// client reached Beacon over HTTPS (`BEACON_PUBLIC_URL` is https, or a trusted reverse proxy
+/// says so). Opt-in, because browsers then upgrade every port of the host name for that long,
+/// other services on the same machine included (RFC 6797 §8.3). Never `includeSubDomains` or
+/// `preload`, which would bind the organisation's other hosts too. Outermost, so every response
+/// gets it, timeouts and panics included.
 pub(super) async fn strict_transport_security(
     State(state): State<AppState>,
     request: Request<Body>,
     next: Next,
 ) -> Response<Body> {
+    let Some(max_age) = state.hsts_max_age() else {
+        return next.run(request).await;
+    };
     let (parts, body) = request.into_parts();
     let https = RequestMeta::reached_over_https(&parts, &state);
     let mut response = next.run(Request::from_parts(parts, body)).await;
@@ -158,7 +161,9 @@ pub(super) async fn strict_transport_security(
         response
             .headers_mut()
             .entry(header::STRICT_TRANSPORT_SECURITY)
-            .or_insert(HeaderValue::from_static(STRICT_TRANSPORT_SECURITY));
+            .or_insert(
+                HeaderValue::from_str(&format!("max-age={max_age}")).expect("digits are a value"),
+            );
     }
     response
 }
