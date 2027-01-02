@@ -853,6 +853,176 @@
         ]
       }
     },
+    "/api/v1/admin/people/import": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Import people",
+        "description": "Imports a CSV file of people, all of it or nothing: new people are invited (their links are\nin `resultCsv`, and nowhere else), invited people are updated and get a new link when theirs\nmust change, and active people's job title, department, location and manager are updated.\nNames of people who have joined, roles and status are never changed. Refuses a file with\nany problem (preview it to see them). Importing the same file again changes nothing. For\nowners and admins; only owners import admins.",
+        "operationId": "importPeople",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportPeopleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the import did, and the result file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`email_taken`: someone was added with one of the file's new addresses while it was importing. Nothing changed; preview it again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `csv`: the file can't be read, or rows have problems. Nothing changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: 10 imports an hour.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/people/import/preview": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Preview an import",
+        "description": "Reads a CSV file of people and says what importing it would do, row by row: who would be\ninvited, who updated and who left as they are, and any problems to fix first, with the\nfile's line numbers. Changes nothing. For owners and admins.",
+        "operationId": "previewPeopleImport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportPeopleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What importing the file would do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `csv`: the file can't be read as a whole (too large, empty, unknown or missing columns, too many rows).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: 30 previews a minute.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/people/{id}/deactivate": {
       "post": {
         "tags": [
@@ -10674,7 +10844,8 @@
           "sample_data.removed",
           "announcement.published",
           "announcement.ended",
-          "announcement.unpublished"
+          "announcement.unpublished",
+          "people.imported"
         ]
       },
       "AuditDetails": {
@@ -12162,6 +12333,208 @@
           "text": {
             "type": "string",
             "example": "Thanks for the launch plan, @Ada Lovelace!"
+          }
+        }
+      },
+      "ImportColumn": {
+        "type": "string",
+        "description": "A column Beacon imports.",
+        "enum": [
+          "email",
+          "name",
+          "title",
+          "department",
+          "location",
+          "managerEmail",
+          "role"
+        ]
+      },
+      "ImportCounts": {
+        "type": "object",
+        "description": "How many rows have each outcome.",
+        "required": [
+          "create",
+          "update",
+          "unchanged",
+          "problem"
+        ],
+        "properties": {
+          "create": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "problem": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "update": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ImportOutcome": {
+        "type": "string",
+        "description": "What would happen to a row.",
+        "enum": [
+          "create",
+          "update",
+          "unchanged",
+          "problem"
+        ]
+      },
+      "ImportPeopleRequest": {
+        "type": "object",
+        "description": "A file to import.",
+        "required": [
+          "csv"
+        ],
+        "properties": {
+          "csv": {
+            "type": "string",
+            "description": "The CSV file's text: UTF-8, at most 1 MiB, with a header row.",
+            "example": "email,name,title\nada@example.com,Ada Lovelace,Analyst\n"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImportPreview": {
+        "type": "object",
+        "description": "What importing a file would do: every row, in the file's order.",
+        "required": [
+          "rows",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ImportCounts"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            }
+          }
+        }
+      },
+      "ImportProblem": {
+        "type": "object",
+        "description": "Something in a row that must be fixed.",
+        "required": [
+          "column",
+          "message"
+        ],
+        "properties": {
+          "column": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImportColumn",
+                "description": "The cell at fault; `null` for the row as a whole."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportResult": {
+        "type": "object",
+        "description": "What an import did.",
+        "required": [
+          "rows",
+          "counts",
+          "invitesSent",
+          "resultCsv"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ImportCounts"
+          },
+          "invitesSent": {
+            "type": "integer",
+            "description": "Invite links sent: one per new person, and per invited person given a new link.",
+            "minimum": 0
+          },
+          "resultCsv": {
+            "type": "string",
+            "description": "The result file, CSV: each row's email, name and result, and the new invite links with\nwhen they expire. The links are nowhere else: Beacon keeps only their fingerprints."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            }
+          }
+        }
+      },
+      "ImportRow": {
+        "type": "object",
+        "description": "A row of the file, and what importing it would do.",
+        "required": [
+          "line",
+          "email",
+          "name",
+          "outcome",
+          "changes",
+          "newLink",
+          "problems",
+          "notes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportColumn"
+            },
+            "description": "What it sets on someone new, or changes on someone already in Beacon."
+          },
+          "email": {
+            "type": "string",
+            "description": "As the file gives it.",
+            "example": "ada@example.com"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The file's line where the row starts (the header is line 1).",
+            "example": 2,
+            "minimum": 1
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the row gives, or the person's own.",
+            "example": "Ada Lovelace"
+          },
+          "newLink": {
+            "type": "boolean",
+            "description": "Whether they get a new invite link: everyone new, and invited people whose role changes\nor whose link no longer works."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the row says that's left as it is, and why."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ImportOutcome"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportProblem"
+            }
           }
         }
       },
@@ -15227,7 +15600,7 @@
     },
     {
       "name": "admin",
-      "description": "Running the organisation: people (their roles, deactivating and reactivating them, and invited people's invites), groups (every group, appointing admins, privacy) and the audit log, for owners and admins, and sample data, for owners."
+      "description": "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy, deleting and restoring) and the audit log, for owners and admins, and sample data, for owners."
     }
   ]
 }

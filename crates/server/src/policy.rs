@@ -5,7 +5,7 @@ use crate::chat::{ChatRole, ConversationKind};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::ApiError;
 use crate::invites::InviteRole;
-use crate::users::OrgRole;
+use crate::users::{OrgRole, UserStatus};
 
 /// Whether `actor` may invite people, see pending invites and revoke them.
 pub fn can_manage_invites(actor: OrgRole) -> bool {
@@ -118,6 +118,36 @@ pub fn keep_an_owner(from: OrgRole, to: Option<OrgRole>, other_owners: i64) -> D
     } else {
         Ok(())
     }
+}
+
+/// What an import may change about someone already in Beacon (Enif part 2, decision 14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportScope {
+    /// Nothing: deactivated people (reactivated first, one at a time) and sample people.
+    Nothing,
+    /// The organisation's facts: job title, department, location and manager. Active people's
+    /// names are their own, and their roles and status change one at a time from the list.
+    Directory,
+    /// Everything an invite sets (name, role) and the organisation's facts: invited people, who
+    /// haven't joined.
+    Everything,
+}
+
+/// What an import may change about someone with `status` (`is_sample`: made-up sample people).
+pub fn import_scope(status: UserStatus, is_sample: bool) -> ImportScope {
+    match status {
+        _ if is_sample => ImportScope::Nothing,
+        UserStatus::Invited => ImportScope::Everything,
+        UserStatus::Active => ImportScope::Directory,
+        UserStatus::Deactivated => ImportScope::Nothing,
+    }
+}
+
+/// Whether `actor` may change an invited person's invite from role `from` to `to`, or give them a
+/// new link (`from == to`): whoever may send both, so only owners touch an admin's invite, as
+/// with renewing and revoking one.
+pub fn can_reinvite_as(actor: OrgRole, from: InviteRole, to: InviteRole) -> bool {
+    can_invite_as(actor, from) && can_invite_as(actor, to)
 }
 
 // Groups and posts.
@@ -1079,6 +1109,41 @@ mod tests {
     use super::*;
 
     const ROLES: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
+
+    #[test]
+    fn imports_change_what_each_status_allows() {
+        use ImportScope::*;
+        assert_eq!(import_scope(UserStatus::Invited, false), Everything);
+        assert_eq!(import_scope(UserStatus::Active, false), Directory);
+        assert_eq!(import_scope(UserStatus::Deactivated, false), Nothing);
+        for status in [
+            UserStatus::Invited,
+            UserStatus::Active,
+            UserStatus::Deactivated,
+        ] {
+            assert_eq!(import_scope(status, true), Nothing, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn only_owners_touch_an_invited_admins_invite() {
+        use InviteRole::{Admin, Member};
+        let pairs = [
+            (Member, Member),
+            (Member, Admin),
+            (Admin, Member),
+            (Admin, Admin),
+        ];
+        let allowed = |actor| -> Vec<(InviteRole, InviteRole)> {
+            pairs
+                .into_iter()
+                .filter(|(from, to)| can_reinvite_as(actor, *from, *to))
+                .collect()
+        };
+        assert_eq!(allowed(OrgRole::Owner), pairs);
+        assert_eq!(allowed(OrgRole::Admin), [(Member, Member)]);
+        assert_eq!(allowed(OrgRole::Member), []);
+    }
 
     #[test]
     fn everyone_sees_the_org_chart() {

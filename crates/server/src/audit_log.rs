@@ -385,7 +385,8 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         | Action::SampleDataRemoved
         | Action::AnnouncementPublished
         | Action::AnnouncementEnded
-        | Action::AnnouncementUnpublished => &[],
+        | Action::AnnouncementUnpublished
+        | Action::PeopleImported => &[],
     }
 }
 

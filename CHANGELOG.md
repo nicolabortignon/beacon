@@ -13,6 +13,20 @@ Admin › Groups: owners and admins delete groups nobody needs, after typing the
 - Owners and admins delete a group from Admin › Groups, after typing its name to confirm (spaces around it and capital letters don't matter), whatever the group holds. Deleting hides the group from everyone, everywhere in Beacon, its own admins and members included: its page, posts, comments and attachments, search results, hashtags, saved posts and notifications about it all go, and its members' apps drop it at once. Nothing in it is removed, so it can be restored: the State filter's new "Deleted" choice lists deleted groups with when and by whom, and Restore brings a group back exactly as it was (its members and their roles, posts, saves, requests to join, and archived if it was archived). For now deleted groups stay restorable until someone restores them; removing them for good after 30 days comes with retention, later. Secret groups you aren't in and the company group can't be deleted. Any owner or admin can restore any deleted group, a secret group they aren't in included (it stays hidden from them), so a secret group can't be stranded when whoever deleted it is demoted or leaves. Deleting and restoring are recorded in the audit log ("Deleted a group", "Restored a group"), which keeps a deleted group's entries, names it as "(deleted group)" and doesn't link to it, and they share the limit of 60 changes a minute with the page's other actions. New API: `POST /admin/groups/{id}/delete` and `POST /admin/groups/{id}/restore`.
 - Someone appointed as a group's admin from Admin › Groups is told: "Ana Lima made you an admin of Design", which opens the group, on the web and in the mobile app. Nobody is told about appointing themselves.
 
+## [0.0.41] - 2027-01-02
+
+Import people from a spreadsheet: preview every row, then invite and update everyone at once (Enif, part 2 of 2).
+
+### Added
+- Admin › People › Import people: choose or drop a CSV file (up to 3,000 people and 1 MiB; a template is there to download) and see what importing it would do, row by row, before anything changes: who's new, who would be updated and how, who's unchanged, and each problem to fix, with its line in the file, such as a missing email address, a manager nobody has, or a reporting loop. Nothing is imported until every row can be.
+- Importing invites everyone new, with the name, job title, department, location, manager and role the file gives (only owners import admins), and updates the job title, department, location and manager of people already in Beacon. People who have joined keep their own name and their role; deactivated people are left alone; blank cells change nothing. Importing the same file again changes nothing.
+- The results download as a CSV file with each new person's invite link, shown once, as Beacon keeps only a fingerprint of each. Cells a spreadsheet would run as a formula are written as plain text.
+- Each import is recorded in the audit log ("Imported people", with its counts), with every invite it sends and every profile it changes; imports are limited to 10 an hour. New API: `POST /admin/people/import/preview` and `POST /admin/people/import`.
+
+### Changed
+- Sending and revoking an invite now wait for any change to people in progress, such as an import, instead of running alongside it.
+- In the audit log, "Updated their profile" now reads "Updated a profile", since an import updates other people's.
+
 ## [0.0.40] - 2027-01-02
 
 Admin › Groups: owners and admins see every group, give groups nobody runs any more a new admin, archive groups and make them more private (Fomalhaut, part 1 of 3).
