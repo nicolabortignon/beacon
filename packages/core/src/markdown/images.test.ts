@@ -67,7 +67,7 @@ describe('image blocks', () => {
     // Each is tokens of its own, so the attachment image isn't alone on its line: it's alt text. So
     // is one on a line that starts inside a link or ends inside one.
     const mention = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
-    for (const [source, plainText] of [
+    const cases: [source: string, plainText: string][] = [
       [`![a](attachment:${A})[](/rel)`, 'a'],
       [`![a](attachment:${A})![](/rel)`, 'a'],
       [`![a](attachment:${A})![ ](/rel)`, 'a'],
@@ -80,7 +80,8 @@ describe('image blocks', () => {
       [`[x\n](/rel) ![a](attachment:${A})[](/rel)`, 'x\n a'],
       [`![a](attachment:${A})![b](attachment:${B})[](/rel)`, 'ab'],
       [`![a](attachment:${A})![](attachment:${B})[](/rel)`, 'a'],
-    ]) {
+    ];
+    for (const [source, plainText] of cases) {
       const extracted = extractBeaconMarkdown(source);
       expect(extracted.images, source).toStrictEqual([]);
       expect(extracted.plainText, source).toBe(plainText);
