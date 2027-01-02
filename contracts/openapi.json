@@ -7682,7 +7682,7 @@
           "media"
         ],
         "summary": "An image or file",
-        "description": "The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images\nhave `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and\n`thumb`); files have `full` only. Attachments are for anyone who can read their post,\nunattached uploads for their uploader, and link-preview images and people's current profile\nphotos for anyone signed in; everything else (a replaced or removed photo, say) is\n`not_found`. Files are always downloads, and\n`?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.",
+        "description": "The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images\nhave `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and\n`thumb`); files have `full` only. Attachments are for anyone who can read their post,\nunattached uploads for their uploader, and link-preview images and people's current profile\nphotos for anyone signed in; everything else (a replaced or removed photo, say) is\n`not_found`. Files are always downloads, and `?download=1` downloads an image too. Supports\n`Range`, `If-Range` and `If-None-Match`.",
         "operationId": "getMedia",
         "parameters": [
           {
