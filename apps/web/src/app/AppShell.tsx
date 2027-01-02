@@ -59,6 +59,7 @@ import {NotificationsLink} from '../ui/NotificationsLink';
 import {TabBar, type TabBarItem} from '../ui/TabBar';
 import {
   LabelWithUnread,
+  openReports,
   type UnreadCounts,
   UnreadBadge,
   useUnreadCounts
@@ -113,7 +114,8 @@ const SECTIONS = [
   {id: '/groups', href: '/groups', label: 'Groups', Icon: UserGroupIcon},
   {id: '/chat', href: '/chat', label: 'Chat', Icon: ChatIcon},
   {id: '/people', href: '/people', label: 'People', Icon: PeopleIcon},
-  // The moderation queue (Eltanin), for people who moderate anything.
+  // The moderation queue (Eltanin), for group admins and moderators. Owners and admins, who
+  // moderate everything, find it under Admin, as one of its tabs.
   {
     id: '/moderation',
     href: '/moderation',
@@ -432,15 +434,22 @@ export function AppShell() {
 function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: UnreadCounts}) {
   const isAdmin = isAdminRole(useCurrentUser()?.orgRole);
   const overview = useModerationOverview().data;
-  const moderates = moderatesAnything(overview);
+  // Owners and admins have Reports as one of Admin's tabs, not as a section of its own...
+  const hasReports = moderatesAnything(overview) && !isAdmin;
   const sections = SECTIONS.filter(section =>
-    'isAdminOnly' in section ? isAdmin : 'isForModerators' in section ? moderates : true
+    'isAdminOnly' in section ? isAdmin : 'isForModerators' in section ? hasReports : true
   );
+  // ...so on its pages they're in Admin.
+  const selected = isAdmin && selectedRoute === '/moderation' ? '/admin' : selectedRoute;
   // S2 marks the item whose href matches, and Admin's href is its first page, not its section.
-  const current = SECTIONS.find(section => section.id === selectedRoute)?.href ?? selectedRoute;
-  // Reports counts the cases waiting for a decision; the others, what's unread.
+  const current = SECTIONS.find(section => section.id === selected)?.href ?? selected;
+  // Reports counts the cases waiting for a decision, and so does Admin, where owners and admins
+  // find Reports; the others count what's unread.
+  const openCases = overview?.openCases ?? 0;
   const countIn = (id: string) =>
-    id === '/moderation' ? (overview?.openCases ?? 0) : unreadIn(id, unread);
+    id === '/moderation' || id === '/admin' ? openCases : unreadIn(id, unread);
+  const countsIn = (id: string) =>
+    id === '/moderation' ? 'open' : id === '/admin' ? openReports(openCases) : undefined;
   return (
     <SideNav aria-label="Main" selectedRoute={current}>
       {sections.map(({id, href, label, Icon}) => (
@@ -450,11 +459,7 @@ function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: Unread
               <Icon />
               {/* S2 names the link by this text alone, so the unread count goes inside it. */}
               <Text>
-                <LabelWithUnread
-                  label={label}
-                  count={countIn(id)}
-                  counts={id === '/moderation' ? 'open' : undefined}
-                />
+                <LabelWithUnread label={label} count={countIn(id)} counts={countsIn(id)} />
               </Text>
               <UnreadBadge count={countIn(id)} className={navBadge} />
             </SideNavItemLink>
