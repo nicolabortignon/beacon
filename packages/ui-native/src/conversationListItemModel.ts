@@ -1,5 +1,6 @@
 // Pure ConversationListItem logic (no React Native runtime imports, so it can be unit-tested in Node).
 
+import type { AvatarGroupSize } from './avatarGroupModel';
 import { formatBadgeCount, unreadLabel } from './badgeModel';
 
 const MINUTE_MS = 60_000;
@@ -35,8 +36,46 @@ export function hasUnread(unreadCount: number): boolean {
   return formatBadgeCount(unreadCount) !== null;
 }
 
+/** The one-to-one avatar's diameter, and so the row's leading slot: a group's avatars fit in it. */
+export const CONVERSATION_AVATAR_SIZE = 40;
+
+/**
+ * A group's avatars: S2's size 20, two of them, "+N" under them. Two 20pt avatars with S2's
+ * quarter overlap are 35pt wide and "+N" in Geist Mono 12 is 16pt tall, so the group fits the 40pt
+ * square a one-to-one's avatar fills, and names line up down the list. S2's row with "+N" after it
+ * (at 24, 42pt and the label) would push a group's name to the right.
+ */
+export const GROUP_AVATAR_SIZE: AvatarGroupSize = 20;
+export const GROUP_AVATAR_MAX = 2;
+
+export interface GroupAvatar<P> {
+  /** The members to show first, as the server lists them (those there longest first). */
+  readonly people: readonly P[];
+  /** Everyone but the reader, whom "+N" counts from. */
+  readonly total: number;
+}
+
+/**
+ * What a group's avatars stand for: its listed members, and all the others, counted from
+ * `memberCount`, which includes the reader (a group of 20 is the reader and 19 others). Null for a
+ * one-to-one (no `members`) and for a group with no one else in it, whose row shows one avatar.
+ */
+export function groupAvatar<P>(members: readonly P[] | undefined, memberCount: number | undefined): GroupAvatar<P> | null {
+  if (members === undefined || members.length === 0) return null;
+  const others = memberCount === undefined || !Number.isFinite(memberCount) ? members.length : Math.floor(memberCount) - 1;
+  return { people: members, total: Math.max(members.length, others) };
+}
+
+/** "20 people", "1 person": a group's size, the reader included. Empty for a count that isn't one. */
+export function memberCountLabel(memberCount: number | undefined): string {
+  if (memberCount === undefined || !Number.isInteger(memberCount) || memberCount <= 0) return '';
+  return memberCount === 1 ? '1 person' : `${memberCount} people`;
+}
+
 export interface ConversationLabelParts {
   readonly name: string;
+  /** A group's number of people, the reader included; left out for a one-to-one. */
+  readonly memberCount?: number;
   readonly unreadCount: number;
   /** As `conversationTime` gives it; left out when empty. */
   readonly time: string;
@@ -44,12 +83,14 @@ export interface ConversationLabelParts {
 }
 
 /**
- * One accessible name for the row: "Design team, 3 unread, 5 minutes ago. Ada: see you at 3". The
- * count as the badge shows it ("99+ unread" from 100), and none when nothing is unread; the excerpt,
- * when there is one, after a full stop.
+ * One accessible name for the row: "Design team, 20 people, 3 unread, 5 minutes ago. Ada: see you
+ * at 3". A group's size, which its avatars' "+N" shows the eye; the count as the badge shows it
+ * ("99+ unread" from 100), and none when nothing is unread; the excerpt, when there is one, after a
+ * full stop.
  */
-export function conversationLabel({ name, unreadCount, time, excerpt }: ConversationLabelParts): string {
-  const summary = [unreadLabel(name, unreadCount), time].filter((part) => part !== '').join(', ');
+export function conversationLabel({ name, memberCount, unreadCount, time, excerpt }: ConversationLabelParts): string {
+  const people = memberCountLabel(memberCount);
+  const summary = [unreadLabel(people === '' ? name : `${name}, ${people}`, unreadCount), time].filter((part) => part !== '').join(', ');
   const text = excerpt?.trim() ?? '';
   return text !== '' ? `${summary}. ${text}` : summary;
 }

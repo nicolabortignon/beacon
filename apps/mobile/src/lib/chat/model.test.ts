@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ada, bo, directConversation, groupConversation, me, message, messageId, withLastMessage } from '../../test/chatFixtures';
+import { ada, bo, cy, directConversation, groupConversation, me, member, message, messageId, withLastMessage } from '../../test/chatFixtures';
 import {
   appendMessage,
   conversationRow,
@@ -15,19 +15,32 @@ import {
 describe('conversationRow', () => {
   it('names a one-to-one after the other person, whose initials take their colour', () => {
     const row = conversationRow(withLastMessage(directConversation(), message(1, ada, { body: 'See you at 3' }), 2), me.id);
-    expect(row).toEqual({
+    expect(row).toStrictEqual({
       id: 'k-1',
       name: 'Ada Lovelace',
       avatarId: 'u-ada',
+      members: undefined,
+      memberCount: undefined,
       excerpt: 'See you at 3',
       lastActivityAt: message(1).createdAt,
       unreadCount: 2,
     });
   });
 
-  it('names a group by its name, or its people, with grey initials', () => {
+  it('names a group by its name, or its people', () => {
     expect(conversationRow(groupConversation(), me.id)).toMatchObject({ name: 'Design team', avatarId: undefined });
     expect(conversationRow(groupConversation({ name: null }), me.id).name).toBe('Ada Lovelace and Bo Diddley');
+  });
+
+  it('gives a group’s members, in the server’s order, and its size for the avatars’ "+N"', () => {
+    const row = conversationRow(groupConversation({ members: [member(ada), member(bo), member(cy)], memberCount: 20 }), me.id);
+    expect(row.members).toEqual([
+      { id: 'u-ada', name: 'Ada Lovelace' },
+      { id: 'u-bo', name: 'Bo Diddley' },
+      { id: 'u-cy', name: 'Cy Twombly' },
+    ]);
+    // Everyone, the reader included: the row shows 2 avatars and "+17" for the other 17.
+    expect(row.memberCount).toBe(20);
   });
 
   it('starts the excerpt with "You: " for your own message, and the author’s name in a group', () => {
