@@ -11,17 +11,23 @@ export interface ThreadContent {
   blocks: ReadonlyMap<string, Block[]>;
 }
 
-/** A message from the server, as ChatThread shows it. The reader's own count as sent. */
+/**
+ * A message from the server, as ChatThread shows it. The reader's own count as sent. A deleted one
+ * says how, for its tombstone, and has no text.
+ */
 export function chatMessageOf(message: ConversationMessage, readerId: string): ChatMessage {
   const isOwn = message.author.id === readerId;
+  const {deletedAt, removedByModerator} = message;
+  const isDeleted = deletedAt !== null || removedByModerator;
   return {
     id: message.id,
     authorId: message.author.id,
     authorName: message.author.displayName,
-    text: parsedBody(message).text,
+    text: isDeleted ? '' : parsedBody(message).text,
     sentAt: message.createdAt,
     isOwn,
-    ...(isOwn ? {status: 'sent' as const} : {})
+    ...(isOwn ? {status: 'sent' as const} : {}),
+    ...(isDeleted ? {deletedAt, removedByModerator} : {})
   };
 }
 

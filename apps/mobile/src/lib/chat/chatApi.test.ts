@@ -110,6 +110,18 @@ describe('messages', () => {
     expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [message(1)], olderCursor: null } });
   });
 
+  it('reads a tombstone: when it was deleted, and whether a moderator removed it', async () => {
+    const removed = message(2, ada, { body: '', deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true });
+    const { api } = clientAnswering(200, { items: [message(1), removed], olderCursor: null });
+    expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [message(1), removed], olderCursor: null } });
+  });
+
+  it('takes a message without the deletion fields as one that’s there, and drops one with them wrong', async () => {
+    const { deletedAt: _deletedAt, removedByModerator: _removed, ...older } = message(1);
+    const { api } = clientAnswering(200, { items: [older, { ...message(2), deletedAt: 5 }, { ...message(3), removedByModerator: 'yes' }], olderCursor: null });
+    expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [message(1)], olderCursor: null } });
+  });
+
   it('sends with an Idempotency-Key', async () => {
     const { fetch, api } = clientAnswering(201, message(3));
     expect(await sendMessage(api, 'k-1', 'Hello', 'key-1')).toEqual({ ok: true, data: message(3) });

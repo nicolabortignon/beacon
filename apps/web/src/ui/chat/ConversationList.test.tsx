@@ -112,6 +112,51 @@ describe('ConversationList', () => {
     expect(within(read!).queryByText('0')).toBeNull();
   });
 
+  it('says a deleted last message was removed, in place of its excerpt, in the row’s name too', () => {
+    const removed: ConversationItem = {
+      ...team,
+      excerpt: undefined,
+      lastMessageDeletion: {deletedAt: minutesAgo(1), removedByModerator: true}
+    };
+    const deleted: ConversationItem = {
+      ...direct,
+      excerpt: undefined,
+      lastMessageDeletion: {deletedAt: minutesAgo(1), removedByModerator: false}
+    };
+    renderList([deleted, removed]);
+    const [byAuthor, byModerator] = rows();
+
+    expect(rows().map(row => row.getAttribute('aria-label'))).toEqual([
+      'Ada Lovelace, 3 unread, 5 minutes ago. This message was deleted',
+      'Design team, 3 hours ago. Removed by a moderator'
+    ]);
+    expect(within(byModerator!).getByText('Removed by a moderator')).toBeDefined();
+    expect(within(byAuthor!).getByText('This message was deleted')).toBeDefined();
+  });
+
+  it('says a group’s size, then that its last message was removed, beside its initials', () => {
+    const removed: ConversationItem = {
+      ...allHands,
+      excerpt: undefined,
+      unreadCount: 0,
+      lastMessageDeletion: {deletedAt: minutesAgo(1), removedByModerator: true}
+    };
+    renderList([removed]);
+    const [row] = rows();
+
+    expect(row!.getAttribute('aria-label')).toBe(
+      'All hands, 20 people, 10 minutes ago. Removed by a moderator'
+    );
+    expect(within(row!).getByText('Removed by a moderator')).toBeDefined();
+    expect(within(row!).getByText('+17')).toBeDefined();
+  });
+
+  it('shows the excerpt when the last message isn’t deleted', () => {
+    renderList([{...team, lastMessageDeletion: {deletedAt: null, removedByModerator: false}}]);
+
+    expect(within(rows()[0]!).getByText('Ben: the new icons are in')).toBeDefined();
+  });
+
   it('shows initials, coloured for a person, hidden from screen readers', () => {
     renderList([direct, team]);
     const [person, group] = rows();

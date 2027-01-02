@@ -1,8 +1,8 @@
 // One conversation against React and the network: the conversation and its newest messages, older
-// pages as the reader scrolls up, messages as they arrive (the realtime routing's chat signals), the
-// reader's own from the outbox, marking read while it's on screen, and checks of the newest page when
-// the app comes back from the background, on `resync`, and every 15 seconds while the stream isn't
-// live (every five minutes while it is).
+// pages as the reader scrolls up, messages as they arrive and as moderators remove them (the realtime
+// routing's chat signals), the reader's own from the outbox, marking read while it's on screen, and
+// checks of the newest page when the app comes back from the background, on `resync`, and every 15
+// seconds while the stream isn't live (every five minutes while it is).
 
 import type { Conversation, ConversationMessage } from '@beacon/core';
 import type { ChatMessage } from '@beacon/ui-native';
@@ -14,7 +14,17 @@ import { useLivePollInterval } from '../live/context';
 import { notificationsStore, type NotificationsStore } from '../notifications';
 import { getConversation, listMessages, markConversationRead } from './chatApi';
 import { conversationsStore, type ConversationsStore } from './conversations';
-import { appendMessage, lastReadAtOpen, mergeNewest, prependOlder, threadMessages, type Reader, type ThreadMessages } from './model';
+import {
+  appendMessage,
+  lastReadAtOpen,
+  mergeNewest,
+  messagesWithRemoval,
+  prependOlder,
+  threadMessages,
+  type MessageRemoval,
+  type Reader,
+  type ThreadMessages,
+} from './model';
 import { chatOutbox, pendingIn, type ChatSendFailure, type Outbox } from './outbox';
 import { createReadMarker, type ReadMarker } from './readMarker';
 import { chatSignals, openConversations, type ChatSignals, type OpenConversations } from './signals';
@@ -86,6 +96,8 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
   const marker = useRef<ReadMarker | null>(null);
   // Messages that arrive while it first loads: the page may have been made before them.
   const arrivedWhileLoading = useRef<ConversationMessage[]>([]);
+  // Messages removed since it started loading, by id: a page made before a removal can't bring one back.
+  const removals = useRef(new Map<string, MessageRemoval>());
 
   const track = useCallback(() => {
     const controller = new AbortController();
@@ -107,9 +119,26 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     [withLoaded],
   );
 
+  /** A message removed (by a moderator): a tombstone in its place, now and in any page that comes later. */
+  const remove = useCallback(
+    (messageId: string, removal: MessageRemoval) => {
+      removals.current.set(messageId, removal);
+      withLoaded((loaded) => ({ ...loaded, thread: removeMessage(loaded.thread, messageId, removal) }));
+    },
+    [withLoaded],
+  );
+
+  /** `thread` with every removal heard so far, in case a page was made before one. */
+  const withRemovals = useCallback((thread: ThreadMessages): ThreadMessages => {
+    let removed = thread;
+    for (const [messageId, removal] of removals.current) removed = removeMessage(removed, messageId, removal);
+    return removed;
+  }, []);
+
   const firstLoad = useCallback(async () => {
     update(() => ({ status: 'loading' }));
     arrivedWhileLoading.current = [];
+    removals.current = new Map();
     const { signal, done } = track();
     const [conversation, page] = await Promise.all([getConversation(api, id, signal), listMessages(api, id, {}, signal)]);
     done();
@@ -139,9 +168,9 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     }
     const arrived = arrivedWhileLoading.current;
     arrivedWhileLoading.current = [];
-    const thread = arrived.reduce(addMessage, { messages: page.data.items, olderCursor: page.data.olderCursor });
+    const thread = withRemovals(arrived.reduce(addMessage, { messages: page.data.items, olderCursor: page.data.olderCursor }));
     update(() => ({ status: 'loaded', conversation: conversation.data, thread }));
-  }, [api, id, track, update, counts, store]);
+  }, [api, id, track, update, counts, store, withRemovals]);
 
   /** The conversation and its newest page, fetched quietly and merged in; failures are ignored. */
   const check = useCallback(async () => {
@@ -159,9 +188,9 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     }
     withLoaded((loaded) => ({
       conversation: conversation.ok ? conversation.data : loaded.conversation,
-      thread: page.ok ? mergeNewest(loaded.thread, page.data) : loaded.thread,
+      thread: page.ok ? withRemovals(mergeNewest(loaded.thread, page.data)) : loaded.thread,
     }));
-  }, [api, id, track, withLoaded, firstLoad]);
+  }, [api, id, track, withLoaded, firstLoad, withRemovals]);
 
   useEffect(() => {
     void firstLoad();
@@ -183,6 +212,9 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
           case 'message':
             if (signal.message.conversationId === id) receive(signal.message);
             break;
+          case 'removal':
+            if (signal.conversationId === id) remove(signal.messageId, signal.removal);
+            break;
           case 'conversation':
             if (signal.conversation.id === id) withLoaded((loaded) => ({ ...loaded, conversation: signal.conversation }));
             break;
@@ -194,7 +226,7 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
             break;
         }
       }),
-    [signals, id, withLoaded, check, receive],
+    [signals, id, withLoaded, check, receive, remove],
   );
 
   // The reader's own messages: the server's takes the pending one's place, even without the stream.
@@ -265,9 +297,9 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
     done();
     if (signal.aborted) return;
     setLoadingOlder(false);
-    if (result.ok) withLoaded((loaded) => ({ ...loaded, thread: prependOlder(loaded.thread, result.data) }));
+    if (result.ok) withLoaded((loaded) => ({ ...loaded, thread: withRemovals(prependOlder(loaded.thread, result.data)) }));
     else setOlderError(result.error);
-  }, [api, id, isLoadingOlder, track, withLoaded]);
+  }, [api, id, isLoadingOlder, track, withLoaded, withRemovals]);
 
   const entries = useSyncExternalStore(outbox.subscribe, outbox.snapshot, outbox.snapshot);
   const pending = useMemo(() => pendingIn(entries, id), [entries, id]);
@@ -306,5 +338,10 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
 
 function addMessage(thread: ThreadMessages, message: ConversationMessage): ThreadMessages {
   const messages = appendMessage(thread.messages, message);
+  return messages === thread.messages ? thread : { ...thread, messages };
+}
+
+function removeMessage(thread: ThreadMessages, messageId: string, removal: MessageRemoval): ThreadMessages {
+  const messages = messagesWithRemoval(thread.messages, messageId, removal);
   return messages === thread.messages ? thread : { ...thread, messages };
 }

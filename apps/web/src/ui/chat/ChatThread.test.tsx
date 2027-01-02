@@ -247,6 +247,50 @@ describe('ChatThread', () => {
     expect(spoken(items()[1]!).trim()).toBe('Ada Lovelace, 09:00: LUNCH?');
   });
 
+  it('shows a message a moderator removed as a tombstone in its place, with its time', () => {
+    const renderBody = vi.fn((message: ChatMessage) => <strong>{message.text}</strong>);
+    renderThread({
+      renderBody,
+      messages: [
+        ada('m1', at(8, 9, 0), 'Lunch?'),
+        {...ada('m2', at(8, 9, 2), ''), deletedAt: at(8, 10, 0), removedByModerator: true},
+        ada('m3', at(8, 9, 3), 'At noon')
+      ]
+    });
+    const [, removed] = items();
+
+    expect(spoken(removed!).trim()).toBe('Ada Lovelace, 09:02: Removed by a moderator');
+    expect(removed!.querySelector('time')?.getAttribute('dateTime')).toBe(at(8, 9, 2));
+    // Still in Ada's group: no name or initials of its own.
+    expect(within(removed!).queryByText('Ada Lovelace')).toBeNull();
+    expect(within(removed!).queryByText('AL')).toBeNull();
+    // Its body isn't drawn, empty or not.
+    expect(renderBody).toHaveBeenCalledTimes(2);
+    expect(renderBody.mock.calls.map(([message]) => message.id)).toEqual(['m1', 'm3']);
+    expect(removed!.querySelector('strong')).toBeNull();
+  });
+
+  it('says "This message was deleted" for one its author deleted', () => {
+    renderThread({
+      messages: [
+        {...ada('m1', at(8, 9, 0), ''), deletedAt: at(8, 10, 0), removedByModerator: false}
+      ]
+    });
+
+    expect(spoken(items()[0]!).trim()).toBe('Ada Lovelace, 09:00: This message was deleted');
+  });
+
+  it('gives the reader’s own removed message no receipt', () => {
+    renderThread({
+      messages: [
+        {...mine('m1', at(8, 9, 0), '', 'sent'), deletedAt: at(8, 10, 0), removedByModerator: true}
+      ]
+    });
+
+    expect(spoken(items()[0]!).trim()).toBe('You, 09:00: Removed by a moderator');
+    expect(within(items()[0]!).queryByText('Sent')).toBeNull();
+  });
+
   it('shows progress at the top while older messages load', () => {
     renderThread({isLoadingOlder: true});
 
@@ -273,6 +317,17 @@ describe('ChatThread announcements', () => {
     rerender({messages: [...conversation.slice(1), mine('m5', at(8, 9, 12), 'Bye')]});
     rerender({messages: [...conversation, mine('m5', at(8, 9, 12), 'Bye')]});
 
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('announces nothing when a message becomes a tombstone in its place', () => {
+    const {rerender} = renderThread();
+    const [first, second, ...rest] = conversation;
+
+    const removed = {...second!, text: '', deletedAt: at(8, 10, 0), removedByModerator: true};
+    rerender({messages: [first!, removed, ...rest]});
+
+    expect(spoken(items()[1]!).trim()).toBe('Ada Lovelace, 09:00: Removed by a moderator');
     expect(announce).not.toHaveBeenCalled();
   });
 });
