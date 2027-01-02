@@ -367,6 +367,21 @@ export const controlSize = {
   },
 } as const;
 
+export const switchControlWidth = {
+  desktop: {
+    small: 22,
+    medium: 26,
+    large: 30,
+    extraLarge: 34,
+  },
+  mobile: {
+    small: 30,
+    medium: 34,
+    large: 38,
+    extraLarge: 46,
+  },
+} as const;
+
 export const radioSelectionIndicator = 4 as const;
 
 export const opacity = {

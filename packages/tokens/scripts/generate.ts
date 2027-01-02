@@ -171,6 +171,7 @@ export interface SpectrumModel {
   focusRing: { thickness: number; gap: number };
   baseHeight: Record<Scale, NumberScale>;
   controlSize: Record<Scale, NumberScale>;
+  switchControlWidth: Record<Scale, NumberScale>;
   radioSelectionIndicator: number;
   opacity: { disabled: number };
   fontSize: Record<Scale, NumberScale>;
@@ -231,6 +232,10 @@ export function buildSpectrumModel({ version, tokens }: SpectrumSource): Spectru
     // Spectrum S2 sizes both controls from this scale, so it's the one to use.
     controlSize: perScale((scale) =>
       namedScale(tokens, /^control-size-(.+)$/, (name) => dimension(name, scale)),
+    ),
+    // A switch's track is as tall as the control size above and this wide.
+    switchControlWidth: perScale((scale) =>
+      namedScale(tokens, /^switch-control-width-(.+)$/, (name) => dimension(name, scale)),
     ),
     // The dot a selected radio button keeps inside its filled ring.
     radioSelectionIndicator: invariantDimension('radio-button-selection-indicator'),
@@ -384,6 +389,8 @@ export function renderSpectrumModule(model: SpectrumModel): string {
     constant('baseHeight', model.baseHeight),
     '',
     constant('controlSize', model.controlSize),
+    '',
+    constant('switchControlWidth', model.switchControlWidth),
     '',
     constant('radioSelectionIndicator', model.radioSelectionIndicator),
     '',
