@@ -15,7 +15,6 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
-use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -218,8 +217,8 @@ pub(crate) async fn update(
 /// at least 96 px. The media worker remakes it, from the upload's `large` variant, as two
 /// lossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,
 /// centred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The
-/// logo is media of its own; the upload is deleted. A logo it replaces stops being served at
-/// once. For owners and admins; audited (`instance.updated`); counted against the limit of 20
+/// logo is media of its own; the upload stops being served, and is deleted with its files 30
+/// days later. A logo it replaces stops being served at once. For owners and admins; audited (`instance.updated`); counted against the limit of 20
 /// changes a minute before the image is processed.
 #[utoipa::path(
     put,
@@ -269,20 +268,13 @@ pub(crate) async fn set_logo(
         take_back(&auth.db, &media, &row).await;
         return Err(error);
     }
-    let made_current = make_current(&auth, row.id, source.id).await;
-    let (organisation, source_key) = match made_current {
-        Ok(done) => done,
+    match make_current(&auth, row.id, source.id).await {
+        Ok(organisation) => Ok(Json(organisation)),
         Err(error) => {
             take_back(&auth.db, &media, &row).await;
-            return Err(error);
+            Err(error)
         }
-    };
-    if let Some(key) = source_key
-        && let Err(error) = media.store().delete_prefix(&key).await
-    {
-        tracing::warn!(%error, "can't remove the files of an upload made into the logo");
     }
-    Ok(Json(organisation))
 }
 
 /// Takes back a logo that didn't become the organisation's, as far as anyone here can tell: its
@@ -338,43 +330,19 @@ async fn usable_upload(auth: &AuthSession, id: Uuid) -> Result<MediaRow, ApiErro
 /// The bytes and format of an upload's `large` variant: at most 1,600 px, and always a still (an
 /// animation's first frame).
 async fn still_of(media: &Media, upload: &MediaRow) -> Result<(Vec<u8>, ImageFormat), ApiError> {
-    let format = match upload.content_type_of(VariantName::Large) {
-        "image/jpeg" => ImageFormat::Jpeg,
-        "image/webp" => ImageFormat::WebP,
-        "image/png" => ImageFormat::Png,
-        other => {
-            return Err(ApiError::Internal(anyhow::anyhow!(
-                "an upload's large variant is {other}"
-            )));
-        }
-    };
-    let key = format!("{}/{}", upload.storage_key, VariantName::Large.as_str());
-    let store = media.store();
-    let Some(len) = store.size(&key).await.map_err(anyhow::Error::new)? else {
-        return Err(ApiError::invalid("uploadId", UPLOAD_AGAIN));
-    };
-    let mut reader = store
-        .read(&key, 0..len)
-        .await
-        .map_err(anyhow::Error::new)?
-        .ok_or_else(|| ApiError::invalid("uploadId", UPLOAD_AGAIN))?;
-    let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
-    reader
-        .read_to_end(&mut bytes)
-        .await
-        .map_err(anyhow::Error::new)?;
-    Ok((bytes, format))
+    uploads::large_still(media, upload)
+        .await?
+        .ok_or_else(|| ApiError::invalid("uploadId", UPLOAD_AGAIN))
 }
 
 /// Makes the stored logo `logo` the organisation's, under the instance's lock: the old one
-/// detached, the new one attached, the change audited, and the upload it came from deleted if no
-/// post took it meanwhile. Returns the organisation and, when the upload was deleted, where its
-/// files are.
+/// detached, the new one attached, the change audited, and the upload it came from detached if
+/// no post took it meanwhile. Returns the organisation.
 async fn make_current(
     auth: &AuthSession,
     logo: Uuid,
     source: Uuid,
-) -> Result<(Organisation, Option<String>), ApiError> {
+) -> Result<Organisation, ApiError> {
     let mut tx = auth.db.begin().await?;
     let mut current = lock(&mut tx, auth).await?;
     let from = current.logo_media_id;
@@ -400,18 +368,19 @@ async fn make_current(
         },
     )
     .await?;
-    let source_key: Option<String> = sqlx::query_scalar(
-        "delete from media \
-         where id = $1 and owner_id = $2 and attached_at is null and detached_at is null \
-         returning storage_key",
+    // Detached, not deleted, unless a post took it meanwhile: row and files go together in the
+    // clean-up, so no file outlives its row.
+    sqlx::query(
+        "update media set detached_at = now() \
+         where id = $1 and owner_id = $2 and attached_at is null and detached_at is null",
     )
     .bind(source)
     .bind(auth.user.id)
-    .fetch_optional(&mut *tx)
+    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     current.logo_media_id = Some(logo);
-    Ok((current.organisation(), source_key))
+    Ok(current.organisation())
 }
 
 /// Detaches a logo that's no longer the logo: it stops being served at once, and the clean-up

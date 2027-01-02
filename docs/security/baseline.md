@@ -2,7 +2,7 @@
 
 The checklist of Beacon's security baseline: what each item requires, whether Beacon meets it, where it's enforced and which test proves it. It covers the server, the web build and how both are deployed. Written for **Hadar** (design doc §10, row 32) and kept up to date as the code changes.
 
-- **Audited:** `develop` at 0.0.47 (`e810b680`), 2027-01-02, by Martin (agent), on `feature/hadar-security-baseline`; rechecked after merging 0.0.48 (Fomalhaut part 3: the organisation's name and logo, whose changes share `ManageOrganisation`, 20 a minute, and whose public logo is in the rate-limit rows below).
+- **Audited:** `develop` at 0.0.47 (`e810b680`), 2027-01-02, by Martin (agent), on `feature/hadar-security-baseline`; rechecked after merging 0.0.48 (Fomalhaut part 3: the organisation's name and logo, whose changes share `ManageOrganisation`, 20 a minute, and whose public logo is in the rate-limit rows below), 0.0.49 and 0.0.50 (Eltanin parts 2 and 3: reporting posts and comments goes through `Report`, deciding through `Moderate`; part 3 adds notifications and tombstones, no endpoints).
 - **Passwords (Hadar, F1 and F2):** the rows about password change, reset links, the session lifetime cap and signing out on a password change were closed on `feature/hadar-passwords` (plan `docs/plans/2027-01-02-hadar-passwords.md`), and are marked **fixed** like the baseline's own.
 - **Status:** **met**; **fixed**, a gap closed on the Hadar branch (where and its test are named); **follow-up**, a gap left for later, with a recommendation (see [Follow-ups](#follow-ups)); **n/a**, doesn't apply to Beacon yet.
 - **Paths:** server files are under `crates/server/src/` unless they say otherwise; tests under `crates/server/tests/`. Line numbers are those of 0.0.47 and drift as the files change: search for the function named.
@@ -19,9 +19,9 @@ The checklist of Beacon's security baseline: what each item requires, whether Be
 | Uploads | 7 | 0 | 0 | 0 |
 | Authorization and audit | 4 | 1 | 0 | 0 |
 | Secrets and logging | 5 | 0 | 1 | 0 |
-| Dependencies | 3 | 0 | 2 | 0 |
+| Dependencies | 3 | 1 | 2 | 0 |
 | Deployment | 6 | 0 | 4 | 0 |
-| **Total** | **77** | **15** | **13** | **1** |
+| **Total** | **77** | **16** | **13** | **1** |
 
 The biggest gaps aren't code this branch should write: **there's no TLS in front of staging**, and **the HTTP server has no header-read timeout**. Both are in [Follow-ups](#follow-ups), and in the list [before 0.1.0](#before-010). (The third, **nobody could change or reset a password**, was closed by Hadar's passwords feature: [F1](#f1-password-change-and-reset).)
 
@@ -222,7 +222,8 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | TLS is rustls with ring; no OpenSSL or native-tls anywhere in the tree (`cargo tree -i ring` shows rustls, sqlx and the link previewer only) | met | `Cargo.toml` | `cargo tree` |
 | Duplicates (`cargo tree -d`) are version splits of well-maintained crates: RustCrypto's `digest` 0.10/0.11 and friends, `rand` 0.9/0.10, `getrandom` 0.2/0.3/0.4, `syn` 2/3, `hashbrown`, `miniz_oxide`. None unmaintained or known-bad that I know of | met | — | — |
 | npm: only two packages have install scripts, `@swc/core` (through `unplugin-parcel-macros`, the S2 style macro) and `fsevents` (through Vite). Both are build tools, not in the production bundle, and npm 11 doesn't run their scripts until they're approved | met | `package-lock.json` | `npm install-scripts ls` |
-| Advisory checks (`cargo audit` or `cargo deny check advisories`, `npm audit --omit=dev`): neither cargo tool is installed here and agents don't install tools | **follow-up** | See [F7](#f7-dependency-advisories) | — |
+| Advisory checks before each release: npm's and RustSec's advisories for the production dependencies | **fixed** | `scripts/security/audit-deps.sh` runs `npm audit --omit=dev` and `cargo audit` (in a throwaway container, since agents don't install tools; so the owner or Martin runs it); `scripts/release.sh` and the README say to run it first. See [F7](#f7-dependency-advisories) | `scripts/test/release_test.sh` (it exists, is executable, is valid bash and `release.sh` names it) |
+| The first run (2027-01-02) found 7 npm advisories, all in the mobile app's production dependencies: `react-native-svg` → `css-select`, `css-what`, `domutils`; `expo` → `@expo/fingerprint` → `minimatch`. Rust was clean | **fixed** | Aston, in 0.0.52: two overrides scoped to their parents in the root `package.json` (`react-native-svg` → `css-select ^7.0.0`; `@expo/fingerprint` → `minimatch ^11.0.8`), no Expo SDK bump ([F7](#f7-dependency-advisories)) | `npm audit --omit=dev`: 0 |
 | `vendor/image-webp` is a patched copy: it won't get upstream fixes by itself | follow-up | Watch image-webp's releases; drop the patch once upstream has the fix ([F7](#f7-dependency-advisories)) | — |
 
 ## Deployment
@@ -265,7 +266,7 @@ The follow-ups to finish before the MVP, as the independent review of this branc
 
 1. ~~**[F1](#f1-password-change-and-reset), password change and reset**, with [F2](#f2-absolute-session-lifetime)'s absolute session lifetime~~: **done** on `feature/hadar-passwords`.
 2. **[F3](#f3-tls-for-staging-and-production), TLS** in front of staging, and in the production docs; HSTS (`BEACON_HSTS_MAX_AGE`) only once Beacon has a host name of its own, starting at 300 seconds.
-3. **[F7](#f7-dependency-advisories), an advisory run** (`cargo deny check advisories` or `cargo audit`, and `npm audit --omit=dev`) before the release, ideally in CI.
+3. **[F7](#f7-dependency-advisories), an advisory run** with `scripts/security/audit-deps.sh` before the release, and the mobile advisories its first run found dealt with (Aston).
 4. **[F4](#f4-http-server-timeouts-and-connection-limits), header timeouts and connection limits**, unless the production docs make a TLS reverse proxy mandatory (it then enforces them).
 5. **[F5](#f5-sign-in-activity)'s warning log**: a `warn` line when sign-in attempts from an address or to an account hit their limit, without the email. The sign-in activity table can follow later.
 
@@ -316,7 +317,9 @@ The limiter is in memory, per process: fine for one container. Before running mo
 
 ### F7. Dependency advisories
 
-**Needs the owner or CI:** agents don't install tools. Run `cargo deny check advisories` (or `cargo audit`) and `npm audit --omit=dev` before each release, ideally in CI, and act on what they find. Watch `image-webp` releases for the fix `vendor/image-webp` carries, and drop the patch then.
+**Met by `scripts/security/audit-deps.sh`, run before each release;** first run 2027-01-02: Rust clean, npm 7 in mobile deps (react-native-svg → css-select, css-what, domutils; expo → @expo/fingerprint → minimatch), handed to Aston and fixed in 0.0.52 (`npm audit --omit=dev` now finds 0).
+
+The script runs `npm audit --omit=dev` for every workspace, and `cargo audit` against `Cargo.lock` in a throwaway `rust` container (only the lock file goes in, read-only; a named volume keeps the cargo-audit build and the RustSec database between runs). Agents don't install tools or start containers, so the owner or Martin runs it; `scripts/release.sh` and the README say to run it first and act on what it finds. It could move into CI once there is one. Still open: the mobile advisories above, and watching `image-webp` releases for the fix `vendor/image-webp` carries, to drop the patch then.
 
 ### F8. Deployment
 

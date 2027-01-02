@@ -12,7 +12,7 @@ import {
   type ThreadState,
 } from './thread';
 
-const ada: UserSummary = { id: 'u-ada', displayName: 'Ada Lovelace', jobTitle: null, department: null };
+const ada: UserSummary = { id: 'u-ada', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null };
 
 /** UUIDv7-shaped IDs that sort by `n`, as real comment IDs sort by time. */
 const cid = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -313,7 +313,7 @@ describe('answers to requests made before a change here', () => {
 
 describe('reply rows', () => {
   it('say whose comment a reply answers, for screen readers', () => {
-    const grace: UserSummary = { id: 'u-grace', displayName: 'Grace Hopper', jobTitle: null, department: null };
+    const grace: UserSummary = { id: 'u-grace', displayName: 'Grace Hopper', jobTitle: null, department: null, photo: null };
     const state = run(
       loaded({ type: 'page', requestId: 1, page: page([comment(1, { replyCount: 1 })]) }),
       { type: 'replies-start', parentId: cid(1), requestId: 2 },

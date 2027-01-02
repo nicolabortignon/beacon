@@ -752,7 +752,7 @@ pub(crate) async fn voters(
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     let cursor = VoterCursor::decode(query.cursor.as_deref())?;
     let rows: Vec<VoterRow> = sqlx::query_as(
-        "select u.id, u.display_name, u.job_title, u.department, v.created_at \
+        "select u.id, u.display_name, u.job_title, u.department, u.photo_media_id, v.created_at \
          from poll_votes v join users u on u.id = v.user_id \
          where v.option_id = $1 \
            and (v.created_at, v.user_id) < (coalesce($2::timestamptz, 'infinity'), \

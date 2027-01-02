@@ -64,6 +64,55 @@ impl Pixels {
         }
     }
 
+    /// Keeps the centre square of the image, in place: no second copy of the pixels is made.
+    pub fn crop_centre_square(&mut self) {
+        if self.width == self.height {
+            return;
+        }
+        let side = self.width.min(self.height);
+        let channels = self.channels;
+        let (left, top) = (
+            (self.width - side) as usize / 2,
+            (self.height - side) as usize / 2,
+        );
+        let (row_in, row_out) = (self.width as usize * channels, side as usize * channels);
+        for y in 0..side as usize {
+            // Never after where it's copied from: rows only get shorter and move up.
+            let from = (y + top) * row_in + left * channels;
+            self.data.copy_within(from..from + row_out, y * row_out);
+        }
+        self.data.truncate(side as usize * row_out);
+        self.width = side;
+        self.height = side;
+    }
+
+    /// Lays the image over white and drops its alpha channel, in place, so it can be a JPEG.
+    pub fn flatten_onto_white(&mut self) {
+        if !self.has_alpha() {
+            return;
+        }
+        let channels = self.channels;
+        let kept = channels - 1;
+        let pixels = self.data.len() / channels;
+        for i in 0..pixels {
+            let at = i * channels;
+            let alpha = u32::from(self.data[at + kept]);
+            for c in 0..kept {
+                let colour = u32::from(self.data[at + c]);
+                let colour = if self.premultiplied {
+                    colour + 255 - alpha
+                } else {
+                    (colour * alpha + 255 * (255 - alpha) + 127) / 255
+                };
+                // Written no later than it's read: each pixel moves down by its alpha bytes.
+                self.data[i * kept + c] = u8::try_from(colour.min(255)).unwrap_or(u8::MAX);
+            }
+        }
+        self.data.truncate(pixels * kept);
+        self.channels = kept;
+        self.premultiplied = false;
+    }
+
     /// The image turned upright according to its EXIF orientation.
     pub fn orient(self, orientation: Orientation) -> Self {
         if orientation == Orientation::Normal {
@@ -203,6 +252,72 @@ mod tests {
         let mut translucent = Pixels::new(2, 1, 4, vec![1, 2, 3, 255, 4, 5, 6, 254]);
         translucent.drop_opaque_alpha();
         assert_eq!(translucent.channels, 4);
+    }
+
+    #[test]
+    fn the_centre_square_of_a_wide_image_is_kept() {
+        // 5 × 2, one channel: each pixel is its x + 10 y.
+        let data = (0..2)
+            .flat_map(|y| (0..5).map(move |x| x + 10 * y))
+            .collect();
+        let mut pixels = Pixels::new(5, 2, 1, data);
+
+        pixels.crop_centre_square();
+
+        assert_eq!((pixels.width, pixels.height), (2, 2));
+        assert_eq!(pixels.data, [1, 2, 11, 12]);
+    }
+
+    #[test]
+    fn the_centre_square_of_a_tall_image_is_kept() {
+        // 2 × 4, two channels: each pixel is (x, y).
+        let data = (0..4u8)
+            .flat_map(|y| (0..2u8).flat_map(move |x| [x, y]))
+            .collect();
+        let mut pixels = Pixels::new(2, 4, 2, data);
+
+        pixels.crop_centre_square();
+
+        assert_eq!((pixels.width, pixels.height), (2, 2));
+        assert_eq!(pixels.data, [0, 1, 1, 1, 0, 2, 1, 2]);
+    }
+
+    #[test]
+    fn a_square_image_is_kept_whole() {
+        let mut pixels = Pixels::new(2, 2, 3, (0..12).collect());
+        pixels.crop_centre_square();
+        assert_eq!((pixels.width, pixels.height), (2, 2));
+        assert_eq!(pixels.data, (0..12).collect::<Vec<u8>>());
+    }
+
+    #[test]
+    fn transparency_is_laid_over_white() {
+        // Opaque red, transparent anything, half-transparent black.
+        let mut pixels = Pixels::new(3, 1, 4, vec![255, 0, 0, 255, 9, 9, 9, 0, 0, 0, 0, 128]);
+
+        pixels.flatten_onto_white();
+
+        assert_eq!(pixels.channels, 3);
+        assert_eq!(pixels.data, [255, 0, 0, 255, 255, 255, 127, 127, 127]);
+
+        let mut grey = Pixels::new(2, 1, 2, vec![0, 255, 0, 0]);
+        grey.flatten_onto_white();
+        assert_eq!((grey.channels, grey.data), (1, vec![0, 255]));
+
+        let mut opaque = Pixels::new(1, 1, 3, vec![1, 2, 3]);
+        opaque.flatten_onto_white();
+        assert_eq!((opaque.channels, opaque.data), (3, vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn premultiplied_transparency_is_laid_over_white_too() {
+        let mut pixels = Pixels::new(2, 1, 4, vec![64, 0, 0, 128, 0, 0, 0, 0]);
+        pixels.premultiplied = true;
+
+        pixels.flatten_onto_white();
+
+        assert!(!pixels.premultiplied);
+        assert_eq!(pixels.data, [191, 127, 127, 255, 255, 255]);
     }
 
     #[test]

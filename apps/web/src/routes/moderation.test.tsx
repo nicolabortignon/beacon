@@ -124,6 +124,42 @@ describe('moderation queue', () => {
     expect(router.state.location.pathname).toBe('/moderation');
   });
 
+  // For owners and admins, Reports is one of Admin's pages, at its own address.
+  it('stays inside Admin for owners and admins: its tabs, with Reports selected, and Admin current', async () => {
+    const {user} = renderQueue('/moderation', {cases: [moderationCase(1)]});
+    await screen.findByRole('heading', {level: 1, name: 'Reports'});
+
+    const tabs = screen.getByRole('tablist', {name: 'Admin'});
+    expect(within(tabs).getByRole('tab', {name: 'Reports'}).getAttribute('aria-selected')).toBe(
+      'true'
+    );
+    const nav = screen.getByRole('navigation', {name: 'Main'});
+    expect(within(nav).getByRole('link', {name: /^Admin/}).getAttribute('aria-current')).toBe(
+      'page'
+    );
+
+    // A case is part of Reports too.
+    await user.click(await rowOf(await table(), 'Reported post 1'));
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+    expect(
+      within(screen.getByRole('tablist', {name: 'Admin'}))
+        .getByRole('tab', {name: 'Reports'})
+        .getAttribute('aria-selected')
+    ).toBe('true');
+  });
+
+  it('has no Admin tabs for group moderators, who have no Admin', async () => {
+    renderApp('/moderation', {
+      user: member,
+      routes: moderationQueue({cases: [moderationCase(1)], scope: 'groups'})
+    });
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Reports'})).toBeDefined();
+    await table();
+    expect(screen.queryByRole('tablist', {name: 'Admin'})).toBeNull();
+    expect(screen.getByRole('tablist', {name: 'Reports'})).toBeDefined();
+  });
+
   it('is where Admin’s Reports address goes', async () => {
     const {router} = renderQueue('/admin/reports', {cases: [moderationCase(1)]});
 

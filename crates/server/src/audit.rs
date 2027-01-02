@@ -30,6 +30,10 @@ pub enum Action {
     UserDeactivated,
     /// An owner or admin reactivated someone.
     UserReactivated,
+    /// An owner or admin removed someone's profile photo, for moderation (with where it came
+    /// from, `upload` or `entra`): until the person uploads one of their own, Entra's photo isn't
+    /// brought back.
+    UserPhotoRemoved,
     /// A person changed their own password (with how many of their other sessions ended).
     UserPasswordChanged,
     /// An owner or admin created a password reset link for someone. Names the person only: the
@@ -108,7 +112,7 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -118,6 +122,7 @@ impl Action {
         Self::UserRoleChanged,
         Self::UserDeactivated,
         Self::UserReactivated,
+        Self::UserPhotoRemoved,
         Self::UserPasswordChanged,
         Self::UserPasswordResetLinkCreated,
         Self::UserPasswordReset,
@@ -175,6 +180,7 @@ impl Action {
             | Self::UserRoleChanged
             | Self::UserDeactivated
             | Self::UserReactivated
+            | Self::UserPhotoRemoved
             | Self::UserPasswordChanged
             | Self::UserPasswordResetLinkCreated
             | Self::UserPasswordReset => "user",
@@ -216,6 +222,7 @@ impl Action {
             Self::UserRoleChanged => "user.role_changed",
             Self::UserDeactivated => "user.deactivated",
             Self::UserReactivated => "user.reactivated",
+            Self::UserPhotoRemoved => "user.photo_removed",
             Self::UserPasswordChanged => "user.password_changed",
             Self::UserPasswordResetLinkCreated => "user.password_reset_link_created",
             Self::UserPasswordReset => "user.password_reset",

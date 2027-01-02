@@ -385,13 +385,18 @@ async fn a_logo_is_two_transparent_squares_served_to_anyone(db: PgPool) {
         updates(&app).await,
         [json!({"fields": ["logo"], "from": null, "to": id})]
     );
-    // The upload it came from is gone, files and all.
-    let left: i64 = sqlx::query_scalar("select count(*) from media where id = $1")
-        .bind(Uuid::parse_str(upload["id"].as_str().unwrap()).unwrap())
-        .fetch_one(&app.db)
-        .await
-        .unwrap();
-    assert_eq!(left, 0);
+    // The upload it came from is detached: no longer served, and left, files and all, for the
+    // clean-up to take 30 days later.
+    let detached: bool =
+        sqlx::query_scalar("select detached_at is not null from media where id = $1")
+            .bind(Uuid::parse_str(upload["id"].as_str().unwrap()).unwrap())
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert!(detached);
+    let response = app.send(owner.get(&media_uri(&upload, "large"))).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(stored_files(&app), 2 + 3, "the logo's and the upload's");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -584,6 +589,11 @@ async fn the_clean_up_keeps_the_logo_and_removes_replaced_ones_after_30_days(db:
     logo_from(&app, &owner, "one.png", &solid_png(200, 200, [200, 0, 0])).await;
     let second = logo_from(&app, &owner, "two.png", &solid_png(200, 200, [0, 200, 0])).await;
     let second = second["logo"].clone();
+    let rows: i64 = sqlx::query_scalar("select count(*) from media")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(rows, 4, "two logos and the two uploads they came from");
     sqlx::query(
         "update media set created_at = now() - interval '40 days', \
                           detached_at = detached_at - interval '31 days'",
@@ -608,6 +618,11 @@ async fn the_clean_up_keeps_the_logo_and_removes_replaced_ones_after_30_days(db:
         fetch(&app, second["large"].as_str().unwrap(), None).await.0,
         StatusCode::OK,
         "the logo, files and all"
+    );
+    assert_eq!(
+        stored_files(&app),
+        2,
+        "only the logo's: the replaced one's and both uploads' went with their rows"
     );
 }
 

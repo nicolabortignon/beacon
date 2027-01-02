@@ -111,6 +111,8 @@ pub enum Limit {
     /// roles. 60 a minute, so nobody floods a group's admins with requests or its members with
     /// comings and goings.
     Membership,
+    /// New profile photos one person sets: 10 an hour. Removing one isn't limited.
+    ProfilePhoto,
 }
 
 impl Limit {
@@ -141,14 +143,14 @@ impl Limit {
             | Self::ImportPreview
             | Self::InvitePreview
             | Self::PasswordResetPreview => 30,
-            Self::Announce | Self::ImportPeople => 10,
+            Self::Announce | Self::ImportPeople | Self::ProfilePhoto => 10,
         }
     }
 
     fn window(self) -> Duration {
         match self {
             Self::LoginPerAccount | Self::LoginFailedHere | Self::PasswordChange => 15 * MINUTE,
-            Self::Announce | Self::Report | Self::ImportPeople => 60 * MINUTE,
+            Self::Announce | Self::Report | Self::ImportPeople | Self::ProfilePhoto => 60 * MINUTE,
             _ => MINUTE,
         }
     }

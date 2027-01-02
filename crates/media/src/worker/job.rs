@@ -24,6 +24,12 @@ pub enum Operation {
         format: ImageFormat,
         deadline: Duration,
     },
+    /// [`process_photo`](crate::process_photo), with the default
+    /// [`ImageLimits`](crate::ImageLimits) and a deadline, as [`Operation::Image`].
+    Photo {
+        format: ImageFormat,
+        deadline: Duration,
+    },
     /// Reports what the worker sees (its limits, environment, descriptors and directory), reading
     /// no input.
     Check,
@@ -36,6 +42,7 @@ impl Operation {
             Self::Probe { .. } => "probe",
             Self::Image { .. } => "image",
             Self::Logo { .. } => "logo",
+            Self::Photo { .. } => "photo",
             Self::Check => "check",
         }
     }
@@ -70,7 +77,9 @@ impl Job {
         };
         match self.operation {
             Operation::Probe { format } => option("format", format_name(format).to_owned()),
-            Operation::Image { format, deadline } | Operation::Logo { format, deadline } => {
+            Operation::Image { format, deadline }
+            | Operation::Logo { format, deadline }
+            | Operation::Photo { format, deadline } => {
                 option("format", format_name(format).to_owned());
                 option("deadline-ms", millis(deadline).to_string());
             }
@@ -121,6 +130,13 @@ impl Job {
             ),
             "logo" => (
                 Operation::Logo {
+                    format: options.format()?,
+                    deadline: Duration::from_millis(options.number("deadline-ms")?),
+                },
+                options.number("input-bytes")?,
+            ),
+            "photo" => (
+                Operation::Photo {
                     format: options.format()?,
                     deadline: Duration::from_millis(options.number("deadline-ms")?),
                 },
@@ -254,6 +270,14 @@ mod tests {
                 limits: LIMITS,
             },
             Job {
+                operation: Operation::Photo {
+                    format: ImageFormat::Jpeg,
+                    deadline: Duration::from_millis(15_000),
+                },
+                input_bytes: 8192,
+                limits: LIMITS,
+            },
+            Job {
                 operation: Operation::Check,
                 input_bytes: 0,
                 limits: LIMITS,
@@ -293,6 +317,18 @@ mod tests {
         assert_eq!(
             logo.to_args().join(" "),
             "logo --format webp --deadline-ms 15000 --input-bytes 2048 \
+             --memory-bytes 268435456 --cpu-seconds 21"
+        );
+        let photo = Job {
+            operation: Operation::Photo {
+                format: ImageFormat::Jpeg,
+                deadline: Duration::from_secs(15),
+            },
+            ..job
+        };
+        assert_eq!(
+            photo.to_args().join(" "),
+            "photo --format jpeg --deadline-ms 15000 --input-bytes 2048 \
              --memory-bytes 268435456 --cpu-seconds 21"
         );
     }
@@ -358,6 +394,10 @@ mod tests {
             (vec!["probe", "format"], "\"format\" isn't an option"),
             (
                 vec!["logo", "--format", "png", "--input-bytes", "9"],
+                "--deadline-ms is missing",
+            ),
+            (
+                vec!["photo", "--format", "png", "--input-bytes", "9"],
                 "--deadline-ms is missing",
             ),
         ] {

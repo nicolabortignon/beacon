@@ -25,6 +25,7 @@ use crate::auth::session::{self, AuthResponse, AuthSession, ClientKind};
 use crate::auth::token::{self, Token, TokenHash};
 use crate::auth::{Secret, password};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
+use crate::photos::PersonPhoto;
 use crate::users::{self, CreateUserError, NewLocalUser, OrgRole, User, UserSummary, user_columns};
 use crate::{AppState, groups, people_admin, policy, required_groups, validate};
 
@@ -105,6 +106,7 @@ struct InviteRow {
     inviter_display_name: String,
     inviter_job_title: Option<String>,
     inviter_department: Option<String>,
+    inviter_photo: Option<PersonPhoto>,
 }
 
 impl From<InviteRow> for Invite {
@@ -118,6 +120,7 @@ impl From<InviteRow> for Invite {
                 display_name: row.inviter_display_name,
                 job_title: row.inviter_job_title,
                 department: row.inviter_department,
+                photo: row.inviter_photo,
             },
             created_at: row.created_at,
             expires_at: row.expires_at,
@@ -131,7 +134,7 @@ macro_rules! select_invites {
     () => {
         "select i.id, i.email::text as email, i.org_role, i.created_at, i.expires_at, \
                 b.id as inviter_id, b.display_name as inviter_display_name, \
-                b.job_title as inviter_job_title, b.department as inviter_department \
+                b.job_title as inviter_job_title, b.department as inviter_department, b.photo_media_id as inviter_photo \
          from invites i join users b on b.id = i.invited_by "
     };
 }

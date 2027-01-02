@@ -20,6 +20,8 @@ export type AuditAction =
   | 'user.role_changed'
   | 'user.deactivated'
   | 'user.reactivated'
+  // Canopus: an owner or admin removed someone's profile photo
+  | 'user.photo_removed'
   // Hadar: password change and reset links
   | 'user.password_changed'
   | 'user.password_reset_link_created'
@@ -70,6 +72,7 @@ export const AUDIT_ACTIONS = [
   'user.role_changed',
   'user.deactivated',
   'user.reactivated',
+  'user.photo_removed',
   'user.password_changed',
   'user.password_reset_link_created',
   'user.password_reset',

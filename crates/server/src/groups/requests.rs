@@ -53,7 +53,7 @@ impl From<RequestRow> for JoinRequest {
 macro_rules! select_pending {
     () => {
         "select r.id as request_id, r.created_at, u.id, u.display_name, u.job_title, \
-                u.department \
+                u.department, u.photo_media_id \
          from group_join_requests r join users u on u.id = r.user_id \
          where r.status = 'pending' "
     };

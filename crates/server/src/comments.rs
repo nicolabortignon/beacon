@@ -37,6 +37,7 @@ use crate::engagement::{self, CommentLock, PostTarget, ReactionSummary};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::notifications::{self, NewComment};
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy::{self, sql_comment_listed};
 use crate::post_settings;
 use crate::posts;
@@ -191,6 +192,7 @@ struct CommentRow {
     author_display_name: String,
     author_job_title: Option<String>,
     author_department: Option<String>,
+    author_photo: Option<PersonPhoto>,
     reply_count: i64,
     /// A tombstone: a moderator removed it.
     removed_by_moderator: bool,
@@ -206,6 +208,7 @@ macro_rules! select_comments {
             "select c.id, c.post_id, c.parent_id, c.body, c.created_at, c.edited_at, \
                     c.author_id, a.display_name as author_display_name, \
                     a.job_title as author_job_title, a.department as author_department, \
+                    a.photo_media_id as author_photo, \
                     (select count(*) from comments r where r.parent_id = c.id and ",
             sql_comment_listed!("r"),
             ") as reply_count, \
@@ -263,6 +266,7 @@ async fn present<'e>(
                     display_name: row.author_display_name,
                     job_title: row.author_job_title,
                     department: row.author_department,
+                    photo: row.author_photo,
                 },
                 body,
                 created_at: row.created_at,

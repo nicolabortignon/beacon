@@ -54,7 +54,7 @@ export interface CommentThread {
 const MAX_PAGES_BACK = 5;
 
 /** Someone not yet confirmed by the server: comments being sent still need an author. */
-const UNKNOWN_AUTHOR: UserSummary = { id: '', displayName: 'You', jobTitle: null, department: null };
+const UNKNOWN_AUTHOR: UserSummary = { id: '', displayName: 'You', jobTitle: null, department: null, photo: null };
 
 let localIds = 0;
 

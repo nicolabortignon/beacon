@@ -17,11 +17,25 @@ export type InviteRole = Exclude<OrgRole, 'owner'>;
  */
 export type UserStatus = 'active' | 'invited' | 'deactivated';
 
+/**
+ * A person's profile photo (Canopus), square, cropped from the centre: paths under the server's
+ * origin, served to anyone signed in while it's the person's photo. A new photo has new paths, so
+ * clients may keep each as long as they like (the server answers `private, max-age=31536000,
+ * immutable`). `null` wherever a person has none: show their initials.
+ */
+export interface PersonPhoto {
+  /** 128 × 128 px, for lists and small avatars. */
+  thumb: string;
+  /** Up to 512 × 512 px (smaller when the photo was), for the profile. */
+  large: string;
+}
+
 export interface UserSummary {
   id: string;
   displayName: string;
   jobTitle: string | null;
   department: string | null;
+  photo: PersonPhoto | null;
 }
 
 export interface User {
@@ -37,6 +51,17 @@ export interface User {
   orgRole: OrgRole;
   status: UserStatus;
   createdAt: string;
+  photo: PersonPhoto | null;
+}
+
+/**
+ * `PUT /users/me/photo`: one of the caller's uploads (`POST /uploads`) that no post has, a JPEG,
+ * PNG, GIF or WebP at least 128 px on each side. The answer is the caller's `User` with the new
+ * photo; `DELETE /users/me/photo` answers it without one. Owners and admins remove someone else's
+ * with `DELETE /users/{id}/photo` (204, audited as `user.photo_removed`).
+ */
+export interface SetPhotoRequest {
+  uploadId: string;
 }
 
 /** `GET /users/{id}` adds the reporting line. */
@@ -226,6 +251,8 @@ export interface AdminPerson {
   displayName: string | null;
   jobTitle: string | null;
   department: string | null;
+  /** Their profile photo; owners and admins can remove it (`DELETE /users/{id}/photo`). */
+  photo: PersonPhoto | null;
   orgRole: OrgRole;
   status: UserStatus;
   /** When they joined, or for invited people, when they were first invited. */

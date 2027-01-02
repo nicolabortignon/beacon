@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { ApiError } from './api';
 import { chainFailure, managersToShow, revealedAnnouncement, shouldLoadChain, type ChainState } from './reportingLine';
 
-const person = (id: string, displayName = id): OrgChartPerson => ({ id, displayName, jobTitle: null, department: null, reportCount: 1 });
-const summary = ({ id, displayName, jobTitle, department }: OrgChartPerson) => ({ id, displayName, jobTitle, department });
+const person = (id: string, displayName = id): OrgChartPerson => ({ id, displayName, jobTitle: null, department: null, photo: null, reportCount: 1 });
+const summary = ({ id, displayName, jobTitle, department, photo }: OrgChartPerson) => ({ id, displayName, jobTitle, department, photo });
 const theo = { id: 'theo', status: 'active', manager: summary(person('priya')) } satisfies Pick<UserProfile, 'id' | 'status' | 'manager'>;
 const httpError = (status: number): ApiError => ({ kind: 'http', status, code: null, title: null, detail: null, fieldErrors: [], retryAfterSeconds: null });
 
