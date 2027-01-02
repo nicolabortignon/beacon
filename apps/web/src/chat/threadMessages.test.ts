@@ -47,6 +47,38 @@ describe('chatMessageOf', () => {
   });
 });
 
+describe('chatMessageOf for a deleted message', () => {
+  it('says a moderator removed it, with no text', () => {
+    const removed = messageFixture(1, {
+      body: '',
+      deletedAt: messageTime(5),
+      removedByModerator: true
+    });
+
+    expect(chatMessageOf(removed, owner.id)).toEqual({
+      id: messageId(1),
+      authorId: removed.author.id,
+      authorName: 'Theo Mensah',
+      text: '',
+      sentAt: messageTime(1),
+      isOwn: false,
+      deletedAt: messageTime(5),
+      removedByModerator: true
+    });
+  });
+
+  it('keeps the time it was deleted for one its author deleted', () => {
+    const deleted = messageFixture(1, {author: reader, body: '', deletedAt: messageTime(5)});
+
+    expect(chatMessageOf(deleted, owner.id)).toMatchObject({
+      isOwn: true,
+      text: '',
+      deletedAt: messageTime(5),
+      removedByModerator: false
+    });
+  });
+});
+
 describe('threadContent', () => {
   it('shows older pages first, then the outbox in the order written', () => {
     const data: MessagesData = {
