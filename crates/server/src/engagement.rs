@@ -166,6 +166,7 @@ struct PostTargetRow {
     posting: GroupPosting,
     is_company: bool,
     archived: bool,
+    deleted: bool,
     viewer_role: Option<String>,
 }
 
@@ -180,6 +181,7 @@ impl PostTargetRow {
                 posting: self.posting,
                 is_company: self.is_company,
                 archived: self.archived,
+                deleted: self.deleted,
             },
             actor: Actor {
                 org_role: viewer.org_role,
@@ -203,7 +205,8 @@ struct CommentTargetRow {
 macro_rules! post_target_columns {
     () => {
         "p.id as post_id, p.group_id, p.author_id as post_author_id, g.privacy, g.posting, \
-         g.is_company, g.archived_at is not null as archived, vm.role as viewer_role"
+         g.is_company, g.archived_at is not null as archived, \
+         g.deleted_at is not null as deleted, vm.role as viewer_role"
     };
 }
 

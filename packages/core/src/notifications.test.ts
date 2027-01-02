@@ -42,6 +42,7 @@ describe('notifications', () => {
       comment_reply: true,
       poll_closed: true,
       followed_post_comment: true,
+      group_admin_appointed: true,
     };
     expect([...NOTIFICATION_KINDS].sort()).toEqual(
       (Object.keys(everyKind) as NotificationKind[]).sort(),
@@ -60,6 +61,7 @@ describe('notificationSummary', () => {
     expect(sentence('followed_post_comment')).toBe(
       'Ana Silva commented on a post you follow in Marketing',
     );
+    expect(sentence('group_admin_appointed')).toBe('Ana Silva made you an admin of Marketing');
   });
 
   it('has words for every kind', () => {
@@ -101,7 +103,14 @@ describe('a kind the app doesn’t know', () => {
   it('opens the post, whatever comment it names', () => {
     expect(
       notificationDestination(unknown({ commentId: 'c-9', commentParentId: 'c-7' })),
-    ).toEqual({ postId: 'p-1', commentId: null, replyId: null });
+    ).toEqual({ kind: 'post', postId: 'p-1', commentId: null, replyId: null });
+  });
+
+  it('opens the group when it isn’t about a post', () => {
+    expect(notificationDestination(unknown({ postId: null }))).toEqual({
+      kind: 'group',
+      groupId: 'g-1',
+    });
   });
 
   it('is told apart from the kinds the app knows', () => {
@@ -115,16 +124,25 @@ describe('a kind the app doesn’t know', () => {
 describe('notificationDestination', () => {
   it('leads to the post for post kinds', () => {
     expect(notificationDestination(notification({ kind: 'poll_closed' }))).toEqual({
+      kind: 'post',
       postId: 'p-1',
       commentId: null,
       replyId: null,
     });
   });
 
+  it('leads to the group for a notification about the group itself', () => {
+    expect(
+      notificationDestination(
+        notification({ kind: 'group_admin_appointed', postId: null, excerpt: null }),
+      ),
+    ).toEqual({ kind: 'group', groupId: 'g-1' });
+  });
+
   it('leads to a top-level comment on the post', () => {
     expect(
       notificationDestination(notification({ kind: 'post_comment', commentId: 'c-7' })),
-    ).toEqual({ postId: 'p-1', commentId: 'c-7', replyId: null });
+    ).toEqual({ kind: 'post', postId: 'p-1', commentId: 'c-7', replyId: null });
   });
 
   it('leads to a reply in its top-level comment’s thread', () => {
@@ -132,6 +150,6 @@ describe('notificationDestination', () => {
       notificationDestination(
         notification({ kind: 'comment_reply', commentId: 'c-9', commentParentId: 'c-7' }),
       ),
-    ).toEqual({ postId: 'p-1', commentId: 'c-7', replyId: 'c-9' });
+    ).toEqual({ kind: 'post', postId: 'p-1', commentId: 'c-7', replyId: 'c-9' });
   });
 });

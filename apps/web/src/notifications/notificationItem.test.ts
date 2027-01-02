@@ -20,6 +20,19 @@ describe('notificationItem', () => {
     expect(sentence('poll_closed')).toBe('Theo Mensah closed a poll you voted in, in Design');
   });
 
+  it('tells someone they were made a group’s admin, and opens the group', () => {
+    const notification = notificationFixture(1, {
+      kind: 'group_admin_appointed',
+      postId: null,
+      excerpt: null
+    });
+    const item = notificationItem(notification);
+
+    expect(sentence('group_admin_appointed')).toBe('Theo Mensah made you an admin of Design');
+    expect(item.href).toBe(`/groups/${notification.group.id}`);
+    expect(item.excerpt).toBeUndefined();
+  });
+
   it('still says who and where for a kind added to the server since this was built', () => {
     expect(sentence('post_reaction' as NotificationKind)).toBe('Theo Mensah was active in Design');
   });
