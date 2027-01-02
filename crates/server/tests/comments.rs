@@ -7,11 +7,12 @@
 mod common;
 
 use axum::http::{HeaderName, StatusCode, header};
+use beacon_server::comments;
 use common::accounts::{Call, TestApp};
 use common::engagement::{comment_uri, no_reactions};
 use common::groups::{Person, answer, code, group_uri, id_of, ids, post_uri};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 fn commenting(by: &Person, post: &Value, body: Value) -> Call {
@@ -758,4 +759,68 @@ async fn posts_comments_and_groups_share_a_limit_of_20_a_minute(db: PgPool) {
         StatusCode::UNPROCESSABLE_ENTITY,
         "invalid comments are refused first"
     );
+}
+
+/// The plan Postgres picks for `sql` with `binds` (post IDs), with sequential scans priced out so
+/// that whichever index can serve the query shows, however small the test's tables are.
+async fn plan(app: &TestApp, sql: &str, binds: &[Value]) -> String {
+    let mut tx = app.db.begin().await.unwrap();
+    sqlx::query("set local enable_seqscan = off")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let mut query = sqlx::query_scalar::<_, String>(AssertSqlSafe(format!("explain {sql}")));
+    for bind in binds {
+        query = match bind {
+            Value::Array(ids) => query.bind(
+                ids.iter()
+                    .map(|id| id.as_str().unwrap().parse().unwrap())
+                    .collect::<Vec<Uuid>>(),
+            ),
+            Value::String(id) => query.bind(id.parse::<Uuid>().unwrap()),
+            Value::Null => query.bind(None::<Uuid>),
+            Value::Number(n) => query.bind(n.as_i64().unwrap()),
+            other => panic!("can't bind {other}"),
+        };
+    }
+    let lines = query.fetch_all(&mut *tx).await.unwrap();
+    lines.join("\n")
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn listing_and_counting_comments_reads_only_the_posts_own(db: PgPool) {
+    // Lists and counts include tombstones (`sql_comment_listed!`), which 0005's partial indexes
+    // don't cover. Without 0034's, a page of comments walked the whole table for each comment's
+    // reply count: the load test measured 18 ms for a page of 21 over 11,000 comments, growing
+    // with every comment anyone writes (docs/ops/load-test.md).
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let busy = app.write(&ada, &group, "Busy").await;
+    let quiet = app.write(&ada, &group, "Quiet").await;
+    seed_comments(&app, &ada, &busy, 50).await;
+    seed_comments(&app, &ada, &quiet, 3).await;
+    sqlx::query("analyze comments")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let post = json!(id_of(&quiet).to_string());
+
+    let list = plan(
+        &app,
+        comments::LIST_SQL,
+        &[post.clone(), Value::Null, json!(21)],
+    )
+    .await;
+    assert!(list.contains("comments_listed_post_idx"), "{list}");
+    assert!(list.contains("comments_listed_parent_idx"), "{list}");
+    let total = plan(&app, comments::TOTAL_SQL, &[post.clone()]).await;
+    assert!(total.contains("comments_listed_post_idx"), "{total}");
+    let counts = plan(&app, comments::COUNTS_SQL, &[json!([post])]).await;
+    assert!(counts.contains("comments_listed_post_idx"), "{counts}");
+    for plan in [&list, &total, &counts] {
+        assert!(!plan.contains("Seq Scan on comments"), "{plan}");
+    }
 }
