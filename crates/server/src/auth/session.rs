@@ -329,7 +329,7 @@ impl FromRequestParts<AppState> for AuthSession {
                         ip = coalesce($3::inet, ip) \
                  where id = (select id from sessions \
                      where id = $1 and last_seen_at <= now() - interval '1 minute' \
-                     for update skip locked) \
+                     for no key update skip locked) \
                  returning last_seen_at, expires_at, host(ip)",
             )
             .bind(session.id)
