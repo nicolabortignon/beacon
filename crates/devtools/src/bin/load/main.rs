@@ -7,6 +7,7 @@
 //! load setup --base-url http://127.0.0.1:18080 --setup-token XXXX-…      # once per database
 //! load run --base-url http://127.0.0.1:18080 --server-pid $PID steady   # a scenario
 //! load clean-up                                                        # after an interrupted run
+//! load queries server.log                                              # statements per request
 //! ```
 //!
 //! Sample people can't sign in, so the tool makes their sessions (and, for sign-ins, passwords)
@@ -17,6 +18,7 @@ mod db;
 mod http;
 mod metrics;
 mod monitor;
+mod queries;
 mod realtime;
 mod report;
 mod scenarios;
@@ -80,6 +82,10 @@ enum Command {
         pace: f64,
         #[arg(long, default_value_t = 0x4ADA_2027)]
         seed: u64,
+        /// People don't open realtime sockets: run a scenario with and without, to see what
+        /// realtime costs.
+        #[arg(long)]
+        no_realtime: bool,
         /// Writes the results here as JSON.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -89,6 +95,12 @@ enum Command {
     /// Removes the sessions and passwords the tool added (runs do this themselves when they
     /// finish).
     CleanUp,
+    /// Counts the statements each request ran, from the server's JSON log with `sqlx::query` at
+    /// debug (`BEACON_LOG_FORMAT=json BEACON_LOG=info,sqlx::query=debug`).
+    Queries {
+        /// The server's log file.
+        log: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Clone)]
@@ -123,6 +135,12 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
+    if let Command::Queries { log } = &cli.command {
+        let text = std::fs::read_to_string(log)
+            .with_context(|| format!("can't read {}", log.display()))?;
+        println!("{}", queries::table(&text));
+        return Ok(());
+    }
     let url = cli
         .database_url
         .clone()
@@ -142,12 +160,14 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             eprintln!("removed {sessions} sessions and {passwords} passwords");
             Ok(())
         }
+        Command::Queries { .. } => unreachable!("handled above"),
         Command::Run {
             label,
             server_pid,
             server_log,
             pace,
             seed,
+            no_realtime,
             out,
             scenario,
         } => {
@@ -158,6 +178,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 db: db.clone(),
                 pace,
                 seed,
+                realtime: !no_realtime,
             };
             let settings = json!({
                 "baseUrl": cli.base_url,
@@ -165,6 +186,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 "serverPid": server_pid,
                 "pace": pace,
                 "seed": seed,
+                "realtime": !no_realtime,
             });
             let result = run_scenario(base, &scenario, server_pid, server_log.as_ref()).await;
             let (sessions, passwords) = db.clean_up().await?;
@@ -283,7 +305,7 @@ async fn run_scenario(
     let _ = run.stop.send(true);
     tokio::time::sleep(Duration::from_secs(2)).await;
     let _ = stop_sampling.send(true);
-    let samples = sampler.await.unwrap_or_default();
+    let (samples, waits) = sampler.await.unwrap_or_default();
     let after = base.db.counters().await?;
     let log = match (server_log, log_start) {
         (Some(path), Some(start)) => {
@@ -293,6 +315,16 @@ async fn run_scenario(
         }
         _ => None,
     };
+    let mut waits: Vec<_> = waits.into_iter().collect();
+    waits.sort_by_key(|wait| std::cmp::Reverse(wait.1));
+    let waits: Vec<Value> = waits
+        .into_iter()
+        .take(12)
+        .map(|((lock, waiting, blocker), samples)| {
+            json!({"lock": lock, "waiting": waiting, "behind": blocker, "samples": samples})
+        })
+        .collect();
+    let notes = json!({ "scenario": notes, "lockWaits": waits });
     Ok((
         notes,
         monitor::Peaks::of(&samples, cpu_before),

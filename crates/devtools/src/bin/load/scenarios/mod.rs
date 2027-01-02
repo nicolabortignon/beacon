@@ -30,6 +30,8 @@ pub struct Base {
     pub db: Arc<Scratch>,
     pub pace: f64,
     pub seed: u64,
+    /// Whether people open sockets (off to measure what realtime costs).
+    pub realtime: bool,
 }
 
 /// Everything a run's virtual people share.
@@ -46,6 +48,8 @@ pub struct Run {
     pub seed: u64,
     /// Each virtual person by user ID.
     pub index_of: HashMap<Uuid, u32>,
+    /// Whether people open sockets.
+    pub realtime: bool,
 }
 
 impl Run {
@@ -76,6 +80,7 @@ impl Run {
             pace: base.pace,
             seed: base.seed,
             index_of,
+            realtime: base.realtime,
         }
     }
 
@@ -121,6 +126,10 @@ impl Run {
         } else {
             (None, None)
         };
+        if !self.realtime {
+            // No socket: the receiver's sender is dropped, so it ends at once.
+            return (tokio::spawn(async {}), receiver);
+        }
         let handle = tokio::spawn(realtime::hold(
             self.target.clone(),
             person.token.clone(),
@@ -619,6 +628,9 @@ pub async fn people(run: &Run, chosen: &[db::Person]) -> anyhow::Result<Vec<Pers
 
 /// Waits until `count` sockets are ready, or `limit` passes. Returns how many are.
 pub async fn until_ready(run: &Run, count: usize, limit: Duration) -> usize {
+    if !run.realtime {
+        return 0;
+    }
     let deadline = Instant::now() + limit;
     loop {
         let ready = run.deliveries.ready_count();

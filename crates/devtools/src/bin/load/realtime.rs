@@ -80,6 +80,8 @@ struct Log {
     refused: BTreeMap<String, u64>,
     closes: BTreeMap<String, u64>,
     reconnects: u64,
+    /// Every message received, by type, with its bytes.
+    messages: BTreeMap<String, (u64, u64)>,
 }
 
 /// Every socket of a run, and the deliveries.
@@ -142,6 +144,15 @@ impl Deliveries {
         *pick(&mut log).entry(key).or_default() += 1;
     }
 
+    fn tally(&self, counted: HashMap<String, (u64, u64)>) {
+        let mut log = self.log.lock().expect("deliveries lock");
+        for (kind, (n, bytes)) in counted {
+            let entry = log.messages.entry(kind).or_default();
+            entry.0 += n;
+            entry.1 += bytes;
+        }
+    }
+
     fn reconnected(&self) {
         self.log.lock().expect("deliveries lock").reconnects += 1;
     }
@@ -189,6 +200,7 @@ impl Deliveries {
             closes: log.closes.clone(),
             reconnects: log.reconnects,
             received: log.arrived.len() as u64,
+            messages: log.messages.clone(),
             kinds,
             lag: Percentiles::of(&all_lags),
         }
@@ -216,6 +228,8 @@ pub struct RealtimeSummary {
     pub reconnects: u64,
     /// Timed events received in all, expected or not.
     pub received: u64,
+    /// Every message received, by type: how many, and their bytes.
+    pub messages: BTreeMap<String, (u64, u64)>,
     pub kinds: BTreeMap<Timed, KindSummary>,
     /// Every expected delivery's lag.
     pub lag: Percentiles,
@@ -238,6 +252,7 @@ impl RealtimeSummary {
             "closes": self.closes,
             "reconnects": self.reconnects,
             "timedEventsReceived": self.received,
+            "messagesByType": self.messages.iter().map(|(k, (n, b))| (k.clone(), json!({"count": n, "bytes": b}))).collect::<serde_json::Map<_, _>>(),
             "lagMs": self.lag.to_json(),
             "events": self.kinds.iter().map(|(kind, s)| json!({
                 "event": kind.as_str(),
@@ -282,6 +297,8 @@ pub async fn hold(
             }
         };
         deliveries.handshake(started.elapsed());
+        // Counted here and added up when the socket closes, to keep the lock out of the way.
+        let mut counted: HashMap<String, (u64, u64)> = HashMap::new();
         let closed = loop {
             tokio::select! {
                 _ = stop.changed() => {
@@ -289,11 +306,16 @@ pub async fn hold(
                         .close(Some(CloseFrame { code: CloseCode::Normal, reason: "".into() }))
                         .await;
                     deliveries.set_ready(person, false);
+                    deliveries.tally(counted);
                     return;
                 }
                 message = socket.next() => match message {
                     Some(Ok(Message::Text(text))) => {
                         let Ok(message) = serde_json::from_str::<Value>(&text) else { continue };
+                        let kind = message["type"].as_str().unwrap_or("?").to_owned();
+                        let entry = counted.entry(kind).or_default();
+                        entry.0 += 1;
+                        entry.1 += text.len() as u64;
                         if let Some(id) = message["id"].as_str() {
                             cursor = Some(id.to_owned());
                         }
@@ -321,6 +343,7 @@ pub async fn hold(
             }
         };
         deliveries.set_ready(person, false);
+        deliveries.tally(counted);
         deliveries.count(|log| &mut log.closes, closed);
     }
 }

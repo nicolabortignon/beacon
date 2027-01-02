@@ -1,6 +1,7 @@
 //! Samples the server process (resident memory, CPU time, with `ps`) and Postgres (the server's
 //! connections, lock waits) every couple of seconds while a run goes on.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -19,32 +20,49 @@ pub struct Sample {
     pub activity: Activity,
 }
 
-/// Samples until `stop` turns true, then returns them.
+/// Lock waits seen: (lock, waiting statement, blocking statement) → samples it was seen in; and
+/// transactions left idle, by their last statement, as (`"idle in transaction"`, statement, "").
+pub type LockWaits = HashMap<(String, String, String), u64>;
+
+/// Samples until `stop` turns true, then returns them and the lock waits seen.
 pub async fn sample(
     db: Arc<Scratch>,
     server_pid: Option<u32>,
     mut stop: watch::Receiver<bool>,
-) -> Vec<Sample> {
+) -> (Vec<Sample>, LockWaits) {
     let started = Instant::now();
     let mut samples = Vec::new();
+    let mut waits = LockWaits::new();
     let mut every = tokio::time::interval(EVERY);
     loop {
         tokio::select! {
             _ = every.tick() => {}
             _ = stop.changed() => break,
         }
+        let at_s = started.elapsed().as_secs_f64();
         let process = match server_pid {
             Some(pid) => process(pid).await,
             None => None,
         };
         let activity = db.activity().await.unwrap_or_default();
+        if activity.waiting_on_locks > 0 {
+            for wait in db.lock_waits().await.unwrap_or_default() {
+                *waits.entry(wait).or_default() += 1;
+            }
+        }
+        if activity.idle_in_transaction > 0 {
+            for statement in db.idle_in_transaction().await.unwrap_or_default() {
+                let key = ("idle in transaction".to_owned(), statement, String::new());
+                *waits.entry(key).or_default() += 1;
+            }
+        }
         samples.push(Sample {
-            at_s: started.elapsed().as_secs_f64(),
+            at_s,
             process,
             activity,
         });
     }
-    samples
+    (samples, waits)
 }
 
 /// The resident memory (KiB) and CPU time (seconds) of process `pid`.

@@ -260,6 +260,19 @@ impl Report {
                 "{:<24} {:>7} {:>9} {:>9} {:>8} {:>8} {:>8} {:>8}",
                 "event", "writes", "expected", "arrived", "p50 ms", "p95 ms", "p99 ms", "max ms"
             );
+            let all: u64 = rt.messages.values().map(|(n, _)| n).sum();
+            let bytes: u64 = rt.messages.values().map(|(_, b)| b).sum();
+            let by_type: Vec<String> = rt
+                .messages
+                .iter()
+                .map(|(kind, (n, _))| format!("{kind} {n}"))
+                .collect();
+            let _ = writeln!(
+                out,
+                "messages received: {all} ({:.1} MiB): {}",
+                bytes as f64 / 1_048_576.0,
+                by_type.join(", ")
+            );
             for (kind, s) in &rt.kinds {
                 let _ = writeln!(
                     out,
@@ -309,6 +322,21 @@ impl Report {
             d.blocks_read,
             d.blocks_hit
         );
+        for wait in self.notes["lockWaits"].as_array().into_iter().flatten() {
+            if wait["lock"] == "idle in transaction" {
+                let _ = writeln!(
+                    out,
+                    "  idle in transaction ({} samples) after: {}",
+                    wait["samples"], wait["waiting"]
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "  lock wait ({} samples) on {}: {} — behind: {}",
+                    wait["samples"], wait["lock"], wait["waiting"], wait["behind"]
+                );
+            }
+        }
         if let Some(log) = self.log {
             let _ = writeln!(
                 out,

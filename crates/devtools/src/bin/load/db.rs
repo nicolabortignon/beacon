@@ -305,6 +305,34 @@ impl Scratch {
         })
     }
 
+    /// The statements waiting on a lock now: what's waiting, on what kind of lock, behind what.
+    pub async fn lock_waits(&self) -> anyhow::Result<Vec<(String, String, String)>> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "select coalesce(w.wait_event, '?'), \
+                 left(regexp_replace(w.query, '\\s+', ' ', 'g'), 110), \
+                 coalesce(left(regexp_replace(b.query, '\\s+', ' ', 'g'), 110), '?') \
+             from pg_stat_activity w \
+             left join lateral (select query from pg_stat_activity \
+                 where pid = any(pg_blocking_pids(w.pid)) limit 1) b on true \
+             where w.datname = current_database() and w.wait_event_type = 'Lock'",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// The server's connections idle inside a transaction now, by the last statement they ran:
+    /// each is a request holding a connection while it does something else.
+    pub async fn idle_in_transaction(&self) -> anyhow::Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "select left(regexp_replace(query, '\\s+', ' ', 'g'), 110) from pg_stat_activity \
+             where datname = current_database() and application_name = 'beacon-server' \
+                 and state like 'idle in transaction%'",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// Cumulative counters of this database.
     pub async fn counters(&self) -> anyhow::Result<Counters> {
         let row = sqlx::query(
