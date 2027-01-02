@@ -149,7 +149,7 @@ https://spectrum.adobe.com/foundations/typography/typography-system *[research]*
 | Help text and errors at 12px in the sans (`ui-sm`) | Geist Mono 12/16 | `global.css` `[slot="description"]`, `[slot="errorMessage"]` |
 | Tooltips at 12px sans | Geist Mono 12/16 | `global.css` `[role="tooltip"]` |
 | `NotificationBadge` count in the sans at 11–12px | Geist Mono 12px | `ui/unread.tsx` (`UNSAFE_style`, documented) |
-| Detail/metadata at `detail-sm` (12px sans, scales to 15px) | Geist Mono 12/16 fixed | Today: redefined per file (audit A11). Use one shared `meta` style |
+| Detail/metadata at `detail-sm` (12px sans, scales to 15px) | Geist Mono 12/16 fixed | `ui/meta.ts`: spread `...metaFont()` (a macro) into `style()`; pressable counts and times are `ui/MetaButton.tsx` (audit A11, A25) |
 | `code-*` in Source Code Pro | Geist Mono | `global.css` `code, kbd, pre` |
 | Some tiny S2 internals (badge text, calendar cells) at 12px sans | Accepted; fixed case by case | `spectrum-implementation.md` "Known exception" |
 
@@ -400,7 +400,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 **ComboBox** (`ComboBox.tsx`; `ComboBoxItem`, `ComboBoxSection`) *[site]*
 - For: a long list people search or filter, with autocomplete. Not for: short lists (`Picker`, `RadioGroup`).
 - Props: `size`, `prefix`, `direction`, `align`, `menuWidth`, `loadingState` (`'loading'`, `'loadingMore'`, `'filtering'`: S2 shows and announces progress), RAC `items`, `inputValue`, `onInputChange`, `selectedKey`, `onSelectionChange`, `allowsCustomValue`, `menuTrigger` `'input' | 'focus' | 'manual'`, `onLoadMore`. Items take `Avatar`, `Icon`, `Text slot="label"`/`"description"`.
-- A11y: ARIA combobox with virtual focus. Beacon: time zone (used), audit person filter (used), adding one person at a time to a group (§6, A12), picking a manager in admin.
+- A11y: ARIA combobox with virtual focus. Beacon: time zone (used), audit person filter (used), picking a manager in admin. **Not** for choosing several people: clearing a `ComboBox` after each pick reopens an empty "No results" list that hides the rest of a dialog from screen readers (S2 1.9.0); use Beacon's `PeoplePicker` (§4.6).
 
 **Checkbox / CheckboxGroup** (`Checkbox.tsx`, `CheckboxGroup.tsx`)
 - For: independent on/off options; multiple selection from a list. Props: `size`, `isEmphasized`, RAC `isSelected`, `isIndeterminate`, `value`; group `orientation`, `label`, `description`, `errorMessage`, `isRequired`. Beacon: multi-answer polls (used), notification settings lists, terms.
@@ -413,7 +413,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 
 **TagGroup / Tag** (`TagGroup.tsx`)
 - For: a set of removable or selectable keywords or people. Props: `size`, `isEmphasized`, `maxRows` (with a show-all button), `groupActionLabel`, `onGroupAction`, `renderEmptyState`, `isInvalid`, `errorMessage`, RAC `onRemove`, `selectionMode`; tags take `Avatar` and `Icon`. A11y: grid with Delete/Backspace to remove.
-- Beacon: chosen people in Add members (used), hashtags on a post, directory filters (Canopus: department, location).
+- Beacon: the people chosen in `PeoplePicker` (New chat, Add members; used), hashtags on a post, directory filters (Canopus: department, location).
 
 **SelectBoxGroup / SelectBox** (`SelectBoxGroup.tsx`)
 - For: a few rich, card-like choices (icon, title, description). Props: `selectionMode` `'single' | 'multiple'`, `orientation`, `isDisabled`, RAC `selectedKeys`. Beacon: "What do you want to post?" (post, poll, announcement), setup wizard choices.
@@ -470,7 +470,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 
 **Skeleton** (`Skeleton.tsx`; `useIsSkeleton`)
 - For: placeholders in the shape of content while it loads. Props: `isLoading`; children are real S2 components (`Text`, `Image`, `Card`, `Avatar`…) that render as shimmering shapes and become inert.
-- A11y: placeholders are inert; announce loading separately (a `role="status"` line, as `FeedSkeleton` does). Beacon: feed (used), link previews (used); should cover profile, group and post pages (§6, A5).
+- A11y: placeholders are inert; announce loading separately (a `role="status"` line, as `FeedSkeleton` does). Beacon: feed (used), link previews (used), group, post and profile pages (`ui/PageSkeletons.tsx`: the routes' `pendingComponent` and the pages' own loading state; §6, A5).
 
 **SkeletonCollection** (`SkeletonCollection.tsx`)
 - For: placeholder cards inside a `CardView` (in 1.9.0 only `CardView` renders it; `ListView`, `TableView` and `TreeView` show progress through `loadingState` instead) *[source]*. Props: `children` (a function returning one placeholder item, cached per node). Beacon: a "Discover groups" card grid while its first page loads.
@@ -485,7 +485,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 **Toast** (`Toast.tsx`: `ToastContainer`, `ToastQueue`) *[site]*
 - For: confirmations, simple notifications and low-priority alerts. Not for: anything critical or needing a response (`AlertDialog`); several at once; a "Dismiss" action.
 - API: `ToastQueue.neutral | positive | negative | info(message, {actionLabel, onAction, shouldCloseOnAction, timeout, onClose})`, returns a close function. **A timeout is clamped to at least 5000ms, and a toast with an action never times out** *[source]*. `ToastContainer placement` `'top' | 'top end' | 'bottom' | 'bottom end'` (default bottom). At most one action.
-- A11y: a React Aria toast region (a landmark; new toasts are announced). Beacon: `lib/toast.ts` wraps the queue (used); errors stay until dismissed. Add the action option (§6, A4).
+- A11y: a React Aria toast region (a landmark; new toasts are announced). Beacon: `lib/toast.ts` wraps the queue (used); errors stay until dismissed. `toast(variant, message, {actionLabel, onAction, shouldCloseOnAction})` adds the action (closing on press unless `shouldCloseOnAction: false`); `tryAgain(error, retry)` gives failed actions "Try again" unless the server refused (4xx) (§6, A4).
 
 **IllustratedMessage** (`IllustratedMessage.tsx`) *[site]*
 - For: empty states, errors, confirmations and onboarding moments that communicate a state and offer a next step. Not for: promotion or upsells; hands-on tasks like uploading (`DropZone`).
@@ -500,7 +500,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 - For: flat collections of items at one level, with navigation, selection or actions. Nested data: `TreeView`. Many columns: `TableView`.
 - Props: `isQuiet`, `selectionStyle` `'checkbox' | 'highlight'`, `overflowMode` `'truncate' | 'wrap'`, `loadingState`, `onLoadMore`, `renderActionBar`, `hideLinkOutIcon`, RAC `items`, `selectionMode`, `onAction`, `renderEmptyState`; items: `href`, `textValue`, `hasChildItems`; slots `Text`, `Text slot="description"`, `Icon`, `Image`, `ActionMenu`, `ActionButtonGroup`.
 - A11y: React Aria `GridList`; arrow keys between rows, Tab into row actions; virtualised with estimated row heights.
-- Beacon: directory, groups, notifications (used), chat conversation list (Atria's blocks), search results (§6, A24).
+- Beacon: directory, groups, notifications (used), chat conversation list (Atria's blocks), the matches in `PeoplePicker` (used), search results (§6, A24).
 
 **TableView** (`TableView.tsx`; `TableHeader`, `TableBody`, `Row`, `Column`, `Cell`, `EditableCell`, `TableFooter`)
 - For: scanning, sorting and acting on many items with several attributes. Props: `isQuiet`, `density`, `overflowMode`, `onAction`, `onResize*`, `loadingState`, `onLoadMore`, `renderActionBar`, `selectionStyle`, RAC `sortDescriptor`, `onSortChange`, `selectionMode`; `Column`: `isRowHeader`, `allowsSorting`, `allowsResizing`, `showDivider`, `align`, `menuItems`, widths; `Cell isSticky`; `EditableCell` with `renderEditing`, `onSubmit`, `isSaving`.
@@ -628,6 +628,7 @@ Each pattern names the S2 pieces and the rules. Native screens follow the same s
 - **Inside S2 components**, use their avatar slots: `ActionButton` (sized to one line), `TagGroup` tags, `ComboBox`/`Picker` items, `UserCard`. The account menu trigger stays a 32px button (§6 A23) with the avatar inside.
 - **Groups of people:** `AvatarGroup` with a `label` ("+12") and an accessible name listing the first names ("Seen by Maya, Ben and 12 others"); the full list opens in a `Dialog`.
 - **Names** are `Link isStandalone isQuiet` to the profile; job and department in Geist Mono meta text.
+- **Picking people:** one shared `PeoplePicker` (`apps/web/src/ui/PeoplePicker.tsx`, a documented gap: S2 has no people picker) for every "choose several people" task (New chat, a group's Add people). It composes S2 `SearchField`, a `ListView` of matches (name, and job title and department as the description) and a `TagGroup` of the people chosen; each caller passes its own search endpoint, the people to leave out, a limit and help text. Screen readers hear how many people a search found and who was added or removed (`ui/announce.ts`). Don't build another; when `PersonAvatar` lands, its rows and tags take it.
 
 ### 4.7 Notifications and badges
 - **Unread counts:** `NotificationBadge` (numbers; "99+" from 100; a dot for "something new" with no count), placed by the control; the control's accessible name carries the count ("Chat, 3 unread"), the badge itself is hidden (`ui/unread.tsx`).
@@ -710,7 +711,7 @@ Scope: `apps/web/src` on `develop` at `6d298b2` (v0.0.27). Chat (Atria) wasn't o
 | A9 | `apps/web/src/routes/admin-people.tsx:346` | Pending invites `TableView` has `maxHeight: 480`: a list scrolling inside the page (layout rule 1) | No height; "Show more" like the audit log (`routes/admin-audit.tsx:182`) | S |
 | A10 | `apps/web/src/composer/attachments/AttachmentTray.tsx:247,259` | "Try again" and "Add description" are actions drawn as custom text buttons | `ActionButton isQuiet size="S"` | S |
 | A11 | `posts/RelativeTime.tsx:19`, `announcements/shared.tsx:9`, `posts/engagement/styles.ts:22`, `ui/AnnouncementBanner.tsx:56,64`, `posts/media/LinkPreviewCard.tsx:61`, `ui/TabBar.tsx:115`, `posts/PostCard.tsx:64`, `posts/media/Lightbox.tsx:50` (all under `apps/web/src/`) | Beacon's "meta" type (Geist Mono 12/16) is redefined in at least 9 places with arbitrary values | One shared `meta` style (and `metaStrong`) in `apps/web/src/ui/`, imported everywhere | S |
-| A12 | `apps/web/src/groups/AddMembersDialog.tsx:147` | React Aria `Autocomplete` + a hand-styled React Aria `ListBox` for picking people (S2's `ListBox` isn't exported) | S2 `ComboBox` (`loadingState`, items with `Avatar` and description) adding each pick to the `TagGroup`, then clearing | M |
+| A12 | `apps/web/src/groups/AddMembersDialog.tsx:147` | React Aria `Autocomplete` + a hand-styled React Aria `ListBox` for picking people (S2's `ListBox` isn't exported) | **Done:** one shared `PeoplePicker` (`apps/web/src/ui/PeoplePicker.tsx`: S2 `SearchField` + `ListView` + `TagGroup`, §4.6), used by Add people and New chat. Not `ComboBox`: clearing it after each pick reopens an empty list that hides the dialog from screen readers | M |
 | A13 | `apps/web/src/posts/engagement/ReactionPicker.tsx:82,187` | React Aria `Toolbar`, `ToggleButton` and `Popover` styled by hand | **Justified** (a design-doc gap: pill-shaped emoji bar). Optional: S2 `ToggleButtonGroup` for the row once its Home/End behaviour is checked | M |
 | A14 | `apps/web/src/posts/media/Lightbox.tsx:116` | React Aria `ModalOverlay`/`Modal`/`Dialog` with a black stage | **Justified** (S2 has no media viewer). Optional: S2 `CustomDialog size="fullscreenTakeover" padding="none"` around the same stage, for S2's modal motion | M |
 | A15 | `apps/web/src/people/OrgChart.tsx:488` | React Aria `Tree` positioned by a custom layout, for both Chart and List | **Justified.** S2 `TreeView` can't do the List layout: fixed 40/50px single-line rows (no job line), no `Avatar` slot, virtualised in a fixed-height box (breaks layout rule 1), and Chart needs absolute positions | none |
@@ -742,7 +743,7 @@ Scope: `apps/web/src` on `develop` at `6d298b2` (v0.0.27). Chat (Atria) wasn't o
 4. A7: no breadcrumbs on deep pages.
 5. A6: broken images show as empty boxes.
 6. A16: dropping files on the composer has no keyboard or screen-reader equivalent beyond the attach button, and no announcements.
-7. A12: adding members uses a hand-made list instead of the S2 people picker.
+7. A12: adding members uses a hand-made list instead of the S2 people picker. Done: `ui/PeoplePicker.tsx`.
 8. A26: no contextual help on privacy and posting permissions.
 9. A9: the pending-invites table scrolls inside the page.
 10. A2: wrong initials for non-Latin names.

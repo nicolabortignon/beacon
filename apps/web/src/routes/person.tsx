@@ -8,7 +8,6 @@ import {
   LabeledValue,
   Link,
   LinkButton,
-  ProgressCircle,
   Text
 } from '@react-spectrum/s2';
 import BookmarkIcon from '@react-spectrum/s2/icons/Bookmark';
@@ -18,7 +17,7 @@ import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams} from '@tanstack/react-router';
 import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
-import {PageLayout, PageSection} from '../app/PageLayout';
+import {PageSection} from '../app/PageLayout';
 import {MessageButton} from '../chat/MessageButton';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatLocalTime} from '../lib/format';
@@ -27,6 +26,8 @@ import {profileQuery, roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
 import {PersonLink} from '../people/PersonLink';
 import {ReportingLine} from '../people/ReportingLine';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {ProfilePageSkeleton} from '../ui/PageSkeletons';
 
 const ROLE_LABELS = {owner: 'Owner', admin: 'Admin'} as const;
 
@@ -55,9 +56,7 @@ const tags = style({display: 'flex', alignItems: 'center', gap: 8, marginTop: 8}
 
 // Metadata: Geist Mono at a fixed 12px.
 const mono = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 
@@ -87,13 +86,7 @@ export function PersonPage() {
   const {id} = useParams({from: '/shell/people/$id'});
   const profile = useQuery(profileQuery(id));
 
-  if (profile.isPending) {
-    return (
-      <PageLayout title="Profile" heading="Loading profile…">
-        <ProgressCircle isIndeterminate aria-label="Loading profile" />
-      </PageLayout>
-    );
-  }
+  if (profile.isPending) return <ProfilePageSkeleton />;
   if (profile.isError) {
     const notFound = problemOf(profile.error)?.status === 404;
     return (

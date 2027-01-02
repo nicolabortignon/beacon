@@ -7,19 +7,67 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
-Chat in the mobile app: your conversations in the Chat tab, live, with unread counts.
-
 Reporting and moderation arrive on the server (Eltanin, part 1 of 2): people can report posts, comments and chat messages, and moderators can review and act on the reports, ready for the web and mobile apps.
+
+### Added
+- Reporting on the server (not yet in the apps): anyone can report a post, a comment or a chat message they can see and didn't write, choosing a reason (spam; harassment or bullying; hate; violence or threats; misinformation; something else) and adding a note of up to 500 characters if they like. What they reported is kept as it was at that moment, whatever its author does next, and a report made after an edit keeps the new version too. Reporting the same thing again while your report is open gives you back the report you made. Each person can make 20 new reports an hour.
+- The moderation queue on the server: reports about the same thing gather in one case. Organisation owners and admins see every case, and a group's admins and moderators see the cases about posts and comments in their group; nobody sees a case about something they wrote, and the person who wrote it never learns who reported it. Cases about chat messages go to owners and admins only, who see that one message, with its author and the kind of conversation, and nothing else of the conversation; every time one is opened, it's recorded in the audit log. In a secret group they aren't in, owners and admins see that it's a secret group but not which. Open cases come oldest first, with how many reports each has and for which reasons, and each case says what became of the content since (edited, deleted, removed).
+- Moderators can dismiss a case (no action) or remove the content for everyone, with an optional note, at most 60 decisions a minute. Removing works like deleting: a post or comment disappears from every feed, list and search, a removed post's address says "A moderator removed this post", and a removed chat message stays in its place as a tombstone: it no longer counts as unread, and when it was a conversation's last message, the conversation list's preview says it was removed rather than what it said. Each decision is recorded in the audit log under "Moderation", and a case can't be decided twice.
+- A new realtime event, `message.deleted`, tells the people in a conversation who saw a chat message that it was deleted, when and whether a moderator removed it, so the apps can show its tombstone in place: for now, when a moderator removes it. Removed posts and comments send `post.deleted` and `comment.deleted`, as deletions do.
+- `@beacon/core` has the reporting and moderation types, the reasons in words (with a line under each, ready for a radio group), where to send a report, whether to offer reporting, and the note rules.
+- A chat message removed by a moderator now shows "Removed by a moderator" in its place, on the web and in the app, the moment it's removed: with its author and time, in a dashed outline instead of a bubble, and read out that way by screen readers. The conversation list no longer shows its text as the last message.
+
+## [0.0.36] - 2027-01-02
+
+The mobile app's building blocks take more after Spectrum 2: a blue progress circle and bar, toasts that confirm or offer Try again, a picker for choosing from a list, switches you can turn on from anywhere on their row, and overlapping avatars.
+
+### Added
+- A picker among the mobile app's building blocks, as in Spectrum 2: a field showing its label, the chosen option (or a placeholder) and a chevron, with help or an error message underneath, and an asterisk when it's required. Tapping it opens a tray listing the options, each with an optional icon and a line of explanation, and a checkmark on the chosen one. Screen readers hear the field's name and value together, then "Opens a list of options"; in the tray, each option is a radio button, selected or not; and focus goes back to the field when the tray closes. The directory's department and location filters in the mobile app will use it.
+- Action sheets in the mobile app can show an icon and a line of explanation on each row, and, when they offer a choice, a checkmark on the chosen option.
+- An avatar group among the mobile app's building blocks, as in Spectrum 2: a few people's avatars in an overlapping row, each outlined in the colour behind it, with "+3" after them when there are more people than avatars shown. Screen readers hear the group once, as "Ada, Ben and 3 others", rather than each avatar. It flips for right-to-left languages. Group conversations, and later who has seen a message, will use it. Avatars smaller than 28 points, as in the smallest groups, show one initial so it fits.
+- A progress bar among the mobile app's building blocks, as in Spectrum 2, for the photo and attachment uploads to come: a label and the value ("Uploading photo", "40%") above a rounded bar like the acknowledgement meter's, filled in blue. While progress isn't known yet, a segment slides along it. Screen readers hear its name and how far along it is.
+- The mobile progress circle can show how far along something is, not only that it's busy, and comes in Spectrum 2's three sizes, with a white or black version for use over photos.
+- A toast among the mobile app's building blocks, as in Spectrum 2, ready for screens to use in place of alerts: a short message at the bottom of the screen, above the tab bar and the keyboard, in grey, blue, green or red with an icon, a Dismiss button and at most one action such as "Undo" or "Try again". Confirmations close themselves after 5 seconds, or longer if Android's "Time to take action" setting asks for it; errors and toasts with an action stay until dismissed, as on the web. One shows at a time, the newest first, and a toast that's touched or left behind when the app goes to the background waits. Screen readers hear each toast as it appears, with where to find its action ("Post deleted. Undo at the bottom of the screen."). With Reduce Motion toasts fade in and out instead of rising.
+
+### Changed
+- Privacy and "Who can post" on the mobile app's group form use Spectrum 2's radio group: the same options and explanations, now as plain rows rather than on a card. An option that can't be chosen, such as Closed or Secret for the company-wide group, still says why.
+- Every loading spinner in the mobile app is now Spectrum 2's progress circle: a blue arc on a grey track that turns and grows, where it was the platform's grey spinner. Loaders in a page are a little larger and those inside a row or a button stay small. With Reduce Motion (Remove animations on Android) the arc stays still and fades gently in and out instead of turning.
+- A mobile button that's been busy for more than a second now greys out under its progress circle, as in Spectrum 2, instead of keeping its colour.
+
+### Fixed
+- Switches in the mobile app, "Ask everyone to acknowledge" on a new announcement and "Allow multiple answers" on a poll, now turn on and off when you tap anywhere on their row, label included, not just the small switch. They look like Spectrum 2's switch, with an outlined track when off that's easy to see in light and dark. Screen readers hear each as one switch, with its label, its explanation and whether it's on, and keyboard users reach it in one step and see the focus ring around it.
+
+## [0.0.35] - 2027-01-02
+
+Closer to Spectrum 2 on the web: failed actions can be tried again from their message, pages show their shape while they load, names not in Latin script get a generic avatar, and announcements carry a badge.
+
+### Added
+- "Try again" in the web app's messages about actions that failed because Beacon couldn't be reached or ran into a problem: pinning and unpinning posts, deleting posts, comments and replies, closing polls, joining a group or asking to, cancelling a request, leaving, archiving and unarchiving a group, approving and declining requests to join, changing members' roles and removing members, ending and unpublishing announcements, revoking invites, signing other devices out, leaving a group chat, and starting a chat from someone's profile. It does the same thing again. A message with a button stays until you close it, so there's time to reach it. When Beacon refused the action instead (a group already has 3 pinned posts, say), the message says why and offers no button, since trying again wouldn't change the answer.
+
+### Changed
+- While a group, a post or a profile loads in the web app, the page shows grey placeholders where its heading, details, tabs and posts will be, in place of a spinner in the middle of the page, so the content arrives where you're already looking. Screen readers hear "Loading group…" (or "Loading post…", "Loading profile…") once, as the page's heading, and on a post's page the heading keeps focus when the post arrives. Other pages keep the spinner while they load.
+- Avatars without a photo show initials only for names in Latin script, accented letters included ("Élodie Durand" is "ÉD"). A name with no Latin letters, such as one in Chinese, Greek or Cyrillic, or only emoji, gets a generic person on a grey circle instead of its first character, on the web and in the mobile app. In a name that mixes them, words that start with another script or with an emoji are skipped. Group tiles in the mobile app are unchanged.
+- A pinned announcement's "Announcement" label is now a neutral grey badge instead of plain grey text, on the web and in the mobile app. Screen readers still hear it first, before the title.
+- Adding people to a group now works like starting a chat: the same list of matches, with each person's job title and department, and choosing someone clears the search, ready for the next person. In both, a spinner shows while Beacon searches, a search that fails says so instead of finding no one, and screen readers hear how many people were found and who was added or removed.
+
+
+## [0.0.34] - 2027-01-02
+
+Times, counts and other small print on the web now share one style, and the counts and times you can press are easier to hit.
+
+### Changed
+- The web app's small print (times, counts, file sizes, hints and other details) comes from one shared definition: Geist Mono at a fixed 12px on a 16px line. It already looked that way; now it can't drift apart. That alone changes nothing on screen.
+- Counts and times you can press, such as "4 comments", "Seen by 3", a poll answer's votes and an audit entry's time, are now one shared kind of button, and easier to hit: the area you can press is at least 24 pixels square, and 44 on touch screens (in the audit log, where the whole row opens the entry too, it stays 24), though the text stays just as small and where it was. Their names, keyboard use and focus ring are as before, and they no longer flash grey when tapped on a touch screen, like Beacon's other buttons.
+- The version at the foot of the page ("Beacon 0.0.30 · abc1234") is small print throughout: signed in, its link to What's new was bold text at 14px beside a smaller commit; now it reads in the same small grey type as when you're signed out, underlined when you point at it, with the same larger pressable area as those buttons.
+- Text that only screen readers hear, such as "your vote" in a poll or why a muted post stays quiet, is hidden in React Aria's standard way. The words are the same.
+
+## [0.0.33] - 2027-01-02
+
+Chat in the mobile app: your conversations in the Chat tab, live, with unread counts.
 
 ### Added
 - Chat in the mobile app: the Chat tab lists your one-to-one and group conversations, latest first, with how many messages are unread in each ("99+" from 100) and a badge on the tab counting the conversations with unread messages. A conversation opens at its first unread message, under an "Unread messages" line; new messages arrive as they're sent (and screen readers hear them), older ones load as you scroll up, and messages render Beacon Markdown, links, mentions and hashtags included. Reading a conversation marks it read, at most once a second. Messages you send show at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" with "Try again", and is never sent twice, even if the first try did arrive. Start a one-to-one with "Message" on a colleague's profile, or a one-to-one or group (with a name, if you like) from "New chat"; see a group's people and leave it. A one-to-one with someone whose account is deactivated says why you can't write to it.
 - The mobile app's building blocks for this: list rows you can select, with a checkbox (Spectrum 2's list view with multiple selection), and removable tags.
-- Reporting on the server (not yet in the apps): anyone can report a post, a comment or a chat message they can see and didn't write, choosing a reason (spam; harassment or bullying; hate; violence or threats; misinformation; something else) and adding a note of up to 500 characters if they like. What they reported is kept as it was at that moment, whatever its author does next, and a report made after an edit keeps the new version too. Reporting the same thing again while your report is open gives you back the report you made. Each person can make 20 new reports an hour.
-- The moderation queue on the server: reports about the same thing gather in one case. Organisation owners and admins see every case, and a group's admins and moderators see the cases about posts and comments in their group; nobody sees a case about something they wrote, and the person who wrote it never learns who reported it. Cases about chat messages go to owners and admins only, who see that one message, with its author and the kind of conversation, and nothing else of the conversation; every time one is opened, it's recorded in the audit log. In a secret group they aren't in, owners and admins see that it's a secret group but not which. Open cases come oldest first, with how many reports each has and for which reasons, and each case says what became of the content since (edited, deleted, removed).
-- Moderators can dismiss a case (no action) or remove the content for everyone, with an optional note, at most 60 decisions a minute. Removing works like deleting: a post or comment disappears from every feed, list and search, a removed post's address says "A moderator removed this post", and a removed chat message stays in its place as a tombstone. Each decision is recorded in the audit log under "Moderation", and a case can't be decided twice.
-- A new realtime event, `message.updated`, sends a chat message to the people in its conversation when it changes: for now, when a moderator removes it. Removed posts and comments send `post.deleted` and `comment.deleted`, as deletions do.
-- `@beacon/core` has the reporting and moderation types, the reasons in words (with a line under each, ready for a radio group), where to send a report, whether to offer reporting, and the note rules.
-- A chat message removed by a moderator now shows "Removed by a moderator" in its place, on the web and in the app, the moment it's removed: with its author and time, in a dashed outline instead of a bubble, and read out that way by screen readers. The conversation list no longer shows its text as the last message.
 
 ## [0.0.32] - 2027-01-02
 
@@ -43,6 +91,7 @@ Fixes from a visual check of the web app at every screen width, in light and dar
 - Why you can't write in a chat uses curly apostrophes, like the rest of Beacon.
 - The preview text in announcement banners is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line. A heading at the top of the post that repeats the announcement's title no longer shows again right under it.
 - The navigation on your settings pages now lines up with the page below it on phones and tablets, where it used to sit further out than the page's own edge.
+
 
 ## [0.0.31] - 2027-01-01
 

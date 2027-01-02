@@ -65,7 +65,10 @@ export type ReportedContentKind = 'post' | 'comment' | 'message';
 /** `POST …/report`. */
 export interface CreateReportRequest {
   reason: ReportReason;
-  /** At most 500 characters after trimming, plain text; blank or left out is no note. */
+  /**
+   * At most 500 characters after trimming, plain text, without control characters or bidi
+   * embeddings, overrides and isolates; blank or left out is no note. Only moderators see it.
+   */
   note?: string | null;
 }
 
@@ -207,7 +210,11 @@ export type ModerationCasesPage = Page<ModerationCaseSummary>;
 
 /** `POST /moderation/cases/{id}/dismiss` and `…/remove`. */
 export interface ResolveCaseRequest {
-  /** At most 500 characters after trimming, plain text; seen by moderators and the audit log. */
+  /**
+   * At most 500 characters after trimming, plain text, as for reports. Moderators see it, and so
+   * does whoever reads the decision's audit entry: owners and admins, the content's author
+   * included when they are one. Reporters never see it.
+   */
   note?: string | null;
 }
 
@@ -277,6 +284,10 @@ export function checkReportNote(
   }
   if ([...text].length > MODERATION_LIMITS.noteMaxLength) {
     return { ok: false, message: `Use at most ${MODERATION_LIMITS.noteMaxLength} characters.` };
+  }
+  // Bidi embeddings, overrides and isolates, which can make a note read differently from what it says.
+  if (/[\u202a-\u202e\u2066-\u2069]/.test(text)) {
+    return { ok: false, message: 'Remove characters that change the direction of text.' };
   }
   return { ok: true, note: text === '' ? null : text };
 }

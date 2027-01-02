@@ -24,7 +24,7 @@ use super::cursor::{CursorKey, Position};
 use super::events::{
     AnnouncementAcknowledgedData, AnnouncementEndedData, AnnouncementPublishedData, Change,
     CommentChangedData, CommentCreatedData, CommentDeletedData, ConversationMembershipChangedData,
-    ConversationUpdatedData, MembershipChangedData, MessageCreatedData, MessageUpdatedData,
+    ConversationUpdatedData, MembershipChangedData, MessageCreatedData, MessageDeletedData,
     NotificationCreatedData, PollChangedData, PollOptionCount, PostChangedData, PostCreatedData,
     ReactionsChangedData, RealtimeEvent, RealtimeMessage, Scope, SeenChangedData, merge,
 };
@@ -272,8 +272,7 @@ struct Facts {
     showing_notifications: HashSet<Uuid>,
     /// The recipients' memberships of the batch's conversations.
     chat_members: HashMap<(Uuid, Uuid), ChatMembership>,
-    /// The messages of `message.created` and `message.updated` events still there, with their
-    /// numbers.
+    /// The messages of `message.created` events, with their numbers.
     messages: HashMap<Uuid, (i64, ConversationMessage)>,
 }
 
@@ -359,10 +358,10 @@ impl Facts {
                 Change::NotificationCreated {
                     notification_id, ..
                 } => notified.push(notification_id),
-                Change::MessageCreated { message_id } | Change::MessageUpdated { message_id } => {
-                    messages.push(message_id)
-                }
-                Change::ConversationUpdated {} | Change::ConversationMembershipChanged { .. } => {}
+                Change::MessageCreated { message_id } => messages.push(message_id),
+                Change::MessageDeleted { .. }
+                | Change::ConversationUpdated {}
+                | Change::ConversationMembershipChanged { .. } => {}
             }
         }
         let list = |set: HashSet<Uuid>| set.into_iter().collect::<Vec<_>>();
@@ -548,9 +547,8 @@ fn audience(facts: &Facts, event: &StoredEvent) -> Option<Audience> {
             // A message goes only to those whose history includes it, and nothing from before
             // someone joined (a rename, say) reaches them, even replayed.
             let seq = match event.change {
-                Change::MessageCreated { message_id } | Change::MessageUpdated { message_id } => {
-                    Some(facts.messages.get(&message_id)?.0)
-                }
+                Change::MessageCreated { message_id } => Some(facts.messages.get(&message_id)?.0),
+                Change::MessageDeleted { seq, .. } => Some(seq),
                 _ => None,
             };
             let people: HashSet<Uuid> = facts
@@ -625,7 +623,7 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
             | Change::NotificationCreated { .. }
             | Change::ConversationMembershipChanged { .. }
             | Change::MessageCreated { .. }
-            | Change::MessageUpdated { .. }
+            | Change::MessageDeleted { .. }
             | Change::ConversationUpdated {},
             Some(_),
         ) => {
@@ -782,14 +780,17 @@ fn conversation_message(
                 message: message.clone(),
             }))
         }
-        Change::MessageUpdated { message_id } => {
-            let (_, message) = facts.messages.get(&message_id)?;
-            (message.conversation_id == conversation_id).then_some(())?;
-            Some(RealtimeEvent::MessageUpdated(MessageUpdatedData {
-                conversation_id,
-                message: message.clone(),
-            }))
-        }
+        Change::MessageDeleted {
+            message_id,
+            deleted_at,
+            removed_by_moderator,
+            ..
+        } => Some(RealtimeEvent::MessageDeleted(MessageDeletedData {
+            conversation_id,
+            message_id,
+            deleted_at,
+            removed_by_moderator,
+        })),
         Change::ConversationUpdated {} => Some(RealtimeEvent::ConversationUpdated(
             ConversationUpdatedData { conversation_id },
         )),

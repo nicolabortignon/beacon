@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import { focusRingStyle, useFocusRing } from './focusRing';
 import { useTheme } from './theme';
 
@@ -38,16 +38,4 @@ export function ActionButton({ label, children, style, onFocus, onBlur, onPressI
       {children}
     </Pressable>
   );
-}
-
-export interface ProgressCircleProps {
-  /** Read by screen readers, e.g. "Loading people". */
-  label?: string;
-  size?: 'small' | 'large';
-}
-
-/** Indeterminate progress in a neutral colour. */
-export function ProgressCircle({ label = 'Loading', size = 'small' }: ProgressCircleProps) {
-  const { colors } = useTheme();
-  return <ActivityIndicator accessibilityLabel={label} accessibilityRole="progressbar" color={colors.neutralSubduedContent} size={size} />;
 }

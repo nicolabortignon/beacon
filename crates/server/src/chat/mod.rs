@@ -155,11 +155,18 @@ pub struct ConversationMessagePreview {
     pub id: Uuid,
     pub author: UserSummary,
     /// Its plain text, at most 140 characters, never Markdown or HTML (the rules of notification
-    /// excerpts); `null` when there's no text.
+    /// excerpts); `null` when there's no text, or it was deleted.
     #[schema(required = true, example = "Lunch at 12:30, @Ada Lovelace?")]
     pub excerpt: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    /// When it was deleted, or `null`: as on [`ConversationMessage`], it's still the last message,
+    /// shown as removed.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    pub deleted_at: Option<OffsetDateTime>,
+    /// A moderator removed it: "Removed by a moderator".
+    pub removed_by_moderator: bool,
 }
 
 /// What the caller may do in a conversation.
@@ -193,6 +200,7 @@ pub struct Conversation {
     #[schema(required = true)]
     pub last_message: Option<ConversationMessagePreview>,
     /// Messages from others after the caller's last read one, up to 100: 100 stands for "99+".
+    /// Deleted messages don't count.
     #[schema(maximum = 100)]
     pub unread_count: i64,
     /// The newest message the caller has read, or `null` when none: "New messages" come after it.
@@ -409,6 +417,8 @@ struct ConversationRow {
     last_author_display_name: Option<String>,
     last_author_job_title: Option<String>,
     last_author_department: Option<String>,
+    last_deleted_at: Option<OffsetDateTime>,
+    last_removed_by_moderator: Option<bool>,
 }
 
 /// Selects [`ConversationRow`]s for the caller `$1`, with unread counts up to `$2` and previews
@@ -429,7 +439,8 @@ macro_rules! select_conversations {
                      where x.conversation_id = c.id) as member_count, \
                     (select count(*) from (select 1 from chat_messages u \
                      where u.conversation_id = c.id and u.seq > m.last_read_seq \
-                       and u.author_id <> m.user_id limit $2) as unread) as unread_count, \
+                       and u.author_id <> m.user_id and u.deleted_at is null \
+                     limit $2) as unread) as unread_count, \
                     (select msg.id from chat_messages msg \
                      where msg.conversation_id = c.id and msg.seq = m.last_read_seq and ",
             $crate::policy::sql_sees_message!(),
@@ -443,15 +454,17 @@ macro_rules! select_conversations {
                     lm.created_at as last_created_at, lm.author_id as last_author_id, \
                     lm.display_name as last_author_display_name, \
                     lm.job_title as last_author_job_title, \
-                    lm.department as last_author_department \
+                    lm.department as last_author_department, \
+                    lm.deleted_at as last_deleted_at, \
+                    lm.removed_by_moderator as last_removed_by_moderator \
              from conversation_members m \
              join conversations c on c.id = m.conversation_id \
              left join lateral ( \
                  select msg.id, \
                         left(case when msg.deleted_at is null then msg.body else '' end, $3) \
                             as body_start, \
-                        msg.created_at, msg.author_id, \
-                        a.display_name, a.job_title, a.department \
+                        msg.created_at, msg.author_id, msg.deleted_at, \
+                        msg.removed_by_moderator, a.display_name, a.job_title, a.department \
                  from chat_messages msg join users a on a.id = msg.author_id \
                  where msg.conversation_id = c.id and ",
             $crate::policy::sql_sees_message!(),
@@ -484,6 +497,8 @@ impl ConversationRow {
                         .as_deref()
                         .and_then(crate::notifications::excerpt),
                     created_at,
+                    deleted_at: self.last_deleted_at,
+                    removed_by_moderator: self.last_removed_by_moderator.unwrap_or(false),
                 })
             }
             _ => None,
@@ -600,7 +615,7 @@ pub(crate) async fn load(
 }
 
 /// How many of `user`'s conversations have messages from others after their last read one, up
-/// to [`MAX_UNREAD`]: the `chat` unread count.
+/// to [`MAX_UNREAD`]: the `chat` unread count. Deleted messages don't count.
 pub(crate) async fn unread_conversations<'e>(
     db: impl PgExecutor<'e>,
     user: Uuid,
@@ -611,7 +626,7 @@ pub(crate) async fn unread_conversations<'e>(
              where m.user_id = $1 and c.last_seq > m.last_read_seq \
                and exists (select 1 from chat_messages msg \
                            where msg.conversation_id = c.id and msg.seq > m.last_read_seq \
-                             and msg.author_id <> $1) \
+                             and msg.author_id <> $1 and msg.deleted_at is null) \
              limit $2) as unread",
     )
     .bind(user)

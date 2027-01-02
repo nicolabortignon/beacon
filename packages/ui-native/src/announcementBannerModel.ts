@@ -1,10 +1,16 @@
 // Pure AnnouncementBanner logic (no React Native runtime imports, so it can be unit-tested in Node).
 
 import type { ButtonVariant } from './buttonStyle';
-import { combinedLabel } from './componentModel';
+import { combinedLabel, type StatusVariant } from './componentModel';
 
-/** The eyebrow above the title. */
+/** The kind, in a badge above the title. */
 export const ANNOUNCEMENT_EYEBROW = 'Announcement';
+
+/**
+ * The kind's badge is neutral, as on the web (S2 `Badge variant="neutral" fillStyle="subtle"`): a
+ * category, not a status, and never blue beside the one accent action.
+ */
+export const ANNOUNCEMENT_KIND_VARIANT: StatusVariant = 'neutral';
 
 /**
  * What a screen reader should hear once an acknowledgement has succeeded. The banner leaves the list

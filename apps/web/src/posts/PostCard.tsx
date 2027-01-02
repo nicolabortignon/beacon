@@ -17,18 +17,19 @@ import VolumeOffIcon from '@react-spectrum/s2/icons/VolumeOff';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {memo, type Ref, useId, useMemo, useRef, useState} from 'react';
+import {VisuallyHidden} from 'react-aria-components';
 import {useAnnouncementMenu} from '../announcements/useAnnouncementMenu';
 import {Initials} from '../app/Initials';
 import {PostEditor} from '../composer';
 import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {forgetPost, postsApi, storePost} from '../lib/posts';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {BeaconMarkdown} from './BeaconMarkdown';
 import type {CommentTarget} from './engagement/comments/Comments';
 import {PostEngagement} from './engagement/PostEngagement';
 import {usePollMenu} from './engagement/poll/usePollMenu';
-import {visuallyHidden} from './engagement/styles';
 import {useViewReport} from './engagement/useViewReport';
 import {PostMedia} from './media/PostMedia';
 import {metadata, RelativeTime} from './RelativeTime';
@@ -81,9 +82,7 @@ const unreadDivider = style({
   gap: 8,
   marginTop: 8,
   color: 'accent',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   '--line': {type: 'backgroundColor', value: 'accent'}
 });
 
@@ -211,9 +210,9 @@ export const PostCard = memo(function PostCard({
                       aria-hidden="true"
                     />
                     <span>Muted</span>
-                    <span className={visuallyHidden}>
+                    <VisuallyHidden elementType="span">
                       : you won’t be notified about this post. Unmute it from the post’s actions.
-                    </span>
+                    </VisuallyHidden>
                   </span>
                 </>
               )}
@@ -316,7 +315,7 @@ function PostActions({
         not_found: 'It may have been deleted.'
       });
       const what = pinned ? 'The post wasn’t pinned' : 'The post wasn’t unpinned';
-      toast('negative', `${what}. ${reason}`);
+      toast('negative', `${what}. ${reason}`, tryAgain(error, () => pin.mutate(pinned)));
     }
   });
 
@@ -332,7 +331,8 @@ function PostActions({
         'negative',
         `The post wasn’t deleted. ${errorMessage(error, {
           not_found: 'It may have been deleted already.'
-        })}`
+        })}`,
+        tryAgain(error, () => remove.mutate())
       )
   });
 

@@ -20,6 +20,7 @@ import LeaveIcon from '@react-spectrum/s2/icons/Leave';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useNavigate} from '@tanstack/react-router';
 import {useState} from 'react';
@@ -31,7 +32,7 @@ import {personHref} from '../lib/links';
 import {notificationKeys} from '../lib/notifications';
 import {roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {forgetConversation} from './chatCache';
 import {conversationSubtitle, otherPerson} from './conversationItem';
 
@@ -59,9 +60,7 @@ const heading = style({font: 'title-lg', color: 'heading', margin: 0, overflowWr
 // Metadata: Geist Mono at a fixed 12px.
 const subtitle = style({
   margin: 0,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 
@@ -201,7 +200,12 @@ function LeaveDialog({conversation}: {conversation: Conversation}) {
       void queryClient.invalidateQueries({queryKey: notificationKeys.unreadCounts()});
       toast('positive', `You left ${title}.`);
     },
-    onError: error => toast('negative', `You couldn’t leave ${title}. ${errorMessage(error)}`)
+    onError: error =>
+      toast(
+        'negative',
+        `You couldn’t leave ${title}. ${errorMessage(error)}`,
+        tryAgain(error, () => leave.mutate())
+      )
   });
   return (
     <AlertDialog

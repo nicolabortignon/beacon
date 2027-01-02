@@ -38,8 +38,9 @@ import {errorMessage} from '../lib/errors';
 import {formatDate, formatDateTime} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {isAdminRole, setupStatusQuery, useCurrentUser} from '../lib/session';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {emailError} from '../lib/validation';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 export const invitesQuery = queryOptions({
   queryKey: ['invites'],
@@ -50,9 +51,7 @@ const ROLE_LABELS: Record<InviteRole, string> = {member: 'Member', admin: 'Admin
 
 // Metadata: Geist Mono at a fixed 12px.
 const mono = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]'
+  ...metaFont()
 });
 
 /** The Admin pages: owners have them all; admins all but those for owners only. */
@@ -387,7 +386,12 @@ function RevokeInvite({invite, onRevoked}: {invite: Invite; onRevoked: () => voi
       onRevoked();
       toast('positive', `Invite for ${invite.email} revoked.`);
     },
-    onError: error => toast('negative', `The invite wasn’t revoked. ${errorMessage(error)}`),
+    onError: error =>
+      toast(
+        'negative',
+        `The invite wasn’t revoked. ${errorMessage(error)}`,
+        tryAgain(error, () => revoke.mutate())
+      ),
     onSettled: () => queryClient.invalidateQueries({queryKey: invitesQuery.queryKey})
   });
   return (

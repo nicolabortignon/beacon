@@ -28,7 +28,7 @@ use crate::groups::{GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::notifications;
 use crate::page::{self, Cursor};
-use crate::policy::{self, Actor, GroupFacts, sql_moderates_group_case};
+use crate::policy::{self, Actor, GroupFacts, sql_moderates_any_case, sql_moderates_group_case};
 use crate::users::{User, UserSummary};
 
 /// Open cases are counted up to this: 100 stands for "99+".
@@ -322,7 +322,7 @@ macro_rules! group_moderator_join {
 /// Open cases after the cursor `$2` (a case ID, or null), `$3` at most.
 macro_rules! open_page {
     () => {
-        "mc.status = 'open' and mc.author_id <> $1 \
+        "mc.status = 'open' \
          and mc.id > coalesce($2::uuid, '00000000-0000-0000-0000-000000000000') \
          order by mc.id limit $3"
     };
@@ -331,7 +331,7 @@ macro_rules! open_page {
 /// Resolved cases after the cursor (`$2` the time, `$3` the case, or nulls), `$4` at most.
 macro_rules! resolved_page {
     () => {
-        "mc.status = 'resolved' and mc.author_id <> $1 \
+        "mc.status = 'resolved' \
          and ($2::timestamptz is null or (mc.resolved_at, mc.id) < ($2, $3::uuid)) \
          order by mc.resolved_at desc, mc.id desc limit $4"
     };
@@ -478,10 +478,9 @@ impl CaseExtras {
                 (std::cmp::Reverse(count.count), order)
             });
         }
-        // Chat messages show nothing of what they said until opened.
         let with_text: Vec<Uuid> = rows
             .iter()
-            .filter(|row| row.content_kind != ContentKind::Message)
+            .filter(|row| policy::list_shows_case_content(row.content_kind))
             .map(|row| row.id)
             .collect();
         let bodies: Vec<(Uuid, String)> = sqlx::query_as(
@@ -518,7 +517,7 @@ fn summarise(
         content_kind: row.content_kind,
         status: row.status,
         place: row.place(viewer)?,
-        author: (row.content_kind != ContentKind::Message).then(|| row.author()),
+        author: policy::list_shows_case_content(row.content_kind).then(|| row.author()),
         excerpt: extras.excerpt(row.id),
         report_count: row.report_count,
         reasons: extras.reasons(row.id),
@@ -704,8 +703,32 @@ async fn live(
     }
 }
 
+/// `row` in full for `auth`'s user, who moderates it: what the case endpoints answer. Every
+/// answer that shows a chat message is audited as a look at it (`moderation.message_viewed`),
+/// the answers to decisions included, so that action alone lists everyone who saw one.
+pub(super) async fn show(
+    conn: &mut PgConnection,
+    row: CaseRow,
+    auth: &AuthSession,
+) -> Result<ModerationCase, ApiError> {
+    if policy::audit_case_view(row.content_kind) {
+        audit::record(
+            &mut *conn,
+            audit::Entry {
+                actor: Some(auth.user.id),
+                action: Action::ModerationMessageViewed,
+                target_id: Some(row.id),
+                details: json!({"messageId": row.content_id, "authorId": row.author_id}),
+                ip: auth.meta.ip,
+            },
+        )
+        .await?;
+    }
+    present(conn, row, &auth.user).await
+}
+
 /// `row` in full, as `viewer` sees it.
-pub(super) async fn present(
+async fn present(
     conn: &mut PgConnection,
     row: CaseRow,
     viewer: &User,
@@ -782,10 +805,12 @@ pub(crate) async fn overview(auth: AuthSession) -> Result<Json<ModerationOvervie
     let open_cases: i64 = match scope {
         ModerationScope::None => 0,
         ModerationScope::Organisation => {
-            sqlx::query_scalar(
+            sqlx::query_scalar(concat!(
                 "select count(*) from (select 1 from moderation_cases mc \
-                 where mc.status = 'open' and mc.author_id <> $1 limit $2) as open",
-            )
+                 where mc.status = 'open' and ",
+                sql_moderates_any_case!("$1"),
+                " limit $2) as open"
+            ))
             .bind(auth.user.id)
             .bind(MAX_OPEN_COUNT)
             .fetch_one(&mut *conn)
@@ -857,7 +882,13 @@ pub(crate) async fn list(
                     open_page!()
                 )
             } else {
-                concat!(select_cases!(), "where ", open_page!())
+                concat!(
+                    select_cases!(),
+                    "where ",
+                    sql_moderates_any_case!("$1"),
+                    " and ",
+                    open_page!()
+                )
             };
             sqlx::query_as(sql)
                 .bind(viewer)
@@ -878,7 +909,13 @@ pub(crate) async fn list(
                     resolved_page!()
                 )
             } else {
-                concat!(select_cases!(), "where ", resolved_page!())
+                concat!(
+                    select_cases!(),
+                    "where ",
+                    sql_moderates_any_case!("$1"),
+                    " and ",
+                    resolved_page!()
+                )
             };
             sqlx::query_as(sql)
                 .bind(viewer)
@@ -908,7 +945,8 @@ pub(crate) async fn list(
 ///
 /// A case in full: what was reported, as it was (a snapshot each time it was reported after an
 /// edit), the reports and who made them, and what became of the item. For those who moderate
-/// it; `not_found` for everyone else. Opening a chat message's case is audited every time.
+/// it; `not_found` for everyone else. Opening a chat message's case is audited every time, as
+/// is the answer to a decision about one.
 #[utoipa::path(
     get,
     path = "/v1/moderation/cases/{id}",
@@ -928,20 +966,7 @@ pub(crate) async fn get(
 ) -> Result<Json<ModerationCase>, ApiError> {
     let mut tx = auth.db.begin().await?;
     let row = load_case(&mut tx, &id, &auth.user, false).await?;
-    if row.content_kind == ContentKind::Message {
-        audit::record(
-            &mut tx,
-            audit::Entry {
-                actor: Some(auth.user.id),
-                action: Action::ModerationMessageViewed,
-                target_id: Some(row.id),
-                details: json!({"messageId": row.content_id, "authorId": row.author_id}),
-                ip: auth.meta.ip,
-            },
-        )
-        .await?;
-    }
-    let case = present(&mut tx, row, &auth.user).await?;
+    let case = show(&mut tx, row, &auth).await?;
     tx.commit().await?;
     Ok(Json(case))
 }

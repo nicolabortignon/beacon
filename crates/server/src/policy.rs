@@ -832,6 +832,19 @@ pub fn moderate_case(
     }
 }
 
+/// Whether the queue's list shows a case's author and an excerpt of what was reported: not for
+/// chat messages, which moderators see only by opening the case ([`audit_case_view`]).
+pub fn list_shows_case_content(kind: ContentKind) -> bool {
+    kind != ContentKind::Message
+}
+
+/// Whether showing a case is audited (`moderation.message_viewed`), every time, whether opened
+/// or in the answer to a decision: for chat messages, a member's words from a conversation the
+/// moderator isn't in.
+pub fn audit_case_view(kind: ContentKind) -> bool {
+    kind == ContentKind::Message
+}
+
 /// Whether a moderator sees which group a case is in: as they see the group ([`see_group`]), so a
 /// secret group's cases show organisation admins outside it that it's a secret group, not which.
 pub fn see_case_group(group: &GroupFacts, actor: &Actor) -> bool {
@@ -892,6 +905,16 @@ macro_rules! sql_can_see_group {
     };
 }
 pub(crate) use sql_can_see_group;
+
+/// SQL for [`moderate_case`] as it answers organisation owners and admins: whether the caller
+/// `$viewer` (a parameter, such as `"$1"`) moderates case `mc`, which is any case but one about
+/// what they wrote. A literal for `concat!`.
+macro_rules! sql_moderates_any_case {
+    ($viewer:literal) => {
+        concat!("(mc.author_id <> ", $viewer, ")")
+    };
+}
+pub(crate) use sql_moderates_any_case;
 
 /// SQL for [`moderate_case`] as it answers group admins and moderators whose organisation role is
 /// member: whether the caller moderates case `mc`, where `gm` is the caller's membership of the
@@ -3062,6 +3085,52 @@ mod moderation_tests {
                 ("company", "Y Y Y Y"),
             ])
         );
+    }
+
+    #[test]
+    fn lists_show_what_was_reported_except_chat_messages_whose_opening_is_audited() {
+        for kind in [
+            ContentKind::Post,
+            ContentKind::Comment,
+            ContentKind::Message,
+        ] {
+            let message = kind == ContentKind::Message;
+            assert_eq!(list_shows_case_content(kind), !message, "{kind:?}");
+            assert_eq!(audit_case_view(kind), message, "{kind:?}");
+        }
+    }
+
+    /// `sql_moderates_any_case!`, which lists and counts the cases of organisation owners and
+    /// admins, agrees with [`moderate_case`] for them, in every kind of content, as author or not.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_organisation_moderators_agrees_with_the_rules(db: sqlx::PgPool) {
+        for kind in [
+            ContentKind::Post,
+            ContentKind::Comment,
+            ContentKind::Message,
+        ] {
+            for org_role in [OrgRole::Owner, OrgRole::Admin] {
+                for is_author in [false, true] {
+                    let answer: bool = sqlx::query_scalar(concat!(
+                        "select ",
+                        sql_moderates_any_case!("$1"),
+                        " from (select case when $2 then $1::uuid else uuidv7() end \
+                                as author_id) mc"
+                    ))
+                    .bind(uuid::Uuid::now_v7())
+                    .bind(is_author)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        answer,
+                        moderate_case(kind, org_role, None, is_author).is_ok(),
+                        "{kind:?}, {org_role:?}, author {is_author}"
+                    );
+                }
+            }
+        }
     }
 
     /// `sql_moderates_group_case!`, which lists a group moderator's cases, agrees with

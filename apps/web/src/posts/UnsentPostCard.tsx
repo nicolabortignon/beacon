@@ -19,6 +19,7 @@ import {
   type UnsentPost,
   type UnsentVersion
 } from '../lib/unsent';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {BeaconMarkdown} from './BeaconMarkdown';
 import {UnsentPollPreview} from './engagement/poll/UnsentPollPreview';
 import {PostMedia} from './media/PostMedia';
@@ -31,9 +32,7 @@ const notPosted = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 4,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'negative'
 });
 

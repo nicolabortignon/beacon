@@ -55,9 +55,13 @@ export interface ConversationMessage {
 export interface ConversationMessagePreview {
   id: string;
   author: UserSummary;
-  /** Plain text, at most 140 characters; render as text. `null` when there's no text. */
+  /** Plain text, at most 140 characters; render as text. `null` when there's no text, or it was deleted. */
   excerpt: string | null;
   createdAt: string;
+  /** When it was deleted, or `null`: it's still the last message, shown as removed. */
+  deletedAt: string | null;
+  /** A moderator removed it: "Removed by a moderator". */
+  removedByModerator: boolean;
 }
 
 /** What the caller may do in a conversation. */
@@ -81,7 +85,7 @@ export interface Conversation {
   /** Everyone in it, the caller included. */
   memberCount: number;
   lastMessage: ConversationMessagePreview | null;
-  /** Messages from others after the caller's last read one, up to 100, which stands for "99+". */
+  /** Messages from others after the caller's last read one, up to 100, which stands for "99+". Deleted ones don't count. */
   unreadCount: number;
   /** The newest message the caller has read; "New messages" come after it. `null` when none. */
   lastReadMessageId: string | null;

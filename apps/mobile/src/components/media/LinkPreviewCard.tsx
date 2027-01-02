@@ -142,7 +142,7 @@ export function LinkPreviewLoading() {
         borderColor: theme.colors.gray[200],
       }}
     >
-      <ProgressCircle label="Loading the link preview" />
+      <ProgressCircle label="Loading the link preview" size="S" />
       <Text variant="meta">Loading the link preview…</Text>
     </View>
   );

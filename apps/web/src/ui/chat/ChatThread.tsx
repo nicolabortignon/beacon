@@ -1,6 +1,7 @@
 import {ActionButton, Button, ProgressCircle, Text} from '@react-spectrum/s2';
 import ChevronDownIcon from '@react-spectrum/s2/icons/ChevronDown';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {metaFont} from '../meta' with {type: 'macro'};
 import {
   Fragment,
   type ReactNode,
@@ -114,9 +115,7 @@ const day = style({display: 'flex', flexDirection: 'column', gap: 12});
 const separator = style({
   margin: 0,
   textAlign: 'center',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   fontWeight: 'normal',
   color: 'neutral-subdued'
 });
@@ -130,9 +129,7 @@ const unreadLine = style({
   alignItems: 'center',
   gap: 8,
   margin: 0,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   fontWeight: 'normal',
   color: {default: 'neutral-subdued', forcedColors: 'ButtonText'}
 });
@@ -193,9 +190,7 @@ const header = style({
 const name = style({font: 'ui', fontWeight: 'bold', color: 'neutral', overflowWrap: 'anywhere'});
 
 const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'neutral-subdued'
 });
 
@@ -234,17 +229,13 @@ const tombstoneLine = style({
 const receiptLine = style({display: 'flex', alignItems: 'center', gap: 4, marginTop: 2});
 
 const receiptText = style<{isFailed: boolean}>({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: {default: 'neutral-subdued', isFailed: 'negative'}
 });
 
 const typing = style({
   margin: 0,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'neutral-subdued'
 });
 

@@ -1,5 +1,5 @@
 import type {HashtagPostsPage} from '@beacon/core';
-import {screen, waitFor, within} from '@testing-library/react';
+import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {commentFixture, commentId, commentsPageFixture} from '../test/engagementFixtures';
 import {design, groupRefOf, postFixture, postId, postsFixture} from '../test/fixtures';
@@ -18,6 +18,40 @@ describe('a single post', () => {
     expect(screen.getByRole('link', {name: 'More from Design'}).getAttribute('href')).toBe(
       `/groups/${design.id}`
     );
+  });
+
+  it('shows the post’s shape while it loads, then the post, keeping focus on the heading', async () => {
+    const post = postFixture(7, {body: 'Kick-off at ten'});
+    let arrive = () => {};
+    const arrived = new Promise<void>(resolve => (arrive = resolve));
+    const {router} = renderApp('/', {
+      routes: {
+        'GET /api/v1/posts/:id': async () => {
+          await arrived;
+          return json(post);
+        }
+      }
+    });
+    await screen.findByRole('heading', {level: 1, name: 'Home'});
+
+    await act(() => router.navigate({to: '/posts/$id', params: {id: post.id}}));
+
+    // One status line, the heading's text, for screen readers; placeholders for the eye.
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Loading post…'});
+    expect(within(heading).getByRole('status').textContent).toBe('Loading post…');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByRole('article')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(document.title).toBe('Post · Beacon');
+
+    arrive();
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Post by Theo Mensah'})).toBe(
+      heading
+    );
+    expect(document.activeElement).toBe(heading);
+    expect(within(screen.getByRole('article')).getByText('Kick-off at ten')).toBeDefined();
+    expect(screen.queryByText('Loading post…')).toBeNull();
   });
 
   it('explains a post that was deleted or can’t be seen', async () => {

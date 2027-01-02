@@ -20,8 +20,37 @@ mod snapshot;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::http::ApiError;
+use crate::validate;
+
 /// Longest note on a report or a decision, in characters (code points) after trimming.
 pub const MAX_NOTE: usize = 500;
+
+/// A note on a report or a decision, from a request: plain text of at most [`MAX_NOTE`]
+/// characters after trimming (newlines and tabs allowed), without control characters or the
+/// bidirectional embeddings, overrides and isolates that can make a note read differently from
+/// what it says to whoever reads it (moderators, or an admin reading the audit log). Blank, or
+/// left out, is none.
+pub(crate) fn note(value: Option<&str>) -> Result<Option<String>, ApiError> {
+    let invalid = |message: String| ApiError::invalid("note", message);
+    let Some(note) = value
+        .map(|value| validate::optional_text(value, MAX_NOTE))
+        .transpose()
+        .map_err(invalid)?
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    if note
+        .chars()
+        .any(|c| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+    {
+        return Err(invalid(
+            "Remove characters that change the direction of text.".to_owned(),
+        ));
+    }
+    Ok(Some(note))
+}
 
 /// What kind of thing was reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]

@@ -18,7 +18,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::queue::{self, CaseRow, ModerationCase};
-use super::{CaseOutcome, CaseStatus, ContentKind, MAX_NOTE};
+use super::{CaseOutcome, CaseStatus, ContentKind};
 use crate::AppState;
 use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
@@ -27,15 +27,16 @@ use crate::chat;
 use crate::comments;
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::posts;
-use crate::validate;
 
 /// A moderator's decision.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolveCaseRequest {
     /// Why, for the record: at most 500 characters after trimming, plain text (line breaks
-    /// allowed). Left out, `null` or blank: no note. Moderators and the audit log see it; the
-    /// reporters and the author don't.
+    /// allowed; no control characters, nor bidirectional embeddings, overrides or isolates).
+    /// Left out, `null` or blank: no note. Moderators see it on the case, and so does whoever
+    /// reads the decision's audit entry: owners and admins, the content's author included when
+    /// they are one. Reporters never see it.
     #[serde(default)]
     #[schema(example = "Advertising, not a post for the group.")]
     pub note: Option<String>,
@@ -43,13 +44,7 @@ pub struct ResolveCaseRequest {
 
 impl ResolveCaseRequest {
     fn note(&self) -> Result<Option<String>, ApiError> {
-        Ok(self
-            .note
-            .as_deref()
-            .map(|note| validate::optional_text(note, MAX_NOTE))
-            .transpose()
-            .map_err(|message| ApiError::invalid("note", message))?
-            .flatten())
+        super::note(self.note.as_deref())
     }
 }
 
@@ -196,8 +191,9 @@ async fn lock_item(conn: &mut PgConnection, row: &CaseRow) -> Result<Item, ApiEr
 /// Dismiss a case
 ///
 /// Decides that a case's reports need no action: the content stays, and the case is resolved
-/// with who decided, when and the note. For the case's moderators; audited. A case decided
-/// already is `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.
+/// with who decided, when and the note. For the case's moderators; audited (for a chat message,
+/// the answer shows it, so it's audited as a look too). A case decided already is
+/// `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.
 #[utoipa::path(
     post,
     path = "/v1/moderation/cases/{id}/dismiss",
@@ -240,7 +236,7 @@ pub(crate) async fn dismiss(
     )
     .await?;
     let row = queue::load_case(&mut tx, &id, &auth.user, false).await?;
-    let case = queue::present(&mut tx, row, &auth.user).await?;
+    let case = queue::show(&mut tx, row, &auth).await?;
     tx.commit().await?;
     Ok(Json(case))
 }
@@ -251,9 +247,10 @@ pub(crate) async fn dismiss(
 /// soft delete marked as a moderator's: posts and comments leave every feed, list, count and
 /// search (the post's address answers `410 content_removed`), a live announcement of the post
 /// ends, and a chat message stays in its place as a tombstone ("Removed by a moderator").
-/// Realtime: `post.deleted`, `comment.deleted` or `message.updated`. Content already deleted or
+/// Realtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or
 /// gone is left as it is, and the case still resolves as removed. For the case's moderators;
-/// audited. A case decided already is `case_resolved`.
+/// audited (for a chat message, the answer shows it, so it's audited as a look too). A case
+/// decided already is `case_resolved`.
 #[utoipa::path(
     post,
     path = "/v1/moderation/cases/{id}/remove",
@@ -338,7 +335,7 @@ pub(crate) async fn remove(
     )
     .await?;
     let row = queue::load_case(&mut tx, &id, &auth.user, false).await?;
-    let case = queue::present(&mut tx, row, &auth.user).await?;
+    let case = queue::show(&mut tx, row, &auth).await?;
     tx.commit().await?;
     state.realtime().wake();
     Ok(Json(case))

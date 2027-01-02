@@ -154,8 +154,11 @@ function parsePreview(data: unknown): ConversationMessagePreview | null | undefi
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.createdAt !== 'string') return undefined;
   const author = parseUserSummary(data.author);
   const excerpt = nullableText(data.excerpt);
-  if (author === undefined || excerpt === undefined) return undefined;
-  return { id: data.id, author, excerpt, createdAt: data.createdAt };
+  // As on messages (Eltanin): a preview without them is of a message that's there.
+  const deletedAt = nullableText(data.deletedAt);
+  const removedByModerator = data.removedByModerator ?? false;
+  if (author === undefined || excerpt === undefined || deletedAt === undefined || typeof removedByModerator !== 'boolean') return undefined;
+  return { id: data.id, author, excerpt, createdAt: data.createdAt, deletedAt, removedByModerator };
 }
 
 function parseViewer(data: unknown): ConversationViewer | undefined {

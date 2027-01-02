@@ -45,7 +45,7 @@ export function OrgChartLevel({ list, title, loadingLabel }: OrgChartLevelProps)
     if (state.status === 'loading') {
       return (
         <View style={{ paddingVertical: spacing[600], alignItems: 'center' }}>
-          <ProgressCircle label={loadingLabel} />
+          <ProgressCircle label={loadingLabel} size="S" />
         </View>
       );
     }

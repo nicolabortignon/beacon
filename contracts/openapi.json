@@ -6024,7 +6024,7 @@
           "moderation"
         ],
         "summary": "A moderation case",
-        "description": "A case in full: what was reported, as it was (a snapshot each time it was reported after an\nedit), the reports and who made them, and what became of the item. For those who moderate\nit; `not_found` for everyone else. Opening a chat message's case is audited every time.",
+        "description": "A case in full: what was reported, as it was (a snapshot each time it was reported after an\nedit), the reports and who made them, and what became of the item. For those who moderate\nit; `not_found` for everyone else. Opening a chat message's case is audited every time, as\nis the answer to a decision about one.",
         "operationId": "getModerationCase",
         "parameters": [
           {
@@ -6086,7 +6086,7 @@
           "moderation"
         ],
         "summary": "Dismiss a case",
-        "description": "Decides that a case's reports need no action: the content stays, and the case is resolved\nwith who decided, when and the note. For the case's moderators; audited. A case decided\nalready is `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.",
+        "description": "Decides that a case's reports need no action: the content stays, and the case is resolved\nwith who decided, when and the note. For the case's moderators; audited (for a chat message,\nthe answer shows it, so it's audited as a look too). A case decided already is\n`case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.",
         "operationId": "dismissModerationCase",
         "parameters": [
           {
@@ -6188,7 +6188,7 @@
           "moderation"
         ],
         "summary": "Remove reported content",
-        "description": "Removes a case's post, comment or chat message for everyone and resolves the case. It's a\nsoft delete marked as a moderator's: posts and comments leave every feed, list, count and\nsearch (the post's address answers `410 content_removed`), a live announcement of the post\nends, and a chat message stays in its place as a tombstone (\"Removed by a moderator\").\nRealtime: `post.deleted`, `comment.deleted` or `message.updated`. Content already deleted or\ngone is left as it is, and the case still resolves as removed. For the case's moderators;\naudited. A case decided already is `case_resolved`.",
+        "description": "Removes a case's post, comment or chat message for everyone and resolves the case. It's a\nsoft delete marked as a moderator's: posts and comments leave every feed, list, count and\nsearch (the post's address answers `410 content_removed`), a live announcement of the post\nends, and a chat message stays in its place as a tombstone (\"Removed by a moderator\").\nRealtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or\ngone is left as it is, and the case still resolves as removed. For the case's moderators;\naudited (for a chat message, the answer shows it, so it's audited as a look too). A case\ndecided already is `case_resolved`.",
         "operationId": "removeModerationCaseContent",
         "parameters": [
           {
@@ -10633,7 +10633,7 @@
           "unreadCount": {
             "type": "integer",
             "format": "int64",
-            "description": "Messages from others after the caller's last read one, up to 100: 100 stands for \"99+\".",
+            "description": "Messages from others after the caller's last read one, up to 100: 100 stands for \"99+\".\nDeleted messages don't count.",
             "maximum": 100
           },
           "viewer": {
@@ -10771,7 +10771,9 @@
           "id",
           "author",
           "excerpt",
-          "createdAt"
+          "createdAt",
+          "deletedAt",
+          "removedByModerator"
         ],
         "properties": {
           "author": {
@@ -10781,17 +10783,29 @@
             "type": "string",
             "format": "date-time"
           },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was deleted, or `null`: as on [`ConversationMessage`], it's still the last message,\nshown as removed."
+          },
           "excerpt": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Its plain text, at most 140 characters, never Markdown or HTML (the rules of notification\nexcerpts); `null` when there's no text.",
+            "description": "Its plain text, at most 140 characters, never Markdown or HTML (the rules of notification\nexcerpts); `null` when there's no text, or it was deleted.",
             "example": "Lunch at 12:30, @Ada Lovelace?"
           },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "removedByModerator": {
+            "type": "boolean",
+            "description": "A moderator removed it: \"Removed by a moderator\"."
           }
         }
       },
@@ -11043,7 +11057,7 @@
               "string",
               "null"
             ],
-            "description": "What moderators should know: at most 500 characters after trimming, plain text (line\nbreaks allowed). Left out, `null` or blank: no note.",
+            "description": "What moderators should know: at most 500 characters after trimming, plain text (line\nbreaks allowed; no control characters, nor bidirectional embeddings, overrides or\nisolates). Left out, `null` or blank: no note. Only moderators see it.",
             "example": "It links to a site asking for passwords."
           },
           "reason": {
@@ -12037,20 +12051,30 @@
           }
         }
       },
-      "MessageUpdatedData": {
+      "MessageDeletedData": {
         "type": "object",
-        "description": "`message.updated`: the message as it is now, read when it's delivered.",
+        "description": "`message.deleted`: which message, when, and whether a moderator removed it. It stays in its\nplace as a tombstone, as `GET /conversations/{id}/messages` now shows it.",
         "required": [
           "conversationId",
-          "message"
+          "messageId",
+          "deletedAt",
+          "removedByModerator"
         ],
         "properties": {
           "conversationId": {
             "type": "string",
             "format": "uuid"
           },
-          "message": {
-            "$ref": "#/components/schemas/ConversationMessage"
+          "deletedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "removedByModerator": {
+            "type": "boolean"
           }
         }
       },
@@ -13636,20 +13660,20 @@
           },
           {
             "type": "object",
-            "description": "A chat message changed: here it is as it is now. So far, a moderator removed it, so it's\na tombstone (`removedByModerator`, `body` empty) to show in its place.",
+            "description": "A chat message was deleted for everyone: show a tombstone in its place (\"Removed by a\nmoderator\" when `removedByModerator`). The same for every reader.",
             "required": [
               "data",
               "type"
             ],
             "properties": {
               "data": {
-                "$ref": "#/components/schemas/MessageUpdatedData",
-                "description": "A chat message changed: here it is as it is now. So far, a moderator removed it, so it's\na tombstone (`removedByModerator`, `body` empty) to show in its place."
+                "$ref": "#/components/schemas/MessageDeletedData",
+                "description": "A chat message was deleted for everyone: show a tombstone in its place (\"Removed by a\nmoderator\" when `removedByModerator`). The same for every reader."
               },
               "type": {
                 "type": "string",
                 "enum": [
-                  "message.updated"
+                  "message.deleted"
                 ]
               }
             }
@@ -13755,7 +13779,7 @@
             }
           }
         ],
-        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created`,\n`message.updated` and `conversation.updated` reach whoever is in the conversation then (a\nmessage only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,\n`notification.created` and `conversation.membership.changed` reach only the person they're\nabout; `resync`, `ready` and `heartbeat` belong to the socket."
+        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created`,\n`message.deleted` and `conversation.updated` reach whoever is in the conversation then (a\nmessage only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,\n`notification.created` and `conversation.membership.changed` reach only the person they're\nabout; `resync`, `ready` and `heartbeat` belong to the socket."
       },
       "RealtimeMessage": {
         "allOf": [
@@ -13942,7 +13966,7 @@
               "string",
               "null"
             ],
-            "description": "Why, for the record: at most 500 characters after trimming, plain text (line breaks\nallowed). Left out, `null` or blank: no note. Moderators and the audit log see it; the\nreporters and the author don't.",
+            "description": "Why, for the record: at most 500 characters after trimming, plain text (line breaks\nallowed; no control characters, nor bidirectional embeddings, overrides or isolates).\nLeft out, `null` or blank: no note. Moderators see it on the case, and so does whoever\nreads the decision's audit entry: owners and admins, the content's author included when\nthey are one. Reporters never see it.",
             "example": "Advertising, not a post for the group."
           }
         },

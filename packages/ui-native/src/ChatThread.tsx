@@ -25,10 +25,10 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { ProgressCircle } from './ActionButton';
 import { Avatar } from './Avatar';
 import { Button } from './Button';
 import { focusRingStyle, useFocusRing } from './focusRing';
+import { ProgressCircle } from './ProgressCircle';
 import { boxShadow } from './shadow';
 import {
   RETRY_LABEL,

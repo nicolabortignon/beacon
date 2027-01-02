@@ -65,6 +65,8 @@ create index moderation_cases_comment_idx on moderation_cases (comment_id)
 create index moderation_cases_message_idx on moderation_cases (message_id)
     where message_id is not null;
 create index moderation_cases_author_idx on moderation_cases (author_id);
+create index moderation_cases_resolved_by_idx on moderation_cases (resolved_by)
+    where resolved_by is not null;
 
 -- What was reported, as it was: the content's own words and times, its attachments' metadata
 -- (never the files) and a poll's options. Reports share one while the item isn't edited.
@@ -114,3 +116,6 @@ alter table chat_messages add column removed_by_moderator boolean not null defau
 alter table chat_messages add constraint chat_messages_deleted_check
     check ((deleted_at is null) = (deleted_by is null)
            and (not removed_by_moderator or deleted_at is not null));
+-- What Postgres checks when people are deleted (removing sample data deletes its people).
+create index chat_messages_deleted_by_idx on chat_messages (deleted_by)
+    where deleted_by is not null;

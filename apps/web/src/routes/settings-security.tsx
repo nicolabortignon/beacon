@@ -20,8 +20,9 @@ import {accountsApi} from '../lib/accounts';
 import {describeDevice} from '../lib/device';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatLastActive, plural} from '../lib/format';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {useSignOut} from '../lib/useSignOut';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 export const sessionsQuery = queryOptions({
   queryKey: ['me', 'sessions'],
@@ -60,9 +61,7 @@ const deviceName = style({font: 'title', color: 'heading', margin: 0});
 
 // Metadata: Geist Mono at a fixed 12px.
 const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0,
   marginTop: 4
@@ -105,7 +104,11 @@ function SessionList({onSignedOut}: {onSignedOut: () => void}) {
       toast('positive', `Signed out of ${plural(revoked, 'other device', 'other devices')}.`);
     },
     onError: error =>
-      toast('negative', `Other devices weren’t signed out. ${errorMessage(error)}`),
+      toast(
+        'negative',
+        `Other devices weren’t signed out. ${errorMessage(error)}`,
+        tryAgain(error, () => revokeOthers.mutate())
+      ),
     onSettled: () => queryClient.invalidateQueries({queryKey: sessionsQuery.queryKey})
   });
 
@@ -162,7 +165,12 @@ function SessionRow({session, onSignedOut}: {session: Session; onSignedOut: () =
       onSignedOut();
       toast('positive', `Signed out of ${device}.`);
     },
-    onError: error => toast('negative', `${device} wasn’t signed out. ${errorMessage(error)}`),
+    onError: error =>
+      toast(
+        'negative',
+        `${device} wasn’t signed out. ${errorMessage(error)}`,
+        tryAgain(error, () => revoke.mutate())
+      ),
     onSettled: () => queryClient.invalidateQueries({queryKey: sessionsQuery.queryKey})
   });
   const Icon = session.client === 'mobile' ? DevicePhoneIcon : DeviceDesktopIcon;

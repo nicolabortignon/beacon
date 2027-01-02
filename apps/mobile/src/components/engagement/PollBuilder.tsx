@@ -4,7 +4,7 @@
 // the toolbar's "Add a poll" button.
 
 import { POLL_LIMITS } from '@beacon/core';
-import { ActionButton, Button, Switch, Text, TextField, Tray, useTheme } from '@beacon/ui-native';
+import { ActionButton, Button, SwitchRow, Text, TextField, Tray, useTheme } from '@beacon/ui-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Platform, Pressable, TextInput, View } from 'react-native';
@@ -160,16 +160,13 @@ export function PollBuilder({ draft, onChange, onRemove, now }: PollBuilderProps
       ) : (
         <Text variant="meta">{`Polls can have up to ${POLL_LIMITS.maxOptions} options.`}</Text>
       )}
-      <View style={row}>
-        <Text variant="ui" style={{ flex: 1, color: colors.neutralContent }} accessibilityElementsHidden importantForAccessibility="no">
-          Allow multiple answers
-        </Text>
-        <Switch
-          value={draft.multipleChoice}
-          onValueChange={(multipleChoice) => onChange({ type: 'set-multiple', multipleChoice })}
-          accessibilityLabel="Allow multiple answers"
-        />
-      </View>
+      <SwitchRow
+        label="Allow multiple answers"
+        isSelected={draft.multipleChoice}
+        onChange={(multipleChoice) => onChange({ type: 'set-multiple', multipleChoice })}
+        // Its pressed grey reaches as far as the "Closes" row's below.
+        style={{ marginHorizontal: -spacing[100], paddingHorizontal: spacing[100] }}
+      />
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Closes: ${closingLabel(draft.closing)}`}

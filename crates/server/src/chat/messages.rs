@@ -138,7 +138,7 @@ macro_rules! select_messages {
 }
 
 /// The messages `ids`, with their conversations and numbers, in one query: what the realtime
-/// stream delivers with `message.created`. Messages since removed are left out.
+/// stream delivers with `message.created`. Messages since removed come as their tombstones.
 pub(crate) async fn for_delivery<'e>(
     db: impl PgExecutor<'e>,
     ids: &[Uuid],
@@ -427,27 +427,37 @@ pub(crate) async fn send(
 
 /// Removes message `id` of `conversation` for everyone, as the moderator `by` (Eltanin): it stays
 /// in its place as a tombstone (its body kept but never served), and the members whose history
-/// includes it hear `message.updated` with the tombstone. Call it holding the message's row.
+/// includes it hear `message.deleted`. A message already deleted stays as it is, and nobody hears
+/// anything. Call it holding the message's row.
 pub(crate) async fn remove_by_moderator(
     conn: &mut PgConnection,
     id: Uuid,
     conversation: Uuid,
     by: Uuid,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let removed: Option<(i64, OffsetDateTime)> = sqlx::query_as(
         "update chat_messages \
          set deleted_at = now(), deleted_by = $2, removed_by_moderator = true \
-         where id = $1 and deleted_at is null",
+         where id = $1 and deleted_at is null \
+         returning seq, deleted_at",
     )
     .bind(id)
     .bind(by)
-    .execute(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await?;
+    let Some((seq, deleted_at)) = removed else {
+        return Ok(());
+    };
     realtime::emit(
         conn,
         [(
             Scope::Conversation(conversation),
-            Change::MessageUpdated { message_id: id },
+            Change::MessageDeleted {
+                message_id: id,
+                seq,
+                deleted_at,
+                removed_by_moderator: true,
+            },
         )],
     )
     .await

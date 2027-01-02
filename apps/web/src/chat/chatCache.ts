@@ -194,7 +194,9 @@ export function messageArrived(
     id: message.id,
     author: message.author,
     excerpt,
-    createdAt: message.createdAt
+    createdAt: message.createdAt,
+    deletedAt: message.deletedAt,
+    removedByModerator: message.removedByModerator
   };
   const counts = !isOwn && !isShown;
   let before: Conversation | undefined;

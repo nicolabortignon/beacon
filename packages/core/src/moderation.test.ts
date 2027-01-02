@@ -105,6 +105,14 @@ describe('checkReportNote', () => {
     expect(checkReportNote('a\u0007b')).toEqual({ ok: false, message: 'Remove control characters.' });
     expect(checkReportNote('a\tb\nc')).toEqual({ ok: true, note: 'a\tb\nc' });
   });
+
+  it('refuses bidi embeddings, overrides and isolates, which can disguise what a note says', () => {
+    const refused = { ok: false, message: 'Remove characters that change the direction of text.' };
+    for (const note of ['see exe.\u202etxt', 'a\u202ab\u202c', '\u2066isolated\u2069']) {
+      expect(checkReportNote(note)).toEqual(refused);
+    }
+    expect(checkReportNote('שלום \u200f!')).toEqual({ ok: true, note: 'שלום \u200f!' });
+  });
 });
 
 describe('MODERATION_LIMITS', () => {
