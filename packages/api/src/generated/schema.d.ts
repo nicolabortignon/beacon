@@ -1063,9 +1063,13 @@ export interface paths {
          * Send a message
          * @description Sends a message to one of the caller's conversations, and marks the conversation read up to
          *     it. Its members get `message.created`, with the message. Not to a one-to-one with someone
-         *     whose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request
-         *     (same conversation, same body) returns the message already sent with `200` instead of sending
-         *     it again; reusing the key in the same conversation for a different message is
+         *     whose account is deactivated (`forbidden`). A message can carry up to 10 images and files:
+         *     upload each with `POST /uploads`, then list them in `attachments`; with attachments the body
+         *     may be empty. They're the members' whose history includes the message, and can't be changed
+         *     afterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body,
+         *     same attachments in the same order with the same descriptions) returns the message already
+         *     sent with `200` instead of sending it again (a message deleted since comes back as its
+         *     tombstone); reusing the key in the same conversation for a different message is
          *     `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
          *     person.
          */
@@ -1865,11 +1869,15 @@ export interface paths {
          * An image or file
          * @description The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images
          *     have `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and
-         *     `thumb`); files have `full` only. Attachments are for anyone who can read their post,
-         *     unattached uploads for their uploader, and link-preview images and people's current profile
-         *     photos for anyone signed in; everything else (a replaced or removed photo, say) is
-         *     `not_found`. Files are always downloads, and `?download=1` downloads an image too. Supports
-         *     `Range`, `If-Range` and `If-None-Match`.
+         *     `thumb`); files have `full` only. A post's attachments are for anyone who can read the post; a
+         *     chat message's for the members of its conversation whose history includes it, while it isn't
+         *     deleted; unattached uploads for their uploader; and link-preview images and people's current
+         *     profile photos for anyone signed in. Everything else (a replaced or removed photo, say) is
+         *     `not_found`. Chat attachments are served `Cache-Control: private, no-cache`, so every display
+         *     revalidates (a `304` while the reader still may) and they stop loading the moment their
+         *     message is deleted or the reader leaves; so are unattached uploads, whose URL stays the same
+         *     once sent. Everything else is `private, immutable`. Files are always downloads, and
+         *     `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
          */
         get: operations["getMedia"];
         put?: never;
@@ -3136,7 +3144,7 @@ export interface components {
              */
             userId?: string;
         };
-        /** @description A photo or file on a post, or an upload not attached yet. */
+        /** @description A photo or file on a post or chat message, or an upload not attached yet. */
         Attachment: {
             /** @description The image's description; empty when there is none. Always empty for files. */
             altText: string;
@@ -3162,13 +3170,14 @@ export interface components {
             /** Format: int32 */
             width: number | null;
         };
-        /** @description One entry of a post's attachments: display order is array order. */
+        /** @description One entry of a post's or chat message's attachments: display order is array order. */
         AttachmentInput: {
             /** @description Images only: 0 to 1,000 characters after trimming, on one line. Files leave it empty. */
             altText?: string;
             /**
              * Format: uuid
-             * @description An upload of the caller's that isn't attached yet, or one of the post's attachments.
+             * @description An upload of the caller's that isn't attached yet, or (editing a post) one of the post's
+             *     attachments.
              */
             id: string;
         };
@@ -3555,6 +3564,11 @@ export interface components {
         };
         /** @description A message in a conversation. */
         ConversationMessage: {
+            /**
+             * @description Its images and files, in display order: `[]` when it has none, and once it's deleted.
+             *     Only members whose history includes the message can fetch them, while it isn't deleted.
+             */
+            attachments: components["schemas"]["Attachment"][];
             author: components["schemas"]["UserSummary"];
             /**
              * @description Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.
@@ -3569,7 +3583,7 @@ export interface components {
             /**
              * Format: date-time
              * @description When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its
-             *     author and time, with `body` empty.
+             *     author and time, with `body` empty and no attachments.
              */
             deletedAt: string | null;
             /** Format: uuid */
@@ -3579,6 +3593,12 @@ export interface components {
         };
         /** @description The last message of a conversation, for the list. */
         ConversationMessagePreview: {
+            /**
+             * Format: int64
+             * @description How many images and files it has (so a message with only a photo can say so); 0 once it's
+             *     deleted.
+             */
+            attachmentCount: number;
             author: components["schemas"]["UserSummary"];
             /** Format: date-time */
             createdAt: string;
@@ -3635,7 +3655,8 @@ export interface components {
             /**
              * @description Beacon Markdown: 1 to 8,000 characters after trimming, at least one of them visible,
              *     mentioning at most 50 people and using at most 30 hashtags, under the same rules as post
-             *     bodies.
+             *     bodies, except that only posts place images in their text: an image block
+             *     (`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.
              * @example Thanks, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)!
              */
             body: string;
@@ -3706,6 +3727,12 @@ export interface components {
              *     50 people and using at most 30 hashtags. No control characters but tab and newline.
              *     Lists and quotes nest at most 19 levels deep, and no line may be indented so that the
              *     apps could show it as code where CommonMark continues a paragraph.
+             *
+             *     An image attachment of the post can be placed in the text as a block on a line of its
+             *     own, `![alt text](attachment:<id>)`, its alt text at most 300 characters on one line,
+             *     without invisible formatting characters. Placing anything but the post's own images (one
+             *     of `attachments`), a file, or the same image twice is `validation_failed` on `body`.
+             *     Images not placed show below the text.
              * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
              */
             body: string;
@@ -4727,7 +4754,7 @@ export interface components {
             /** @example Example Ltd */
             name: string;
         };
-        /** @description A new password reset link, shown once. */
+        /** @description A new password reset link, shown once. Its `Debug` leaves the link out: it holds the token. */
         PasswordResetLink: {
             /**
              * Format: date-time
@@ -4924,7 +4951,12 @@ export interface components {
             linkPreviewOff: boolean;
             pinned: boolean;
             poll: components["schemas"]["Poll"] | null;
-            reactions: components["schemas"]["ReactionSummary"];
+            reactions: components["schemas"]["PostReactionSummary"];
+            /**
+             * @description The last people to see it: at most 3, newest first, as "Seen by" lists them. Empty
+             *     unless `viewer.canSeeSeenBy`; never the author.
+             */
+            recentlySeenBy: components["schemas"]["UserSummary"][];
             /**
              * Format: int64
              * @description People other than the author who have seen the post, each counted once.
@@ -4947,6 +4979,14 @@ export interface components {
             groupId: string;
             /** Format: uuid */
             postId: string;
+        };
+        /** @description A post's reactions: the counts, and the last people to react. */
+        PostReactionSummary: components["schemas"]["ReactionSummary"] & {
+            /**
+             * @description The last people to react: at most 3, newest first, whatever their reaction, as "Who
+             *     reacted" lists them (changing one's reaction counts as reacting again).
+             */
+            recent: components["schemas"]["UserSummary"][];
         };
         /** @description A post search found. */
         PostResult: {
@@ -5076,6 +5116,11 @@ export interface components {
             groupId: string;
             /** Format: uuid */
             postId: string;
+            /**
+             * @description A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);
+             *     `null` for a comment's reactions.
+             */
+            recent: components["schemas"]["UserSummary"][] | null;
             /** Format: int64 */
             total: number;
         };
@@ -5521,8 +5566,15 @@ export interface components {
         /** @description Send a message. */
         SendMessageRequest: {
             /**
+             * @description Up to 10 of the caller's unattached uploads (`POST /uploads`), in display order, with
+             *     descriptions for images. They can't be changed once sent.
+             */
+            attachments?: components["schemas"]["AttachmentInput"][];
+            /**
              * @description Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,
-             *     mentioning at most 50 people and using at most 30 hashtags.
+             *     mentioning at most 50 people and using at most 30 hashtags. With attachments it may be
+             *     empty (`''`). Only posts place images in their text: an image block
+             *     (`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.
              * @example Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?
              */
             body: string;
@@ -5711,11 +5763,16 @@ export interface components {
             /**
              * @description The whole new list, in display order: keep, reorder, add, remove or describe. Each is one
              *     of the post's attachments or an unattached upload of the author's; those left out are
-             *     detached. A post with a poll takes none.
+             *     detached. A post with a poll takes none. Without a new `body`, leaving out an image the
+             *     body places is `validation_failed` on `attachments`: take it out of the text too.
              */
             attachments?: components["schemas"]["AttachmentInput"][];
             /**
-             * @description The new body, with the same rules as a new post's. The earlier version is kept.
+             * @description The new body, with the same rules as a new post's. The earlier version is kept. Images
+             *     it places (`![alt text](attachment:<id>)` on a line of its own) must be the post's own
+             *     images as the edit leaves them: of the new `attachments` when sent, else of its current
+             *     ones. Anything else, a file, or the same image twice is `validation_failed` on `body`.
+             *     Images not placed show below the text.
              * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
              */
             body?: string;
@@ -9307,7 +9364,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message. */
+            /** @description `validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); or an `Idempotency-Key` that's malformed or was used for a different message. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13179,13 +13236,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The post's reactions now. */
+            /** @description The post's reactions now, with the last people to react. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReactionSummary"];
+                    "application/json": components["schemas"]["PostReactionSummary"];
                 };
             };
             /** @description `unauthorized`. */
@@ -13256,13 +13313,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The post's reactions now. */
+            /** @description The post's reactions now, with the last people to react. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReactionSummary"];
+                    "application/json": components["schemas"]["PostReactionSummary"];
                 };
             };
             /** @description `unauthorized`. */
@@ -14234,7 +14291,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process. */
+            /** @description `validation_failed` on `uploadId`: not one of the caller's uploads that no post or chat message has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process. */
             422: {
                 headers: {
                     [name: string]: unknown;

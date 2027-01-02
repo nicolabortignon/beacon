@@ -10,10 +10,18 @@ import {
   commentsPageFixture,
   pollFixture,
   pollOptionsFixture,
+  postReactionsFixture,
   reactionsFixture
 } from '../../test/engagementFixtures';
 import {owner, postFixture, summaryOf} from '../../test/fixtures';
-import {json, type MockRoutes, noContent, problem} from '../../test/mockApi';
+import {
+  json,
+  type MockRoutes,
+  noContent,
+  personPhoto,
+  postWithFaces,
+  problem
+} from '../../test/mockApi';
 import {renderComponent} from '../../test/renderComponent';
 import {watchVisibility} from '../../test/visibility';
 import {PostCard} from '../PostCard';
@@ -50,7 +58,7 @@ describe('post engagement', () => {
   it('shows the reactions, comment count and views under the post', async () => {
     renderCard(
       postFixture(1, {
-        reactions: reactionsFixture({like: 2, celebrate: 1}),
+        reactions: postReactionsFixture({like: 2, celebrate: 1}),
         commentCount: 4,
         seenCount: 9
       })
@@ -115,7 +123,7 @@ describe('post engagement', () => {
   });
 
   it('reacts to the post at once, wherever the post is shown', async () => {
-    const post = postFixture(1, {viewer: member, reactions: reactionsFixture({love: 1})});
+    const post = postFixture(1, {viewer: member, reactions: postReactionsFixture({love: 1})});
     const {user, api} = renderCard(post, {
       'PUT /api/v1/posts/:id/reaction': () => json(reactionsFixture({love: 1, like: 1}, 'like'))
     });
@@ -128,7 +136,7 @@ describe('post engagement', () => {
   });
 
   it('keeps a reaction when a refresh of the post that began before it lands', async () => {
-    const post = postFixture(1, {viewer: member, reactions: reactionsFixture({love: 1})});
+    const post = postFixture(1, {viewer: member, reactions: postReactionsFixture({love: 1})});
     let gets = 0;
     let release: () => void = () => {};
     const {user, queryClient} = renderCard(post, {
@@ -173,7 +181,7 @@ describe('post engagement', () => {
   });
 
   it('puts the post’s reactions back when the server refuses', async () => {
-    const post = postFixture(1, {viewer: member, reactions: reactionsFixture({love: 1})});
+    const post = postFixture(1, {viewer: member, reactions: postReactionsFixture({love: 1})});
     const {user} = renderCard(post, {
       'PUT /api/v1/posts/:id/reaction': () => problem(403, 'forbidden')
     });
@@ -193,6 +201,72 @@ describe('post engagement', () => {
     renderCard(postFixture(1, {seenCount: 2, viewer: {canSeeSeenBy: true}}));
 
     expect(await screen.findByRole('button', {name: 'Seen by 2'})).toBeDefined();
+  });
+
+  it('shows the last people to react, and to see it to those who may see who', async () => {
+    renderCard(postWithFaces(1));
+
+    const article = await screen.findByRole('article');
+    const reactions = within(article).getByRole('button', {
+      name: '14 reactions: Like, Celebrate and Love'
+    });
+    const seenBy = within(article).getByRole('button', {name: 'Seen by 57'});
+    const faces = (button: HTMLElement) =>
+      Array.from(button.querySelector('[role="group"]')?.children ?? []).map(
+        person => person.querySelector('img')?.getAttribute('src') ?? person.textContent
+      );
+    // Maya's and Theo's photos and Priya's initial; two colleagues' photos and one's initial.
+    expect(faces(reactions)).toEqual([personPhoto(11).thumb, 'P', personPhoto(13).thumb]);
+    expect(faces(seenBy)).toEqual([personPhoto(21).thumb, 'C', personPhoto(23).thumb]);
+  });
+
+  it('shows everyone else the reactors’ faces, and “Seen by” as plain text', async () => {
+    renderCard(postWithFaces(1, {photos: false, viewer: {canSeeSeenBy: false}}));
+
+    const article = await screen.findByRole('article');
+    const reactions = within(article).getByRole('button', {name: /^14 reactions/});
+    expect(
+      Array.from(reactions.querySelector('[role="group"]')?.children ?? []).map(
+        person => person.textContent
+      )
+    ).toEqual(['M', 'P', 'T']);
+    expect(within(article).getByText('Seen by 57').tagName).toBe('SPAN');
+    // The faces are hidden from screen readers, so found by their role attribute.
+    expect(article.querySelectorAll('[role="group"]')).toHaveLength(1);
+  });
+
+  it('shows no faces on a post kept from before them', async () => {
+    const {recentlySeenBy: _seen, reactions, ...rest} = postWithFaces(1);
+    const {recent: _recent, ...counts} = reactions;
+    renderCard({...rest, reactions: counts} as Post);
+
+    const article = await screen.findByRole('article');
+    expect(within(article).getByRole('button', {name: /^14 reactions/})).toBeDefined();
+    expect(within(article).getByRole('button', {name: 'Seen by 57'})).toBeDefined();
+    expect(article.querySelector('[role="group"]')).toBeNull();
+  });
+
+  it('shows the faces the server answers a reaction with, the reader’s own first', async () => {
+    const post = postWithFaces(1, {viewer: member});
+    const answer = postReactionsFixture({like: 9, celebrate: 3, love: 2, insightful: 1}, 'like', [
+      summaryOf(owner),
+      ...post.reactions.recent.slice(0, 2)
+    ]);
+    const {user, queryClient} = renderCard(post, {
+      'PUT /api/v1/posts/:id/reaction': () => json(answer)
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'Like'}));
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData<Post>(postKeys.detail(post.id))?.reactions).toEqual(answer)
+    );
+    const reactions = screen.getByRole('button', {name: /^15 reactions/});
+    expect(
+      Array.from(reactions.querySelector('[role="group"]')?.children ?? []).map(
+        person => person.querySelector('img')?.getAttribute('src') ?? person.textContent
+      )
+    ).toEqual(['M', personPhoto(11).thumb, 'P']);
   });
 
   it('shows the poll, with the post’s text as its question', async () => {

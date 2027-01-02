@@ -4,14 +4,14 @@ import {describe, expect, it} from 'vitest';
 import {beaconMarkdownFixtures} from '../test/beaconMarkdownFixtures';
 import {$importBeaconAst} from './importAst';
 import {$exportBody} from './markdown';
-import {COMPOSER_NODES} from './nodes';
+import {POST_COMPOSER_NODES} from './nodes';
 
 // Every case of the shared fixtures, opened for editing and saved untouched, reads back as the
 // same tree: editing a post changes only what the writer changes.
 
 /**
  * Posts the editor can't hold exactly, and why. For these, what readers see stays the same: the
- * same text, mentions, hashtags and links.
+ * same text, mentions, hashtags, links and images.
  */
 const HELD_LOOSELY: Readonly<Record<string, string>> = {
   'formatting nested more than 64 deep adds no structure, so text joins the level above':
@@ -23,6 +23,8 @@ const HELD_LOOSELY: Readonly<Record<string, string>> = {
   'a URL ending in asterisks leaves them out':
     'Formatting that runs on into a link is written on each side of it.',
   'a non-breaking space alone is trimmed': 'A post of spaces alone is empty.',
+  'a link of only whitespace after an attachment image shares its line':
+    'Spaces at the end of a post are trimmed.',
   // Too deep to send: what's past the limit is hidden from readers, and the editor flattens the
   // quotes, so the rest reads the same.
   'blocks nested 20 deep are dropped': 'A quote holds lines, not quotes.',
@@ -54,7 +56,10 @@ const HELD_LOOSELY: Readonly<Record<string, string>> = {
   'a heading as the destination of a later definition whose label takes two lines':
     'A quote holds lines, not quotes.',
   'indented code in a new list item right after a paragraph is not an ambiguous indent':
-    'A list item holds lines: its code block becomes inline code.'
+    'A list item holds lines: its code block becomes inline code.',
+  // Images add nothing to what readers see as text, so only their place changes.
+  'image blocks in a quote and in a list item':
+    'Images are blocks at the top level: one in a quote or a list item follows the quote or list.'
 };
 
 /**
@@ -78,7 +83,7 @@ const KNOWN_DIFFERENCES: Readonly<Record<string, string>> = {
 function throughTheEditor(blocks: Block[]): string {
   const editor = createEditor({
     namespace: 'test',
-    nodes: COMPOSER_NODES,
+    nodes: POST_COMPOSER_NODES,
     onError: error => {
       throw error;
     }
@@ -89,8 +94,8 @@ function throughTheEditor(blocks: Block[]): string {
 
 /** What a reader sees, without regard to how it's spaced or broken into lines. */
 function seen(source: string) {
-  const {mentions, hashtags, links, plainText} = extractBeaconMarkdown(source);
-  return {mentions, hashtags, links, plainText: plainText.replace(/\s+/g, ' ')};
+  const {mentions, hashtags, links, images, plainText} = extractBeaconMarkdown(source);
+  return {mentions, hashtags, links, images, plainText: plainText.replace(/\s+/g, ' ')};
 }
 
 describe.each(beaconMarkdownFixtures)('the composer: $name', fixture => {

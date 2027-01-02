@@ -13,7 +13,9 @@ import {
   listVoters,
   noReactions,
   parseComment,
+  parseFaces,
   parsePoll,
+  parsePostReactionSummary,
   parseReactionSummary,
   parseReactionType,
   removeReaction,
@@ -124,6 +126,32 @@ describe('reactions', () => {
     });
     const result = await listReactors(api, { kind: 'post', id: 'p-1' }, {});
     expect(result.ok && result.data.items.map((item) => item.type)).toEqual(['like']);
+  });
+});
+
+describe('a post’s faces', () => {
+  const bea: UserSummary = { ...ada, id: '01890a5d-ac96-774b-bcce-b302099a8058', displayName: 'Bea' };
+  const cy: UserSummary = { ...ada, id: '01890a5d-ac96-774b-bcce-b302099a8059', displayName: 'Cy', photo: { thumb: '/api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/thumb', large: '/api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/large' } };
+  const dee: UserSummary = { ...ada, id: '01890a5d-ac96-774b-bcce-b302099a805a', displayName: 'Dee' };
+
+  it('reads a post’s reactions with its last reactors, in order', () => {
+    expect(parsePostReactionSummary({ ...reactions, recent: [cy, bea, ada] })).toEqual({ ...reactions, recent: [cy, bea, ada] });
+  });
+
+  it('reads no faces from a server before them, or from anything but a list', () => {
+    expect(parsePostReactionSummary(reactions)).toEqual({ ...reactions, recent: [] });
+    expect(parsePostReactionSummary({ ...reactions, recent: null })).toEqual({ ...reactions, recent: [] });
+    expect(parseFaces(undefined)).toEqual([]);
+    expect(parseFaces({ 0: ada })).toEqual([]);
+  });
+
+  it('drops malformed people and keeps at most three', () => {
+    expect(parseFaces([{ id: 'x' }, ada, 7, bea])).toEqual([ada, bea]);
+    expect(parseFaces([dee, cy, bea, ada])).toEqual([dee, cy, bea]);
+  });
+
+  it('is malformed when its counts are', () => {
+    expect(parsePostReactionSummary({ total: 1, recent: [ada] })).toBeUndefined();
   });
 });
 
@@ -304,7 +332,11 @@ describe('requests', () => {
     expect(await listVoters(voters.api, 'p-1', 'o-1', {})).toEqual({ ok: true, data: { items: [{ user: ada, votedAt: '2027-01-01T10:00:00Z' }], nextCursor: null } });
 
     expect(await votePoll(answering(200, poll).api, 'p-1', ['o-1'])).toEqual({ ok: true, data: poll });
-    expect(await setReaction(answering(200, reactions).api, { kind: 'post', id: 'p-1' }, 'thanks')).toEqual({ ok: true, data: reactions });
+    const postReactions = { ...reactions, recent: [ada] };
+    expect(await setReaction(answering(200, postReactions).api, { kind: 'post', id: 'p-1' }, 'thanks')).toEqual({ ok: true, data: postReactions });
+    expect(await removeReaction(answering(200, postReactions).api, { kind: 'post', id: 'p-1' })).toEqual({ ok: true, data: postReactions });
+    // A comment's reactions have no faces, whatever the answer holds.
+    expect(await setReaction(answering(200, postReactions).api, { kind: 'comment', id: 'c-1' }, 'thanks')).toEqual({ ok: true, data: reactions });
   });
 
   it('treats answers that are not what the endpoint returns as unexpected', async () => {
