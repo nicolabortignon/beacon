@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   StyleSheet,
   Text as NativeText,
@@ -12,6 +11,7 @@ import {
 } from 'react-native';
 import { buttonColors, pressInScale, type ButtonFillStyle, type ButtonVariant } from './buttonStyle';
 import { focusRingStyle, useFocusRing } from './focusRing';
+import { ProgressCircle } from './ProgressCircle';
 import { useTheme } from './theme';
 
 export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> {
@@ -20,7 +20,10 @@ export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> 
   /** `accent` is the one high-emphasis action on a screen; most buttons are `primary` or `secondary`. */
   variant?: ButtonVariant;
   fillStyle?: ButtonFillStyle;
-  /** Ignores presses and, after a second, shows a spinner in place of the label. */
+  /**
+   * Ignores presses and, after a second, shows a progress circle in place of the label, in the
+   * disabled colours, as S2's pending button does.
+   */
   isPending?: boolean;
   style?: StyleProp<ViewStyle>;
 }
@@ -71,7 +74,7 @@ export function Button({
       onLayout={(event) => setLayout(event.nativeEvent.layout)}
       style={({ pressed }) => {
         const active = pressed && !isPending;
-        const colors = buttonColors(theme.colors, variant, fillStyle, { pressed: active, disabled: isDisabled });
+        const colors = buttonColors(theme.colors, variant, fillStyle, { pressed: active, disabled: isDisabled || showSpinner });
         return [
           styles.base,
           {
@@ -90,7 +93,7 @@ export function Button({
       {...props}
     >
       {({ pressed }) => {
-        const colors = buttonColors(theme.colors, variant, fillStyle, { pressed: pressed && !isPending, disabled: isDisabled });
+        const colors = buttonColors(theme.colors, variant, fillStyle, { pressed: pressed && !isPending, disabled: isDisabled || showSpinner });
         return (
           <View>
             {/* No line limit: labels wrap at large Dynamic Type sizes, as in Spectrum 2. */}
@@ -99,7 +102,16 @@ export function Button({
             >
               {children}
             </NativeText>
-            {showSpinner ? <ActivityIndicator color={colors.label} style={StyleSheet.absoluteFill} /> : null}
+            {/* The button already says it's busy, so screen readers skip the circle. */}
+            {showSpinner ? (
+              <View
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}
+              >
+                <ProgressCircle size="S" />
+              </View>
+            ) : null}
           </View>
         );
       }}

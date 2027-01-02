@@ -7,7 +7,6 @@ import {
   IllustratedMessage,
   LabeledValue,
   LinkButton,
-  ProgressCircle,
   Tab,
   TabList,
   TabPanel,
@@ -17,7 +16,6 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams, useSearch} from '@tanstack/react-router';
 import {PageHeading} from '../app/PageHeading';
-import {PageLayout} from '../app/PageLayout';
 import {GroupHeader} from '../groups/GroupHeader';
 import {MembersPanel} from '../groups/MembersPanel';
 import {POSTING_LABELS, PRIVACY_DESCRIPTIONS, PRIVACY_LABELS} from '../groups/privacy';
@@ -28,6 +26,7 @@ import {groupQuery, groupRefOf} from '../lib/groups';
 import {problemOf} from '../lib/http';
 import {Feed} from '../posts/Feed';
 import {metadata} from '../posts/RelativeTime';
+import {GroupPageSkeleton} from '../ui/PageSkeletons';
 
 export type GroupTab = 'posts' | 'about' | 'members';
 
@@ -50,13 +49,7 @@ export function GroupPage() {
   const {id} = useParams({from: '/shell/groups/$id'});
   const group = useQuery(groupQuery(id));
 
-  if (group.isPending) {
-    return (
-      <PageLayout title="Group" heading="Loading group…">
-        <ProgressCircle isIndeterminate aria-label="Loading group" />
-      </PageLayout>
-    );
-  }
+  if (group.isPending) return <GroupPageSkeleton />;
   if (group.isError) {
     // Secret groups answer 404 to everyone outside them, exactly as missing ones do.
     const notFound = problemOf(group.error)?.status === 404;

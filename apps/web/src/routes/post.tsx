@@ -1,11 +1,4 @@
-import {
-  Button,
-  ButtonGroup,
-  Content,
-  IllustratedMessage,
-  LinkButton,
-  ProgressCircle
-} from '@react-spectrum/s2';
+import {Button, ButtonGroup, Content, IllustratedMessage, LinkButton} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams, useSearch} from '@tanstack/react-router';
@@ -18,6 +11,7 @@ import {groupHref} from '../lib/links';
 import {postQuery} from '../lib/posts';
 import {useReportViewOnOpen} from '../posts/engagement/useViewReport';
 import {PostCard} from '../posts/PostCard';
+import {LoadingHeadingText, PostPlaceholders} from '../ui/PageSkeletons';
 
 /**
  * A single post, as reached from its time link or a shared address. With `?comment=` (and
@@ -35,9 +29,14 @@ export function PostPage() {
   useReportViewOnOpen(post.data);
 
   if (post.isPending) {
+    // As PostPageSkeleton, but in this PageLayout, so the heading (focused after navigating)
+    // stays the same element when the post arrives.
     return (
-      <PageLayout title="Post" heading="Loading post…" isNarrow>
-        <ProgressCircle isIndeterminate aria-label="Loading post" />
+      <PageLayout
+        title="Post"
+        heading={<LoadingHeadingText status="Loading post…" placeholder="Post by someone" />}
+        isNarrow>
+        <PostPlaceholders />
       </PageLayout>
     );
   }

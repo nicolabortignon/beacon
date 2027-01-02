@@ -2,11 +2,10 @@
 // what Save does; this keeps the fields, their errors and the unsaved-changes guard.
 
 import type { Group, GroupPosting, GroupPrivacy } from '@beacon/core';
-import { Button, InlineAlert, TextField, useTheme } from '@beacon/ui-native';
+import { Button, InlineAlert, RadioGroup, TextField, useTheme, type RadioGroupOption } from '@beacon/ui-native';
 import { usePreventRemove } from 'expo-router';
 import { useState } from 'react';
 import { Alert, View } from 'react-native';
-import { ChoiceList, type Choice } from '@/components/ChoiceList';
 import { StackScroll } from '@/components/Screen';
 import type { ApiError } from '@/lib/api';
 import { formFailure } from '@/lib/forms';
@@ -82,14 +81,18 @@ export function GroupForm({ initial, group, submitLabel, onSubmit, saved }: Grou
     setAlert(failure.alert);
   };
 
-  const privacyChoices: Choice<GroupPrivacy>[] = PRIVACY_OPTIONS.map((privacy) => ({
-    value: privacy,
-    label: privacyLabel(privacy),
-    description: privacyDescription(privacy),
-    disabledReason: group?.isCompany === true && privacy !== group.privacy ? 'The company-wide group stays open.' : undefined,
-  }));
+  // A privacy the server would refuse stays listed, greyed out, with the reason in place of its description.
+  const privacyOptions: RadioGroupOption<GroupPrivacy>[] = PRIVACY_OPTIONS.map((privacy) => {
+    const disabledReason = group?.isCompany === true && privacy !== group.privacy ? 'The company-wide group stays open.' : undefined;
+    return {
+      value: privacy,
+      label: privacyLabel(privacy),
+      description: disabledReason ?? privacyDescription(privacy),
+      disabled: disabledReason !== undefined,
+    };
+  });
   const note = privacyNote(group, draft.privacy);
-  const postingChoices: Choice<GroupPosting>[] = POSTING_OPTIONS.map((posting) => ({
+  const postingOptions: RadioGroupOption<GroupPosting>[] = POSTING_OPTIONS.map((posting) => ({
     value: posting,
     label: postingLabel(posting),
     description: postingDescription(posting),
@@ -116,10 +119,10 @@ export function GroupForm({ initial, group, submitLabel, onSubmit, saved }: Grou
           multiline
         />
         <View style={{ gap: spacing[200] }}>
-          <ChoiceList label="Privacy" choices={privacyChoices} value={draft.privacy} onChange={(privacy) => set('privacy', privacy)} />
+          <RadioGroup label="Privacy" options={privacyOptions} value={draft.privacy} onChange={(privacy) => set('privacy', privacy)} />
           {note !== null ? <InlineAlert variant="notice" title="This group has had posts">{note}</InlineAlert> : null}
         </View>
-        <ChoiceList label="Who can post" choices={postingChoices} value={draft.posting} onChange={(posting) => set('posting', posting)} />
+        <RadioGroup label="Who can post" options={postingOptions} value={draft.posting} onChange={(posting) => set('posting', posting)} />
       </View>
       {/* Next to the button, where the person is when it appears. */}
       {alert !== null ? (

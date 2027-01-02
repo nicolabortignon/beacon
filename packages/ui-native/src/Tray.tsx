@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  AccessibilityInfo,
   Animated,
-  Easing,
   Modal,
   Platform,
   Pressable,
@@ -12,6 +10,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { MAX_CONTENT_WIDTH } from './layout';
+import { ENTER_MOTION, EXIT_MOTION, useReduceMotion } from './motion';
 import { useTheme } from './theme';
 import { scrimColor } from './trayModel';
 
@@ -40,35 +39,11 @@ export interface TrayProps {
   scrollable?: boolean;
 }
 
-// Spectrum 2 motion: enter with ease-out, leave sooner with ease-in; the sheet and scrim share one curve.
-const ENTER = { duration: 250, easing: Easing.bezier(0, 0, 0.4, 1) };
-const EXIT = { duration: 190, easing: Easing.bezier(0.5, 0, 1, 1) };
 const IOS = Platform.OS === 'ios';
 /** iOS reports the end of a dismissal through Modal's onDismiss; if that never comes, carry on after this. */
 const IOS_DISMISS_FALLBACK_MS = 500;
 // Without these, an iPad in landscape would be turned to portrait while the tray is open.
 const ORIENTATIONS = ['portrait', 'portrait-upside-down', 'landscape'] as const;
-
-/** Whether the person has asked for less motion (Reduce Motion on iOS, Remove animations on Android). */
-function useReduceMotion(): boolean {
-  const [reduceMotion, setReduceMotion] = useState(false);
-  useEffect(() => {
-    let current = true;
-    AccessibilityInfo.isReduceMotionEnabled().then(
-      (enabled) => {
-        if (current) setReduceMotion(enabled);
-      },
-      // If the setting can't be read, keep the motion.
-      () => undefined,
-    );
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
-    return () => {
-      current = false;
-      subscription.remove();
-    };
-  }, []);
-  return reduceMotion;
-}
 
 /**
  * A bottom sheet over a dimmed scrim: the mobile replacement for popovers and menus. The sheet slides
@@ -111,18 +86,20 @@ export function Tray({ visible, onClose, onDismiss, accessibilityLabel, bottomIn
     setPresented(true);
   }, [visible, presented]);
 
-  // Slide in, from wherever the sheet is if it's reopened while leaving.
+  // Slide in (Spectrum's ease-out), from wherever the sheet is if it's reopened while leaving. The
+  // sheet and the scrim share one curve.
   useEffect(() => {
     if (!visible || !presented || !measured) return;
-    const animation = Animated.timing(progress, { toValue: 1, ...ENTER, useNativeDriver: true });
+    const animation = Animated.timing(progress, { toValue: 1, ...ENTER_MOTION, useNativeDriver: true });
     animation.start();
     return () => animation.stop();
   }, [visible, presented, measured, progress]);
 
-  // Close: slide out, then take the modal down. Reopening stops this, and the modal stays up.
+  // Close: slide out, sooner and with ease-in, then take the modal down. Reopening stops this, and
+  // the modal stays up.
   useEffect(() => {
     if (visible || !presented) return;
-    const animation = Animated.timing(progress, { toValue: 0, ...EXIT, useNativeDriver: true });
+    const animation = Animated.timing(progress, { toValue: 0, ...EXIT_MOTION, useNativeDriver: true });
     animation.start(({ finished }) => {
       if (!finished) return;
       awaitingDismiss.current = true;

@@ -59,6 +59,18 @@ describe('AnnouncementBanner', () => {
     expect(description?.textContent).toBe(office.excerpt);
   });
 
+  it('labels its kind with a neutral S2 badge, read before the title', () => {
+    renderComponent(<AnnouncementBanner {...office} onAcknowledge={() => {}} />);
+    const article = articleNamed(office.title);
+    const label = within(article).getByText('Announcement');
+    const badge = label.closest('[role="presentation"]');
+
+    expect(badge).not.toBeNull();
+    expect(article.querySelector('p')?.textContent).not.toBe('Announcement');
+    const heading = within(article).getByRole('heading', {level: 2});
+    expect(badge!.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('leaves the group out when there is none', () => {
     renderComponent(
       <AnnouncementBanner {...office} groupName={undefined} onAcknowledge={() => {}} />

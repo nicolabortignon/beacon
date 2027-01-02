@@ -1,6 +1,6 @@
-import { View, type StyleProp, type ViewStyle } from 'react-native';
+import type { StyleProp, ViewStyle } from 'react-native';
+import { BarFill, BarFrame } from './Bar';
 import { meterAccessibility, meterColors, meterFraction, meterThickness, meterValueText, type MeterSize, type MeterVariant } from './meterModel';
-import { Text } from './Text';
 import { useTheme } from './theme';
 
 export interface MeterProps {
@@ -24,7 +24,7 @@ export interface MeterProps {
  * Spectrum 2 style meter: how much of something there is, such as how many have acknowledged an
  * announcement ("12 of 40"). The label and the value sit above a rounded bar that fills from the
  * start edge. Screen readers hear it as one element with the label and the value in words. For work
- * in progress, use ProgressCircle instead.
+ * in progress, use ProgressBar or ProgressCircle instead.
  */
 export function Meter({ label, value, minValue = 0, maxValue = 100, valueLabel, variant = 'informative', size = 'M', style }: MeterProps) {
   const theme = useTheme();
@@ -32,24 +32,17 @@ export function Meter({ label, value, minValue = 0, maxValue = 100, valueLabel, 
   const valueText = meterValueText(fraction, valueLabel);
   const { track, fill } = meterColors(theme.colors, variant);
   const thickness = meterThickness(size);
-  const subdued = theme.colors.neutralSubduedContent;
   return (
-    <View
-      {...meterAccessibility({ label, value, minValue, maxValue, valueText })}
-      style={[{ alignSelf: 'stretch', minWidth: 48, maxWidth: 768, gap: theme.spacing[100] }, style]}
+    <BarFrame
+      accessibility={meterAccessibility({ label, value, minValue, maxValue, valueText })}
+      label={label}
+      valueText={valueText}
+      textColor={theme.colors.neutralSubduedContent}
+      thickness={thickness}
+      trackColor={track}
+      style={style}
     >
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: theme.spacing[200] }}>
-        <Text variant="ui" style={{ flexShrink: 1, color: subdued }}>
-          {label}
-        </Text>
-        {/* A value: Geist Mono 12, as Beacon's type rules have it. */}
-        <Text variant="meta" style={{ color: subdued }}>
-          {valueText}
-        </Text>
-      </View>
-      <View style={{ height: thickness, borderRadius: thickness / 2, backgroundColor: track, overflow: 'hidden' }}>
-        <View style={{ width: `${fraction * 100}%`, height: '100%', borderRadius: thickness / 2, backgroundColor: fill }} />
-      </View>
-    </View>
+      <BarFill fraction={fraction} color={fill} thickness={thickness} />
+    </BarFrame>
   );
 }

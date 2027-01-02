@@ -24,7 +24,7 @@ import {PostEditor} from '../composer';
 import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {forgetPost, postsApi, storePost} from '../lib/posts';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {BeaconMarkdown} from './BeaconMarkdown';
 import type {CommentTarget} from './engagement/comments/Comments';
@@ -315,7 +315,7 @@ function PostActions({
         not_found: 'It may have been deleted.'
       });
       const what = pinned ? 'The post wasn’t pinned' : 'The post wasn’t unpinned';
-      toast('negative', `${what}. ${reason}`);
+      toast('negative', `${what}. ${reason}`, tryAgain(error, () => pin.mutate(pinned)));
     }
   });
 
@@ -331,7 +331,8 @@ function PostActions({
         'negative',
         `The post wasn’t deleted. ${errorMessage(error, {
           not_found: 'It may have been deleted already.'
-        })}`
+        })}`,
+        tryAgain(error, () => remove.mutate())
       )
   });
 
