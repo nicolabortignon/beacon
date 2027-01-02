@@ -55,6 +55,12 @@ describe('commentActions', () => {
     expect(commentActions(comment({ canReply: true, canDelete: true }))).toEqual(['reply', 'copy', 'delete']);
     expect(commentActions(comment({ canReact: true, canEdit: true }))).toEqual(['react', 'copy', 'edit']);
   });
+
+  it('offers reporting it, before deleting, when the reader may report it', () => {
+    expect(commentActions(comment({ canReply: true, canDelete: true }), { mayReport: true })).toEqual(['reply', 'copy', 'report', 'delete']);
+    expect(commentActions(comment({ canReply: true, canDelete: true }), { mayReport: false })).toEqual(['reply', 'copy', 'delete']);
+    expect(commentActions(comment(), { mayReport: true })).toEqual(['copy', 'report']);
+  });
 });
 
 describe('pendingActions', () => {

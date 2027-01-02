@@ -269,13 +269,13 @@ Pure functions, exhaustively unit-tested:
 | Piece | Where | Shape |
 |---|---|---|
 | Report request | `apps/web/src/lib/reports.ts` | `useReport(target: ReportTarget)`: a mutation posting `CreateReportRequest` to `reportPath(target)`; resolves `{report, alreadyReported}` (`alreadyReported` when the answer is `200`) |
-| Report dialog | `apps/web/src/moderation/ReportDialog.tsx` | `ReportDialog({target, contentLabel, onClose})`, `contentLabel` `'post'` or `'comment'` for the title "Report this post?"; validation inline (`checkReportNote`, "Choose a reason"); errors in an `InlineAlert` (`404`: "This is no longer available."; `429`: the rate limit's wording; otherwise the shared error text) |
+| Report dialog | `apps/web/src/moderation/ReportDialog.tsx` | `ReportDialog({target, contentLabel, onClose})`, `contentLabel` `'post'` or `'comment'` for the title "Report this post?"; validation inline (`checkReportNote`, "Choose a reason."); errors in an `InlineAlert` (`404`: "This is no longer available."; `429`: the rate limit's wording; otherwise the shared error text) |
 | Queue data | `apps/web/src/lib/moderation.ts` | `useModerationOverview()` (refetch on window focus, `staleTime` 30 s), `useModerationCases(status)` (infinite, cursor pages), `useModerationCase(id)`, `useResolveCase(id, action)` with `action` `'dismiss'` or `'remove'` (updates the case in the cache, invalidates the list and the overview; `409 case_resolved` refetches the case and says "Someone else already resolved this") |
 | Routes | `apps/web/src/router.tsx` | `/moderation` and `/moderation/$caseId` under the shell; `/admin/reports` redirects to `/moderation` for owners and admins |
 | Shell | `apps/web/src/app/AppShell.tsx` | a "Reports" section shown when the overview's scope isn't `none`, with `openCases` as its badge |
 | Admin tab | `apps/web/src/routes/admin-people.tsx` (`AdminLayout`'s tab list) | "Reports" → `/moderation` (**Martin's file**, and Fomalhaut part 3 edits the same list: one line, whoever merges second adapts) |
 | Removed post | `apps/web/src/routes/post.tsx` | `410` with code `content_removed` renders `moderation/RemovedPost.tsx` instead of the error page |
-| Mobile report | `apps/mobile/src/components/moderation/ReportSheet.tsx`, `apps/mobile/src/lib/reports.ts` | the sheet (ui-native `RadioGroup` with `options={REPORT_REASON_OPTIONS}`, label "Why are you reporting this?", `errorMessage` "Choose a reason"; multiline `TextField` "Add details (optional)"); `useReport(target)` as on the web; toasts through the kit's `Toast` |
+| Mobile report | `apps/mobile/src/components/moderation/ReportSheet.tsx`, `apps/mobile/src/lib/reports.ts` | the sheet (ui-native `RadioGroup` with `options={REPORT_REASON_OPTIONS}`, label "Why are you reporting this?", `errorMessage` "Choose a reason."; multiline `TextField` "Add details (optional)"); `useReport(target)` as on the web; toasts through the kit's `Toast` |
 | Mobile removed post | `apps/mobile/src/app/posts/[id]` | `content_removed` shows the removed state |
 | Mock API | `apps/web/src/test/mockApi.ts` | handlers for the report endpoints and the moderation endpoints |
 
@@ -286,7 +286,7 @@ S2 components: `Dialog` + `RadioGroup`/`Radio` + `TextArea` + `ButtonGroup` (rep
 ### Tests (Vitest)
 
 - `lib/reports.ts`: the path per target, `201` vs `200`, errors passed through.
-- `ReportDialog`: reasons listed with their lines; "Report" without a reason says "Choose a reason" and focuses the group; a note over 500 characters or with bidi controls is refused with `checkReportNote`'s message; sending shows "Report sent"; a repeat shows "You've already reported this"; `404` and `429` show their text; Cancel and Escape close without sending; keyboard only.
+- `ReportDialog`: reasons listed with their lines; "Report" without a reason says "Choose a reason." and focuses the group; a note over 500 characters or with bidi controls is refused with `checkReportNote`'s message; sending shows "Report sent"; a repeat shows "You've already reported this"; `404` and `429` show their text; Cancel and Escape close without sending; keyboard only.
 - Menus: "Report…" shows on others' posts and comments and never on your own (`canReport`), next to the existing items.
 - Queue: the overview gates the nav item (scope `none` hides it; the badge caps at "99+"); the table's columns and labels for posts, comments, chat messages and secret groups; Open and Resolved; "Show more" loads the next cursor; empty states ("No open reports").
 - Case page: the snapshot renders Beacon Markdown as text (an HTML-looking body stays text); live states' labels; dismiss and remove send the note, close the dialog and show the resolution; `409` refetches and says so; a resolved case has no actions; "Open the post" only with `live.postId`.

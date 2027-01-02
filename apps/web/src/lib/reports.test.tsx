@@ -1,0 +1,92 @@
+import {CLIENT_HEADER, reportPath, type ReportTarget} from '@beacon/core';
+import {QueryClientProvider} from '@tanstack/react-query';
+import {act, renderHook} from '@testing-library/react';
+import type {ReactNode} from 'react';
+import {describe, expect, it} from 'vitest';
+import {conversationId, messageId} from '../test/chatFixtures';
+import {commentId} from '../test/engagementFixtures';
+import {postId} from '../test/fixtures';
+import {mockApi, problem, reportRoutes} from '../test/mockApi';
+import {reportFixture} from '../test/reportFixtures';
+import {ApiProblemError} from './http';
+import {createQueryClient} from './queryClient';
+import {reportsApi, useReport} from './reports';
+
+const targets: ReportTarget[] = [
+  {kind: 'post', id: postId(1)},
+  {kind: 'comment', id: commentId(2)},
+  {kind: 'message', conversationId: conversationId(3), id: messageId(4)}
+];
+
+describe('reportsApi.send', () => {
+  it.each(targets)('sends a report about a $kind to its own address', async target => {
+    const api = mockApi({routes: reportRoutes()});
+
+    const {report, alreadyReported} = await reportsApi.send(target, {
+      reason: 'harassment',
+      note: 'Keeps happening'
+    });
+
+    const [request] = api.requests;
+    expect(request?.method).toBe('POST');
+    expect(request?.path).toBe(`/api/v1${reportPath(target)}`);
+    expect(request?.headers.get(CLIENT_HEADER)).toBe('web');
+    expect(request?.body).toEqual({reason: 'harassment', note: 'Keeps happening'});
+    expect(report).toMatchObject({
+      contentKind: target.kind,
+      reason: 'harassment',
+      note: 'Keeps happening'
+    });
+    expect(alreadyReported).toBe(false);
+  });
+
+  it('says when the report had been made already (200), with that report', async () => {
+    mockApi({routes: reportRoutes()});
+    const target = targets[0]!;
+
+    const first = await reportsApi.send(target, {reason: 'spam'});
+    const again = await reportsApi.send(target, {reason: 'hate', note: 'Another go'});
+
+    expect(first.alreadyReported).toBe(false);
+    expect(again).toEqual({report: first.report, alreadyReported: true});
+  });
+
+  it('passes the server’s refusals through', async () => {
+    mockApi({
+      routes: {
+        'POST /api/v1/posts/:id/report': () => problem(404, 'not_found'),
+        'POST /api/v1/comments/:id/report': () =>
+          problem(429, 'rate_limited', {}, {'Retry-After': '600'})
+      }
+    });
+
+    const gone = await reportsApi.send(targets[0]!, {reason: 'spam'}).catch(error => error);
+    const limited = await reportsApi.send(targets[1]!, {reason: 'spam'}).catch(error => error);
+
+    expect(gone).toBeInstanceOf(ApiProblemError);
+    expect((gone as ApiProblemError).code).toBe('not_found');
+    expect((limited as ApiProblemError).code).toBe('rate_limited');
+    expect((limited as ApiProblemError).retryAfterSeconds).toBe(600);
+  });
+});
+
+describe('useReport', () => {
+  it('is a mutation resolving with the report and whether it was already made', async () => {
+    const report = reportFixture(1, {contentKind: 'comment'});
+    mockApi({
+      routes: {'POST /api/v1/comments/:id/report': () => Response.json(report, {status: 201})}
+    });
+    const queryClient = createQueryClient({maxRetries: 0});
+    const wrapper = ({children}: {children: ReactNode}) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const {result} = renderHook(() => useReport(targets[1]!), {wrapper});
+
+    let outcome: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      outcome = await result.current.mutateAsync({reason: 'spam'});
+    });
+
+    expect(outcome).toEqual({report, alreadyReported: false});
+  });
+});
