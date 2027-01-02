@@ -120,6 +120,24 @@ export interface RevokeOthersResponse {
   revoked: number;
 }
 
+/**
+ * `POST /me/password` (Hadar). The confirmation is the client's to check: the server takes the
+ * current password and the new one.
+ */
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+/**
+ * The password was changed: every other session ended. `token` is the session's new bearer
+ * token, for mobile clients only (the old one no longer works); web clients get a new cookie.
+ */
+export interface ChangePasswordResponse {
+  sessionsEnded: number;
+  token?: string;
+}
+
 /** `PATCH /users/me` */
 export type ProfileUpdate = Partial<
   Pick<User, 'displayName' | 'jobTitle' | 'department' | 'location' | 'pronouns' | 'bio' | 'timeZone'>

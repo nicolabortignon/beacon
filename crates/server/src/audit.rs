@@ -30,6 +30,14 @@ pub enum Action {
     UserDeactivated,
     /// An owner or admin reactivated someone.
     UserReactivated,
+    /// A person changed their own password (with how many of their other sessions ended).
+    UserPasswordChanged,
+    /// An owner or admin created a password reset link for someone. Names the person only: the
+    /// link is never recorded.
+    UserPasswordResetLinkCreated,
+    /// A person set a new password with a reset link (with who issued it and how many sessions
+    /// ended).
+    UserPasswordReset,
     GroupCreated,
     /// A group's settings changed (the details list the changed fields).
     GroupUpdated,
@@ -100,7 +108,7 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 43] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -110,6 +118,9 @@ impl Action {
         Self::UserRoleChanged,
         Self::UserDeactivated,
         Self::UserReactivated,
+        Self::UserPasswordChanged,
+        Self::UserPasswordResetLinkCreated,
+        Self::UserPasswordReset,
         Self::GroupCreated,
         Self::GroupUpdated,
         Self::GroupArchived,
@@ -163,7 +174,10 @@ impl Action {
             Self::UserUpdated
             | Self::UserRoleChanged
             | Self::UserDeactivated
-            | Self::UserReactivated => "user",
+            | Self::UserReactivated
+            | Self::UserPasswordChanged
+            | Self::UserPasswordResetLinkCreated
+            | Self::UserPasswordReset => "user",
             Self::GroupCreated
             | Self::GroupUpdated
             | Self::GroupArchived
@@ -202,6 +216,9 @@ impl Action {
             Self::UserRoleChanged => "user.role_changed",
             Self::UserDeactivated => "user.deactivated",
             Self::UserReactivated => "user.reactivated",
+            Self::UserPasswordChanged => "user.password_changed",
+            Self::UserPasswordResetLinkCreated => "user.password_reset_link_created",
+            Self::UserPasswordReset => "user.password_reset",
             Self::GroupCreated => "group.created",
             Self::GroupUpdated => "group.updated",
             Self::GroupArchived => "group.archived",

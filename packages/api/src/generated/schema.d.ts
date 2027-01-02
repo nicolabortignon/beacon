@@ -1636,6 +1636,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change your password
+         * @description Sets a new password, given the current one. Every other session of yours ends (their realtime
+         *     sockets close with `4001`, and they're answered `401 password_changed`), and so does any
+         *     password reset link issued for you. This session goes on with a new token: web clients get a
+         *     new session cookie, mobile clients the new token in the answer.
+         *
+         *     The current password is checked on every attempt: a wrong one is `422 validation_failed` on
+         *     `currentPassword`, listed with anything wrong with the new one. Failed attempts are limited to
+         *     10 in 15 minutes per person and 10 a minute per address.
+         */
+        post: operations["changeMyPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/preferences": {
         parameters: {
             query?: never;
@@ -2982,7 +3009,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.password_changed" | "user.password_reset_link_created" | "user.password_reset" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -3090,6 +3117,30 @@ export interface components {
         /** @description A new organisation role for someone. */
         ChangeOrgRoleRequest: {
             orgRole: components["schemas"]["OrgRole"];
+        };
+        /** @description Change your password. */
+        ChangePasswordRequest: {
+            /** Format: password */
+            currentPassword: string;
+            /**
+             * Format: password
+             * @description At least 12 characters; not your name, your email address or your organisation's name;
+             *     not a common password; not your current password.
+             */
+            newPassword: string;
+        };
+        /** @description The password was changed. */
+        ChangePasswordResponse: {
+            /**
+             * Format: int64
+             * @description How many other sessions (devices) were signed out.
+             */
+            sessionsEnded: number;
+            /**
+             * @description The session's new bearer token, for mobile clients only: the old one no longer works. Web
+             *     clients get a new session cookie instead.
+             */
+            token?: string;
         };
         /** @description Change a member's role. */
         ChangeRoleRequest: {
@@ -10542,6 +10593,66 @@ export interface operations {
             };
             /** @description `not_found`: no such notification of the caller's. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    changeMyPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangePasswordResponse"];
+                };
+            };
+            /** @description `unauthorized` or `password_changed`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a cookie request without `X-Beacon-Client: web`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` (the current password is wrong, or the request is malformed) or `weak_password` (only the new password is refused). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

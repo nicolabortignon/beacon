@@ -116,10 +116,23 @@ pub(crate) async fn login(
     let (true, Some(found)) = (matches, found) else {
         return Err(ApiError::InvalidCredentials);
     };
-    state.rate_limiter().forgive(&attempt);
 
-    let mut conn = db.acquire().await?;
-    let token = session::create(&mut conn, found.user.id, request.client, &meta).await?;
+    let mut tx = db.begin().await?;
+    // The password may have changed (or been reset) while it was being verified: the session is
+    // only made with the password that's current, held so no change can commit before it. A
+    // change that was waiting then ends this session with the others.
+    let current: Option<String> = sqlx::query_scalar(
+        "select password_hash from password_credentials where user_id = $1 for share",
+    )
+    .bind(found.user.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if current.as_deref() != Some(found.password_hash.as_str()) {
+        return Err(ApiError::InvalidCredentials);
+    }
+    state.rate_limiter().forgive(&attempt);
+    let token = session::create(&mut tx, found.user.id, request.client, &meta).await?;
+    tx.commit().await?;
     Ok(session::signed_in(
         StatusCode::OK,
         found.user,

@@ -23,7 +23,7 @@ use crate::realtime::RealtimeMessage;
     tags(
         (name = "system", description = "Liveness, readiness and build identity."),
         (name = "setup", description = "First-run setup, and what anyone may see of the organisation before signing in: its name and its logo."),
-        (name = "auth", description = "Signing in and out."),
+        (name = "auth", description = "Signing in and out, changing your password, and password reset links."),
         (name = "sessions", description = "The caller's signed-in devices."),
         (name = "preferences", description = "The caller's own settings, such as the colour theme."),
         (name = "people", description = "Profiles and the people directory."),

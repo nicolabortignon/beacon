@@ -37,6 +37,8 @@ export type AccountsMatchTheContract = [
   Expect<Same<Accounts.SessionResponse, Schemas['SessionResponse']>>,
   Expect<Same<Accounts.SessionList, Schemas['SessionList']>>,
   Expect<Same<Accounts.RevokeOthersResponse, Schemas['RevokeOthersResponse']>>,
+  Expect<Same<Accounts.ChangePasswordRequest, Schemas['ChangePasswordRequest']>>,
+  Expect<Same<Accounts.ChangePasswordResponse, Schemas['ChangePasswordResponse']>>,
   Expect<Same<Accounts.ProfileUpdate, Schemas['ProfileUpdate']>>,
   Expect<Same<Accounts.Theme, Schemas['Theme']>>,
   Expect<Same<Accounts.Preferences, Schemas['Preferences']>>,

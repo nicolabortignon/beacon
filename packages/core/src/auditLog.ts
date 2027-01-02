@@ -20,6 +20,10 @@ export type AuditAction =
   | 'user.role_changed'
   | 'user.deactivated'
   | 'user.reactivated'
+  // Hadar: password change and reset links
+  | 'user.password_changed'
+  | 'user.password_reset_link_created'
+  | 'user.password_reset'
   | 'group.created'
   | 'group.updated'
   | 'group.archived'
@@ -66,6 +70,9 @@ export const AUDIT_ACTIONS = [
   'user.role_changed',
   'user.deactivated',
   'user.reactivated',
+  'user.password_changed',
+  'user.password_reset_link_created',
+  'user.password_reset',
   'group.created',
   'group.updated',
   'group.archived',

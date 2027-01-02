@@ -19,7 +19,7 @@ pub use problem::{ApiError, ErrorCode, FieldError, Problem};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::auth::{csrf, handlers as auth, session};
+use crate::auth::{csrf, handlers as auth, password_change, session};
 use crate::chat::{self, members as chat_members, messages as chat_messages};
 use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
@@ -71,6 +71,7 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::list_sessions))
         .routes(routes!(auth::revoke_session))
         .routes(routes!(auth::revoke_other_sessions))
+        .routes(routes!(password_change::change))
         .routes(routes!(preferences::get, preferences::update))
         .routes(routes!(users::update_me))
         .routes(routes!(users::list))

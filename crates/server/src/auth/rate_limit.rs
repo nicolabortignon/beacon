@@ -7,7 +7,8 @@
 //! against every (limit, key) it carries, each over its own sliding window. Limits are per server
 //! process, which is fine for one replica.
 //!
-//! Sign-in counts failures only (a successful attempt is forgiven). Each address gets 10
+//! Sign-in and password changes count failures only (a successful attempt is forgiven). For
+//! sign-in, each address gets 10
 //! failures a minute. Each email gets 50 failures in 15 minutes, but that cap only holds back
 //! addresses that have themselves failed on the email in that time, so guessing someone's
 //! password can't lock them out of their own device.
@@ -41,6 +42,15 @@ pub enum Limit {
     /// `GET /invites/{token}/preview`, per IP address: 30 a minute. Unauthenticated, and each
     /// one looks a token up.
     InvitePreview,
+    /// Failed attempts to change one person's password (`POST /me/password`): 10 in 15 minutes.
+    /// Every attempt verifies the current password, so each failure is a guess at it.
+    PasswordChange,
+    /// Failed password changes from one address (IPv4, or IPv6 /64): 10 a minute, as sign-in.
+    PasswordChangePerIp,
+    /// `GET /password-resets/{token}/preview`, per IP address: 30 a minute.
+    PasswordResetPreview,
+    /// `POST /password-resets/{token}/complete`, per IP address and per link: 10 a minute.
+    PasswordReset,
     /// Posts, comments and groups created by one person, together: 20 a minute.
     Create,
     /// Reactions, poll votes and announcement acknowledgements by one person: 120 a minute.
@@ -106,7 +116,11 @@ pub enum Limit {
 impl Limit {
     pub(crate) fn allowed(self) -> usize {
         match self {
-            Self::LoginPerIp | Self::InviteAccept => 10,
+            Self::LoginPerIp
+            | Self::InviteAccept
+            | Self::PasswordChange
+            | Self::PasswordChangePerIp
+            | Self::PasswordReset => 10,
             Self::LoginPerAccount => 50,
             Self::LoginFailedHere => usize::MAX,
             Self::Setup => 5,
@@ -125,14 +139,15 @@ impl Limit {
             | Self::Upload
             | Self::LinkPreview
             | Self::ImportPreview
-            | Self::InvitePreview => 30,
+            | Self::InvitePreview
+            | Self::PasswordResetPreview => 30,
             Self::Announce | Self::ImportPeople => 10,
         }
     }
 
     fn window(self) -> Duration {
         match self {
-            Self::LoginPerAccount | Self::LoginFailedHere => 15 * MINUTE,
+            Self::LoginPerAccount | Self::LoginFailedHere | Self::PasswordChange => 15 * MINUTE,
             Self::Announce | Self::Report | Self::ImportPeople => 60 * MINUTE,
             _ => MINUTE,
         }

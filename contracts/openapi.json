@@ -7490,6 +7490,86 @@
         ]
       }
     },
+    "/api/v1/me/password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change your password",
+        "description": "Sets a new password, given the current one. Every other session of yours ends (their realtime\nsockets close with `4001`, and they're answered `401 password_changed`), and so does any\npassword reset link issued for you. This session goes on with a new token: web clients get a\nnew session cookie, mobile clients the new token in the answer.\n\nThe current password is checked on every attempt: a wrong one is `422 validation_failed` on\n`currentPassword`, listed with anything wrong with the new one. Failed attempts are limited to\n10 in 15 minutes per person and 10 a minute per address.",
+        "operationId": "changeMyPassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangePasswordResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` or `password_changed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a cookie request without `X-Beacon-Client: web`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` (the current password is wrong, or the request is malformed) or `weak_password` (only the new password is refused).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/preferences": {
       "get": {
         "tags": [
@@ -12521,6 +12601,9 @@
           "user.role_changed",
           "user.deactivated",
           "user.reactivated",
+          "user.password_changed",
+          "user.password_reset_link_created",
+          "user.password_reset",
           "group.created",
           "group.updated",
           "group.archived",
@@ -12811,6 +12894,45 @@
           }
         },
         "additionalProperties": false
+      },
+      "ChangePasswordRequest": {
+        "type": "object",
+        "description": "Change your password.",
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ],
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "format": "password"
+          },
+          "newPassword": {
+            "type": "string",
+            "format": "password",
+            "description": "At least 12 characters; not your name, your email address or your organisation's name;\nnot a common password; not your current password."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangePasswordResponse": {
+        "type": "object",
+        "description": "The password was changed.",
+        "required": [
+          "sessionsEnded"
+        ],
+        "properties": {
+          "sessionsEnded": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many other sessions (devices) were signed out.",
+            "minimum": 0
+          },
+          "token": {
+            "type": "string",
+            "description": "The session's new bearer token, for mobile clients only: the old one no longer works. Web\nclients get a new session cookie instead."
+          }
+        }
       },
       "ChangeRoleRequest": {
         "type": "object",
@@ -18202,7 +18324,7 @@
     },
     {
       "name": "auth",
-      "description": "Signing in and out."
+      "description": "Signing in and out, changing your password, and password reset links."
     },
     {
       "name": "sessions",
