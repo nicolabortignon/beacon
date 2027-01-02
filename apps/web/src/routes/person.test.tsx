@@ -61,7 +61,7 @@ describe('person page', () => {
     );
     expect(within(heading).getByRole('status').textContent).toBe('Loading profile…');
     expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(document.title).toBe('Profile · Beacon');
+    expect(document.title).toBe('Profile · Northwind');
 
     arrive();
 
