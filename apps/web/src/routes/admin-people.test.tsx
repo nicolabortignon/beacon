@@ -759,35 +759,50 @@ describe('admin: people, across the page', () => {
     );
   });
 
-  it('gives the extra width to names and email addresses, not to the short columns', async () => {
+  it('gives the extra width to names first, then addresses, not to the short columns', async () => {
     const wide = columnWidths(await tableAt(1440, 1120));
 
-    // Names and addresses take the extra width.
-    expect(wide.Name).toBeGreaterThanOrEqual(200);
-    expect(wide.Email).toBeGreaterThanOrEqual(200);
-    // Job title and Department share what's left, alike.
-    expect(wide['Job title']).toBeGreaterThanOrEqual(100);
-    expect(Math.abs(wide['Job title']! - wide.Department!)).toBeLessThanOrEqual(1);
-    // Role, Status and Last active hold their words, and no more; Actions its menu.
-    expect(wide.Role).toBeLessThanOrEqual(112);
-    expect(wide.Status).toBeLessThanOrEqual(136);
+    // Names take the most (layout rule 9), then addresses, then job titles and departments.
+    expect(wide.Name).toBeGreaterThanOrEqual(240);
+    expect(wide.Name).toBeGreaterThan(wide.Email!);
+    expect(wide.Email).toBeGreaterThanOrEqual(160);
+    expect(wide.Email).toBeGreaterThan(wide['Job title']!);
+    // Role, Status and Last active hold their words, and no more; Actions its menu and header.
+    expect(wide.Role).toBe(85);
+    expect(wide.Status).toBeLessThanOrEqual(128);
     expect(wide['Last active']).toBeLessThanOrEqual(136);
-    expect(wide.Actions).toBe(84);
+    expect(wide.Actions).toBe(87);
     expect(total(wide)).toBe(1120);
   });
 
   it('still keeps the short columns short on the widest screens', async () => {
     const widest = columnWidths(await tableAt(1920, 1600));
 
-    expect(widest.Role).toBe(112);
-    expect(widest.Status).toBe(136);
+    expect(widest.Role).toBe(85);
+    expect(widest.Status).toBe(128);
     expect(widest['Last active']).toBe(136);
-    expect(widest.Actions).toBe(84);
-    // Names and addresses take twice the share of job titles and departments.
-    expect(Math.abs(widest.Email! - widest.Name!)).toBeLessThanOrEqual(1);
-    expect(widest.Name).toBeGreaterThan(1.5 * widest['Job title']!);
+    expect(widest.Actions).toBe(87);
+    // Names take half as much again as addresses, and three times job titles and departments.
+    expect(widest.Name).toBeGreaterThan(1.4 * widest.Email!);
+    expect(widest.Name).toBeGreaterThan(2.5 * widest['Job title']!);
     expect(widest['Job title']).toBeGreaterThan(160);
     expect(total(widest)).toBe(1600);
+  });
+
+  it('keeps names longest and every header whole at 1280, where each column is at its least', async () => {
+    // The least widths fit 926px (1280 beside a classic scrollbar). Names with a Sample badge get
+    // the most; the headers (Switzer 14px bold: "Department" 85px, "Actions" 55px) and the short
+    // columns' words fit whole; addresses give way first, cut short and whole on hover.
+    const widths = columnWidths(await tableAt(1280, 926));
+
+    expect(widths.Name).toBeGreaterThanOrEqual(176);
+    expect(widths.Department).toBeGreaterThanOrEqual(118);
+    expect(widths['Job title']).toBeGreaterThanOrEqual(88);
+    expect(widths.Actions).toBe(87);
+    expect(widths.Role).toBe(85);
+    expect(widths.Status).toBeGreaterThanOrEqual(120);
+    expect(widths['Last active']).toBeGreaterThanOrEqual(128);
+    expect(total(widths)).toBe(926);
   });
 
   it.each([
@@ -808,12 +823,14 @@ describe('admin: people, across the page', () => {
     // Each column at its least width, wider than the table's region: the table scrolls sideways
     // by itself (its region has no minimum width), never the page.
     const widths = columnWidths(table);
-    expect(widths.Name).toBe(160);
-    expect(widths.Email).toBe(168);
+    // S2 makes the table a pixel wider than its columns' least widths; names take it.
+    expect(widths.Name).toBeGreaterThanOrEqual(176);
+    expect(widths.Name).toBeLessThanOrEqual(177);
+    expect(widths.Email).toBe(124);
     // S2 draws only the columns inside the window, so the table's own width is the measure: at
-    // least every column's least width, 924px.
+    // least every column's least width, 926px.
     const tableWidth = parseFloat((table.firstElementChild as HTMLElement).style.width);
-    expect(tableWidth).toBeGreaterThanOrEqual(924);
+    expect(tableWidth).toBeGreaterThanOrEqual(926);
     expect(tableWidth).toBeGreaterThan(704);
   });
 

@@ -184,7 +184,7 @@ const pageActions = style({display: 'flex', flexWrap: 'wrap', gap: 12});
 const readable = style({...measure()});
 
 // The table scrolls sideways inside its own region when its columns need more than the page has
-// (at 1024px and on phones), never the page. Its columns' least widths (924px) are more than the
+// (at 1024px and on phones), never the page. Its columns' least widths (926px) are more than the
 // 704px inside the page's padding at 1024px (688px beside a classic scrollbar), and
 // the table once pushed into that padding rather than scrolling. Inline-size containment keeps the
 // region's width from depending on the table's, whatever sizes the boxes around it.
@@ -320,38 +320,40 @@ export function AdminPeoplePage() {
             styles={tableHeight(items.length)}
             overflowMode="truncate"
             loadingState={people.isPending ? 'loading' : 'idle'}>
-            {/* The extra width goes to names and addresses (twice the share of job titles and
-                departments). The least widths add up to 924px, so every column shows from 1280px
-                (944px of page beside the frame's end margin, 927px beside a classic scrollbar;
-                Martin, 2027-01-02: the table fits at 1280 rather than scroll there). A name then
-                has 160px, an address 168px: a long one ends in an ellipsis, shown whole on hover
-                (`title`) and whole in the row's accessible name; from 1440px they have 200px and
-                more. Role, Status and Last active keep room for their usual words ("Member",
-                "Link expired", "3 days ago") and no more, and Actions its menu and header; at
-                1024px (704px) the table scrolls sideways inside its region. */}
+            {/* The least widths add up to 926px, so every column shows from 1280px (944px of page
+                beside the frame's end margin, 927px beside a classic scrollbar; Martin,
+                2027-01-02: the table fits at 1280 rather than scroll there), where each column is
+                at its least. Names get the most (layout rule 9): 176px, of which a Sample badge
+                takes 68 in a sample organisation. The headers fit whole (Switzer 14px bold:
+                "Department" 85px, "Actions" 55px, each with 32px of padding), and Role, Status
+                and Last active hold their words ("Member", "Deactivated", "5 minutes ago").
+                Addresses give way first: 124px, cut short with an ellipsis, whole on hover
+                (`title`) and in the row's accessible name. The extra width on wider pages goes
+                to names (three shares), then addresses (two), then job titles and departments;
+                Role and Actions keep their widths, Status and Last active stop at a width that
+                holds their longest. At 1024px (704px) the table scrolls sideways inside its
+                region. */}
             <TableHeader>
-              <Column isRowHeader minWidth={160} defaultWidth="2fr">
+              <Column isRowHeader minWidth={176} defaultWidth="3fr">
                 Name
               </Column>
-              <Column minWidth={168} defaultWidth="2fr">
+              <Column minWidth={124} defaultWidth="2fr">
                 Email
               </Column>
               <Column minWidth={88} defaultWidth="1fr">
                 Job title
               </Column>
-              <Column minWidth={88} defaultWidth="1fr">
+              <Column minWidth={118} defaultWidth="1fr">
                 Department
               </Column>
-              <Column minWidth={88} maxWidth={112}>
-                Role
-              </Column>
-              <Column minWidth={120} maxWidth={136}>
+              <Column width={85}>Role</Column>
+              <Column minWidth={120} maxWidth={128}>
                 Status
               </Column>
               <Column minWidth={128} maxWidth={136}>
                 Last active
               </Column>
-              <Column width={84} align="end">
+              <Column width={87} align="end">
                 Actions
               </Column>
             </TableHeader>
