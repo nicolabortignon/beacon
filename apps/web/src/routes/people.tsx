@@ -7,8 +7,6 @@ import {
 import {
   Button,
   ButtonGroup,
-  CardView,
-  Collection,
   Content,
   Heading,
   IllustratedMessage,
@@ -18,7 +16,6 @@ import {
   Picker,
   PickerItem,
   SearchField,
-  SkeletonCollection,
   Tab,
   Tag,
   TagGroup,
@@ -52,6 +49,7 @@ import {useAnnounceResults} from '../lib/useAnnounceResults';
 import {useShowMore} from '../lib/useShowMore';
 import {OrgChart} from '../people/OrgChart';
 import {announce} from '../ui/announce';
+import {CardGrid, cardByKey} from '../ui/CardGrid';
 import {measure} from '../ui/layout' with {type: 'macro'};
 import {PersonAvatar} from '../ui/PersonAvatar';
 import {useMediaQuery} from '../ui/useMediaQuery';
@@ -169,7 +167,14 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
   const directory = useInfiniteQuery(directoryQuery(q, filters));
   const people = directory.data?.pages.flatMap(result => result.items) ?? [];
   const area = useRef<HTMLDivElement>(null);
-  const {showMore, controls} = useShowMore(directory, people, area);
+  // From 1024px the directory is cards, below it a list (PeopleList).
+  const isWide = useMediaQuery(WIDE_FRAME, true);
+  const {showMore, controls} = useShowMore(
+    directory,
+    people,
+    area,
+    isWide ? cardByKey : undefined
+  );
   // The choices load beside the people, never before them: while they load, or if they fail, the
   // pickers say so and the list stays as it is. A failure never disables the pickers, whose trigger
   // may have focus: they still offer everyone and the value in use.
@@ -280,6 +285,7 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
         </IllustratedMessage>
       ) : (
         <PeopleList
+          isWide={isWide}
           label={directoryLabel(q, shown)}
           items={people}
           loadingState={directory.isPending ? 'loading' : 'idle'}
@@ -439,51 +445,44 @@ interface PeopleListProps {
  * People, each a link to their profile: from 1024px a grid of cards, below it a list. Either is as
  * tall as its items, with no `onLoadMore`: more people come from "Show more people" under it.
  */
-function PeopleList(props: PeopleListProps) {
-  const isWide = useMediaQuery(WIDE_FRAME, true);
+function PeopleList({isWide, ...props}: PeopleListProps & {isWide: boolean}) {
   return isWide ? <PeopleCards {...props} /> : <PeopleRows {...props} />;
 }
 
 /**
- * People as S2 user cards (`CardView`, a React Aria grid: one tab stop, arrow keys across and
- * down, Enter opens a card), as many across as fit, no selection: each person's face (their photo
- * or initials, at the card's avatar size), name and role. While loading, S2's placeholder cards,
- * so the empty state doesn't flash before the first page.
+ * People as S2 user cards in a `CardGrid`, as many across as fit: each person's face (their photo
+ * or initials, at the card's avatar size), name and role, the whole card a link to their profile.
+ * Not S2's `CardView`, which guessed the height of the cards out of the window's reach, so the page
+ * changed height as it scrolled (see `ui/CardGrid.tsx`). While loading, S2's placeholder cards, so
+ * the empty state doesn't flash before the first page.
  */
 function PeopleCards({label, items, loadingState, emptyState}: PeopleListProps) {
   return (
-    <CardView
+    <CardGrid
       aria-label={label}
-      layout="grid"
-      size="L"
-      loadingState={loadingState}
-      renderEmptyState={() => emptyState}>
-      <Collection items={items}>
-        {person => (
-          <UserCard id={person.id} textValue={person.displayName} href={personHref(person.id)}>
-            <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} />
-            <Content>
-              <Text slot="title">{person.displayName}</Text>
-              {roleLine(person) && <Text slot="description">{roleLine(person)}</Text>}
-            </Content>
-          </UserCard>
-        )}
-      </Collection>
-      {loadingState === 'loading' && (
-        <SkeletonCollection>
-          {() => (
-            <UserCard>
-              {/* A grey circle where the person's face will be. */}
-              <PersonAvatar name="" photo={null} />
-              <Content>
-                <Text slot="title">Their full name</Text>
-                <Text slot="description">Job title · Department</Text>
-              </Content>
-            </UserCard>
-          )}
-        </SkeletonCollection>
+      items={items}
+      isLoading={loadingState === 'loading'}
+      emptyState={emptyState}
+      placeholder={
+        <UserCard>
+          {/* A grey circle where the person's face will be. */}
+          <PersonAvatar name="" photo={null} />
+          <Content>
+            <Text slot="title">Their full name</Text>
+            <Text slot="description">Job title · Department</Text>
+          </Content>
+        </UserCard>
+      }>
+      {person => (
+        <UserCard href={personHref(person.id)}>
+          <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} />
+          <Content>
+            <Text slot="title">{person.displayName}</Text>
+            {roleLine(person) && <Text slot="description">{roleLine(person)}</Text>}
+          </Content>
+        </UserCard>
       )}
-    </CardView>
+    </CardGrid>
   );
 }
 

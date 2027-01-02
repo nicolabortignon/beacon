@@ -143,7 +143,7 @@ describe('People tabs', () => {
         'GET /api/v1/users': () => json({items: [summaryOf(owner)], nextCursor: null})
       }
     });
-    await screen.findByRole('grid', {name: 'People'});
+    await screen.findByRole('list', {name: 'People'});
     expect(screen.getByRole('tab', {name: 'Directory'}).getAttribute('aria-selected')).toBe('true');
 
     await user.click(screen.getByRole('tab', {name: 'Org chart'}));
@@ -154,7 +154,7 @@ describe('People tabs', () => {
     expect(screen.queryByRole('searchbox', {name: 'Search people'})).toBeNull();
 
     await user.click(screen.getByRole('tab', {name: 'Directory'}));
-    expect(await screen.findByRole('grid', {name: 'People'})).toBeDefined();
+    expect(await screen.findByRole('list', {name: 'People'})).toBeDefined();
     expect(router.state.location.search).toEqual({});
   });
 });

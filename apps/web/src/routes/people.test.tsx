@@ -1,7 +1,6 @@
 import type {UserSummary} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {giveElementsASize, removeElementSizes} from '../test/elementSize';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {lastAnnouncement} from '../test/announcements';
 import {admin, colleagues, member, owner, profileOf, summaryOf} from '../test/fixtures';
 import {
@@ -309,18 +308,13 @@ describe('people directory', () => {
 describe('people directory on wide screens', () => {
   beforeEach(() => {
     setScreenWidth(1024);
-    // S2's CardView lays its cards out from its own width, which jsdom doesn't have.
-    giveElementsASize();
   });
-  afterEach(removeElementSizes);
 
-  /** The cards in S2's CardView named `name`, once `first` is among them. */
+  /** The directory's cards, a list named `name` of links, once `first` is among them. */
   async function cards(name: string, first: RegExp) {
-    const grid = await screen.findByRole('grid', {name});
-    await within(grid).findByRole('row', {name: first});
-    // A grid of cards (React Aria's grid layout, with arrow keys both ways), not a list.
-    expect(grid.dataset.layout).toBe('grid');
-    return {grid, rows: within(grid).getAllByRole('row')};
+    const list = await screen.findByRole('list', {name});
+    await within(list).findByRole('link', {name: first});
+    return {list, cards: within(list).getAllByRole('link')};
   }
 
   it('shows people as cards, each a link with their face, name and role', async () => {
@@ -328,41 +322,56 @@ describe('people directory on wide screens', () => {
       'GET /api/v1/users': () => page([withPhoto(summaryOf(owner)), summaryOf(member)])
     });
 
-    const {rows} = await cards('People', /Theo Mensah/);
-    expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
-      'Maya Lindqvist',
-      'Theo Mensah'
+    const {list, cards: links} = await cards('People', /Theo Mensah/);
+    // Named by the name and role, which browsers set apart (jsdom has no CSS to): the face is
+    // decorative.
+    expect(links).toEqual([
+      within(list).getByRole('link', {
+        name: /^Maya Lindqvist\s?Chief Operating Officer · Operations$/
+      }),
+      within(list).getByRole('link', {name: /^Theo Mensah\s?Software Engineer · Engineering$/})
     ]);
-    expect(rows.map(row => row.getAttribute('data-href'))).toEqual([
+    expect(links.map(card => card.getAttribute('href'))).toEqual([
       `/people/${owner.id}`,
       `/people/${member.id}`
     ]);
-    expect(within(rows[0]!).getByText('Maya Lindqvist')).toBeDefined();
-    expect(within(rows[0]!).getByText('Chief Operating Officer · Operations')).toBeDefined();
-    expect(within(rows[1]!).getByText('Software Engineer · Engineering')).toBeDefined();
-    // Their photo, or their initials in their colour: decorative, as the name is beside it.
-    expect(rows[0]!.querySelector('img')?.getAttribute('src')).toBe(personPhoto().thumb);
-    expect(rows[1]!.querySelector('[data-hue]')?.textContent).toBe('TM');
-    expect(rows[1]!.querySelector('[data-hue]')?.getAttribute('aria-hidden')).toBe('true');
+    // Their photo, or their initials in their colour.
+    expect(links[0]!.querySelector('img')?.getAttribute('src')).toBe(personPhoto().thumb);
+    expect(links[1]!.querySelector('[data-hue]')?.textContent).toBe('TM');
+    expect(links[1]!.querySelector('[data-hue]')?.getAttribute('aria-hidden')).toBe('true');
   });
 
-  it('moves between cards with the arrow keys, and opens one with Enter', async () => {
+  it('lays a page of cards out as tall as they are from the start, not from a guess', async () => {
+    renderPeople('/people', {'GET /api/v1/users': () => page(colleagues(24, 100), 'page-2')});
+
+    const {list, cards: links} = await cards('People', /Colleague 100/);
+    // Every card on the page is drawn at once, in the page's flow, whatever the window's height.
+    expect(links).toHaveLength(24);
+    // Nothing sizes or places them from an estimate. S2's CardView drew only the cards within a
+    // window's height and guessed the rest at its card size's square (332px at 1024, against about
+    // 190 drawn), so the page was 1,022px too tall, and "Show more people" and the footer moved
+    // up as the window scrolled.
+    expect(list.querySelector('[style*="height"]')).toBeNull();
+    expect(list.getAttribute('style')).toBeNull();
+  });
+
+  it('moves from card to card with Tab, and opens one with Enter', async () => {
     const {user, router} = renderPeople('/people', {
       'GET /api/v1/users': () => page([summaryOf(owner), summaryOf(member)]),
       'GET /api/v1/users/:id': () => json(profileOf(member, {manager: owner}))
     });
-    const {rows} = await cards('People', /Theo Mensah/);
+    const {cards: links} = await cards('People', /Theo Mensah/);
     screen.getByRole('searchbox', {name: 'Search people'}).focus();
 
-    // From the search field past the two filters into the grid: one stop for all its cards.
+    // From the search field past the two filters, then each card in turn: links, in reading order.
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole('button', {name: /Department$/}));
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole('button', {name: /Location$/}));
     await user.tab();
-    expect(document.activeElement).toBe(rows[0]);
-    await user.keyboard('{ArrowRight}');
-    expect(document.activeElement).toBe(rows[1]);
+    expect(document.activeElement).toBe(links[0]);
+    await user.tab();
+    expect(document.activeElement).toBe(links[1]);
     await user.keyboard('{Enter}');
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
@@ -371,18 +380,20 @@ describe('people directory on wide screens', () => {
 
   it('shows more people under the cards, with focus on the first new one', async () => {
     const {user, api} = renderPeople('/people', {'GET /api/v1/users': threePages});
-    const {grid} = await cards('People', /Colleague 124/);
+    const {list} = await cards('People', /Colleague 124/);
 
     await user.click(screen.getByRole('button', {name: 'Show more people'}));
 
-    const first = await within(grid).findByRole('row', {name: /Colleague 125/});
-    expect(within(grid).getAllByRole('row').map(row => row.getAttribute('data-key'))).toEqual(
-      colleagues(50, 100).map(person => person.id)
-    );
+    const first = await within(list).findByRole('link', {name: /Colleague 125/});
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map(card => card.getAttribute('href'))
+    ).toEqual(colleagues(50, 100).map(person => `/people/${person.id}`));
     expect(api.calls('GET /api/v1/users')[1]?.url.searchParams.get('cursor')).toBe('page-2');
     await waitFor(() => expect(document.activeElement).toBe(first));
     const more = screen.getByRole('button', {name: 'Show more people'});
-    expect(grid.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(list.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('says so when nobody is in the directory, not while it loads', async () => {
@@ -395,13 +406,17 @@ describe('people directory on wide screens', () => {
       }
     });
 
-    expect(await screen.findByRole('grid', {name: 'People'})).toBeDefined();
+    // Placeholder cards while it loads, which screen readers skip.
+    const list = await screen.findByRole('list', {name: 'People'});
+    expect(list.getAttribute('aria-busy')).toBe('true');
+    expect(within(list).queryAllByRole('listitem')).toHaveLength(0);
     await settle();
     expect(screen.queryByRole('heading', {name: 'No one’s here yet'})).toBeNull();
 
     answer();
 
     expect(await screen.findByRole('heading', {name: 'No one’s here yet'})).toBeDefined();
+    expect(screen.queryByRole('list', {name: 'People'})).toBeNull();
   });
 
   it('says when nobody matches the search', async () => {
@@ -417,8 +432,10 @@ describe('people directory on wide screens', () => {
 
     display.resize(390);
 
+    // S2's ListView: a grid of rows, one column.
     const list = await screen.findByRole('grid', {name: 'People'});
-    await waitFor(() => expect(list.dataset.layout).not.toBe('grid'));
+    expect(list.dataset.layout).not.toBe('grid');
+    expect(screen.queryByRole('list', {name: 'People'})).toBeNull();
     // Their initials (decorative, so not read out), name and role.
     const theo = within(list).getByRole('row', {
       name: 'Theo Mensah Software Engineer · Engineering'
@@ -427,9 +444,8 @@ describe('people directory on wide screens', () => {
 
     display.resize(1024);
 
-    await waitFor(() =>
-      expect(screen.getByRole('grid', {name: 'People'}).dataset.layout).toBe('grid')
-    );
+    await cards('People', /Theo Mensah/);
+    expect(screen.queryByRole('grid', {name: 'People'})).toBeNull();
   });
 
   it('spans the page, with one heading, on both tabs', async () => {
@@ -968,26 +984,19 @@ describe('directory filters', () => {
 
   it('filters the cards from 1024px too', async () => {
     setScreenWidth(1024);
-    giveElementsASize();
-    try {
-      const {user, router} = renderFiltered('/people');
-      const grid = await screen.findByRole('grid', {name: 'People'});
-      await within(grid).findByRole('row', {name: /Maya Lindqvist/});
-      expect(grid.dataset.layout).toBe('grid');
+    const {user, router} = renderFiltered('/people');
+    const all = await screen.findByRole('list', {name: 'People'});
+    await within(all).findByRole('link', {name: /Maya Lindqvist/});
 
-      await choose(user, 'Department', 'Engines');
+    await choose(user, 'Department', 'Engines');
 
-      const cards = await screen.findByRole('grid', {name: 'People in Engines'});
-      expect(cards.dataset.layout).toBe('grid');
-      await within(cards).findByRole('row', {name: /Theo Mensah/});
-      expect(router.state.location.search).toEqual({department: 'Engines'});
+    const cards = await screen.findByRole('list', {name: 'People in Engines'});
+    await within(cards).findByRole('link', {name: /Theo Mensah/});
+    expect(router.state.location.search).toEqual({department: 'Engines'});
 
-      await user.click(screen.getByRole('button', {name: 'Clear filters'}));
+    await user.click(screen.getByRole('button', {name: 'Clear filters'}));
 
-      expect(await screen.findByRole('grid', {name: 'People'})).toBeDefined();
-      expect(document.activeElement).toBe(searchField());
-    } finally {
-      removeElementSizes();
-    }
+    expect(await screen.findByRole('list', {name: 'People'})).toBeDefined();
+    expect(document.activeElement).toBe(searchField());
   });
 });
