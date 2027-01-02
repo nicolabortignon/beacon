@@ -60,8 +60,16 @@ export interface ThreadActions {
   /** What ChatComposer takes for its reply and edit modes. */
   composer: Pick<
     ChatComposerProps,
-    'replyingTo' | 'onCancelReply' | 'editing' | 'onSaveEdit' | 'onCancelEdit' | 'onEditLast'
+    | 'replyingTo'
+    | 'onCancelReply'
+    | 'editing'
+    | 'onSaveEdit'
+    | 'onCancelEdit'
+    | 'onEditChanged'
+    | 'onEditLast'
   >;
+  /** An edit whose text differs from the message's and isn't being saved: leaving asks first. */
+  hasUnsavedEdit: boolean;
   /** The quote of the message being answered, for the message being sent. */
   replyTo: ConversationMessageQuote | null;
   /** The reply has gone: the composer stops answering. */
@@ -92,6 +100,7 @@ export function useThreadActions({
   const {id} = conversation;
   const [replyToId, setReplyToId] = useState<string | null>(null);
   const [editing, setEditing] = useState<{messageId: string; isSaving: boolean} | null>(null);
+  const [isEditChanged, setEditChanged] = useState(false);
   const [whoReacted, setWhoReacted] = useState<string | null>(null);
   const [reporting, setReporting] = useState<{messageId: string; opening: number} | null>(null);
   const openings = useRef(0);
@@ -202,6 +211,7 @@ export function useThreadActions({
         : null,
       onSaveEdit: text => void saveEdit(text),
       onCancelEdit: () => setEditing(null),
+      onEditChanged: setEditChanged,
       onEditLast: () => {
         const last = content.messages.findLast(message => {
           const source = content.sources.get(message.id);
@@ -210,6 +220,8 @@ export function useThreadActions({
         if (last) startEdit(last.id);
       }
     },
+    // Once saving, the edit goes on its own: leaving no longer loses it.
+    hasUnsavedEdit: editSource !== undefined && isEditChanged && !(editing?.isSaving ?? false),
     replyTo: replySource ? quoteOf(replySource) : null,
     replySent: () => setReplyToId(null),
     dialogs: (

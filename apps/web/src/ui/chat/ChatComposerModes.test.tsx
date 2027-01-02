@@ -145,6 +145,21 @@ describe('editing', () => {
     expect(field().value).toBe('Half a thought');
   });
 
+  it('says whether the edit changes the message, for asking before it’s lost', async () => {
+    const onEditChanged = vi.fn();
+    const props = {onSaveEdit: vi.fn(), onCancelEdit: vi.fn(), onEditChanged};
+    const {user, rerender} = renderComposer({editing, ...props});
+
+    await user.type(field(), '!');
+    expect(onEditChanged).toHaveBeenLastCalledWith(true);
+    // Only spaces at the end: saved, that's the same text.
+    await user.type(field(), '{Backspace}  ');
+    expect(onEditChanged).toHaveBeenLastCalledWith(false);
+    await user.type(field(), 'x');
+    rerender({editing: null, ...props});
+    expect(onEditChanged).toHaveBeenLastCalledWith(false);
+  });
+
   it('edits the reader’s last message with the Up arrow in an empty field', async () => {
     const onEditLast = vi.fn();
     const {user} = renderComposer({onEditLast});

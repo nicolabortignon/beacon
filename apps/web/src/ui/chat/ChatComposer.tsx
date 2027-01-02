@@ -71,6 +71,11 @@ export interface ChatComposerProps {
   /** Called with the edited text, trimmed. The edit is over once `editing` goes. */
   onSaveEdit?: (text: string) => void;
   onCancelEdit?: () => void;
+  /**
+   * Called as the edit's text comes to differ from the message's, or no longer does (and with
+   * false once the edit is over): whether leaving would lose something, for asking first.
+   */
+  onEditChanged?: (isChanged: boolean) => void;
   /** The Up arrow in an empty field: edit the reader's last message, if they may. */
   onEditLast?: () => void;
 }
@@ -233,6 +238,7 @@ export function ChatComposer({
   editing,
   onSaveEdit,
   onCancelEdit,
+  onEditChanged,
   onEditLast
 }: ChatComposerProps) {
   const [text, setText] = useState('');
@@ -299,6 +305,13 @@ export function ChatComposer({
     element.focus();
     element.setSelectionRange(element.value.length, element.value.length);
   }, [modeKey]);
+
+  // Whether the edit would lose something: its text, trimmed as it's saved, isn't the message's.
+  const isEditChanged = isEditing && text.trim() !== editing.text.trim();
+  useEffect(() => {
+    onEditChanged?.(isEditChanged);
+    // Told when it changes, not when the callback does.
+  }, [isEditChanged]);
 
   // Fits the field to its text; its maximum height takes over from six lines.
   useLayoutEffect(() => {

@@ -208,6 +208,7 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
     newest: newest && {id: newest.id, isOwn: newest.author.id === reader.id},
     lastReadMessageId: conversation.lastReadMessageId
   });
+  const hasFiles = media.attachments.items.length > 0;
   const actions = useThreadActions({
     conversation,
     content,
@@ -298,11 +299,12 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
         />
       </div>
       {actions.dialogs}
-      {/* Files attached and not sent: another page, another conversation or signing out asks
-          first, and going deletes them. Staying keeps everything. */}
+      {/* Files attached and not sent, or an edit not saved: another page, another conversation or
+          signing out asks first ("Leave without sending?" for files, which it deletes, or
+          "Discard changes?"), and going drops them. Staying keeps everything. */}
       <LeaveGuard
-        what="message"
-        when={media.attachments.items.length > 0}
+        what={hasFiles ? 'message' : 'edit'}
+        when={hasFiles || actions.hasUnsavedEdit}
         asksOn="path"
         hasFailed={false}
         onLeave={media.attachments.abandon}

@@ -21,15 +21,24 @@ const COPY = {
     signOut: 'Sign out without sending?',
     waiting: 'Your message and its files haven’t been sent.',
     lost: 'they’ll be discarded.'
+  },
+  edit: {
+    leave: 'Discard changes?',
+    signOut: 'Discard changes?',
+    waiting: 'Your edit to this message hasn’t been saved.',
+    lost: 'it’ll be discarded.'
   }
 } as const;
 
 export interface LeaveGuardProps {
-  /** What's waiting: a new post, changes to one, or a chat message with files attached. */
+  /**
+   * What's waiting: a new post, changes to one, a chat message with files attached, or an edit of
+   * a chat message that hasn't been saved.
+   */
   what: keyof typeof COPY;
   /**
    * Whether something would be lost by going to another page, or signing out: a post or changes
-   * waiting for their files, or a chat message's files.
+   * waiting for their files, a chat message's files, or a chat message's unsaved edit.
    */
   when: boolean;
   /**

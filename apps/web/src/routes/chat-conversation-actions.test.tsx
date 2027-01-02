@@ -232,6 +232,64 @@ describe('editing', () => {
   });
 });
 
+describe('leaving an unsaved edit', () => {
+  const question = () => screen.queryByRole('alertdialog', {name: 'Discard changes?'});
+
+  /** Starts editing the reader's message 2. */
+  async function editOwn(user: ReturnType<typeof renderConversation>['user']) {
+    const [, own] = await messageItems();
+    await user.click(within(own!).getByRole('button', {name: 'Actions for your message'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
+    await waitFor(() => expect(composer().value).toBe('Sounds *good*'));
+  }
+
+  async function goToList(user: ReturnType<typeof renderConversation>['user']) {
+    const breadcrumbs = await screen.findByRole('navigation', {name: 'Breadcrumbs'});
+    await user.click(within(breadcrumbs).getAllByRole('link', {name: 'Chat'})[0]!);
+  }
+
+  it('asks "Discard changes?": Stay keeps the edit, Leave drops it and goes', async () => {
+    const {user, router} = renderConversation(thread(), {
+      'GET /api/v1/conversations': () => json({items: [], nextCursor: null})
+    });
+    await editOwn(user);
+    await user.type(composer(), '!');
+
+    await goToList(user);
+    const asked = await screen.findByRole('alertdialog', {name: 'Discard changes?'});
+    expect(asked.textContent).toContain(
+      'Your edit to this message hasn’t been saved. If you leave now, it’ll be discarded.'
+    );
+    await user.click(within(asked).getByRole('button', {name: 'Stay'}));
+
+    await waitFor(() => expect(question()).toBeNull());
+    expect(router.state.location.pathname).toMatch(/^\/chat\/./);
+    expect(screen.getByText('Editing message')).toBeDefined();
+    expect(composer().value).toBe('Sounds *good*!');
+
+    await goToList(user);
+    await user.click(
+      within(await screen.findByRole('alertdialog', {name: 'Discard changes?'})).getByRole(
+        'button',
+        {name: 'Leave'}
+      )
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe('/chat'));
+  });
+
+  it('lets the reader go without asking when the edit changes nothing', async () => {
+    const {user, router} = renderConversation(thread(), {
+      'GET /api/v1/conversations': () => json({items: [], nextCursor: null})
+    });
+    await editOwn(user);
+
+    await goToList(user);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/chat'));
+    expect(question()).toBeNull();
+  });
+});
+
 describe('deleting', () => {
   it('asks first, then leaves "You deleted this message" in its place', async () => {
     const {user, api} = renderConversation(thread(), {[DELETE]: () => noContent()});
