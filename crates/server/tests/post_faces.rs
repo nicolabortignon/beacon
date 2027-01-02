@@ -296,6 +296,19 @@ async fn the_last_three_to_see_a_post_show_only_to_those_who_may_see_who(db: PgP
         ids_of(&[&vera, &vic, &val]),
         "a moderator's feed"
     );
+
+    app.deactivate(&vic).await;
+    let read = app.read(&ada, &uri).await;
+    assert_eq!(read["seenCount"], 4);
+    assert_eq!(
+        face_ids(&read["recentlySeenBy"]),
+        ids_of(&[&vera, &vic, &val]),
+        "people deactivated since stay, as in the list"
+    );
+    assert_eq!(
+        read["recentlySeenBy"],
+        first_viewers(&app, &ada, &post).await
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
