@@ -9,6 +9,7 @@ import {
   formatMessageTime,
   groupMessages,
   isNearBottom,
+  isTombstone,
   keepPlaceScrollTop,
   lastOwnMessageId,
   messageLabel,
@@ -20,6 +21,7 @@ import {
   shouldLoadOlder,
   shouldSignalTyping,
   threadDays,
+  tombstoneText,
   typingText
 } from './chatModel';
 
@@ -278,6 +280,72 @@ describe('messageLabel', () => {
     );
     expect(messageLabel(mine(at(8, 14, 5), {text: 'Yes', status: 'failed'}))).toBe(
       'You, 14:05: Yes, Not sent'
+    );
+  });
+});
+
+describe('tombstones', () => {
+  const removed = {deletedAt: at(8, 15, 0), removedByModerator: true, text: ''};
+  const deleted = {deletedAt: at(8, 15, 0), removedByModerator: false, text: ''};
+
+  it('say "Removed by a moderator" for a moderator’s removal', () => {
+    expect(tombstoneText(removed)).toBe('Removed by a moderator');
+    expect(tombstoneText({removedByModerator: true})).toBe('Removed by a moderator');
+    expect(isTombstone(removed)).toBe(true);
+  });
+
+  it('say "This message was deleted" for the author’s own deletion', () => {
+    expect(tombstoneText(deleted)).toBe('This message was deleted');
+    expect(isTombstone(deleted)).toBe(true);
+  });
+
+  it('are nothing for a message that’s there', () => {
+    expect(tombstoneText({})).toBeNull();
+    expect(tombstoneText({deletedAt: null, removedByModerator: false})).toBeNull();
+    expect(isTombstone(ada(at(8, 9, 0)))).toBe(false);
+  });
+
+  it('read as who wrote it, when, and what the tombstone says', () => {
+    expect(messageLabel(ada(at(8, 14, 5), removed))).toBe(
+      'Ada Lovelace, 14:05: Removed by a moderator'
+    );
+    expect(messageLabel(mine(at(8, 14, 5), {...deleted, status: 'sent'}))).toBe(
+      'You, 14:05: This message was deleted'
+    );
+  });
+
+  it('keep their place in their group', () => {
+    const first = ada(at(8, 9, 0));
+    const gone = ada(at(8, 9, 1), removed);
+    const last = ada(at(8, 9, 2));
+
+    expect(groupMessages([first, gone, last]).map(group => ids(group.messages))).toEqual([
+      [first.id, gone.id, last.id]
+    ]);
+  });
+
+  it('have no receipt, even as the reader’s last message', () => {
+    const own = mine(at(8, 9, 0), {...removed, status: 'sent'});
+
+    expect(receiptFor(own, lastOwnMessageId([own]))).toBeNull();
+  });
+
+  it('aren’t counted as unread: the line goes before the next message there is to read', () => {
+    const read = mine(at(8, 9, 0));
+    const gone = ada(at(8, 9, 1), removed);
+    const next = ada(at(8, 9, 2));
+
+    expect(firstUnreadMessageId([read, gone, next], read.id)).toBe(next.id);
+    expect(firstUnreadMessageId([read, gone], read.id)).toBeUndefined();
+  });
+
+  it('aren’t announced', () => {
+    const a = ada(at(8, 9, 0));
+    const b = ben(at(8, 9, 1), {text: 'Hi'});
+
+    expect(announcementFor(messagesChange([a], [a, ben(at(8, 9, 1), removed)]))).toBeNull();
+    expect(announcementFor(messagesChange([a], [a, b, ada(at(8, 9, 2), removed)]))).toBe(
+      'Ben Carter: Hi'
     );
   });
 });

@@ -11,7 +11,12 @@ import {
 } from '../test/chatFixtures';
 import {summaryOf} from '../test/fixtures';
 import {excerptOf, parsedBody} from './body';
-import {conversationItem, conversationSubtitle, excerptLine} from './conversationItem';
+import {
+  conversationItem,
+  conversationSubtitle,
+  excerptLine,
+  lastMessageDeletion
+} from './conversationItem';
 
 const lastBy = (author: typeof owner, excerpt: string | null = 'See you at ten') => ({
   id: messageId(9),
@@ -77,6 +82,35 @@ describe('excerptLine', () => {
     expect(
       excerptLine(groupChatFixture(2, {lastMessage: lastBy(admin, null)}), owner.id)
     ).toBeUndefined();
+  });
+});
+
+describe('a deleted last message', () => {
+  const removedBy = (author: typeof owner, removedByModerator = true) => ({
+    ...lastBy(author, null),
+    deletedAt: messageTime(30),
+    removedByModerator
+  });
+
+  it('has no excerpt line, and says how it was deleted, whoever wrote it', () => {
+    for (const author of [owner, admin]) {
+      const group = groupChatFixture(2, {lastMessage: removedBy(author)});
+      expect(excerptLine(group, owner.id)).toBeUndefined();
+      expect(conversationItem(group, owner.id)).toMatchObject({
+        excerpt: undefined,
+        lastMessageDeletion: {deletedAt: messageTime(30), removedByModerator: true}
+      });
+    }
+    const direct = directFixture(1, {lastMessage: removedBy(member, false)});
+    expect(lastMessageDeletion(direct)).toEqual({
+      deletedAt: messageTime(30),
+      removedByModerator: false
+    });
+  });
+
+  it('is nothing for a message that’s there, or no message', () => {
+    expect(lastMessageDeletion(directFixture())).toBeUndefined();
+    expect(lastMessageDeletion(directFixture(1, {lastMessage: null}))).toBeUndefined();
   });
 });
 

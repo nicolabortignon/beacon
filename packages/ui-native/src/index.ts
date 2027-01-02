@@ -20,6 +20,7 @@ export {
   receiptText,
   typingText,
   type ChatMessage,
+  type ChatMessageDeletion,
   type ChatMessageGroup,
   type ChatMessageStatus,
 } from './chatThreadModel';

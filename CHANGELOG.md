@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Chat messages a moderator removes show as removed on the web and in the app, the moment it happens (Eltanin, in chat).
+
+### Changed
+- A chat message removed by a moderator now shows "Removed by a moderator" in its place, on the web and in the app, the moment it's removed: with its author and time, in a dashed outline instead of a bubble, and read out that way by screen readers. When it was a conversation's last message, the chat list says "Removed by a moderator" in its place too, without the author's name, and screen readers hear it after the time. A removed message you hadn't read no longer counts as unread, in the conversation or on the Chat tab's badge.
+
 ## [0.0.42] - 2027-01-02
 
 Reporting and moderation arrive on the server (Eltanin, part 1 of 2): people can report posts, comments and chat messages, and moderators can review and act on the reports, ready for the web and mobile apps.

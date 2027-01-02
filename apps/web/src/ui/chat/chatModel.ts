@@ -17,6 +17,13 @@ export interface ChatMessage {
   isOwn: boolean;
   /** Own messages only. */
   status?: ChatMessageStatus;
+  /**
+   * When it was deleted (ISO 8601): it stays in its place as a tombstone, with its author and time
+   * but no text (see `tombstoneText`). Null or left out while it's there.
+   */
+  deletedAt?: string | null;
+  /** A moderator removed it: its tombstone says "Removed by a moderator". */
+  removedByModerator?: boolean;
 }
 
 export type ChatMessageStatus = 'sending' | 'sent' | 'seen' | 'failed';
@@ -106,10 +113,34 @@ export function groupMessages(
   return groups;
 }
 
+/** Whether, and how, a message was deleted. */
+export type ChatMessageDeletion = Pick<ChatMessage, 'deletedAt' | 'removedByModerator'>;
+
+/** What a moderator's removal leaves in the message's place. */
+export const REMOVED_BY_MODERATOR_TEXT = 'Removed by a moderator';
+/** What an author's own deletion leaves in the message's place (Bellatrix). */
+export const DELETED_TEXT = 'This message was deleted';
+
+/**
+ * What a deleted message says in its place: "Removed by a moderator" when a moderator removed it,
+ * otherwise "This message was deleted" (its author deleted it). Null for a message that's there.
+ */
+export function tombstoneText(message: ChatMessageDeletion): string | null {
+  if (message.removedByModerator) return REMOVED_BY_MODERATOR_TEXT;
+  if (message.deletedAt) return DELETED_TEXT;
+  return null;
+}
+
+/** Whether `message` was deleted, and shows as a tombstone. */
+export function isTombstone(message: ChatMessageDeletion): boolean {
+  return tombstoneText(message) !== null;
+}
+
 /**
  * Where the "Unread messages" line goes: before the first message from someone else after
- * `lastReadMessageId`. Nothing when that message isn't loaded (it may be older than what is, or
- * deleted: a guess would draw the line in the wrong place) or nobody else wrote after it.
+ * `lastReadMessageId`, passing over deleted ones (there's nothing left to read). Nothing when that
+ * message isn't loaded (it may be older than what is, or deleted: a guess would draw the line in
+ * the wrong place) or nobody else wrote after it.
  */
 export function firstUnreadMessageId(
   messages: readonly ChatMessage[],
@@ -118,7 +149,7 @@ export function firstUnreadMessageId(
   if (lastReadMessageId === undefined) return undefined;
   const read = messages.findIndex(message => message.id === lastReadMessageId);
   if (read === -1) return undefined;
-  return messages.slice(read + 1).find(message => !message.isOwn)?.id;
+  return messages.slice(read + 1).find(message => !message.isOwn && !isTombstone(message))?.id;
 }
 
 /** The thread's groups (oldest first), split by local calendar day for the day separators. */
@@ -182,10 +213,11 @@ export function lastOwnMessageId(messages: readonly ChatMessage[]): string | nul
 
 /**
  * The receipt under `message`: "Sending…", "Sent" or "Seen" under the reader's newest message
- * only (`lastOwnId`), and "Not sent", with a retry, under any of theirs that failed.
+ * only (`lastOwnId`), and "Not sent", with a retry, under any of theirs that failed. None under a
+ * deleted message.
  */
 export function receiptFor(message: ChatMessage, lastOwnId: string | null): ChatReceipt | null {
-  if (!message.isOwn || !message.status) return null;
+  if (!message.isOwn || !message.status || isTombstone(message)) return null;
   if (message.status === 'failed') return {label: 'Not sent', canRetry: true};
   if (message.id !== lastOwnId) return null;
   return {label: RECEIPT_LABELS[message.status], canRetry: false};
@@ -198,11 +230,13 @@ export function hasFailed(message: ChatMessage): boolean {
 
 /**
  * What a screen reader says for a message: "Ada Lovelace, 14:05: Lunch?", or for the reader's
- * own "You, 14:05: Yes", with ", Not sent" when it failed.
+ * own "You, 14:05: Yes", with ", Not sent" when it failed. A deleted one says what its tombstone
+ * does: "Ada Lovelace, 14:05: Removed by a moderator".
  */
 export function messageLabel(message: ChatMessage): string {
   const who = message.isOwn ? 'You' : message.authorName;
-  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${message.text}`;
+  const text = tombstoneText(message) ?? message.text;
+  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${text}`;
   return hasFailed(message) ? `${label}, Not sent` : label;
 }
 
@@ -246,10 +280,11 @@ export function shortenForAnnouncement(text: string): string {
 
 /**
  * What to tell screen readers about `change`: the newest appended message from someone else,
- * "Ada Lovelace: Lunch?". Nothing for the reader's own messages or older ones loaded at the top.
+ * "Ada Lovelace: Lunch?". Nothing for the reader's own messages, deleted ones, or older ones
+ * loaded at the top.
  */
 export function announcementFor(change: MessagesChange): string | null {
-  const message = change.appended.findLast(appended => !appended.isOwn);
+  const message = change.appended.findLast(appended => !appended.isOwn && !isTombstone(appended));
   return message ? `${message.authorName}: ${shortenForAnnouncement(message.text)}` : null;
 }
 

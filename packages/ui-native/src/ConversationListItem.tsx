@@ -2,11 +2,13 @@ import { Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Avatar } from './Avatar';
 import { AvatarGroup } from './AvatarGroup';
 import type { AvatarGroupPerson } from './avatarGroupModel';
+import { tombstoneColors, type ChatMessageDeletion } from './chatThreadModel';
 import {
   CONVERSATION_AVATAR_SIZE,
   GROUP_AVATAR_MAX,
   GROUP_AVATAR_SIZE,
   conversationLabel,
+  conversationPreview,
   conversationTime,
   groupAvatar,
   hasUnread,
@@ -39,6 +41,12 @@ export interface ConversationListItemProps {
   memberCount?: number;
   /** Plain text of the last message; subdued, at most 2 lines. */
   excerpt?: string | null;
+  /**
+   * How the last message was deleted, when it was: in place of an excerpt, the row says what the
+   * thread's tombstone says ("Removed by a moderator", or "This message was deleted"), in Geist Mono
+   * as the tombstone does.
+   */
+  lastMessageDeletion?: ChatMessageDeletion;
   /** When the conversation was last active (ISO 8601), shown as "5 minutes ago". */
   lastActivityAt: string;
   /** While above zero, the name is bold and a badge shows the count ("99+" above 99). */
@@ -55,10 +63,11 @@ export interface ConversationListItemProps {
 /**
  * A conversation in the chat list: the other person's avatar, or a group's first two members
  * overlapping with "+N" under them, in the same 40pt square; its name (bold while unread) over an
- * excerpt of the last message; and how long ago it was active over the unread badge. One button for
- * screen readers, "Design team, 20 people, 3 unread, 5 minutes ago. Ada: see you at 3" (the avatars
- * are hidden: the name and the size say who it's with), at least the platform's touch target tall;
- * pressed rows turn grey, never the accent, and keyboard focus draws S2's ring just inside.
+ * excerpt of the last message (or, deleted, what its tombstone says, in Geist Mono); and how long ago
+ * it was active over the unread badge. One button for screen readers, "Design team, 20 people, 3
+ * unread, 5 minutes ago. Ada: see you at 3" (the avatars are hidden: the name and the size say who
+ * it's with), at least the platform's touch target tall; pressed rows turn grey, never the accent,
+ * and keyboard focus draws S2's ring just inside.
  */
 export function ConversationListItem({
   id,
@@ -67,6 +76,7 @@ export function ConversationListItem({
   members,
   memberCount,
   excerpt,
+  lastMessageDeletion,
   lastActivityAt,
   unreadCount,
   onPress,
@@ -78,9 +88,9 @@ export function ConversationListItem({
   const { focusVisible, focusProps } = useFocusRing();
   const time = conversationTime(lastActivityAt, now ?? Date.now());
   const unread = hasUnread(unreadCount);
-  const label = conversationLabel({ name, memberCount, unreadCount, time, excerpt });
+  const label = conversationLabel({ name, memberCount, unreadCount, time, excerpt, lastMessageDeletion });
   const group = groupAvatar(members, memberCount);
-  const hasExcerpt = excerpt !== undefined && excerpt !== null && excerpt.trim() !== '';
+  const preview = conversationPreview(excerpt, lastMessageDeletion);
 
   return (
     <Pressable
@@ -126,11 +136,15 @@ export function ConversationListItem({
           </Text>
           <Text variant="meta">{time}</Text>
         </View>
-        {hasExcerpt || unread ? (
+        {preview !== null || unread ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200] }}>
-            {hasExcerpt ? (
+            {preview?.isTombstone === true ? (
+              <Text variant="meta" numberOfLines={1} style={{ flex: 1, color: tombstoneColors(colors).text }}>
+                {preview.text}
+              </Text>
+            ) : preview !== null ? (
               <Text tone="subdued" numberOfLines={2} style={{ flex: 1 }}>
-                {excerpt}
+                {preview.text}
               </Text>
             ) : (
               <View style={{ flex: 1 }} />

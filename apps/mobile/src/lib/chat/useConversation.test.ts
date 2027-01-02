@@ -14,6 +14,8 @@ import { createOutbox } from './outbox';
 import { createChatSignals, createOpenConversations } from './signals';
 import { CONVERSATION_REFRESH_MS, useConversation } from './useConversation';
 
+const removal = { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true };
+
 const app = vi.hoisted(() => ({ state: 'active', listeners: new Set<(next: string) => void>() }));
 const focus = vi.hoisted(() => ({ focused: true, screens: new Set<(focused: boolean) => void>() }));
 
@@ -195,6 +197,30 @@ describe('useConversation', () => {
       expect(hook.result.current.removed).toBe(true);
       act(() => signals.emit({ type: 'message', message: message(5) }));
       expect(reads()).toEqual([]);
+    });
+
+    it('shows a message a moderator removed as a tombstone in its place', async () => {
+      const { hook, signals, ids, answer } = setup();
+      await answer(directConversation({ lastReadMessageId: messageId(2) }));
+      act(() => signals.emit({ type: 'removal', conversationId: 'k-1', messageId: messageId(1), removal }));
+      act(() => signals.emit({ type: 'removal', conversationId: 'k-9', messageId: messageId(2), removal }));
+      expect(ids()).toEqual([messageId(1), messageId(2)]);
+      expect(hook.result.current.messages[0]).toMatchObject({ text: '', ...removal });
+      expect(hook.result.current.messages[1]).toMatchObject({ text: 'Message 2' });
+      expect(hook.result.current.bodies.get(messageId(1))).toBe('');
+    });
+
+    it('keeps a removal heard while it loads, or while a check was on its way', async () => {
+      const { hook, signals, answer } = setup();
+      act(() => signals.emit({ type: 'removal', conversationId: 'k-1', messageId: messageId(2), removal }));
+      await answer(directConversation({ lastReadMessageId: messageId(2) }));
+      expect(hook.result.current.messages[1]).toMatchObject({ text: '', ...removal });
+
+      // A check made before message 1 was removed brings it back whole: it stays removed.
+      act(() => signals.emit({ type: 'resync' }));
+      act(() => signals.emit({ type: 'removal', conversationId: 'k-1', messageId: messageId(1), removal }));
+      await answer(directConversation({ lastReadMessageId: messageId(2) }));
+      expect(hook.result.current.messages.map((entry) => entry.removedByModerator)).toEqual([true, true]);
     });
 
     it('looks at the newest page again on resync, and when the app comes back', async () => {

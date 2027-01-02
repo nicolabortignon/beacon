@@ -6,6 +6,7 @@ import {
   GROUP_AVATAR_MAX,
   GROUP_AVATAR_SIZE,
   conversationLabel,
+  conversationPreview,
   conversationTime,
   groupAvatar,
   hasUnread,
@@ -155,5 +156,36 @@ describe('conversationLabel', () => {
   it('is the same for a one-to-one, which has no member count', () => {
     const direct = { name: 'Ada Lovelace', unreadCount: 1, time: 'just now', excerpt: 'Hi' };
     expect(conversationLabel(direct)).toBe('Ada Lovelace, 1 unread, just now. Hi');
+  });
+
+  it('says what a deleted last message’s tombstone says, in place of the excerpt', () => {
+    const removed = { name: 'All hands', memberCount: 20, unreadCount: 0, time: '10 minutes ago', excerpt: null };
+    expect(conversationLabel({ ...removed, lastMessageDeletion: { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true } })).toBe(
+      'All hands, 20 people, 10 minutes ago. Removed by a moderator',
+    );
+    expect(conversationLabel({ ...row, lastMessageDeletion: { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: false } })).toBe(
+      'Design team, 3 unread, 5 minutes ago. This message was deleted',
+    );
+  });
+});
+
+describe('conversationPreview', () => {
+  const removal = { deletedAt: '2027-01-01T11:00:00Z', removedByModerator: true };
+
+  it('is the excerpt, trimmed, for a message that’s there', () => {
+    expect(conversationPreview(' Ada: see you at 3 ')).toEqual({ text: 'Ada: see you at 3', isTombstone: false });
+    expect(conversationPreview('Hi', { deletedAt: null, removedByModerator: false })).toEqual({ text: 'Hi', isTombstone: false });
+  });
+
+  it('is what the thread’s tombstone says for a deleted one, whatever the excerpt', () => {
+    expect(conversationPreview(null, removal)).toEqual({ text: 'Removed by a moderator', isTombstone: true });
+    expect(conversationPreview('Stale text', removal)).toEqual({ text: 'Removed by a moderator', isTombstone: true });
+    expect(conversationPreview(undefined, { ...removal, removedByModerator: false })).toEqual({ text: 'This message was deleted', isTombstone: true });
+  });
+
+  it('is nothing without a message, or without text', () => {
+    expect(conversationPreview(undefined)).toBeNull();
+    expect(conversationPreview(null)).toBeNull();
+    expect(conversationPreview('   ')).toBeNull();
   });
 });

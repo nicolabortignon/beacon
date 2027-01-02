@@ -44,6 +44,7 @@ import {
   showsNewMessages,
   threadColors,
   threadRows,
+  tombstoneColors,
   typingText,
   unreadLineColors,
   type ChatMessage,
@@ -70,7 +71,10 @@ export interface ChatThreadProps {
   hasOlder?: boolean;
   /** While older messages load: a spinner shows at the top, and `onLoadOlder` isn't called again. */
   isLoadingOlder?: boolean;
-  /** Draws a message's body inside its bubble (e.g. Beacon Markdown); defaults to its plain text. */
+  /**
+   * Draws a message's body inside its bubble (e.g. Beacon Markdown); defaults to its plain text. Not
+   * asked for a deleted message, which shows its tombstone instead.
+   */
   renderBody?: (message: ChatMessage) => ReactNode;
   /**
    * The reader's last read message, as it was when the conversation opened. The "Unread messages"
@@ -84,6 +88,8 @@ export interface ChatThreadProps {
 }
 
 const AVATAR_SIZE = 32;
+/** A tombstone's dashed outline, in points. */
+const TOMBSTONE_BORDER = 1;
 
 type CellProps = ComponentProps<NonNullable<FlatListProps<ChatThreadRow>['CellRendererComponent']>>;
 
@@ -102,6 +108,10 @@ const UnreadLineLayout = createContext<((y: number) => void) | null>(null);
  *
  * New messages from other people are announced to screen readers as they arrive. If the person has
  * scrolled up when one arrives, a "New messages" button takes them to the latest, as on the web.
+ *
+ * A deleted message keeps its place, group and time as a tombstone: no bubble fill, a dashed outline,
+ * and "Removed by a moderator" (or "This message was deleted" for its author's own deletion), which
+ * is also what screen readers hear after its author and time. It takes no actions.
  *
  * With `lastReadMessageId`, an "Unread messages" line (a header for screen readers) marks where the
  * unread messages start, and the thread opens with it 12 points below the top of the view, or at the
@@ -254,6 +264,7 @@ export function ChatThread({
           groupStart={item.groupStart}
           time={item.time}
           label={item.label}
+          tombstone={item.tombstone}
           receipt={item.receipt?.text ?? null}
           failed={item.receipt?.failed ?? false}
           onRetry={onRetry}
@@ -375,6 +386,8 @@ interface MessageRowProps {
   groupStart: boolean;
   time: string;
   label: string;
+  /** What a deleted message says in place of its bubble; null for one that's there. */
+  tombstone: string | null;
   receipt: string | null;
   failed: boolean;
   onRetry?: (messageId: string) => void;
@@ -383,9 +396,11 @@ interface MessageRowProps {
 
 /**
  * One message: one element for screen readers, with the author, time and text in its label. The
- * receipt follows it; "Try again" is its own button.
+ * receipt follows it; "Try again" is its own button. A deleted message draws its tombstone where the
+ * bubble was: the same shape and padding, with a dashed 1pt outline and no fill, and its words in
+ * Geist Mono `meta`. It's never pressable: no long-press actions, no body renderer, no receipt.
  */
-const MessageRow = memo(function MessageRow({ message, groupStart, time, label, receipt, failed, onRetry, renderBody }: MessageRowProps) {
+const MessageRow = memo(function MessageRow({ message, groupStart, time, label, tombstone, receipt, failed, onRetry, renderBody }: MessageRowProps) {
   const theme = useTheme();
   const { colors, spacing, cornerRadius } = theme;
   const bubble = bubbleColors(colors, message.isOwn);
@@ -408,17 +423,21 @@ const MessageRow = memo(function MessageRow({ message, groupStart, time, label, 
               <Text variant="meta">{time}</Text>
             </View>
           ) : null}
-          <View
-            style={{
-              backgroundColor: bubble.background,
-              borderRadius: cornerRadius.large,
-              borderCurve: 'continuous',
-              paddingHorizontal: spacing[200],
-              paddingVertical: spacing[100],
-            }}
-          >
-            {renderBody !== undefined ? renderBody(message) : <Text style={{ color: bubble.text }}>{message.text}</Text>}
-          </View>
+          {tombstone !== null ? (
+            <Tombstone text={tombstone} />
+          ) : (
+            <View
+              style={{
+                backgroundColor: bubble.background,
+                borderRadius: cornerRadius.large,
+                borderCurve: 'continuous',
+                paddingHorizontal: spacing[200],
+                paddingVertical: spacing[100],
+              }}
+            >
+              {renderBody !== undefined ? renderBody(message) : <Text style={{ color: bubble.text }}>{message.text}</Text>}
+            </View>
+          )}
         </View>
       </View>
       {receipt !== null ? (
@@ -443,6 +462,33 @@ const MessageRow = memo(function MessageRow({ message, groupStart, time, label, 
     </View>
   );
 });
+
+/**
+ * Where a deleted message's bubble was: the bubble's shape as a dashed outline with no fill (the
+ * outline takes its width from the padding, so the size stays the bubble's), and what happened in
+ * neutral-subdued Geist Mono `meta`. Its words are in the row's label, which screen readers read.
+ */
+function Tombstone({ text }: { text: string }) {
+  const { colors, spacing, cornerRadius } = useTheme();
+  const tombstone = tombstoneColors(colors);
+  return (
+    <View
+      style={{
+        borderWidth: TOMBSTONE_BORDER,
+        borderStyle: 'dashed',
+        borderColor: tombstone.border,
+        borderRadius: cornerRadius.large,
+        borderCurve: 'continuous',
+        paddingHorizontal: spacing[200] - TOMBSTONE_BORDER,
+        paddingVertical: spacing[100] - TOMBSTONE_BORDER,
+      }}
+    >
+      <Text variant="meta" style={{ color: tombstone.text }}>
+        {text}
+      </Text>
+    </View>
+  );
+}
 
 /** "Try again" under a message that wasn't sent, with S2's focus ring when it has keyboard focus. */
 function RetryButton({ onPress }: { onPress: () => void }) {
