@@ -190,6 +190,61 @@ async fn typing_stops_reaching_and_coming_from_people_who_left_or_were_removed(d
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn typing_in_a_one_to_one_with_someone_deactivated_tells_nobody(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let direct = app.direct(&ada, &bo).await;
+    app.say(&ada, &direct, "Hi").await;
+    let server = TestServer::start(&app).await;
+    let mut adas = server.ready(&ada).await;
+    // Bo's socket stays open: the session check is an hour away.
+    let mut bos = server.ready(&bo).await;
+
+    app.deactivate(&bo).await;
+    typing_start(&mut adas, &direct).await;
+
+    bos.assert_quiet(QUIET).await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn deactivated_and_sample_members_neither_hear_nor_send_typing(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let cy = app.person("Cy Twombly", "member").await;
+    let dee = app.person("Dee Dee", "member").await;
+    let crew = app.group_chat(&ada, &[&bo, &cy, &dee], Some("Crew")).await;
+    app.say(&ada, &crew, "Morning").await;
+    let server = TestServer::start(&app).await;
+    let mut adas = server.ready(&ada).await;
+    let mut bos = server.ready(&bo).await;
+    // Their sockets stay open: the session check is an hour away.
+    let mut cys = server.ready(&cy).await;
+    let mut dees = server.ready(&dee).await;
+    app.deactivate(&cy).await;
+    sqlx::query("update users set is_sample = true where id = $1")
+        .bind(dee.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+
+    typing_start(&mut adas, &crew).await;
+    assert_eq!(bos.event("typing.started").await, typing_data(&crew, &ada));
+    cys.assert_quiet(QUIET).await;
+    dees.assert_quiet(QUIET).await;
+
+    typing_start(&mut cys, &crew).await;
+    typing_start(&mut dees, &crew).await;
+    adas.assert_quiet(QUIET).await;
+    bos.assert_quiet(QUIET).await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn typing_goes_out_at_most_once_per_interval_and_a_stop_only_after_a_start(db: PgPool) {
     let app = app_with(
         db,
@@ -341,7 +396,8 @@ async fn presence_shows_active_at_once_and_inactive_after_the_grace(db: PgPool) 
     assert_eq!(bos.event("presence.changed").await, presence(&ada, false));
     let waited = idle.elapsed();
     assert!(
-        waited >= Duration::from_millis(300) && waited < Duration::from_millis(800),
+        // Not before the grace; the upper bound only shows it isn't the default 30 s.
+        waited >= Duration::from_millis(300) && waited < Duration::from_secs(5),
         "{waited:?}"
     );
     // Only watchers hear about it.
@@ -526,26 +582,24 @@ async fn client_messages_over_the_rate_are_dropped_and_a_flood_closes_with_1008(
     let server = TestServer::start(&app).await;
     let mut socket = server.ready(&owner).await;
 
-    // A burst of 20 goes through; the 21st is dropped.
-    for _ in 0..20 {
+    // A burst of 30: the first 20 go through, and the rest are dropped (but for one or two
+    // earned back, at one a second, if sending them is slow).
+    for _ in 0..30 {
         send(
             &mut socket,
             json!({"type": "presence.watch", "data": {"userIds": []}}),
         )
         .await;
     }
-    for _ in 0..20 {
-        socket.event("presence").await;
+    let mut answered = 0;
+    while let Some(Read::Message(message)) = socket.read_within(QUIET).await {
+        assert_eq!(message["type"], "presence", "{message}");
+        answered += 1;
     }
-    send(
-        &mut socket,
-        json!({"type": "presence.watch", "data": {"userIds": []}}),
-    )
-    .await;
-    socket.assert_quiet(Duration::from_millis(200)).await;
+    assert!((20..=22).contains(&answered), "{answered} answered");
 
     // Up to 120 in a minute only drop; the 121st closes the socket.
-    for _ in 21..120 {
+    for _ in 30..120 {
         socket.send_text("{}".to_owned()).await;
     }
     socket.assert_quiet(Duration::from_millis(200)).await;
