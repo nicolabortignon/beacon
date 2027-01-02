@@ -411,6 +411,12 @@ export type RealtimeClientMessage<K extends RealtimeClientMessageType = Realtime
   [T in K]: { type: T; data: RealtimeClientMessageMap[T] };
 }[K];
 
+/**
+ * The client messages apps send themselves: typing. Presence goes through the client's
+ * `setPresence` and `watchPresence`, which remember it to say again after every reconnect.
+ */
+export type TypingClientMessage = RealtimeClientMessage<'typing.start' | 'typing.stop'>;
+
 /** The largest client message the server takes, in bytes. */
 export const CLIENT_MESSAGE_MAX_BYTES = 4096;
 /** The most people one socket watches; `presence.watch` is cut to this many. */
