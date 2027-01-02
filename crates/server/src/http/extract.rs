@@ -160,14 +160,9 @@ pub struct RequestMeta {
 impl RequestMeta {
     pub fn from_parts(parts: &Parts, state: &AppState) -> Self {
         let headers = &parts.headers;
-        let peer = parts
-            .extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ConnectInfo(address)| address.ip());
+        let peer = peer(parts);
         let trusted = state.trusted_proxies();
-        // Only a trusted proxy may say the client used HTTPS.
-        let forwarded_https = peer.is_some_and(|peer| trusted.contains(peer))
-            && forwarded_proto(headers).is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
+        let forwarded_https = forwarded_https(peer, headers, trusted);
         let public_url = state.public_url();
         let origin = public_url
             .map(|url| url.origin().to_owned())
@@ -181,6 +176,13 @@ impl RequestMeta {
             https: forwarded_https || public_url.is_some_and(|url| url.is_https()),
             origin,
         }
+    }
+
+    /// Whether the client reached Beacon over HTTPS, as [`RequestMeta::https`] says, without
+    /// working out the rest.
+    pub(crate) fn reached_over_https(parts: &Parts, state: &AppState) -> bool {
+        state.public_url().is_some_and(|url| url.is_https())
+            || forwarded_https(peer(parts), &parts.headers, state.trusted_proxies())
     }
 
     /// The IP address as text for Postgres `inet` columns.
@@ -198,6 +200,20 @@ impl FromRequestParts<AppState> for RequestMeta {
     ) -> Result<Self, Self::Rejection> {
         Ok(Self::from_parts(parts, state))
     }
+}
+
+/// The address of the connection's other end: the client, or a reverse proxy.
+fn peer(parts: &Parts) -> Option<IpAddr> {
+    parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(address)| address.ip())
+}
+
+/// Whether a trusted proxy says the client used HTTPS. Nobody else may say so.
+fn forwarded_https(peer: Option<IpAddr>, headers: &HeaderMap, trusted: &TrustedProxies) -> bool {
+    peer.is_some_and(|peer| trusted.contains(peer))
+        && forwarded_proto(headers).is_some_and(|proto| proto.eq_ignore_ascii_case("https"))
 }
 
 /// The first `X-Forwarded-Proto` value.

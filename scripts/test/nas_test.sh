@@ -564,7 +564,7 @@ assert_ok "deploy/.env.example leaves the password empty, so Compose's guard sto
   grep -qx 'POSTGRES_PASSWORD=' "$ROOT/deploy/.env.example"
 for f in deploy/compose.yaml deploy/nas/compose.yaml; do
   for setting in BEACON_PUBLIC_URL BEACON_TRUSTED_PROXIES BEACON_UPLOAD_MAX_MB BEACON_LINK_PREVIEWS \
-    BEACON_LINK_PREVIEW_DENY BEACON_MEDIA_WORKER_MEMORY_MB; do
+    BEACON_LINK_PREVIEW_DENY BEACON_MEDIA_WORKER_MEMORY_MB BEACON_HSTS_MAX_AGE; do
     assert_ok "$f passes $setting on, empty by default" grep -qF "$setting: \${$setting:-}" "$ROOT/$f"
   done
 done

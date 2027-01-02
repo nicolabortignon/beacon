@@ -643,6 +643,7 @@ pub(crate) async fn withdraw(
         (status = 403, description = "`forbidden`: not the post's author, or an admin or moderator of the group.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such post the caller can read, or it has no poll.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`group_archived`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn close(
@@ -662,6 +663,9 @@ pub(crate) async fn close(
     .await?;
     let poll = lock(&mut tx, post.id).await?;
     if !poll.closed {
+        state
+            .rate_limiter()
+            .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
         // Closed when it actually closes, after any votes that held the poll first.
         sqlx::query(
             "update polls set closed_at = statement_timestamp(), closed_by = $2 \
