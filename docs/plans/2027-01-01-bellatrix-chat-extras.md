@@ -1,14 +1,15 @@
-# Bellatrix: chat extras (attachments, reactions, replies, edit and delete)
+# Bellatrix: chat extras (attachments, reactions, replies, edit and delete, sharing a group chat's history)
 
-> **For Claude:** Aston leads it end to end, server included. Tracks start once **Arcturus** (`docs/plans/2027-01-01-arcturus-chat-server.md`) is on `develop`; the client slices also need **Atria** (web) and **Avior** (mobile) released. Test-first (superpowers:test-driven-development): Rust integration tests against the shared dev Postgres (`#[sqlx::test]`), Vitest on web and mobile. Builds and tests stay modest (`CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`, Vitest `--maxWorkers=4`). **Betelgeuse** (typing, receipts, presence, unread across devices) extends the same module in parallel: "Working with Betelgeuse" below says who wires what.
+> **For Claude:** Aston leads it end to end; Martin's agents build its server parts (1 and 2) from this plan, and Aston the clients (Martin, 2027-01-02 06:35 UTC). Tracks start once **Arcturus** (`docs/plans/2027-01-01-arcturus-chat-server.md`) is on `develop`; the client slices also need **Atria** (web) and **Avior** (mobile) released. Test-first (superpowers:test-driven-development): Rust integration tests against the shared dev Postgres (`#[sqlx::test]`), Vitest on web and mobile. Builds and tests stay modest (`CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`, Vitest `--maxWorkers=4`). **Betelgeuse** (typing, receipts, presence, unread across devices) extends the same module in parallel: "Working with Betelgeuse" below says who wires what.
 
-**Goal:** chat messages grow the four things people expect from a chat app, without bending Arcturus's rules (members only, history from when you joined, the organisation role never reads chats):
+**Goal:** chat messages grow the four things people expect from a chat app, and group chats can let newcomers read what came before, without bending Arcturus's rules (members only, history from when you joined unless it's shared with you, the organisation role never reads chats):
 - **attachments**: images and files on a message, through the uploads pipeline posts use;
 - **reactions**: the seven reactions posts and comments use, one per person per message;
 - **replies**: a message can quote the one it answers;
-- **editing and deleting** your own messages: editing for 24 hours, deleting at any time, and a deleted message is gone for everyone, its attachments with it.
+- **editing and deleting** your own messages: editing for 24 hours, deleting at any time, and a deleted message is gone for everyone, its attachments with it;
+- **sharing a group chat's history** with people added to it, when the admin adding them chooses to (the owner, 2027-01-02; "Sharing a group chat's history" below).
 
-**Feature:** F23 in `docs/research/workplace-features.md` (the remaining half: attachments, reactions, replies, edit/delete). Queue row 21 in the design doc, §10.
+**Feature:** F23 in `docs/research/workplace-features.md` (the remaining half: attachments, reactions, replies, edit/delete), and the owner's decision of 2027-01-02 to share a group chat's history. Queue row 21 in the design doc, §10.
 
 **Not in this release (and why):**
 - **Typing, "Seen", presence, unread counts across devices, the mention marker:** Betelgeuse.
@@ -18,6 +19,8 @@
 - **Forwarding a message, sharing a post into a chat (F62), voice messages (F48), chat search, push (Denebola).**
 - **Reporting a chat message** is **Eltanin**'s (moderation, Martin's lane; see "Reporting" below). Bellatrix only reserves the "Report" item in the message menu, on web and mobile, which appears once Eltanin lands. No server hook is needed from Bellatrix.
 - **Retention policies, legal hold and the compliance flow (F51, F66):** deleting here is immediate and final; F51 and F66 will decide whether anything is kept longer (open question).
+- **Renaming a group chat, removing people and changing roles in the apps:** parts 3 and 4 add only **Add people**, where the history choice is made. The rest stays Atria's and Avior's follow-up, on the same API.
+- **Lines in the thread about people joining and leaving** ("Ada added Ben"): Beacon's threads have none, so the history choice shows in People ("Sharing a group chat's history", rule 6; owner question 6).
 
 ---
 
@@ -60,11 +63,11 @@
 
 ### Deleting
 
-- **Its author only, at any time**, while they can see it (so not after leaving, nor messages from before a return). Deleting again is `204`, changing nothing.
+- **Its author only, at any time**, while they can see it (so not after leaving, nor messages from before a return, unless the chat's history was shared with them when they were added back: "Sharing a group chat's history", rule 8). Deleting again is `204`, changing nothing.
 - **Nobody else:** neither a group conversation's admins nor any organisation role (decided; see the open questions). Admins already remove people; abuse goes through reporting, in Eltanin (see "Reporting").
 - **What happens, in one transaction:** the body becomes `''`, `deleted_at` is set, reactions and attachments go (as above), and `message.deleted` is sent. The message stays as a **tombstone**: its ID, author, time and place in the conversation, so the thread shows "This message was deleted" where it was, quotes of it say `deleted`, and everyone's numbering stays without gaps. Nothing of the content can be recovered from the conversation, by anyone. (Once Eltanin lands, a message a member reported before it was deleted also lives on as Eltanin's snapshot, for moderators only; see "Reporting".)
 - **Counts:** deleted messages stop counting as unread at once (the count is counted, not subtracted, as Arcturus planned). The conversation's `lastActivityAt` doesn't change. If it was the last message, the list's preview shows it as deleted.
-- **Built on Eltanin part 1** (Martin, 2027-01-02 00:28 UTC): Eltanin's migration (0019, provisional) already adds `chat_messages.deleted_at`, `deleted_by` and `removed_by_moderator`; reads never serve a deleted body; and an idempotent resend of a deleted message answers `200` with the tombstone. Bellatrix reuses all of it and adds no deletion columns of its own: an author's deletion sets `deleted_at`, `deleted_by` (the author) and leaves `removed_by_moderator` false. The thread says "This message was deleted" for an author's deletion and "Removed by a moderator" for Eltanin's, both with no bubble text and both read out.
+- **Built on Eltanin part 1** (Martin, 2027-01-02 00:28 UTC): Eltanin's migration (`0017_moderation.sql`, on develop) already adds `chat_messages.deleted_at`, `deleted_by` and `removed_by_moderator`; reads never serve a deleted body; and an idempotent resend of a deleted message answers `200` with the tombstone. Bellatrix reuses all of it and adds no deletion columns of its own: an author's deletion sets `deleted_at`, `deleted_by` (the author) and leaves `removed_by_moderator` false. The thread says "This message was deleted" for an author's deletion and "Removed by a moderator" for Eltanin's, both with no bubble text and both read out.
 - **`Idempotency-Key`:** repeating a send whose message has since been deleted answers `200` with the tombstone, whatever was sent, so an outbox retrying it stops. Repeating one whose message was edited since answers `200` with the message as it is now, if the attachments (IDs, in order) and `replyToId` match; the body can't be compared, as the original isn't kept. Otherwise the Arcturus rules hold.
 
 ### Reporting (reserved for Eltanin)
@@ -214,8 +217,8 @@ Pure functions; the organisation role is never an input. Each takes the caller's
 ### Privacy
 
 - **Turning things off:** nothing to turn off here (receipts and presence are Betelgeuse's).
-- **Someone who left** sees nothing of the conversation (`404` everywhere, as Arcturus), including their own uploads in it. Their messages, attachments and reactions stay for the others, under their name, and they can no longer edit or delete them: they can't see them. Someone added back sees only what's said from then on, and can't touch their old messages either. (Letting a leaver take their messages with them is an open question.)
-- **Someone added later** never sees earlier messages, their reactions or attachments. A reply quoting an earlier message shows them `unavailable`, with nothing about it, not even its ID, in pages and in live events alike (delivery gives them the `unavailable` version).
+- **Someone who left** sees nothing of the conversation (`404` everywhere, as Arcturus), including their own uploads in it. Their messages, attachments and reactions stay for the others, under their name, and they can no longer edit or delete them: they can't see them. Someone added back sees only what's said from then on, and can't touch their old messages either, unless the chat's history is shared with them; then they can, as their author ("Sharing a group chat's history", rule 8). (Letting a leaver take their messages with them is an open question.)
+- **Someone added later** never sees earlier messages, their reactions or attachments, unless the admin adding them shared the chat's history (part 2). Then they see them as far back as that admin can, and everything in this plan applies to those messages as for any member. Without it, a reply quoting an earlier message shows them `unavailable`, with nothing about it, not even its ID, in pages and in live events alike (delivery gives them the `unavailable` version).
 - **Deleted messages and their attachments:** erased in the same transaction (body, reactions), attachments unreadable at once and their files purged within the hour. The tombstone keeps only the author, the time and the position. A deleted message's content is never delivered after the deletion commits: `message.created` and `message.updated` read the message at delivery and are dropped once it's deleted, live or replayed.
 - **Edits** keep no earlier text, on the server or in the stream (which holds only `{messageId}`).
 - **Nothing from a conversation reaches non-members, even on replay:**
@@ -242,13 +245,13 @@ Pure functions; the organisation role is never an input. Each takes the caller's
 - **Locks:** reactions lock the reactor's membership and the message `for share`, and no conversation row, so they don't queue behind sends or each other; removing the reactor or deleting the message waits for them, then clears them. Sends, edits and deletes take Arcturus's lock (the conversation's row and the caller's membership `for update`), then the message (`for update`, edits and deletes), then uploads in ID order (`for update`, as posts lock them), then people through foreign keys.
 - **Storage:** reactions are about 60 bytes a row with their index; if one message in ten gets two reactions, about 11 million rows a year (about 0.7 GB). Tombstones and attachment rows are small. **Files are the real cost:** if 2% of 55 million messages a year carry an image of about 1 MB across its three variants, that's about 1.1 million files and **1.1 TB a year** on the NAS. That's the strongest case yet for F51's retention policies, and the owner should decide a budget (open question).
 
-### Data model: migration `0017_chat_extras.sql` (provisional; Martin renumbers at merge)
+### Data model: migration `00NN_chat_extras.sql` (provisional; Martin renumbers at merge)
 
-**0017 is a provisional number** (Martin, 2027-01-01 23:01 UTC). Develop's highest migration is 0014, Alpheratz takes the next one, and Martin renumbers at merge.
+**The number is provisional** (Martin, 2027-01-01 23:01 UTC and 2027-01-02 06:35 UTC). Develop has up to 0022, and 0023 to 0025 are taken by Eltanin part 3, Hadar's security baseline and Canopus's photos. Part 1 takes the next free number at merge, and part 2's migration (history sharing) the one after it, or the one before if part 2 merges first.
 
 | Table | Columns |
 |---|---|
-| `chat_messages` (new columns) | `edited_at timestamptz`, `reply_to_id uuid` → `chat_messages (id)` `on delete set null` (only sample data removal hard-deletes a message; real replies then lose their quote); check: `reply_to_id <> id`. **Not here:** `deleted_at`, `deleted_by` and `removed_by_moderator`, with the rule that a deleted body is `''`, come from Eltanin part 1's migration (0019, provisional) |
+| `chat_messages` (new columns) | `edited_at timestamptz`, `reply_to_id uuid` → `chat_messages (id)` `on delete set null` (only sample data removal hard-deletes a message; real replies then lose their quote); check: `reply_to_id <> id`. **Not here:** `deleted_at`, `deleted_by` and `removed_by_moderator`, with the rule that a deleted body is `''`, come from Eltanin part 1's migration (`0017_moderation.sql`, on develop) |
 | `chat_message_attachments` | PK (`message_id` → `chat_messages` on delete cascade, `media_id` → `media`), `media_id` unique, `position smallint` (0 to 9), `alt_text text not null default ''` (at most 1,000) |
 | `chat_reactions` | PK (`message_id` → `chat_messages` on delete cascade, `user_id` → `users`), `reaction text` (the seven), `created_at` |
 | `media` (new column) | `purge_at timestamptz`: the clean-up deletes the item and its files once this has passed |
@@ -258,7 +261,7 @@ Pure functions; the organisation role is never an input. Each takes the caller's
 - **The same conversation:** `reply_to_id` is checked in code (`conversation_id = $2 and seq > history_from`, tested); a composite foreign key would need a second unique index on every message (about 2 GB a year) for a check one query already makes.
 - **`media::attach::check_uploads`** also refuses an upload on a chat message (`attached_at` already says so); one query loads a page's attachments for chat as `of_posts` does for posts.
 - **Realtime:** no schema change. There are new `Change` kinds, one of them under a person's scope (the own reaction), and their merge keys.
-- **No dependency on Betelgeuse's `0018`:** either can ship first.
+- **No dependency on Betelgeuse's migration, nor on part 2's:** any of them can ship first.
 
 ### Sample data
 
@@ -299,6 +302,9 @@ Rule 11: an S2 component first, then S2 components composed, and only then somet
 | Files in a message | Posts' `FileList` (`LinkButton` to download, name and size in `Text`) | `ListItem`s that download |
 | "Edited", "This message was deleted" | `Text` in the meta style (12 px Geist Mono); the deleted line in the subdued neutral colour | `Text` (`meta`; subdued tone) |
 | Errors on send, edit, react | `Toast` (the app's toast queue) with the server's reason, as the thread's other failures | The platform's alert, as Avior's send failures |
+| Adding people to a group chat (parts 3, 4) | An "Add people…" `MenuItem` (S2 `UserAdd` icon) in the header's `ActionMenu`, for admins, opening a `Dialog` (size M, through `DialogContainer`) with the shared `PeoplePicker`, then a `RadioGroup` ("Chat history", its help in `description`) of two `Radio`s with `description`s, an `InlineAlert` (negative, `autoFocus`) for failures and a `ButtonGroup` ("Cancel" `secondary`, "Add 3 people" `accent`, `isPending`); a positive `Toast` once added. As a group's Add people (`groups/AddMembersDialog.tsx`) | "Add people" in the header's `ActionSheet`, pushing a screen: `SearchField`, `ListItem`s and `Tag`s as New chat and a group's Add people, the kit's `RadioGroup` with option descriptions, `InlineAlert` for failures, the header's "Add" (`HeaderButton`); the app's toast once added |
+| Who added each person, and the choice (parts 3, 4) | The People dialog's `ListViewItem` description (`Text slot="description"`), after the role and job | The People screen's `ListItem` description, after the job |
+| The thread's first line for someone added with only new messages (parts 3, 4) | `Text` in the meta style (12 px Geist Mono), subdued, centred above the oldest message | `Text` (`meta`; subdued tone); with no messages, the `EmptyState`'s description |
 
 **Custom pieces and why S2 doesn't cover them:**
 - **The thread itself** stays the blocks' custom list on React Aria's `GridList` with the style macro. Considered: `ListView`, which is a grid list with row actions, but its rows are full-width and selection-styled, while a chat needs bubbles on both sides, day separators, grouped headers, rows of any height and scrolling anchored at the bottom. Bellatrix adds the one-tab-stop keyboard model there.
@@ -306,8 +312,9 @@ Rule 11: an S2 component first, then S2 components composed, and only then somet
 - **Reaction chips as `ToggleButtonGroup`, not faces.** Considered: `AvatarGroup` on each chip for who reacted. The message carries counts, not people, and sending reactors with every message costs more than it shows; `AvatarGroup` also takes only `Avatar`s with a `src` (no photos before Canopus). Who reacted is one press away.
 - **`DropZone` instead of posts' own drop handling:** chat uses S2's component (its drop target states and announcements come with it). Moving posts' `useFileDrop` onto `DropZone` is a separate clean-up, noted for the playbook.
 - **Native:** the new `ToggleButton` is a kit component following S2's, not a chat-only piece. The quote is composed from `Pressable` and `Text` for the same reasons as on the web.
+- **Adding people and its history choice: nothing custom** (S2 `Dialog`, Beacon's documented `PeoplePicker`, S2 `RadioGroup`). Considered for the choice: a `Switch` ("Share the chat's history"), but a switch is for a setting that takes effect at once; a single `Checkbox`, but it hides that "Only new messages" is an answer too. Two radios name both answers and show the default (the playbook's `RadioGroup` for 2 to 5 options).
 
-**Words** follow Spectrum's writing guidelines (sentence case, short, plain, verbs on buttons, no "please"): "More actions", "Reply", "React", "Add reaction", "Edit", "Delete", "Copy text", "Report" (once Eltanin lands; Eltanin owns the words after it), "Replying to Ada Lovelace", "Cancel reply", "Editing message", "Save", "Cancel", "Edited", "This message was deleted", "You deleted this message", "Earlier message" (a quote from before you joined), "Message deleted" (a quote of a deleted message, and the list preview), "Attach files", "Delete message?", "Everyone in this conversation will see that a message was deleted.", "Discard changes?", and the server's reasons as written in Answers.
+**Words** follow Spectrum's writing guidelines (sentence case, short, plain, verbs on buttons, no "please"): "More actions", "Reply", "React", "Add reaction", "Edit", "Delete", "Copy text", "Report" (once Eltanin lands; Eltanin owns the words after it), "Replying to Ada Lovelace", "Cancel reply", "Editing message", "Save", "Cancel", "Edited", "This message was deleted", "You deleted this message", "Earlier message" (a quote from before you joined), "Message deleted" (a quote of a deleted message, and the list preview), "Attach files", "Delete message?", "Everyone in this conversation will see that a message was deleted.", "Discard changes?", and the server's reasons as written in Answers. For sharing history (parts 3, 4): "Add people…" (web menu; "Add people" on mobile, which pushes a screen), "Add people to Launch crew", "Find people", "People to add", "Chat history", "Only new messages", "They can read messages sent from now on.", "Share the chat's history", "They can also read earlier messages, as far back as you can.", "Everyone in this conversation can see which you chose.", "Add", "Add 3 people", "Added 3 people to Launch crew", "Added 3 people to Launch crew. They can read the chat's history.", "Added by Ada Lovelace", "Added by you", "Chat history shared", "New messages only", "You can read messages sent since you joined".
 
 ### Client changes
 
@@ -336,6 +343,181 @@ Both extend `chat`; whichever ships second wires these:
 - Betelgeuse's receipts use the newest own message that isn't deleted; its unread counts and mention marker ignore deleted messages.
 - A reply to your message counts as mentioning you (Betelgeuse's marker), once both are in. It counts only if the quoted message is in your history: after you leave and are added back, a reply to your older message must not mark the conversation for you, or the "@" would tell you whose message it quotes.
 - **Person-scope events about a conversation:** Betelgeuse's `conversation.read` and `receipt.changed` and Bellatrix's `message.own_reaction.changed` share one delivery rule, `policy::receive_own_conversation_event`, and one way of loading memberships for them. Whichever plan ships first builds it.
+- **Receipts and shared history:** Betelgeuse's receipt audience counts the members who had joined when a message was sent (`joined_seq < seq`) rather than those whose history includes it (`history_from < seq`), in `in_receipt_audience` and `sql_in_receipt_audience!`. Someone given the chat's history then isn't counted as having seen what was sent before they came ("Sharing a group chat's history", rule 12). Whichever of part 2 and Betelgeuse ships second wires it.
+
+### Sharing a group chat's history (parts 2, 3 and 4)
+
+**The owner's decision** (relayed by Martin, 2027-01-02 08:12 UTC): sharing a group chat's history with people added to it, which Arcturus left for later, is wanted now, and comes with Bellatrix. Martin proposed the rules. This section refines them where the code showed more to decide, and says why. It stands alone: parts 2 to 4 need nothing from parts 1 and 5 to 8.
+
+**What people see.**
+- **An admin adding people** (only a group's admins add people, as Arcturus has it) chooses **Add people…** in the conversation's More actions (web) or header menu (mobile). They pick people as in New chat, then answer one question under them, **Chat history**:
+  - **Only new messages**, chosen to start with: "They can read messages sent from now on."
+  - **Share the chat's history**: "They can also read earlier messages, as far back as you can."
+
+  The help under it says "Everyone in this conversation can see which you chose." Then **Add 3 people**.
+- **The people added** find the conversation at the top of their list, as today. With the history shared, its thread opens at the newest message with the earlier ones above it to scroll back through, deleted ones still shown as deleted, and nothing unread. With only new messages it opens as today, and the top of the thread says "You can read messages sent since you joined".
+- **Everyone in it** sees, in **People**, who added each person and what they chose: "Added by Ada Lovelace · Chat history shared" or "Added by Ada Lovelace · New messages only". People who were there from the start show neither. It updates live, as the list of people does today.
+- **Nobody is notified**, as nobody is of anything in chat (Arcturus), and nothing goes in the audit log (rule 16).
+
+**The rules, refined, and why.**
+1. **Who chooses: whoever adds, which means a group's admins. Sharing needs no extra permission.** Admins already decide who joins, and so who reads everything said from then on. Deciding about what was said before is the same trust, in the same hands. A separate right to share, or asking every member first, would be a vote nobody can run in a chat of 250. The safeguard is that everyone can see the choice (rule 6).
+2. **"Only new messages" is the default**, in the apps and in the API. A request without `shareHistory` shares nothing, so no client, older app or script shares by leaving it out. Arcturus's reason stands: people wrote to the people who were there, and sharing is something someone does on purpose.
+3. **One choice per addition, not per person.** Everyone added in one go gets the same. The question is about the conversation's past, not about each newcomer, so the dialog asks it once, and the rare mixed case is two additions. A choice per person would put a control on every chosen person's tag, for something few would use.
+4. **What's shared is the adder's own history, never more.** Sharing sets the newcomer's `history_from` to the adder's, not to 0.
+   - For anyone who was there from the start, that's the whole conversation: "the start", 0.
+   - For an admin who was added later with only new messages, it's from when they joined: nobody shares what they can't read themselves.
+
+   This also settles the two odd cases:
+   - **A group that "began mid-way":** Beacon never turns a one-to-one into a group (adding people to a one-to-one is refused; New chat makes a new group), so a group's history always begins with its first message. The only mid-way starts are members' own, which this rule covers.
+   - **Messages nobody in it can see** (everyone there at the start has left, and the rest joined later): they stay unseen, since nobody left can share them, and go when the conversation does (its last member leaving).
+5. **Removed messages stay tombstones.** A newcomer sees "This message was deleted" or "Removed by a moderator" where the message was, as everyone does, and nothing of what it said. Reactions, quotes, attachments and reactor lists of shared messages follow `history_from` (part 1's rules), so a newcomer sees them as any member does. Nothing is added for sharing.
+6. **The members can see which was chosen, in People.** Beacon's threads have no lines about people joining or leaving (system lines), so Martin's fallback applies: every `ConversationMember` carries its `history` (there from the start, added with the chat's history, or added with only new messages) and `addedBy`.
+   - **Who chose is shown with what they chose** because the decision is one admin's, about words other people wrote: the people whose messages a newcomer can now read can see who decided that.
+   - **Lines in the thread** are owner question 6, not this part: added for additions alone, a thread would say who joined and never who left.
+7. **The choice can't be changed afterwards.** Taking shared history back can't unread what has been read, or clear it from their devices, so a switch would promise what it can't do. Sharing later with someone added with only new messages is a new decision about the past, made as every such decision is: an admin removes them and adds them again, choosing to share, and People shows it. One choice, made once, that everyone can see, is easier to trust than a setting that can flip back and forth.
+8. **Someone added again after leaving or being removed gets the same choice.** Leaving deletes the membership (Arcturus), so adding them again is a new addition, with its own adder and choice.
+   - **With the history shared,** they read what was said while they were away, and their own earlier messages again. They then have an author's rights over those messages (deleting them, and editing within 24 hours of sending): part 1's "while they can see it" (Deleting) includes them.
+   - **With only new messages,** nothing changes from Arcturus.
+9. **Shared history arrives read.** The newcomer's "last read" marker (`last_read_seq`) starts at the conversation's last message when they're added, whatever their `history_from`, as it does today. So their `unreadCount` starts at 0 and the Chat badge doesn't move. `lastReadMessageId` is the last message before they joined, so "New messages" appears after it once someone writes.
+10. **Nothing from before is sent to them live.** They load earlier messages in pages, as anyone scrolling back does.
+    - The stream already drops a conversation's events from before someone joined (`occurred_at >= joined_at`).
+    - `message.created` now also needs the message to be newer than their joining (`seq > joined_seq`, below). So even a message committed in the instant between the addition starting and taking the conversation's lock can't reach them live.
+    - What happens to shared messages after they've joined (a deletion, and with part 1 an edit or reactions) does reach them, since they may have those messages loaded.
+11. **The list puts the conversation at the top for them.** `lastActivityAt` becomes the later of the last message they can see and when they joined (`greatest` instead of `coalesce`, in the select, the order and the cursor). Otherwise a conversation shared with someone would sort by its last message, perhaps days ago, and land out of sight in their list just as they're added. Nothing changes for anyone else: their last visible message is never older than their joining.
+12. **Read receipts count the people a message was sent to** (Betelgeuse). A newcomer's marker starts past the shared messages, so counting them would say "Seen by everyone" under messages they never opened. Receipts therefore count members who had joined when the message was sent (`joined_seq < seq`, not `history_from < seq`). For people there from the start, and people added with only new messages, it's the same count as before. Whichever of part 2 and Betelgeuse ships second wires it ("Working with Betelgeuse").
+13. **Notifications: none.** Chat notifies nobody (Arcturus). Push, when it comes (Denebola), follows `message.created` delivery, which never carries shared history, so nobody is pushed old messages.
+14. **Search:** Beacon has no chat search yet. When it comes, its filter is Arcturus's `sql_sees_message!` ("Search, later"), so a newcomer's search covers the history shared with them and nothing before it. Nothing to build now.
+15. **Moderation (Eltanin):** a newcomer may report a shared message, as any member who can read it (`policy::report_message` already follows `see_message`), and Eltanin's snapshot is taken at report time. A moderator's removal of a shared message reaches them as `message.deleted`. Eltanin needs no change.
+16. **Audit: none**, as for everything members do in chat (Arcturus). A group chat's admins aren't organisation admins, and an audit entry would tell owners and admins that the conversation exists and who is in it, which these rules keep from them. The members see the choice in People instead.
+17. **One-to-ones and new groups: nothing to choose.** Nobody is added to a one-to-one, and everyone in a new group is there from the start.
+
+**API** (`/api/v1`, tag `chat`).
+
+| Method and path | Request | Response | Who |
+|---|---|---|---|
+| `POST /conversations/{id}/members` | `AddConversationMembersRequest {userIds, shareHistory?}` | `200 ConversationMembers` (everyone, each with `history` and `addedBy`) | Group admins, as today |
+| `GET /conversations/{id}/members` | unchanged | `ConversationMember` gains `history` and `addedBy` | Members |
+| `GET /conversations`, `GET /conversations/{id}`, and every other answer with a `Conversation` | unchanged | `members` as above; `viewer.history`; `lastActivityAt` as in rule 11 | Members |
+
+- **`shareHistory`:** `true` or `false`; left out, `false` (only new messages). It applies to everyone the request adds. People already in it are skipped, as today, and their history and `addedBy` don't change.
+- **Answers:** as Arcturus's. `403` for members who aren't admins and for one-to-ones, whatever `shareHistory` says; `422 validation_failed` on `shareHistory` for anything but a boolean (`null` included), from the usual body checks. **No new error codes.**
+- **Nothing changes the choice:** there's no endpoint for it, and `ChangeConversationRoleRequest` stays `{role}` (unknown fields are refused with `422`).
+
+**Types** (`packages/core/src/chat.ts`; `chat.contract.ts` checks them against the generated contract):
+
+```ts
+/** What someone in a conversation can read. */
+export type ChatHistory =
+  | 'from_start'      // there since it began: a one-to-one's two people, a group's first members
+  | 'shared'          // added later, with the chat's history (as far back as whoever added them could read)
+  | 'since_joining';  // added later, with the messages sent from then on
+export const CHAT_HISTORIES: readonly ChatHistory[] = ['from_start', 'shared', 'since_joining'];
+
+export interface ConversationMember {
+  user: UserSummary;
+  role: ChatRole;
+  joinedAt: string;
+  active: boolean;
+  history: ChatHistory;           // new
+  addedBy: UserSummary | null;    // new: who added them; null for 'from_start', for people added before part 2,
+                                  //   and once that person's account is deleted (sample data)
+}
+export interface ConversationViewer {
+  canSend: boolean; canRename: boolean; canManageMembers: boolean; canLeave: boolean;
+  history: ChatHistory;           // new: the caller's own, for the thread's first line
+}
+export interface AddConversationMembersRequest {
+  userIds: string[];
+  shareHistory?: boolean;         // new: left out is false, only new messages
+}
+
+// Part 3 (Aston), used by web and mobile alike:
+export function memberHistoryLine(member: ConversationMember, me: string): string | null;
+//   'from_start': null. Otherwise "Added by Ada Lovelace · Chat history shared" or "… · New messages only";
+//   "Added by you · …" when `me` added them; without "Added by …" when `addedBy` is null.
+export function threadStartNote(conversation: Pick<Conversation, 'viewer'>): string | null;
+//   'since_joining': "You can read messages sent since you joined". Otherwise null.
+```
+
+- **Rust** (`chat/mod.rs`, `chat/members.rs`): `ChatHistory` (`snake_case`, as `ChatRole`); `ConversationMember.history` and `added_by: Option<UserSummary>` (`schema(required = true)`, nullable); `ConversationViewer.history`; `AddConversationMembersRequest.share_history: bool` with `#[serde(default)]`, under the existing `deny_unknown_fields`.
+- **Released apps** ignore the new fields: mobile's parsers read only the fields they know. Part 4's parser reads `history` leniently (a word it doesn't know reads as `from_start`, so a later value never drops a person) and `addedBy` as a nullable `UserSummary`.
+
+**Policy** (`policy.rs`: pure functions, unit-tested, the organisation role never an input):
+- `newcomer_history(share: bool, adder_history_from: i64, last_seq: i64) -> (i64, ChatHistory)`: `(adder_history_from, Shared)` when sharing, otherwise `(last_seq, SinceJoining)`. `joined_seq` and the marker are `last_seq` either way.
+- `deliver_new_message(history_from: i64, joined_seq: i64, seq: i64) -> bool`: `see_message(history_from, seq) && seq > joined_seq`, for `message.created` at delivery and on replay. Every other conversation event keeps `see_message` and `occurred_at >= joined_at`.
+- With Betelgeuse: `in_receipt_audience` reads `joined_seq < seq` (rule 12), and so does its SQL twin.
+- `manage_conversation_members` is unchanged: sharing needs nothing more than adding (rule 1).
+
+**Realtime:** no new events and no new fields. Newcomers get `conversation.membership.changed` and the members `conversation.updated`, as today, and clients refetch the conversation and its people (web already refetches People on `conversation.updated`; mobile's People screen starts to in part 4). The batch's one membership query also reads `joined_seq`.
+
+**Data model: migration `00NN_chat_history.sql`** (provisional; Martin renumbers at merge, as "Data model" above says):
+
+| Table | Columns |
+|---|---|
+| `conversation_members` (new columns) | `history text not null default 'from_start'` (`from_start`, `shared`, `since_joining`); `joined_seq bigint not null default 0`: the conversation's `last_seq` when they joined, which never changes; `added_by uuid` → `users (id)` `on delete set null` |
+
+- **Backfill,** in the migration:
+  - `joined_seq = history_from` for every row: before sharing, the two were always the same.
+  - `history = 'since_joining'` for group members who joined after the conversation was made (`joined_at > created_at`), and `from_start` for everyone else. A group's first members share its creation's transaction time, as do a one-to-one's two people and all sample data, so the test is exact.
+  - `added_by` stays null for them: nobody knows who added them, so People shows the choice alone.
+- **Checks:** `history_from <= joined_seq`; `joined_seq <= last_read_seq` (the marker starts there and never moves back); `history = 'shared' or history_from = joined_seq` (only sharing reaches back); `history <> 'from_start' or joined_seq = 0`.
+- **Index:** `conversation_members (added_by) where added_by is not null`, for deleting a person (sample data), as `conversations_direct_high_idx` is.
+- **Writes:**
+  - `members::add` inserts `history_from` and `history` from `newcomer_history`, `joined_seq` and `last_read_seq` as `last_seq`, and `added_by` as the caller, under the conversation's row lock it already holds.
+  - `create` and `start_direct` write the defaults (`from_start`, 0, null). Sample data writes only first members, so the defaults.
+- **No dependency** on part 1's migration, nor on Betelgeuse's: any of them can go first.
+
+**Performance (3,000 people):**
+- **Adding** is the same statement with three more columns, and the adder's `history_from` comes from the membership `lock` already reads. Adding 249 people with the history shared writes 249 rows and 250 events, exactly as today: **sharing copies nothing and sends nothing**, since newcomers page through the same rows everyone does.
+- **Reading shared history** is the index range scan on `(conversation_id, seq)` that every page is, 20 to 50 messages at a time, as far back as the newcomer scrolls.
+- **People** gains a primary-key join to `users` for `addedBy`, on at most 250 rows; the list's member previews the same, on at most 5 per conversation. `viewer.history` is on the membership row the list already reads.
+- **Delivery** reads `joined_seq` in the batch's one membership query: no extra query.
+
+**Privacy:**
+- A newcomer reads what was said before they joined only when the admin adding them chooses it, never by default, and never further back than that admin can read. Everyone in the conversation can see who chose what.
+- Nothing reaches anyone outside the conversation: membership is Arcturus's rule. Leaving or being removed takes everything away at once, shared history included (`404` everywhere; part 1's attachments revalidate on every display).
+- Message numbers stay on the server: `history` is a word, and `joined_seq` is never sent.
+- `addedBy` tells members who added whom, as group chats everywhere show.
+
+**Web (part 3),** in `apps/web/src/chat/`:
+- `chatApi.addMembers(id, {userIds, shareHistory})`.
+- **Add people…** in `ConversationHeader`'s More actions, after People, for `viewer.canManageMembers`. It opens `AddPeopleDialog` (new, beside `NewChatDialog`):
+  - the title "Add people to Launch crew" (`conversationTitle`);
+  - the shared `PeoplePicker` ("Find people", "People to add"), leaving out everyone already in it (`conversationMembersQuery`), with room for `CHAT_LIMITS.maxMembers - memberCount` people (its help says so once it's full);
+  - the **Chat history** `RadioGroup`, shown only when the admin has something to share (`lastMessage` isn't `null`); otherwise the request goes without `shareHistory`;
+  - Cancel and Add ("Add" for one person, "Add 3 people" for more).
+- **Once added:** the members and the conversation are refetched, the dialog closes, and a toast says "Added 3 people to Launch crew" (with the history shared, "… They can read the chat's history."). **On failure:** an `InlineAlert` above the picker with the reason, and the dialog stays open, as a group's Add people.
+- **People:** each row's description ends with `memberHistoryLine`.
+- **The thread's first line:** `ChatThread` gains `startNote?: string`, shown above the oldest message once there are no older ones (no `onLoadOlder`). The page passes `threadStartNote(conversation)`.
+
+**Mobile (part 4),** in `apps/mobile/src/app/chat/` and `lib/chat/`:
+- `addConversationMembers(api, id, userIds, shareHistory)` in `lib/chat/chatApi.ts`, and the lenient parsing above.
+- **Add people** in the conversation's header sheet, after People, for `viewer.canManageMembers`. It pushes `chat/[id]/add-people` (new; titled "Add people" in `_layout.tsx`):
+  - the directory search and chosen people's tags, as New chat and a group's Add people have them, leaving out people already in it;
+  - the **Chat history** `RadioGroup` under the chosen people, above the results, so it's in view before **Add**, with the same rule for when it shows;
+  - the header's **Add** ("Add 3 people" to screen readers).
+
+  Once added, it goes back to the conversation and shows the same toast. Failures show an `InlineAlert` at the top.
+- **People** (`chat/[id]/people.tsx`): `memberHistoryLine` under each person's job. The screen refetches on `conversation.updated` for its conversation (today it loads on opening and on pull to refresh).
+- **The thread's first line:** native `ChatThread` gains the same `startNote`. With no messages, the empty state for `since_joining` reads "No messages yet" / "You can read messages sent since you joined. Write one below."
+
+**Accessibility (WCAG 2.2 AA):**
+- **The choice is a real radio group.** Its label ("Chat history") and each option's description are read, the default is announced as selected, arrow keys move between the options (web), and its help says everyone can see the choice.
+- **Web:** focus starts in the picker's search field, as in a group's Add people, and returns to More actions when the dialog closes. The toast is announced.
+- **Mobile:** the kit's `RadioGroup` reads the label before the options on iOS and names the group on Android, with 44 pt and 48 dp targets. The Add button's accessible name carries the count.
+- **People's line** is part of each row's description, so it's read with the person's name. It's words, never an icon or colour alone.
+- **The thread's first line** is text above the message list, not one of its rows, so the one-tab-stop list gets no row that isn't a message. Screen readers reach it before the first message.
+
+**Who builds what.**
+- **Part 2, server (Martin's agents):**
+  - the migration;
+  - `ChatHistory`, the new fields and `shareHistory`;
+  - `members::add`, and the members and conversation queries (`history`, `addedBy`, `viewer.history`, `greatest` for `lastActivityAt`);
+  - the dispatcher's `joined_seq` and `deliver_new_message`, and `policy.rs`;
+  - OpenAPI, `contracts/`, `packages/api`, and `@beacon/core`'s types with their contract checks;
+  - the Rust tests ("Tests"), and `CHANGELOG.md`;
+  - Betelgeuse's receipt audience too, if Betelgeuse is in by then.
+- **Parts 3 and 4, web and mobile (Aston):** `memberHistoryLine` and `threadStartNote` in `@beacon/core`; Add people with the choice; People's line; the thread's first line (`startNote` on both `ChatThread` blocks); the clients' tests and screenshots.
 
 ---
 
@@ -343,17 +525,22 @@ Both extend `chat`; whichever ships second wires these:
 
 **Slices keep the codename** (Martin, 2027-01-01 23:01 UTC); no new star names:
 - Each part is its own branch, review and release.
-- Its claims row and changelog say "Bellatrix, part N of 5: …".
+- Its claims row and changelog say "Bellatrix, part N of 8: …".
 - Its branch is `feature/bellatrix-<slice>`.
 - The queue's "Released as" lists every version (for example `0.0.30–0.0.34`).
 
 | Part | Branch | What ships | Alone because |
 |---|---|---|---|
-| **Bellatrix, part 1 of 5: chat extras (server)**, dark | `feature/bellatrix-server` | Migration 0017, the endpoints, the events, policy, media serving and clean-up, sample data, `contracts/`, `packages/api`, `@beacon/core` and `@beacon/realtime` types, `CHANGELOG.md` | Released apps ignore the new fields and event types (unknown types are skipped by `@beacon/realtime`). No released UI can edit, delete or attach, so nothing changes for anyone. Known gap until parts 2 and 3: a message deleted, or sent with only attachments, through the API alone shows as an empty bubble in Atria and Avior. |
-| **Bellatrix, part 2 of 5: reactions, replies, edit and delete (web)** | `feature/bellatrix-message-actions-web` | Web blocks (chips, quote, edited and deleted states, actions menu with the reserved Report slot, composer reply and edit modes) and Atria's wiring. Messages with attachments show them as plain file links | Needs part 1 and Atria. |
-| **Bellatrix, part 3 of 5: reactions, replies, edit and delete (mobile)** | `feature/bellatrix-message-actions-mobile` | Native blocks and Avior's wiring, the same scope | Needs part 1 and Avior; independent of part 2. |
-| **Bellatrix, part 4 of 5: attachments (web)** | `feature/bellatrix-attachments-web` | The composer's tray, the image grid and viewer, file rows | Part 2's file links already show attachments sent from elsewhere. |
-| **Bellatrix, part 5 of 5: attachments (mobile)** | `feature/bellatrix-attachments-mobile` | The same on mobile, memory-only image cache | Independent of part 4. |
+| **Bellatrix, part 1 of 8: chat extras (server)**, dark | `feature/bellatrix-server` | Its migration, the endpoints, the events, policy, media serving and clean-up, sample data, `contracts/`, `packages/api`, `@beacon/core` and `@beacon/realtime` types, `CHANGELOG.md` | Released apps ignore the new fields and event types (unknown types are skipped by `@beacon/realtime`). No released UI can edit, delete or attach, so nothing changes for anyone. Known gap until parts 5 and 6: a message deleted, or sent with only attachments, through the API alone shows as an empty bubble in Atria and Avior. |
+| **Bellatrix, part 2 of 8: sharing a group chat's history (server)**, dark | `feature/bellatrix-history-server` | The `conversation_members` migration, `shareHistory`, `history`, `addedBy` and `viewer.history`, `lastActivityAt` as the later of the last message and joining, the delivery rule, policy, `contracts/`, `packages/api`, `@beacon/core` types, `CHANGELOG.md` | Released apps ignore the new fields, and none of them can add people to a group chat, so nobody can share until part 3. `lastActivityAt` reads as today for everyone who hasn't been given a history. Doesn't need part 1. |
+| **Bellatrix, part 3 of 8: adding people to a group chat (web)** | `feature/bellatrix-add-people-web` | Add people with the history choice, People's line, the thread's first line (`startNote` on the web `ChatThread`) | Needs part 2. |
+| **Bellatrix, part 4 of 8: adding people to a group chat (mobile)** | `feature/bellatrix-add-people-mobile` | The same on mobile, and People refetching on `conversation.updated` | Needs part 2; independent of part 3. |
+| **Bellatrix, part 5 of 8: reactions, replies, edit and delete (web)** | `feature/bellatrix-message-actions-web` | Web blocks (chips, quote, edited and deleted states, actions menu with the reserved Report slot, composer reply and edit modes) and Atria's wiring. Messages with attachments show them as plain file links | Needs part 1 and Atria. |
+| **Bellatrix, part 6 of 8: reactions, replies, edit and delete (mobile)** | `feature/bellatrix-message-actions-mobile` | Native blocks and Avior's wiring, the same scope | Needs part 1 and Avior; independent of part 5. |
+| **Bellatrix, part 7 of 8: attachments (web)** | `feature/bellatrix-attachments-web` | The composer's tray, the image grid and viewer, file rows | Part 5's file links already show attachments sent from elsewhere. |
+| **Bellatrix, part 8 of 8: attachments (mobile)** | `feature/bellatrix-attachments-mobile` | The same on mobile, memory-only image cache | Independent of part 7. |
+
+**Why history sharing is parts 2 to 4** (Aston, 2027-01-02): the owner asked for it now; it's the plan's smallest complete feature; and its clients need only part 2, while the message actions need the larger part 1. Parts 1 and 2 don't depend on each other, so Martin's agents can build them side by side. A part that's reviewed early ships early, under its own number.
 
 ## Tests
 
@@ -377,6 +564,32 @@ Both extend `chat`; whichever ships second wires these:
 
 **Policy:** unit tests for every rule above over every input.
 
+**Sharing history (part 2), over HTTP against Postgres (`tests/chat_history.rs`):**
+- **The default:** adding without `shareHistory`, or with `false`, is Arcturus's addition: the newcomer sees nothing from before (pages, `before` and `upTo` naming earlier messages refused as today), with `history: since_joining` and `addedBy` the admin.
+- **Sharing:** with `true`, the newcomer's pages reach the first message, and deleted and moderator-removed messages come as tombstones. `unreadCount` is 0 and `chat` is unchanged; `lastReadMessageId` is the last message before they joined; the next message from someone else makes it 1. The conversation is first in their list (`lastActivityAt` when they joined) while its `lastMessage` is the last shared one.
+- **As far back as the adder:** an admin added with only new messages shares from their own joining, and earlier messages stay out of the newcomer's reach (pages, cursors, `upTo`).
+- **Per addition:** everyone in one request gets the same; people already in it keep their `history` and `addedBy`.
+- **Again after leaving:** added back with sharing, they read what was said while they were away and can delete their own earlier message; added back without it, neither (their earlier messages aren't in their pages, and deleting one is `404`).
+- **Who:** members who aren't admins `403`, one-to-ones `403`, non-members `404` whatever their organisation role; `shareHistory` as `null`, a string or a number `422`; `history` on a role change `422`.
+- **Shapes:** `history` and `addedBy` in the add answer, `GET …/members` and a conversation's `members`; `from_start` with `addedBy: null` for a group's first members and a one-to-one's two people; `viewer.history` the caller's own.
+- **Storage:** the migration's backfill, run again over rows written the old way (`history` and `joined_seq` reset to their defaults), gives `since_joining` to later additions and `from_start` to the rest; each check refuses a row that breaks it; deleting a person sets `added_by` to null (the sample data foreign-key test lists the new key).
+- **Moderation:** a newcomer given the history can report a shared message; one given only new messages gets `404`.
+- **With part 1** (whichever ships second adds these): a newcomer given the history sees quotes of shared messages as `visible`, opens their attachments and reactor lists, and may react to and reply to them; one given only new messages gets Arcturus's and part 1's `404` and `unavailable`.
+
+**Sharing history, realtime (`tests/chat_history_realtime.rs`, over a real socket):**
+- A newcomer given the history, connected with a resume position from before they were added, gets no `message.created` for earlier messages, live or replayed. A dispatcher-level test covers the lock race: a message numbered at or below `joined_seq` but stored after `joined_at` is dropped by `deliver_new_message`.
+- After they join, `message.deleted` for a shared message reaches them (with part 1, `message.updated` and `message.reactions.changed` too).
+- `conversation.membership.changed` to newcomers and `conversation.updated` to members, as today.
+
+**Sharing history, policy:** `newcomer_history` and `deliver_new_message` over every input; with Betelgeuse, `in_receipt_audience` leaves out a newcomer given the history for messages up to `joined_seq` and counts them after.
+
+**Sharing history, clients (parts 3 and 4):** `chat.contract.ts` covers `ChatHistory` and the changed types. Vitest covers:
+- `memberHistoryLine` (each history; the adder known, unknown, or the reader) and `threadStartNote`;
+- web: the menu item only for admins; the dialog (members left out, the room left, "Only new messages" chosen to start with, the choice hidden with nothing to share, `shareHistory` sent as chosen, both toasts, failures in the alert, keyboard paths); People's line; the thread's first line;
+- mobile: the same for the screen and the sheet item, People (its line, refetching on `conversation.updated`), the empty state, and the lenient parsing of `history` and `addedBy`.
+
+Screenshots at 390, 768 and 1280 px, light and dark, against `docs/ui/layout-rules.md`: the dialog (both choices, and a failure), People with each line, and a thread opening with its first line.
+
 **Spectrum (review checklist):** every piece in the Spectrum table uses the S2 component named there; each custom piece opens with a comment naming its S2 gap; the words match the list. Screenshots at 390, 768 and 1280 px (`scripts/dev/screenshot.mjs`), light and dark, against `docs/ui/layout-rules.md`, for a thread with chips, a quote, edited and deleted messages, an image grid and file rows, the actions menu, the delete `AlertDialog`, and the composer's reply, edit and attachment states.
 
 **TypeScript:** `chat.contract.ts` and `events.contract.ts` under `npm run typecheck`; Vitest for `messageActions` (window edges, deleted, own, `canSend`) and `CHAT_LIMITS`; blocks (chips, quote states, edited and deleted, actions and their keyboard paths, the Report item shown only with `onReport`, composer modes, the tray) and the Atria and Avior stores (keeping the own reaction across counts and events, quotes updated by `message.updated` and `message.deleted`), outboxes and routing.
@@ -386,17 +599,29 @@ Both extend `chat`; whichever ships second wires these:
 Each part's entry opens with its label, as Martin asked.
 
 **Part 1:**
-> Bellatrix, part 1 of 5: chat extras (server). Chat messages on the server can carry attachments and reactions, quote the message they answer, and be edited or deleted by their authors.
+> Bellatrix, part 1 of 8: chat extras (server). Chat messages on the server can carry attachments and reactions, quote the message they answer, and be edited or deleted by their authors.
 >
 > ### Added
 > - Chat extras on the server (not yet in the apps): up to 10 images and files on a message (with an empty body if you like), the seven reactions posts use (one per person), replies that quote the message they answer (someone who joined later sees only that it quotes an earlier message), editing your own messages for 24 hours ("Edited"), and deleting them at any time, which erases their text, reactions and attachments for everyone and leaves "This message was deleted" in their place. Only the people in a conversation can see any of it; attachments stop loading as soon as their message is deleted or you leave.
 > - Realtime events for chat: `message.updated`, `message.deleted` and `message.reactions.changed` for everyone in the conversation, and `message.own_reaction.changed`, which shows your reaction on your other devices.
 
-**Parts 2 and 3 (web, then mobile):**
-> Bellatrix, part 2 of 5: reactions, replies, edit and delete (web). React to chat messages, reply to them, and edit or delete your own, on the web. *(Part 3 of 5, mobile: "in the mobile app".)*
+**Part 2:**
+> Bellatrix, part 2 of 8: sharing a group chat's history (server). People added to a group chat can be given its history.
+>
+> ### Added
+> - Sharing a group chat's history on the server (not yet in the apps): an admin adding people to a group chat can share the chat's history with them, as far back as the admin can read, or give them only new messages, as before and still the default. Shared messages arrive already read, deleted ones stay deleted, and nobody is notified. Everyone in the chat can see who added each person and which was chosen.
 
-**Parts 4 and 5:**
-> Bellatrix, part 4 of 5: attachments (web). Send photos and files in chat on the web. *(Part 5 of 5, mobile: "in the mobile app".)*
+**Parts 3 and 4 (web, then mobile):**
+> Bellatrix, part 3 of 8: adding people to a group chat (web). Group chat admins can add people on the web, and choose whether they can read the chat's history. *(Part 4 of 8, mobile: "in the mobile app".)*
+>
+> ### Added
+> - Add people to a group chat, for its admins, choosing "Only new messages" or "Share the chat's history". People shows who added each person and which they chose, and someone given only new messages is told so at the top of the chat.
+
+**Parts 5 and 6 (web, then mobile):**
+> Bellatrix, part 5 of 8: reactions, replies, edit and delete (web). React to chat messages, reply to them, and edit or delete your own, on the web. *(Part 6 of 8, mobile: "in the mobile app".)*
+
+**Parts 7 and 8:**
+> Bellatrix, part 7 of 8: attachments (web). Send photos and files in chat on the web. *(Part 8 of 8, mobile: "in the mobile app".)*
 
 ## Open questions
 
@@ -406,12 +631,16 @@ Each part's entry opens with its label, as Martin asked.
 3. **Storage for chat files:** about 1.1 TB a year at 3,000 people if 2% of messages carry a photo. Set a budget, a lower size limit for chat uploads, or a retention period for chat files (F51)?
 4. **Should a group conversation's admins delete other people's messages?** The plan says no: admins manage people, and abuse goes through reporting (Eltanin). Saying yes would need an audit entry, which itself reveals the conversation to owners and admins.
 5. **Leaving and your messages:** should leaving a group offer to delete your messages in it? Not planned.
+6. **Lines in the thread about people joining and leaving** ("Ada added Ben and shared the chat's history")? The plan shows the history choice in People instead, since Beacon's threads have no such lines, and adding them only for additions would say who joined and never who left. They'd be a queue item of their own, covering additions, removals, leaving, renaming and roles. Not planned unless you want them.
+7. **Sharing reaches only as far back as the admin adding people can read.** The plan's choice, so nobody shares what they can't read. The alternative, the whole conversation, would let an admin who joined later open messages they've never seen to someone else.
+8. **The choice is made once.** To share later with someone given only new messages, an admin removes them and adds them again with the history shared. A "share the chat's history" action for people already in it could come later if people ask for it. Not planned.
 
 **For Martin:**
-6. **Chat attachments served `no-cache`** (revalidated each time) instead of `immutable`, so deletion and leaving take effect even in the browser's cache. Fine as the only exception to the media caching rule?
+9. **Chat attachments served `no-cache`** (revalidated each time) instead of `immutable`, so deletion and leaving take effect even in the browser's cache. Fine as the only exception to the media caching rule?
+10. **History sharing's storage** ("Sharing a group chat's history"): three columns on `conversation_members`. `joined_seq` is kept apart from `history_from` because two rules need the joining point once they differ: `message.created` delivery (rule 10) and Betelgeuse's receipts (rule 12). `history` is stored rather than derived from the numbers, since sharing a history that starts now (an empty chat, or an adder who joined with only new messages and has seen nothing since) looks the same as only new messages, yet People shows what was chosen. `lastActivityAt` becomes `greatest(last message, joined)` (rule 11). All right?
 
 **Answered by Martin (2027-01-01 23:01 UTC), now in the plan:**
 - Slices keep the codename ("Slices").
 - Reporting goes through Eltanin, with a reserved menu item ("Reporting").
 - Events have no per-reader versions, except a reply's quote, which has at most two ("Realtime events", with its cost under "Performance").
-- 0017 is a provisional migration number ("Data model").
+- Migration numbers are provisional ("Data model").
