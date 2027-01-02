@@ -101,6 +101,8 @@ describe('admin: organisation', () => {
 
     const field = await screen.findByRole('textbox', {name: 'Organisation name'});
     await waitFor(() => expect((field as HTMLInputElement).value).toBe(ORG_NAME));
+    // The server's limit, so a longer name can't be typed in the first place.
+    expect(field.getAttribute('maxlength')).toBe('100');
     await user.clear(field);
     await user.type(field, 'Northwind Group ');
     await user.click(screen.getByRole('button', {name: 'Save'}));

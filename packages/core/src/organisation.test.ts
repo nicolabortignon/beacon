@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { SetupStatus } from './accounts';
-import { MIN_LOGO_SIDE, documentTitle, isLogoLargeEnough, orgBrand, orgLogo } from './organisation';
+import {
+  MAX_ORG_NAME_LENGTH,
+  MIN_LOGO_SIDE,
+  documentTitle,
+  isLogoLargeEnough,
+  orgBrand,
+  orgLogo,
+} from './organisation';
 
 const logo = orgLogo('0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b');
 
@@ -48,6 +55,7 @@ describe('documentTitle', () => {
 describe('isLogoLargeEnough', () => {
   it('needs 96 pixels on the longest side, as the server does', () => {
     expect(MIN_LOGO_SIDE).toBe(96);
+    expect(MAX_ORG_NAME_LENGTH).toBe(100);
     expect(isLogoLargeEnough(96, 10)).toBe(true);
     expect(isLogoLargeEnough(10, 400)).toBe(true);
     expect(isLogoLargeEnough(95, 95)).toBe(false);

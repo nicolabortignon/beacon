@@ -13,6 +13,9 @@ export const LOGO_PATH = '/api/v1/organisation/logo';
 /** The shortest an image's longest side may be to become a logo, as the server checks. */
 export const MIN_LOGO_SIDE = 96;
 
+/** The longest the organisation's name may be, in characters, as the server checks. */
+export const MAX_ORG_NAME_LENGTH = 100;
+
 /** The organisation's logo: transparent squares, served without a session while it's the logo. */
 export interface OrgLogo {
   /** The logo's media ID: a new one each time the logo changes. */

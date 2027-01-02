@@ -1,4 +1,4 @@
-import type {SetupStatus} from '@beacon/core';
+import {MAX_ORG_NAME_LENGTH, type SetupStatus} from '@beacon/core';
 import {Button, Content, Form, InlineAlert, TextField} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
@@ -68,6 +68,7 @@ export function NameForm({name}: {name: string}) {
           autoComplete="organization"
           description="Shown on the sign-in screen, in the header and in each page’s title."
           isRequired
+          maxLength={MAX_ORG_NAME_LENGTH}
           value={value}
           onChange={next => {
             setValue(next);
