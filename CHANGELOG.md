@@ -7,6 +7,18 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Live counts on a busy post update every couple of seconds instead of with every view, so an announcement to everyone takes a fraction of the server's effort, and comments no longer wait for a post being saved in their group (Hadar, load-test follow-ups).
+
+### Changed
+- A post's or comment's "Seen by" and reaction counts reach everyone else at most every 2 seconds while they're changing, with the counts as they are by then, instead of once for every view or reaction. In the load test, an announcement opened by 1,500 people sent 93% fewer live updates and used 78% less of the server's processor; the morning rush sent 22% fewer.
+- Searching the people directory, or people in search, for one to three letters finds people with a word of their name starting with them, names starting with them first, as the search box's suggestions do; job titles, departments and email addresses are matched from the fourth letter.
+
+### Fixed
+- Comments and reactions in a group no longer wait while a post in that group is being saved.
+- When every database connection stays busy for 5 seconds, requests answer `503` with `Retry-After` (code `busy`), so the apps can try again, instead of `500`; the server logs it once every 10 seconds rather than for every request.
+- Someone added to a group chat with its history shared sees a message that a moderator removed, or its author deleted, just before they were added disappear, as everyone else does.
+- A chat message's images and files are deleted within the hour once a moderator removes it, as when its author deletes it; the report keeps what they were.
+
 ## [0.0.80] - 2027-01-02
 
 Chat on the server can show who is typing and who is active right now (Betelgeuse, part 2 of 6: typing and presence (server)); nothing shows until the apps are updated.

@@ -170,6 +170,9 @@ struct OutboxRow {
 impl OutboxRow {
     /// What it's merged on when it's a count change that [`Change::coalesces`].
     fn coalesce_key(&self) -> Option<MergeKey> {
+        if !super::events::COALESCED_KINDS.contains(&self.kind.as_str()) {
+            return None;
+        }
         let scope = match (self.group_id, self.user_id, self.conversation_id) {
             (Some(group), None, None) => Scope::Group(group),
             (None, Some(user), None) => Scope::Person(user),
