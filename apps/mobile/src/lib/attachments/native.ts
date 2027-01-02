@@ -1,7 +1,8 @@
-// The device side of attachments: the photo library, the camera and the document picker; turning
-// HEIC (and any other format the server wouldn't keep as an image) into JPEG; copying each file
-// under its own name, which the upload uses as the part's file name; and the upload itself, through
-// expo-file-system with progress. Thin on purpose: the rules live in the pure modules beside it.
+// The device side of attachments, and of the profile photo, which is uploaded the same way: the
+// photo library, the camera and the document picker; turning HEIC (and any other format the server
+// wouldn't keep as an image) into JPEG; copying each file under its own name, which the upload uses
+// as the part's file name; and the upload itself, through expo-file-system with progress. Thin on
+// purpose: the rules live in the pure modules beside it (and lib/profilePhoto.ts).
 
 import * as DocumentPicker from 'expo-document-picker';
 import { File, UploadTask, UploadType } from 'expo-file-system';
@@ -9,6 +10,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { STAGING_DIRECTORY, deleteQuietly, stagingFolder } from '../media/caches';
 import type { UploadTransport } from '../mediaApi';
+import type { PhotoDevice } from '../profilePhoto';
 import { needsJpegConversion, uploadFileName, withExtension } from './files';
 import type { LocalFile } from './state';
 import type { AttachmentDeps, PickedFile } from './useComposerAttachments';
@@ -52,6 +54,24 @@ export async function pickPhotos(limit: number): Promise<PickedFile[] | null> {
   });
   if (result.canceled) return null;
   return result.assets.slice(0, limit).map((asset, index) => photoFrom(asset, `photo-${index + 1}.jpg`));
+}
+
+/**
+ * A profile photo from the library, cropped square in the system's own editor (iOS's is always
+ * square; Android's takes the aspect). It's re-encoded there, so quality below 1 only makes it
+ * smaller: the server remakes it at 512 px. Null when the person cancels.
+ */
+export async function pickProfilePhoto(): Promise<PickedFile | null> {
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images'],
+    allowsEditing: true,
+    aspect: [1, 1],
+    quality: JPEG_QUALITY,
+    exif: false,
+    preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+  });
+  const asset = result.canceled ? undefined : result.assets[0];
+  return asset === undefined ? null : photoFrom(asset, 'photo.jpg');
 }
 
 export type CameraResult =
@@ -172,4 +192,12 @@ export const nativeAttachmentDeps: AttachmentDeps = {
   prepare: async ({ file, convert }, key) => stage(convert ? await convertToJpeg(file) : file, key),
   transport: uploadTransport,
   discard: (file) => discardUri(file.uri),
+};
+
+/** What a new profile photo runs on in the app: its own picker, and the attachments' copy and upload. */
+export const nativePhotoDevice: PhotoDevice = {
+  pick: pickProfilePhoto,
+  prepare: nativeAttachmentDeps.prepare,
+  transport: uploadTransport,
+  discard: nativeAttachmentDeps.discard,
 };

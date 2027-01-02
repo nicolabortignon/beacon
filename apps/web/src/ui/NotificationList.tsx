@@ -1,3 +1,4 @@
+import type {PersonPhoto} from '@beacon/core';
 import {
   Content,
   Heading,
@@ -9,9 +10,9 @@ import {
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
-import {Initials} from '../app/Initials';
 import {formatRelativeTime} from '../lib/format';
 import {metaFont} from './meta' with {type: 'macro'};
+import {PersonAvatar} from './PersonAvatar';
 import {useNow} from './useNow';
 
 /** One notification, as the list shows it. Plain props: the list knows nothing of the API. */
@@ -21,6 +22,8 @@ export interface NotificationItem {
   actorName: string;
   /** Their account ID, which gives their initials their own colour, as everywhere else. Grey without. */
   actorId?: string;
+  /** Their photo, shown over their initials. Initials alone without it. */
+  actorPhoto?: PersonPhoto | null;
   /** What they did, after the name: "mentioned you in", "replied to your post in". */
   action: string;
   /** Where, shown in bold: a group name or a post title. */
@@ -114,17 +117,18 @@ export type NotificationListItemProps = NotificationItem & {
 };
 
 /**
- * One notification: the actor's initials in their own colour, "**Ada Lovelace** mentioned you in
+ * One notification: the actor's photo or initials, "**Ada Lovelace** mentioned you in
  * **Design**", the excerpt, the time, and a dot while it's unread. The whole row is a link. It
  * renders a ListViewItem, so it goes inside a NotificationList (or another S2 ListView).
  */
 export function NotificationListItem(props: NotificationListItemProps) {
-  const {id, actorName, actorId, action, target, excerpt, createdAt, isUnread, href} = props;
+  const {id, actorName, actorId, actorPhoto, action, target, excerpt, createdAt, isUnread, href} =
+    props;
   const when = formatRelativeTime(createdAt, props.now);
   return (
     <ListViewItem id={id} href={href} textValue={labelOf(props, when)}>
       <span className={avatarCell}>
-        <Initials name={actorName} id={actorId} />
+        <PersonAvatar name={actorName} id={actorId} photo={actorPhoto ?? null} />
       </span>
       <span className={body}>
         <span className={sentence}>

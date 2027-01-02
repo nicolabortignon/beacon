@@ -158,6 +158,18 @@ describe('ChatThread', () => {
     expect(within(items()[1]!).getByText('AL').dataset.hue).toBe(initialsHueFor('ada'));
   });
 
+  it('shows the author’s photo at the start of their group, hidden from screen readers', () => {
+    const photo = {thumb: '/api/v1/media/ada/thumb', large: '/api/v1/media/ada/large'};
+    renderThread({messages: conversation.map(message => ({...message, authorPhoto: photo}))});
+
+    const image = items()[1]!.querySelector('img');
+    expect(image?.getAttribute('src')).toBe(photo.thumb);
+    expect(image?.closest('[aria-hidden="true"]')).not.toBeNull();
+    // Only at the start of a group, and never on the reader's own.
+    expect(items()[2]!.querySelector('img')).toBeNull();
+    expect(items()[3]!.querySelector('img')).toBeNull();
+  });
+
   it('puts the line after the reader’s own last read message, before the next from someone else', () => {
     const messages = [
       ada('m1', at(8, 9, 0), 'Lunch?'),
