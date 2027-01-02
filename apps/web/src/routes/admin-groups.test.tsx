@@ -1,0 +1,381 @@
+import type {AdminGroup, GroupMember, User} from '@beacon/core';
+import {screen, waitFor, within} from '@testing-library/react';
+import {describe, expect, it} from 'vitest';
+import {admin, member, owner} from '../test/fixtures';
+import {
+  adminGroup,
+  groupsAdminRoutes,
+  hiddenGroup,
+  memberOf
+} from '../test/groupsAdminFixtures';
+import {type MockRoutes, problem} from '../test/mockApi';
+import {renderApp} from '../test/renderApp';
+
+const company = adminGroup(1, {
+  name: 'Everyone',
+  isCompany: true,
+  memberCount: 3,
+  adminCount: 2,
+  viewerRole: 'admin',
+  viewer: {canAppointAdmin: false, canArchive: false, privacyOptions: []}
+});
+const design = adminGroup(2, {
+  name: 'Design',
+  memberCount: 8,
+  adminCount: 2,
+  lastPostAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+  viewerRole: 'member'
+});
+const orphaned = adminGroup(3, {
+  name: 'Book club',
+  privacy: 'closed',
+  memberCount: 5,
+  adminCount: 0,
+  isSample: true,
+  archivedAt: '2027-01-01T09:00:00Z'
+});
+const secret = hiddenGroup(4);
+
+function renderGroups({
+  user = owner,
+  groups = [company, design, orphaned, secret],
+  members = {},
+  path = '/admin/groups',
+  routes = {},
+  unreachable
+}: {
+  user?: User;
+  groups?: AdminGroup[];
+  members?: Record<string, GroupMember[]>;
+  path?: string;
+  routes?: MockRoutes;
+  /** A route Beacon can't be reached at until `reach()` is called. */
+  unreachable?: string;
+} = {}) {
+  const server = groupsAdminRoutes(groups, members);
+  let reachable = false;
+  const fallback = unreachable ? server.routes[unreachable] : undefined;
+  const rendered = renderApp(path, {
+    user,
+    routes: {
+      ...server.routes,
+      ...(unreachable &&
+        fallback && {
+          [unreachable]: request => {
+            if (!reachable) throw new TypeError('Failed to fetch');
+            return fallback(request);
+          }
+        }),
+      ...routes
+    }
+  });
+  return {...rendered, server, reach: () => (reachable = true)};
+}
+
+const UNREACHABLE = 'Beacon couldn’t be reached. Check your connection and try again.';
+
+const grid = () => screen.findByRole('grid', {name: 'Groups'});
+
+/** The row whose name (its row header) contains `name`, taken literally. */
+async function rowOf(name: string) {
+  const literal = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return within(await grid()).findByRole('row', {name: new RegExp(literal)});
+}
+
+type UserEvents = ReturnType<typeof renderApp>['user'];
+
+async function openAction(user: UserEvents, row: string, menu: string, action: string) {
+  await user.click(within(await rowOf(row)).getByRole('button', {name: menu}));
+  await user.click(await screen.findByRole('menuitem', {name: action}));
+}
+
+describe('admin: groups', () => {
+  it('lists every group with its privacy, state, members, admins and dates', async () => {
+    renderGroups();
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Groups'})).toBeDefined();
+    const row = await rowOf('Design');
+    expect(row.textContent).toContain('Open');
+    expect(row.textContent).toContain('Active');
+    expect(row.textContent).toContain('8');
+    expect(row.textContent).toContain('5 minutes ago');
+    expect(row.textContent).toContain('1 Dec 2026');
+    expect(within(row).getByRole('link', {name: 'Design'}).getAttribute('href')).toBe(
+      `/groups/${design.id}`
+    );
+    const everyone = await rowOf('Everyone');
+    expect(everyone.textContent).toContain('Company');
+    expect(within(everyone).queryByRole('button', {name: /Actions for/})).toBeNull();
+    const club = await rowOf('Book club');
+    expect(club.textContent).toContain('Closed');
+    expect(club.textContent).toContain('Archived');
+    expect(club.textContent).toContain('Sample');
+    expect(club.textContent).toContain('No admin');
+    expect(club.textContent).toContain('None');
+  });
+
+  it('lists secret groups the reader is not in without their name', async () => {
+    renderGroups();
+
+    const row = await rowOf('Secret group you’re not in');
+    expect(within(row).queryByRole('link')).toBeNull();
+    expect(row.textContent).toContain('Secret');
+    expect(row.textContent).toContain('Hidden');
+    expect(row.textContent).toContain('3 Jan 2027');
+    expect(
+      within(row).getByRole('button', {name: 'Actions for the secret group created 3 Jan 2027'})
+    ).toBeDefined();
+  });
+
+  it('says how many groups have no admin, and shows them', async () => {
+    const {user, router} = renderGroups({groups: [company, design, orphaned, secret]});
+
+    const alert = await screen.findByRole('heading', {name: '2 groups have no admin'});
+    expect(alert).toBeDefined();
+    await user.click(screen.getByRole('button', {name: 'Show them'}));
+
+    await waitFor(() => expect(router.state.location.search).toMatchObject({needsAdmin: true}));
+    await waitFor(() => expect(screen.queryByRole('row', {name: /Design/})).toBeNull());
+    expect(screen.queryByRole('heading', {name: '2 groups have no admin'})).toBeNull();
+    expect(
+      screen.getByRole<HTMLInputElement>('checkbox', {name: 'Without an admin'}).checked
+    ).toBe(true);
+  });
+
+  it('filters by what the address says, and keeps filters in the address', async () => {
+    const {user, api, router} = renderGroups({path: '/admin/groups?state=archived&privacy=nope'});
+
+    await rowOf('Book club');
+    const [first] = api.calls('GET /api/v1/admin/groups');
+    expect(first?.url.searchParams.get('state')).toBe('archived');
+    expect(first?.url.searchParams.has('privacy')).toBe(false);
+    expect(screen.queryByRole('row', {name: /Design/})).toBeNull();
+
+    await user.click(screen.getByRole('button', {name: /Privacy/}));
+    await user.click(await screen.findByRole('option', {name: 'Closed'}));
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({state: 'archived', privacy: 'closed'})
+    );
+
+    await user.click(screen.getByRole('button', {name: 'Clear filters'}));
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(await rowOf('Design')).toBeDefined();
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', {name: 'Search groups'}));
+  });
+
+  it('says when no group matches the filters', async () => {
+    renderGroups({path: '/admin/groups?q=zzz'});
+
+    expect(await screen.findByText('No groups match these filters')).toBeDefined();
+  });
+
+  it('has a Groups tab in Admin, for owners and admins', async () => {
+    renderGroups({user: admin});
+
+    const tab = await screen.findByRole('tab', {name: 'Groups'});
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+  });
+
+  describe('appointing an admin', () => {
+    it('appoints a member the reader picks', async () => {
+      const {user, api} = renderGroups({
+        members: {
+          [design.id]: [memberOf(owner, 'admin'), memberOf(admin, 'moderator'), memberOf(member)]
+        }
+      });
+      await openAction(user, 'Design', 'Actions for Design', 'Appoint an admin…');
+
+      const dialog = await screen.findByRole('dialog');
+      expect(
+        within(dialog).getByRole('heading', {name: 'Appoint an admin for Design'})
+      ).toBeDefined();
+      await user.click(within(dialog).getByRole('combobox', {name: 'Member'}));
+      await user.keyboard('{ArrowDown}');
+      const options = (await screen.findAllByRole('option')).map(option => option.textContent);
+      // Admins already are, so they aren't offered.
+      expect(options.some(text => text?.includes('Maya Lindqvist'))).toBe(false);
+      await user.click(screen.getByRole('option', {name: /Theo Mensah/}));
+      await user.click(within(dialog).getByRole('button', {name: 'Appoint admin'}));
+
+      expect(await screen.findByText('Theo Mensah is now an admin of Design')).toBeDefined();
+      const [call] = api.calls('POST /api/v1/admin/groups/:id/admins');
+      expect(call?.path).toBe(`/api/v1/admin/groups/${design.id}/admins`);
+      expect(call?.body).toEqual({userId: member.id});
+    });
+
+    it('asks for a member before appointing', async () => {
+      const {user, api} = renderGroups({members: {[design.id]: [memberOf(member)]}});
+      await openAction(user, 'Design', 'Actions for Design', 'Appoint an admin…');
+
+      const dialog = await screen.findByRole('dialog');
+      await within(dialog).findByRole('combobox', {name: 'Member'});
+      await user.click(within(dialog).getByRole('button', {name: 'Appoint admin'}));
+
+      expect(await within(dialog).findByText('Choose a member to appoint.')).toBeDefined();
+      expect(api.calls('POST /api/v1/admin/groups/:id/admins')).toHaveLength(0);
+    });
+
+    it('says when nobody in the group can be appointed', async () => {
+      const lonely = adminGroup(5, {name: 'Lonely', memberCount: 0, adminCount: 0});
+      const {user} = renderGroups({groups: [lonely], members: {[lonely.id]: []}});
+      await openAction(user, 'Lonely', 'Actions for Lonely', 'Appoint an admin…');
+
+      const dialog = await screen.findByRole('dialog');
+      expect(
+        await within(dialog).findByText(/Nobody active is left in Lonely/)
+      ).toBeDefined();
+      expect(within(dialog).queryByRole('combobox')).toBeNull();
+      expect(within(dialog).queryByRole('button', {name: 'Appoint admin'})).toBeNull();
+    });
+
+    it('has Beacon pick the member in a secret group the reader is not in', async () => {
+      const {user, api} = renderGroups();
+      await openAction(
+        user,
+        'Secret group you’re not in',
+        'Actions for the secret group created 3 Jan 2027',
+        'Appoint an admin…'
+      );
+
+      const dialog = await screen.findByRole('alertdialog');
+      expect(
+        within(dialog).getByRole('heading', {name: 'Appoint an admin for this secret group?'})
+      ).toBeDefined();
+      expect(dialog.textContent).toContain('you can’t see who is');
+      expect(dialog.textContent).toContain('The audit log records who.');
+      await user.click(within(dialog).getByRole('button', {name: 'Appoint admin'}));
+
+      expect(await screen.findByText('Admin appointed')).toBeDefined();
+      const [call] = api.calls('POST /api/v1/admin/groups/:id/admins');
+      expect(call?.body).toEqual({});
+    });
+
+    it('shows why the server refused, in the dialog', async () => {
+      const {user} = renderGroups({
+        members: {[design.id]: [memberOf(member)]},
+        routes: {
+          'POST /api/v1/admin/groups/:id/admins': () =>
+            problem(422, 'validation_failed', {
+              errors: [{field: 'userId', message: 'Choose someone active in this group.'}]
+            })
+        }
+      });
+      await openAction(user, 'Design', 'Actions for Design', 'Appoint an admin…');
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('combobox', {name: 'Member'}));
+      await user.keyboard('{ArrowDown}');
+      await user.click(await screen.findByRole('option', {name: /Theo Mensah/}));
+      await user.click(within(dialog).getByRole('button', {name: 'Appoint admin'}));
+
+      expect(
+        await within(dialog).findByText('Choose someone active in this group.')
+      ).toBeDefined();
+    });
+  });
+
+  describe('privacy', () => {
+    it('moves a group to a privacy it may have', async () => {
+      const {user, api} = renderGroups();
+      await openAction(user, 'Design', 'Actions for Design', 'Change privacy…');
+
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByRole('heading', {name: 'Change Design’s privacy'})).toBeDefined();
+      await user.click(within(dialog).getByRole('radio', {name: /^Closed/}));
+      await user.click(within(dialog).getByRole('button', {name: 'Change privacy'}));
+
+      expect(await screen.findByText('Design is now closed')).toBeDefined();
+      const [call] = api.calls('PUT /api/v1/admin/groups/:id/privacy');
+      expect(call?.body).toEqual({privacy: 'closed'});
+      await waitFor(async () => expect((await rowOf('Design')).textContent).toContain('Closed'));
+    });
+
+    it('explains why a group with posts only becomes more private', async () => {
+      const busy = adminGroup(6, {
+        name: 'Busy',
+        privacy: 'closed',
+        lastPostAt: '2027-01-01T09:00:00Z',
+        viewer: {privacyOptions: ['secret']}
+      });
+      const {user} = renderGroups({groups: [busy]});
+      await openAction(user, 'Busy', 'Actions for Busy', 'Change privacy…');
+
+      const dialog = await screen.findByRole('dialog');
+      const open = within(dialog).getByRole<HTMLInputElement>('radio', {name: /^Open/});
+      expect(open.disabled).toBe(true);
+      expect(within(dialog).getByRole<HTMLInputElement>('radio', {name: /^Secret/}).disabled).toBe(
+        false
+      );
+      expect(dialog.textContent).toContain('This group has posts, so it can only become more private');
+    });
+
+    it('warns a reader outside the group that it will go out of sight once secret', async () => {
+      const {user} = renderGroups();
+      await openAction(user, 'Book club', 'Actions for Book club', 'Change privacy…');
+
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('radio', {name: /^Secret/}));
+
+      expect(within(dialog).getByRole('heading', {name: 'You’re not in Book club'})).toBeDefined();
+      expect(dialog.textContent).toContain('you won’t see its name or posts any more');
+    });
+
+    it('shows the server’s reason when it refuses', async () => {
+      const {user} = renderGroups({
+        routes: {
+          'PUT /api/v1/admin/groups/:id/privacy': () => problem(409, 'privacy_widening')
+        }
+      });
+      await openAction(user, 'Design', 'Actions for Design', 'Change privacy…');
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('radio', {name: /^Secret/}));
+      await user.click(within(dialog).getByRole('button', {name: 'Change privacy'}));
+
+      expect(
+        await within(dialog).findByText(
+          'This group has posts now, so it can only become more private.'
+        )
+      ).toBeDefined();
+    });
+  });
+
+  describe('archiving', () => {
+    it('archives a group after saying what it does', async () => {
+      const {user, api} = renderGroups();
+      await openAction(user, 'Design', 'Actions for Design', 'Archive…');
+
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByRole('heading', {name: 'Archive Design?'})).toBeDefined();
+      expect(dialog.textContent).toContain('nobody can post, join or ask to join');
+      await user.click(within(dialog).getByRole('button', {name: 'Archive'}));
+
+      expect(await screen.findByText('Design archived')).toBeDefined();
+      expect(api.calls('POST /api/v1/groups/:id/archive')[0]?.path).toBe(
+        `/api/v1/groups/${design.id}/archive`
+      );
+      await waitFor(async () => expect((await rowOf('Design')).textContent).toContain('Archived'));
+    });
+
+    it('unarchives an archived group', async () => {
+      const {user} = renderGroups();
+      await openAction(user, 'Book club', 'Actions for Book club', 'Unarchive…');
+
+      const dialog = await screen.findByRole('alertdialog');
+      await user.click(within(dialog).getByRole('button', {name: 'Unarchive'}));
+
+      expect(await screen.findByText('Book club unarchived')).toBeDefined();
+    });
+
+    it('offers to try again when Beacon could not be reached', async () => {
+      const {user, reach} = renderGroups({unreachable: 'POST /api/v1/groups/:id/archive'});
+      await openAction(user, 'Design', 'Actions for Design', 'Archive…');
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Archive'})
+      );
+
+      expect(await screen.findByText(`Design wasn’t archived. ${UNREACHABLE}`)).toBeDefined();
+      reach();
+      await user.click(screen.getByRole('button', {name: 'Try again'}));
+      expect(await screen.findByText('Design archived')).toBeDefined();
+    });
+  });
+});
