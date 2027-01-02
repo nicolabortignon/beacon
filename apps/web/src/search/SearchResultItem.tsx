@@ -14,6 +14,7 @@ import {formatDateTime, formatRelativeTime, plural} from '../lib/format';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {roleLine} from '../lib/people';
 import {metadata} from '../posts/RelativeTime';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {HighlightedText} from './HighlightedText';
 
 export const resultList = style({
@@ -48,7 +49,14 @@ const titleLink = style({
   width: 'fit'
 });
 
-const detail = style({font: 'body-sm', color: 'body', margin: 0, overflowWrap: 'anywhere'});
+// Role lines, descriptions and excerpts, at a readable length however wide the results run.
+const detail = style({
+  font: 'body-sm',
+  color: 'body',
+  margin: 0,
+  overflowWrap: 'anywhere',
+  ...measure()
+});
 
 const metaRow = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4});
 

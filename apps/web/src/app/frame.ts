@@ -12,3 +12,17 @@
  * - the tab bar's scroll padding in `styles/global.css`.
  */
 export const WIDE_FRAME = '(min-width: 64rem)';
+
+/**
+ * Where a page gets a side column beside its main one: S2's `xl` breakpoint, 1280px (Hadar,
+ * docs/plans/2027-01-02-hadar-full-width.md). Below it, beside the 240px navigation, a side column
+ * would squeeze a feed under its 560px floor; from it, a 640px reading column and a side column of
+ * at least 320px fit.
+ *
+ * What switches here must agree (`frame.test.ts` checks the macro's `xl` against this query):
+ * - `PageColumns` in `PageLayout.tsx`: its style-macro conditions, written `xl`, and this query for
+ *   `narrowAside="hide"`, which doesn't mount the side column below it;
+ * - the chat split view, the conversation list beside the open conversation;
+ * - `fillsWindow: 'wide'` in `AppShell.tsx`, a page that fills the window only from here.
+ */
+export const SIDE_COLUMN = '(min-width: 80rem)';

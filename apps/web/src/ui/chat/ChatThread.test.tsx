@@ -1,5 +1,7 @@
 import {initialsHueFor} from '@beacon/tokens';
 import {Provider} from '@react-spectrum/s2';
+// The style macro, called as a plain function, names the classes a macro call would make.
+import {style} from '@react-spectrum/s2/style';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {ReactNode} from 'react';
@@ -91,6 +93,20 @@ describe('ChatThread', () => {
     // Announcements go through the shared announcer, not a log region.
     expect(screen.queryByRole('log')).toBeNull();
     expect(thread().closest('[aria-live]')).toBeNull();
+  });
+
+  it('keeps its messages’ hidden words inside it, so a long thread doesn’t lengthen the page', () => {
+    renderThread();
+    // Each message's spoken words are a VisuallyHidden span, absolutely positioned at its place in
+    // the thread. Their containing block is the nearest positioned ancestor: without one here, it
+    // was the frame outside the scroller, and a 34-message thread's spans stretched the window's
+    // scroll 2,000px past the app frame into empty grey. Positioned, the scroller holds them.
+    const classesOf = (styles: string) =>
+      styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+    const positioned = classesOf(style({position: 'relative'}));
+
+    expect(positioned.length).toBeGreaterThan(0);
+    expect(thread().className.split(' ')).toEqual(expect.arrayContaining(positioned));
   });
 
   it('marks each local day with a heading, so screen reader users can jump between days', () => {
@@ -286,6 +302,22 @@ describe('ChatThread', () => {
 
     expect(items()[0]!.querySelector('b')).toBeNull();
     expect(items()[0]!.textContent).toContain('One\nTwo <b>three</b>');
+  });
+
+  it('caps a bubble at 85% of the thread, and at the readable measure on a wide one', () => {
+    renderThread();
+    // The classes a style sets, without the marker each style() call adds for itself.
+    const classesOf = (styles: string) =>
+      styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+    const capped = classesOf(style({maxWidth: '[min(85%, 66ch)]'}));
+    const bubbles = [screen.getByText('Lunch?'), screen.getByText('Yes')].map(
+      text => text.closest('[id]') as HTMLElement
+    );
+
+    expect(capped.length).toBeGreaterThan(0);
+    for (const bubble of bubbles) {
+      expect(bubble.className.split(' ')).toEqual(expect.arrayContaining(capped));
+    }
   });
 
   it('renders message bodies with renderBody when given', () => {

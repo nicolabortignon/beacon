@@ -1,14 +1,17 @@
-import type {PendingAnnouncements} from '@beacon/core';
+import type {AnnouncementPage, PendingAnnouncements} from '@beacon/core';
 import {describe, expect, it, vi} from 'vitest';
 import {announcementFixture} from '../test/announcementFixtures';
 import {design, groupRefOf} from '../test/fixtures';
+import {json, mockApi} from '../test/mockApi';
 import {createQueryClient} from './queryClient';
 import {
   announcementHref,
   announcementKeys,
   announcementsApi,
   bannerOf,
-  dropPending
+  dropPending,
+  latestAnnouncementsQuery,
+  storeAnnouncement
 } from './announcements';
 
 describe('bannerOf', () => {
@@ -83,5 +86,51 @@ describe('acknowledging', () => {
     await expect(
       announcementsApi.acknowledge(announcementFixture(1).id, {timeoutMs: 20})
     ).rejects.toBeDefined();
+  });
+});
+
+describe('the latest announcements', () => {
+  const page = (items: AnnouncementPage['items']): AnnouncementPage => ({
+    items,
+    nextCursor: null,
+    viewerCanPublish: false
+  });
+
+  it('asks for the six newest the reader can see', async () => {
+    const api = mockApi({
+      routes: {'GET /api/v1/announcements': () => json(page([announcementFixture(2)]))}
+    });
+    const queryClient = createQueryClient({maxRetries: 0});
+
+    const latest = await queryClient.fetchQuery(latestAnnouncementsQuery);
+
+    expect(latest.items.map(item => item.id)).toEqual([announcementFixture(2).id]);
+    const request = api.calls('GET /api/v1/announcements')[0];
+    expect(request?.url.searchParams.get('limit')).toBe('6');
+    expect(request?.url.searchParams.has('cursor')).toBe(false);
+  });
+
+  it('is refreshed by whatever refreshes the list of announcements', async () => {
+    mockApi({routes: {'GET /api/v1/announcements': () => json(page([]))}});
+    const queryClient = createQueryClient({maxRetries: 0});
+    await queryClient.fetchQuery(latestAnnouncementsQuery);
+
+    // Publishing, un-publishing and the realtime stream invalidate the list's key.
+    await queryClient.invalidateQueries({queryKey: announcementKeys.list(), refetchType: 'none'});
+
+    expect(queryClient.getQueryState(latestAnnouncementsQuery.queryKey)?.isInvalidated).toBe(true);
+  });
+
+  it('takes an announcement the server returned, as the list does', () => {
+    const queryClient = createQueryClient({maxRetries: 0});
+    const before = announcementFixture(1);
+    queryClient.setQueryData(announcementKeys.latest(), page([announcementFixture(2), before]));
+
+    const acknowledged = announcementFixture(1, {viewer: {acknowledgedAt: '2027-01-01T10:00:00Z'}});
+    storeAnnouncement(queryClient, acknowledged);
+
+    expect(
+      queryClient.getQueryData<AnnouncementPage>(announcementKeys.latest())?.items
+    ).toEqual([announcementFixture(2), acknowledged]);
   });
 });
