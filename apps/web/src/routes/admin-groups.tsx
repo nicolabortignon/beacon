@@ -43,7 +43,8 @@ const mono = style({
   color: 'gray-700'
 });
 
-const quiet = style({font: 'body', color: 'gray-700'});
+// The table's own text size, quieter: a hidden group's stand-in for the name it can't show.
+const quiet = style({color: 'gray-700'});
 
 const nameCell = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8});
 const privacyCell = style({display: 'inline-flex', alignItems: 'center', gap: 4});
@@ -56,7 +57,9 @@ const filterBar = style({
   gap: 16
 });
 
-// The table scrolls sideways inside its own region on narrow screens, never the page.
+// The table scrolls sideways inside its own region on narrow screens, never the page. Its columns'
+// least widths fit their longest values ("Archived", "23 Nov 2026") on one line, and add up to the
+// page's width at 1280px and over (960 less its padding), so nothing scrolls there.
 const tableRegion = style({minWidth: 0, width: 'full'});
 
 /** How many groups the filters found, for the shared announcer. */
@@ -186,12 +189,12 @@ export function AdminGroupsPage() {
               <Column isRowHeader minWidth={160}>
                 Name
               </Column>
-              <Column minWidth={96}>Privacy</Column>
-              <Column minWidth={100}>State</Column>
-              <Column minWidth={84}>Members</Column>
+              <Column minWidth={108}>Privacy</Column>
+              <Column minWidth={112}>State</Column>
+              <Column minWidth={96}>Members</Column>
               <Column minWidth={108}>Admins</Column>
-              <Column minWidth={104}>Last post</Column>
-              <Column minWidth={104}>Created</Column>
+              <Column minWidth={112}>Last post</Column>
+              <Column minWidth={116}>Created</Column>
               <Column width={84} align="end">
                 Actions
               </Column>
