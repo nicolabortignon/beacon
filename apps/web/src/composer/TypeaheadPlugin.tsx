@@ -15,12 +15,12 @@ import {$createTextNode, type TextNode} from 'lexical';
 import {type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {VisuallyHidden} from 'react-aria-components';
-import {Initials} from '../app/Initials';
 import {accountsApi} from '../lib/accounts';
 import {plural} from '../lib/format';
 import {roleLine} from '../lib/people';
 import {postsApi} from '../lib/posts';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {PersonAvatar} from '../ui/PersonAvatar';
 import {$createMentionNode} from './MentionNode';
 import {horizontalShift} from './typeaheadPlacement';
 
@@ -316,7 +316,7 @@ function SuggestionContent({suggestion}: {suggestion: Suggestion}) {
     const {person} = suggestion;
     return (
       <>
-        <Initials name={person.displayName} id={person.id} />
+        <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} />
         <span className={optionText}>
           <span>{person.displayName}</span>
           {roleLine(person) && <span className={metadata}>{roleLine(person)}</span>}

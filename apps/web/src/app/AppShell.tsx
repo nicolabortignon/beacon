@@ -56,6 +56,7 @@ import {useColorSchemePreference, useThemeFromAccount} from '../lib/themePrefere
 import {useSignOut} from '../lib/useSignOut';
 import {hitArea} from '../ui/hitArea' with {type: 'macro'};
 import {NotificationsLink} from '../ui/NotificationsLink';
+import {PersonAvatar} from '../ui/PersonAvatar';
 import {TabBar, type TabBarItem} from '../ui/TabBar';
 import {
   LabelWithUnread,
@@ -66,7 +67,6 @@ import {
 } from '../ui/unread';
 import {useMediaQuery} from '../ui/useMediaQuery';
 import {WIDE_FRAME} from './frame';
-import {Initials} from './Initials';
 import {OrgBrand} from './OrgBrand';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
@@ -476,11 +476,11 @@ function AccountMenu() {
   const signOut = useSignOut();
   return (
     <MenuTrigger align="end">
-      {/* Their initials on their own Spectrum colour, until Beacon has profile photos. */}
+      {/* Their photo, or their initials on their own Spectrum colour. */}
       <AriaButton
         aria-label="Account"
         className={renderProps => `${accountButton(renderProps)} ${accountTarget}`}>
-        <Initials name={user?.displayName ?? ''} id={user?.id} />
+        <PersonAvatar name={user?.displayName ?? ''} id={user?.id} photo={user?.photo ?? null} />
       </AriaButton>
       <Menu
         onAction={key => {

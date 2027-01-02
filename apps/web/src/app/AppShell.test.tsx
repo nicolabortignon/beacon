@@ -7,7 +7,7 @@ import type {ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {personHref} from '../lib/links';
 import {admin, member, owner} from '../test/fixtures';
-import {json, type MockRoutes, problem} from '../test/mockApi';
+import {json, type MockRoutes, personPhoto, problem, withPhoto} from '../test/mockApi';
 import {moderationCase, moderationQueue} from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
@@ -154,7 +154,9 @@ describe('AppShell', () => {
     renderApp('/');
 
     const footer = await screen.findByRole('contentinfo');
-    expect(footer.textContent).toBe('Beacon 0.0.2 · dev');
+    expect(within(footer).getAllByRole('link')[0]?.textContent).toBe('Beacon 0.0.2 · dev');
+    // The owner also has the Current deployment link beside it (Nunki).
+    expect(within(footer).getByRole('link', {name: 'Current deployment'})).toBeDefined();
   });
 
   it('shows your initials on your own Spectrum colour as the account button', async () => {
@@ -165,6 +167,17 @@ describe('AppShell', () => {
     expect(account.querySelector('[data-hue]')?.getAttribute('data-hue')).toBe(
       initialsHueFor(owner.id)
     );
+  });
+
+  it('shows your photo as the account button, once you have one', async () => {
+    renderApp('/', {user: withPhoto(owner, 7)});
+
+    const account = await screen.findByRole('button', {name: 'Account'});
+    await waitFor(() =>
+      expect(account.querySelector('img')?.getAttribute('src')).toBe(personPhoto(7).thumb)
+    );
+    // The button keeps its name; the photo is decorative.
+    expect(account.querySelector('img')?.getAttribute('alt')).toBe('');
   });
 
   it('lets the account button be pressed over 44px square on touch screens', async () => {

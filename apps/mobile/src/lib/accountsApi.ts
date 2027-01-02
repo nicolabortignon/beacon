@@ -114,6 +114,20 @@ export function updateProfile(api: ApiClient, update: RequestJson<'/users/me', '
   return api.request('PATCH', contractPath('/users/me'), { body: update, parse: parseUser });
 }
 
+/**
+ * `PUT /users/me/photo`: makes one of the person's uploads (`POST /uploads`, not on any post) their
+ * profile photo. The answer is the person with the new photo; the server deletes the upload.
+ */
+export function setMyPhoto(api: ApiClient, uploadId: string): Promise<ApiResult<ResponseJson<'/users/me/photo', 'put'>>> {
+  const body: RequestJson<'/users/me/photo', 'put'> = { uploadId };
+  return api.request('PUT', contractPath('/users/me/photo'), { body, parse: parseUser });
+}
+
+/** `DELETE /users/me/photo`: the person without a photo (also when they had none). */
+export function removeMyPhoto(api: ApiClient): Promise<ApiResult<ResponseJson<'/users/me/photo', 'delete'>>> {
+  return api.request('DELETE', contractPath('/users/me/photo'), { parse: parseUser });
+}
+
 /** `GET /me/preferences`: the signed-in person's own preferences, such as their theme. */
 export function getPreferences(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/me/preferences', 'get'>>> {
   return api.request('GET', contractPath('/me/preferences'), { signal, parse: parsePreferences });

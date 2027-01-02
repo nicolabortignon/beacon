@@ -114,7 +114,15 @@ const reportItem = style({
   borderEndWidth: 0
 });
 
-const reportHead = style({display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 8});
+// The reporter's name is an inline S2 link and the reason a bare span: both take their type from
+// this line, so it sets it (without it, the browser's default serif showed through).
+const reportHead = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'baseline',
+  gap: 8,
+  font: 'body'
+});
 
 const reportMeta = style({...metaFont(), color: 'gray-700'});
 

@@ -9,8 +9,10 @@ import {
   listUsers,
   login,
   parsePersonPhoto,
+  removeMyPhoto,
   revokeOtherSessions,
   revokeSession,
+  setMyPhoto,
   updatePreferences,
   updateProfile,
 } from './accountsApi';
@@ -146,6 +148,36 @@ describe('profile and session calls', () => {
     expect(await revokeOtherSessions(api)).toEqual({ ok: true, data: { revoked: 2 } });
   });
 
+});
+
+describe('profile photo', () => {
+  const media = '0190a3c4-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+  const photo = { thumb: `/api/v1/media/${media}/thumb`, large: `/api/v1/media/${media}/large` };
+
+  it('makes one of the person’s uploads their photo, and answers with them as they are now', async () => {
+    const { fetch, api } = clientAnswering(200, { ...user, photo });
+    expect(await setMyPhoto(api, 'upload-1')).toEqual({ ok: true, data: { ...user, photo } });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe('https://beacon.example.com/api/v1/users/me/photo');
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(init.body!)).toEqual({ uploadId: 'upload-1' });
+  });
+
+  it('keeps the server’s words when it refuses the upload', async () => {
+    const { api } = clientAnswering(422, { code: 'validation_failed', errors: [{ field: 'uploadId', message: 'Choose a photo at least 128 pixels wide and tall.' }] });
+    expect(await setMyPhoto(api, 'upload-1')).toMatchObject({
+      ok: false,
+      error: { status: 422, code: 'validation_failed', fieldErrors: [{ field: 'uploadId', message: 'Choose a photo at least 128 pixels wide and tall.' }] },
+    });
+  });
+
+  it('removes the person’s photo, and answers with them without one', async () => {
+    const { fetch, api } = clientAnswering(200, user);
+    expect(await removeMyPhoto(api)).toEqual({ ok: true, data: user });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe('https://beacon.example.com/api/v1/users/me/photo');
+    expect(init.method).toBe('DELETE');
+  });
 });
 
 describe('preferences', () => {

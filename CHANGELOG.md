@@ -19,6 +19,35 @@ People can change their password, owners and admins can give someone who forgot 
 - **Sessions now end 90 days (web) or 180 days (mobile app) after signing in, however much they're used.** They still end sooner after 30 (web) or 90 (mobile) days without use. This counts from when each existing session began, so **anyone signed in for longer than that is signed out when this version is deployed** and signs in again once.
 - A sign-in that checked the old password while the password was being changed or reset no longer leaves a session behind.
 
+## [0.0.59] - 2027-01-02
+
+Owners and admins can see the current deployment: what's running, what the server uses and stores, and how that has changed over the last hour to the last 90 days (Nunki).
+
+### Added
+- Admin › Deployment, "Current deployment": the version and commit, when it was deployed and how long it's been running; memory and CPU against their limits, threads and connections; the database's size, the media stored and the space left on the media volume; and how many people, groups, posts and chat messages there are. Figures a server can't read say "Not available here".
+- Charts of memory, CPU, database size, media stored, free space and realtime connections over 1 hour, 24 hours, 7, 30 or 90 days, each readable with the keyboard and summed up in words, with a table of every point as the alternative. The page refreshes every 30 seconds while it's open and visible.
+- A "Current deployment" link in the page footer, beside the version, for owners and admins.
+- The server measures itself once a minute, keeping minutes for 48 hours and hourly figures for 90 days, one server at a time.
+- The API: `GET /api/v1/admin/deployment?range=` (owners and admins; 30 a minute).
+
+## [0.0.58] - 2027-01-02
+
+Profile photos: add, change or remove yours from Edit profile on the web or in the mobile app, and it shows wherever your initials did; group chats show their members' faces (Canopus, part 4).
+
+### Added
+- Profile photos: add, change or remove yours from Edit profile on the web (upload or drop a JPEG, PNG, GIF or WebP, at least 128 pixels square, up to 20 MB; it's cropped to a square from the centre) or in the mobile app (choose one and crop it to a square), and it shows wherever your initials did: posts, comments, people lists, the directory and profiles, the org chart, notifications, chat and your account button. Until a photo has loaded, and if it can't be, your initials show as before. Owners and admins can remove someone's photo from their profile on the web; it's recorded in the audit log.
+- Group chats show up to three of their members' faces, overlapping, with "+N" for the rest, in the chat list and at the top of the conversation, on the web and in the app, instead of one circle with the group's initials. Conversations with one person show theirs, now at the top of the conversation in the app too.
+
+### Changed
+- Your profile's loading placeholder no longer keeps a place for Saved posts, which moved to the account menu.
+
+## [0.0.57] - 2027-01-02
+
+The list of reports and a report's page read better: the right typeface throughout, and shorter rows (Eltanin).
+
+### Fixed
+- The people who reported something show in the right typeface on a report's page, and long excerpts in the list of reports stop after two lines (the whole excerpt shows when you point at it, and on the report's page).
+
 ## [0.0.56] - 2027-01-02
 
 Profile photos on the server: people set, replace and remove their own photo, cleaned of metadata and cropped to a square, and owners and admins can remove one, which is recorded in the audit log. Nothing shows them yet (Canopus, slice 3).

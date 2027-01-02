@@ -4,6 +4,8 @@
 export {ChatComposer, type ChatComposerProps} from './ChatComposer';
 export {ChatThread, type ChatThreadProps} from './ChatThread';
 export {
+  ConversationAvatar,
+  type ConversationAvatarProps,
   type ConversationItem,
   ConversationList,
   ConversationListItem,

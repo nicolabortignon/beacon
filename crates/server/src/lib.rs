@@ -11,6 +11,7 @@ pub mod comments;
 pub mod config;
 pub mod content;
 pub mod db;
+pub mod deployment;
 pub mod engagement;
 pub mod feed;
 pub mod groups;

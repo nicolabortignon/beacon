@@ -14,6 +14,7 @@ import {
 import {AppRoot, AppShell} from './app/AppShell';
 import {announcementQuery} from './lib/announcements';
 import {auditFiltersFrom} from './lib/auditLog';
+import {deploymentSearchFrom} from './lib/deployment';
 import {conversationQuery} from './lib/chat';
 import {groupQuery} from './lib/groups';
 import {groupsFiltersFrom} from './lib/groupsAdmin';
@@ -84,6 +85,10 @@ const pages = {
   announcements: lazyRouteComponent(() => import('./routes/announcements'), 'AnnouncementsPage'),
   announcement: lazyRouteComponent(() => import('./routes/announcement'), 'AnnouncementPage'),
   adminAudit: lazyRouteComponent(() => import('./routes/admin-audit'), 'AdminAuditPage'),
+  adminDeployment: lazyRouteComponent(
+    () => import('./routes/admin-deployment'),
+    'AdminDeploymentPage'
+  ),
   reports: lazyRouteComponent(() => import('./routes/admin-people'), 'ReportsLayout'),
   moderation: lazyRouteComponent(() => import('./routes/moderation'), 'ModerationPage'),
   moderationCase: lazyRouteComponent(
@@ -436,6 +441,14 @@ const adminAuditRoute = createRoute({
   component: pages.adminAudit
 });
 
+/** The Current deployment page (Nunki), its range in the address (see deploymentSearchFrom). */
+const adminDeploymentRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'deployment',
+  validateSearch: deploymentSearchFrom,
+  component: pages.adminDeployment
+});
+
 /** Admin's Reports tab is the moderation queue, which group moderators use too. */
 const adminReportsRoute = createRoute({
   getParentRoute: () => adminRoute,
@@ -573,6 +586,7 @@ const routeTree = rootRoute.addChildren([
       adminAnnouncementsRoute,
       adminOrganisationRoute,
       adminAuditRoute,
+      adminDeploymentRoute,
       adminReportsRoute,
       adminSampleDataRoute
     ]),

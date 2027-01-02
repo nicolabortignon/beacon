@@ -22,12 +22,14 @@ const what = style({display: 'flex', flexDirection: 'column', gap: 2, minWidth: 
 // The kind is metadata: Geist Mono at a fixed 12px.
 const kindLine = style({...metaFont(), color: 'gray-700'});
 
-// An excerpt is someone's words, in whichever direction they run; long words break.
-const excerptLine = style({overflowWrap: 'anywhere'});
+// An excerpt is someone's words, in whichever direction they run; long words break. It stops after
+// two lines with an ellipsis, so a long one doesn't make its row tall: the whole of it stays in the
+// page (screen readers and the row's name have all of it), and in its title, on hover.
+const excerptLine = style({overflowWrap: 'anywhere', lineClamp: 2});
 
 /**
- * What a case is about: its kind, then the excerpt of what was reported, as text. A chat message's
- * case says only that.
+ * What a case is about: its kind, then the excerpt of what was reported, as text, shown to two
+ * lines at most. A chat message's case says only that.
  */
 export function CaseWhat({content}: {content: CaseContent}) {
   if (content.contentKind === 'message') return CHAT_MESSAGE_CASE;
@@ -37,7 +39,7 @@ export function CaseWhat({content}: {content: CaseContent}) {
       {content.excerpt && (
         <>
           {' '}
-          <span dir="auto" className={excerptLine}>
+          <span dir="auto" className={excerptLine} title={content.excerpt}>
             {content.excerpt}
           </span>
         </>

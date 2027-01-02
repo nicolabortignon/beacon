@@ -1,10 +1,10 @@
 import type {UserSummary} from '@beacon/core';
 import {Link} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {Initials} from '../app/Initials';
 import {personHref} from '../lib/links';
 import {roleLine} from '../lib/people';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {PersonAvatar} from '../ui/PersonAvatar';
 
 const personRow = style({display: 'flex', alignItems: 'center', gap: 12});
 
@@ -15,13 +15,14 @@ const mono = style({
 });
 
 /**
- * A person on a profile (a manager, a direct report): their initials, name and job, linking to them.
- * S2 gap: S2 has no person or user row, so this composes S2's `Link` with Beacon's `Initials`.
+ * A person on a profile (a manager, a direct report): their photo or initials, name and job,
+ * linking to them. S2 gap: S2 has no person or user row, so this composes S2's `Link` with
+ * Beacon's `PersonAvatar`.
  */
 export function PersonLink({person}: {person: UserSummary}) {
   return (
     <div className={personRow}>
-      <Initials name={person.displayName} id={person.id} />
+      <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} />
       <div className={style({display: 'flex', flexDirection: 'column'})}>
         <Link href={personHref(person.id)} isStandalone isQuiet>
           {person.displayName}

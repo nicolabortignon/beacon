@@ -9,15 +9,15 @@
  *   `Button`, `ActionButton` and `LabeledValue` don't render as placeholders. So headings, tabs,
  *   buttons and details are `Text` (and icon) placeholders in boxes the size of the real ones.
  * - Composes: S2 `Skeleton`, `Text` and the buttons' own S2 icons; React Aria `VisuallyHidden`;
- *   Beacon's `PageHeading`, `PageLayout` and `Initials` (grey, without a name, where the person's
- *   circle will be).
+ *   Beacon's `PageHeading`, `PageLayout` and `PersonAvatar` (grey initials, without a name or a
+ *   photo, where the person's circle will be).
  * - Tokens: the real pages' own: page padding 16/32 and gaps, `heading-xl`, `title`, `title-lg`,
  *   `ui`, `body`, Beacon's metadata size (`metaFont()`, Geist Mono 12/16), tabs 48px high, the
  *   post card's 16px padding, `lg` radius and `gray-200` border, and S2's size M buttons: 32px
  *   high (40px on touch screens), `pill` or `edge-to-text` padding, `text-to-visual` gap.
  * - Buttons: a place is kept for the buttons the reader will have, where the skeleton can tell or
  *   nearly every reader has them: a post's menu (everyone's), a post page's "More from" its
- *   group, on a profile Message, or Edit profile and Saved posts on the reader's own (the route
+ *   group, on a profile Message, or Edit profile on the reader's own (the route
  *   says whose it is), and a post's Like (with its reaction picker) and Comment. Those two are for
  *   the group's members, who are nearly every reader of a post (it reached them through their
  *   feed or a notification); a non-member reading an open group won't have them. A group's Join,
@@ -33,7 +33,6 @@
  * - Exit: an S2 page or heading skeleton, or S2 buttons that render as placeholders.
  */
 import {Skeleton, Text} from '@react-spectrum/s2';
-import BookmarkIcon from '@react-spectrum/s2/icons/Bookmark';
 import ChatIcon from '@react-spectrum/s2/icons/Chat';
 import CommentIcon from '@react-spectrum/s2/icons/Comment';
 import EditIcon from '@react-spectrum/s2/icons/Edit';
@@ -44,11 +43,11 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode} from 'react';
 import {VisuallyHidden} from 'react-aria-components';
 import {DocumentTitle} from '../app/DocumentTitle';
-import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {useCurrentUser} from '../lib/session';
 import {metaFont} from './meta' with {type: 'macro'};
+import {PersonAvatar} from './PersonAvatar';
 
 const page = style<{isProfile?: boolean}>({
   display: 'flex',
@@ -171,7 +170,7 @@ export function PostPlaceholders({count = 1}: {count?: number}) {
       {Array.from({length: count}, (_, index) => (
         <div key={index} className={postCard}>
           <div className={style({display: 'flex', alignItems: 'start', gap: 12})}>
-            <Initials name="" />
+            <PersonAvatar name="" photo={null} />
             <div
               className={style({
                 display: 'flex',
@@ -294,7 +293,7 @@ function DetailPlaceholder({label, value}: {label: string; value: string}) {
 /**
  * A person's profile (routes/person.tsx) while it loads: their circle, name and role, their
  * buttons, then the start of their contact details. With `personId`, the profile being loaded,
- * the reader's own shows Edit profile and Saved posts; anyone else's shows Message (which a
+ * the reader's own shows Edit profile (Saved posts moved to the account menu in 0.0.53); anyone else's shows Message (which a
  * deactivated person's won't have, once it arrives).
  */
 export function ProfilePageSkeleton({personId}: {personId?: string}) {
@@ -304,7 +303,7 @@ export function ProfilePageSkeleton({personId}: {personId?: string}) {
     <div className={page({isProfile: true})}>
       <DocumentTitle page="Profile" />
       <div className={style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 24})}>
-        <Initials name="" size="L" />
+        <PersonAvatar name="" photo={null} size="L" />
         <div className={style({flexGrow: 1, minWidth: 0})}>
           <PageHeading styles={heading}>
             <LoadingHeadingText status="Loading profile…" placeholder="Their full name" />
@@ -314,10 +313,7 @@ export function ProfilePageSkeleton({personId}: {personId?: string}) {
           </p>
         </div>
         {isOwn ? (
-          <div className={style({display: 'flex', flexWrap: 'wrap', gap: 8})}>
-            <ButtonPlaceholder kind="button" icon={<EditIcon />} label="Edit profile" />
-            <ButtonPlaceholder kind="button" icon={<BookmarkIcon />} label="Saved posts" />
-          </div>
+          <ButtonPlaceholder kind="button" icon={<EditIcon />} label="Edit profile" />
         ) : (
           <ButtonPlaceholder kind="button" icon={<ChatIcon />} label="Message" />
         )}

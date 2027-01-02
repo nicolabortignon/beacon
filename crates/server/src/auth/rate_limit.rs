@@ -113,6 +113,9 @@ pub enum Limit {
     Membership,
     /// New profile photos one person sets: 10 an hour. Removing one isn't limited.
     ProfilePhoto,
+    /// Reads of the Current deployment page by one owner or admin: 30 a minute (the page asks
+    /// twice a minute).
+    DeploymentStats,
 }
 
 impl Limit {
@@ -142,7 +145,8 @@ impl Limit {
             | Self::LinkPreview
             | Self::ImportPreview
             | Self::InvitePreview
-            | Self::PasswordResetPreview => 30,
+            | Self::PasswordResetPreview
+            | Self::DeploymentStats => 30,
             Self::Announce | Self::ImportPeople | Self::ProfilePhoto => 10,
         }
     }
