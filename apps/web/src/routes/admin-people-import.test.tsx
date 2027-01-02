@@ -145,7 +145,9 @@ describe('admin: importing people', () => {
 
     await user.upload(await filePicker(), csvFile());
 
-    expect(await screen.findByRole('heading', {name: 'Preview of people.csv'})).toBeDefined();
+    const heading = await screen.findByRole('heading', {name: 'Preview of people.csv'});
+    // The button that chose the file is gone: focus goes to what replaced it.
+    await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(api.calls(PREVIEW)[0]?.body).toEqual({csv: CSV});
     expect(screen.getByText('1 new, 1 to update, 1 unchanged')).toBeDefined();
     const table = screen.getByRole('grid', {name: 'Rows of people.csv'});
@@ -174,6 +176,11 @@ describe('admin: importing people', () => {
     await user.upload(await filePicker(), csvFile());
 
     expect(await screen.findByText('Fix 1 row before importing')).toBeDefined();
+    await user.click(screen.getByRole('button', {name: 'Choose another file'}));
+    const chooseHeading = await screen.findByRole('heading', {name: 'Choose a file'});
+    await waitFor(() => expect(document.activeElement).toBe(chooseHeading));
+    await user.upload(await filePicker(), csvFile());
+    await screen.findByText('Fix 1 row before importing');
     const table = screen.getByRole('grid', {name: 'Rows of people.csv'});
     expect(within(table).queryByRole('row', {name: /nia@/})).toBeNull();
     const bossRow = within(table).getByRole('row', {name: /boss@/});

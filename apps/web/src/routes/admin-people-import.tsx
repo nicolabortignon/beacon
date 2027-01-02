@@ -16,7 +16,7 @@ import {
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {PageLayout} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
@@ -45,18 +45,37 @@ interface ChosenFile {
 }
 
 type Step =
-  | {kind: 'choose'; problems?: string[]}
+  /** `again`: back from a later step, so focus moves to its heading. */
+  | {kind: 'choose'; problems?: string[]; again?: boolean}
   | {kind: 'preview'; file: ChosenFile; preview: ImportPreview}
   | {kind: 'done'; file: ChosenFile; result: ImportResult; downloaded: boolean};
 
 const section = style({display: 'flex', flexDirection: 'column', gap: 16});
-const heading = style({font: 'heading', color: 'heading', margin: 0});
+// Headings take focus only from code, when a step replaces the button that had it: no ring, as
+// for the page's own heading.
+const heading = style({font: 'heading', color: 'heading', margin: 0, outlineStyle: 'none'});
 const text = style({font: 'body', color: 'body', margin: 0, maxWidth: 640});
 const list = style({font: 'body', color: 'body', margin: 0, paddingStart: 20});
 // Column names and values as typed: Geist Mono at 12px.
 const code = style({...metaFont(), color: 'body'});
 const dropZone = style({width: 'full', minHeight: 240});
 const toolbar = style({display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 16});
+
+/**
+ * A section heading that takes focus when it appears, when `focus` says so: the step before it
+ * had focus on a button that's gone.
+ */
+function StepHeading({id, focus, children}: {id: string; focus: boolean; children: string}) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (focus) ref.current?.focus();
+  }, [focus]);
+  return (
+    <h2 id={id} ref={ref} tabIndex={-1} className={heading}>
+      {children}
+    </h2>
+  );
+}
 
 const people = (count: number) =>
   count === 1 ? '1 person' : `${count.toLocaleString('en-GB')} people`;
@@ -145,6 +164,7 @@ export function AdminPeopleImportPage() {
       {step.kind === 'choose' && (
         <ChooseFile
           problems={step.problems}
+          focusHeading={step.again === true && !step.problems}
           isPending={isReading || check.isPending}
           onFile={file => void choose(file)}
           canImportAdmins={user.orgRole === 'owner'}
@@ -158,7 +178,7 @@ export function AdminPeopleImportPage() {
           preview={step.preview}
           isImporting={apply.isPending}
           onImport={() => setIsConfirming(true)}
-          onChooseAgain={() => setStep({kind: 'choose'})}
+          onChooseAgain={() => setStep({kind: 'choose', again: true})}
         />
       )}
       {step.kind === 'done' && (
@@ -169,7 +189,7 @@ export function AdminPeopleImportPage() {
             downloadCsv(resultFileName(), step.result.resultCsv);
             setStep({...step, downloaded: true});
           }}
-          onAgain={() => setStep({kind: 'choose'})}
+          onAgain={() => setStep({kind: 'choose', again: true})}
         />
       )}
       <DialogContainer onDismiss={() => setIsConfirming(false)}>
@@ -200,11 +220,13 @@ function confirmation({counts}: ImportPreview): string {
 
 function ChooseFile({
   problems,
+  focusHeading,
   isPending,
   onFile,
   canImportAdmins
 }: {
   problems?: string[];
+  focusHeading: boolean;
   isPending: boolean;
   onFile: (file: File) => void;
   canImportAdmins: boolean;
@@ -212,9 +234,9 @@ function ChooseFile({
   return (
     <>
       <section className={section} aria-labelledby="import-choose">
-        <h2 id="import-choose" className={heading}>
+        <StepHeading id="import-choose" focus={focusHeading}>
           Choose a file
-        </h2>
+        </StepHeading>
         {problems && (
           <InlineAlert variant="negative" autoFocus>
             <Heading>This file can’t be imported</Heading>
@@ -327,9 +349,9 @@ function PreviewStep({
   ];
   return (
     <section className={section} aria-labelledby="import-preview">
-      <h2 id="import-preview" className={heading}>
+      <StepHeading id="import-preview" focus>
         {`Preview of ${file.name}`}
-      </h2>
+      </StepHeading>
       <p className={text}>{importSummary(counts)}</p>
       {counts.problem > 0 ? (
         <InlineAlert variant="negative">
@@ -364,13 +386,16 @@ function PreviewStep({
       </div>
       <ImportRows key={shown} rows={rows} label={`Rows of ${file.name}`} />
       <ButtonGroup>
-        <Button
-          variant="accent"
-          isDisabled={counts.problem > 0 || changes === 0}
-          isPending={isImporting}
-          onPress={onImport}>
-          {`Import ${people(changes)}`}
-        </Button>
+        {/* Nothing to import: no button to press. Problems: the count says what's waiting. */}
+        {changes > 0 && (
+          <Button
+            variant="accent"
+            isDisabled={counts.problem > 0}
+            isPending={isImporting}
+            onPress={onImport}>
+            {`Import ${people(changes)}`}
+          </Button>
+        )}
         <Button variant="secondary" onPress={onChooseAgain}>
           Choose another file
         </Button>

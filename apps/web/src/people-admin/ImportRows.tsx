@@ -43,18 +43,22 @@ const detailLine = style({font: 'body', color: 'body'});
 const region = style({minWidth: 0, width: 'full'});
 const more = style({marginTop: 16});
 
-/** What a row says about itself, as lines: problems first, then what happens, then notes. */
+/**
+ * What a row says about itself, as lines: its problems, or what importing it does; then notes.
+ * A row with problems shows only those, as nothing of it is imported until they're fixed.
+ */
 export function rowDetails(row: ImportRow): {text: string; isProblem: boolean}[] {
   const lines = row.problems.map(problem => ({
     text: problem.column ? `${COLUMN_LABELS[problem.column]}: ${problem.message}` : problem.message,
     isProblem: true
   }));
+  if (row.outcome === 'problem') return lines;
   const fields = row.changes.map(column => COLUMN_LABELS[column].toLowerCase());
   if (fields.length > 0) {
-    const verb = row.outcome === 'create' || row.outcome === 'problem' ? 'Sets' : 'Changes';
+    const verb = row.outcome === 'create' ? 'Sets' : 'Changes';
     lines.push({text: `${verb} ${fields.join(', ')}`, isProblem: false});
   }
-  if (row.newLink && row.outcome !== 'problem') {
+  if (row.newLink) {
     lines.push({
       text: row.outcome === 'create' ? 'Gets an invite link' : 'Gets a new invite link',
       isProblem: false
@@ -75,13 +79,17 @@ export function ImportRows({rows, label}: {rows: ImportRow[]; label: string}) {
     <div className={region}>
       <TableView aria-label={label} overflowMode="wrap">
         <TableHeader>
-          <Column minWidth={64}>Line</Column>
-          <Column isRowHeader minWidth={180}>
+          <Column width={64}>Line</Column>
+          <Column isRowHeader minWidth={200} defaultWidth="2fr">
             Email
           </Column>
-          <Column minWidth={120}>Name</Column>
-          <Column minWidth={120}>Result</Column>
-          <Column minWidth={220}>Details</Column>
+          <Column minWidth={140} defaultWidth="1fr">
+            Name
+          </Column>
+          <Column width={128}>Result</Column>
+          <Column minWidth={240} defaultWidth="2fr">
+            Details
+          </Column>
         </TableHeader>
         <TableBody
           items={items}
