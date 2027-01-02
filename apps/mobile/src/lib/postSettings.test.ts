@@ -132,14 +132,14 @@ describe('the reader’s own settings over a copy fetched meanwhile', () => {
 });
 
 describe('the action sheet’s words', () => {
-  it('names each action by what it does, with a hint and what’s said once it’s done', () => {
-    expect(POST_SETTINGS_COPY.save).toMatchObject({ label: 'Save post', done: 'Post saved.' });
+  it('names each action by what it does, with a hint, what’s said once it’s done and, as on the web, what didn’t happen', () => {
+    expect(POST_SETTINGS_COPY.save).toMatchObject({ label: 'Save post', done: 'Post saved.', failed: 'The post wasn’t saved' });
     expect(POST_SETTINGS_COPY.unsave).toMatchObject({ label: 'Remove from saved', done: 'Removed from saved.' });
     expect(POST_SETTINGS_COPY.mute.hint).toBe('No notifications about this post, even mentions');
     expect(POST_SETTINGS_COPY.unfollow.done).toBe('Unfollowed. You’ll still be notified about replies and mentions.');
     for (const copy of Object.values(POST_SETTINGS_COPY)) {
       expect(copy.hint).toMatch(/\S/);
-      expect(copy.failed).toMatch(/^Couldn’t /);
+      expect(copy.failed).toMatch(/^The post wasn’t [a-z ]+$/);
     }
   });
 });
@@ -194,7 +194,7 @@ describe('changePostSetting', () => {
     await changePostSetting(d.value, shown, 'save');
     expect(viewerOf(d.events[0])?.saved).toBe(true);
     expect(viewerOf(d.events[1])?.saved).toBe(false);
-    expect(d.failures).toEqual(['Couldn’t save the post']);
+    expect(d.failures).toEqual(['The post wasn’t saved']);
     expect(d.announced).toEqual([]);
   });
 
@@ -257,7 +257,7 @@ describe('changePostSetting', () => {
     const saving = changePostSetting(d.value, shown, 'save');
     const following = changePostSetting(d.value, { ...shown, viewer: postViewer({ saved: true }) }, 'follow');
     await saving;
-    expect(d.failures).toEqual(['Couldn’t save the post']);
+    expect(d.failures).toEqual(['The post wasn’t saved']);
     // Only its own setting goes back: the follow on its way still shows.
     expect(viewerOf(d.events.at(-1))).toEqual({ saved: false });
     await following;
