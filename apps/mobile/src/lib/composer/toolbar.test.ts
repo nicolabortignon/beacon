@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { displayText, type Segment, type Selection } from './segments';
-import { applyFormat, mapOffset, planFormat, type ToolbarFormat } from './toolbar';
+import { applyFormat, mapOffset, planFormat, textStyleAt, type ToolbarFormat } from './toolbar';
 
 const text = (value: string): Segment => ({ kind: 'text', text: value });
 const ada: Segment = { kind: 'mention', userId: '0190a5d0-ac96-774b-bcce-b302099a8057', name: 'Ada' };
@@ -54,6 +54,80 @@ describe('lists and quotes', () => {
 
   it('only adds the prefix to lines missing it when some have it', () => {
     expect(format('- a\nb', sel(0, 5), 'list').text).toBe('- a\n- b');
+  });
+});
+
+describe('numbered lists', () => {
+  it('numbers the current line', () => {
+    expect(format('one\ntwo', sel(5), 'numbered')).toEqual({ text: 'one\n1. two', selection: sel(8) });
+  });
+
+  it('numbers the selected lines in order, leaving blank lines alone', () => {
+    expect(format('a\n\nb\nc', sel(0, 6), 'numbered').text).toBe('1. a\n\n2. b\n3. c');
+  });
+
+  it('carries on the numbered list above', () => {
+    expect(format('1. a\n2. b\nc', sel(10), 'numbered').text).toBe('1. a\n2. b\n3. c');
+  });
+
+  it('removes the numbers when every selected line has one', () => {
+    expect(format('1. a\n2. b', sel(0, 9), 'numbered')).toEqual({ text: 'a\nb', selection: sel(0, 3) });
+  });
+
+  it('turns a bulleted list into a numbered one, and back', () => {
+    expect(format('- a\n- b', sel(0, 7), 'numbered').text).toBe('1. a\n2. b');
+    expect(format('1. a\n2. b', sel(0, 9), 'list').text).toBe('- a\n- b');
+  });
+
+  it('turns a heading into a list item', () => {
+    expect(format('## a', sel(4), 'list').text).toBe('- a');
+  });
+});
+
+describe('headings', () => {
+  it('makes the current line a heading', () => {
+    expect(format('Launch plan\nDetails', sel(3), 'h2')).toEqual({ text: '## Launch plan\nDetails', selection: sel(6) });
+  });
+
+  it('changes a heading’s level, and turns it back into a paragraph', () => {
+    expect(format('# Title', sel(7), 'h3')).toEqual({ text: '### Title', selection: sel(9) });
+    expect(format('### Title', sel(9), 'paragraph')).toEqual({ text: 'Title', selection: sel(5) });
+  });
+
+  it('leaves a heading of the chosen level as it is', () => {
+    expect(format('## a', sel(4), 'h2')).toEqual({ text: '## a', selection: sel(4) });
+  });
+
+  it('makes every selected line a heading, leaving blank lines alone', () => {
+    expect(format('a\n\nb', sel(0, 4), 'h1').text).toBe('# a\n\n# b');
+  });
+
+  it('turns a list item or a quote into a heading, as the web editor does', () => {
+    expect(format('- item', sel(6), 'h1').text).toBe('# item');
+    expect(format('2. item', sel(7), 'h2').text).toBe('## item');
+    expect(format('> said', sel(6), 'paragraph').text).toBe('said');
+  });
+
+  it('starts an empty line as a heading, with the caret after the marker', () => {
+    expect(format('a\n', sel(2), 'h3')).toEqual({ text: 'a\n### ', selection: sel(6) });
+  });
+});
+
+describe('textStyleAt', () => {
+  it('names the style of the line the caret is on', () => {
+    expect(textStyleAt('Intro\n## Plan', sel(2))).toBe('paragraph');
+    expect(textStyleAt('Intro\n## Plan', sel(9))).toBe('h2');
+    expect(textStyleAt('# Big', sel(0))).toBe('h1');
+    expect(textStyleAt('### Small', sel(5))).toBe('h3');
+  });
+
+  it('names none for list items, quotes, deeper headings and mixed selections', () => {
+    expect(textStyleAt('- item', sel(3))).toBeNull();
+    expect(textStyleAt('1. item', sel(3))).toBeNull();
+    expect(textStyleAt('> said', sel(3))).toBeNull();
+    expect(textStyleAt('#### Tiny', sel(6))).toBeNull();
+    expect(textStyleAt('# a\nb', sel(0, 5))).toBeNull();
+    expect(textStyleAt('## a\n## b', sel(0, 9))).toBe('h2');
   });
 });
 
