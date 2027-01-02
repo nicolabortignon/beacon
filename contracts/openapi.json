@@ -11807,7 +11807,7 @@
           "people"
         ],
         "summary": "People directory",
-        "description": "Active people, by name, or the best matches first when searching with `q`. Paginated with\n`cursor` and `limit`.",
+        "description": "Active people, by name, or the best matches first when searching with `q`; only those in one\n`department` and one `location` when asked (each matched whatever its case, together and with\n`q`). Paginated with `cursor` and `limit`: a cursor works only with the search and filters it\ncame from.",
         "operationId": "listUsers",
         "parameters": [
           {
@@ -11821,9 +11821,31 @@
             "example": "ada"
           },
           {
+            "name": "department",
+            "in": "query",
+            "description": "Only people in this department: one value, trimmed, whatever its case. Empty means\neveryone.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "example": "Engines"
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "description": "Only people in this location: one value, trimmed, whatever its case. Empty means\neveryone.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "example": "London"
+          },
+          {
             "name": "cursor",
             "in": "query",
-            "description": "The `nextCursor` of the previous page.",
+            "description": "The `nextCursor` of the previous page, with the same `q`, `department` and `location`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11863,8 +11885,112 @@
               }
             }
           },
+          "403": {
+            "description": "`forbidden`: the caller may not see the people directory (no role is refused today).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
           "422": {
-            "description": "`validation_failed`: a bad `limit`, `cursor` or `q`.",
+            "description": "`validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/facets": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Directory filter choices",
+        "description": "The departments and the locations of active people, each with how many people have it, for\nthe directory's filters. Each list is narrowed only by the other's filter, so choosing a\ndepartment offers just the locations of people in it, and the other way round: never a\nchoice that lists nobody. Spellings that differ only in case are one value, shown as most of\nthe people counted spell it; people without a value aren't counted. Each list holds its 500\nlargest values, in name order.",
+        "operationId": "getDirectoryFacets",
+        "parameters": [
+          {
+            "name": "department",
+            "in": "query",
+            "description": "The department chosen: narrows `locations` to where people in it are. One value, trimmed,\nwhatever its case; empty means none.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "example": "Engines"
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "description": "The location chosen: narrows `departments` to those of people in it. One value, trimmed,\nwhatever its case; empty means none.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "example": "London"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The departments and locations to choose from.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryFacets"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller may not see the people directory (no role is refused today).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `department` or `location`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14498,7 +14624,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The photos and files stored, each at its stored size (without an image's smaller copies)."
+            "description": "The photos and files stored: the sum of their stored sizes (without an image's smaller\ncopies). Not the disk space they take: a file stored once for several media rows (sample\npeople's photos) counts once for each."
           },
           "mediaFiles": {
             "type": [
@@ -14885,6 +15011,52 @@
           },
           "server": {
             "$ref": "#/components/schemas/DeploymentServer"
+          }
+        }
+      },
+      "DirectoryFacet": {
+        "type": "object",
+        "description": "A value of a directory filter, and how many active people have it.",
+        "required": [
+          "value",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many active people have it, in any case.",
+            "example": 42,
+            "minimum": 1
+          },
+          "value": {
+            "type": "string",
+            "description": "The value, as most of the people counted spell it (spellings that differ only in case\nare one value; a tie goes to the first in code-point order, so capitals first).",
+            "example": "Engines"
+          }
+        }
+      },
+      "DirectoryFacets": {
+        "type": "object",
+        "description": "The choices for the directory's filters.",
+        "required": [
+          "departments",
+          "locations"
+        ],
+        "properties": {
+          "departments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryFacet"
+            },
+            "description": "The departments of active people in the location chosen (everyone's without one): the\n500 with the most people, in name order."
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryFacet"
+            },
+            "description": "The locations of active people in the department chosen (everyone's without one): the\n500 with the most people, in name order."
           }
         }
       },

@@ -13,11 +13,12 @@ use axum::http::StatusCode;
 use beacon_server::AppState;
 use beacon_server::sample_data::{LOCK_CLASS, LOCK_KEY};
 use common::accounts::{Call, PASSWORD, TestApp};
+use common::body_bytes;
 use common::engagement::comment_uri;
 use common::groups::{
     Person, answer, code, group_uri, id_of, post_uri, send_in_background, until_waiting_for_locks,
 };
-use common::media::PDF;
+use common::media::{PDF, phone_photo};
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
@@ -1181,10 +1182,28 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
             .await
             .unwrap();
     assert_eq!((owner_of_notes, detached), (Some(bo.id), true));
-    let media_changed = removed.get("media").map_or(0, Vec::len);
+    // Of the rest of media, only sample people's photos went (each its person's own).
+    let (photos, real_media): (Vec<Value>, Vec<Value>) = removed
+        .get("media")
+        .into_iter()
+        .flatten()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .partition(|row| {
+            row["owner_id"]
+                .as_str()
+                .and_then(|id| id.parse::<Uuid>().ok())
+                .is_some_and(|id| sample_people.contains(&id))
+        });
     assert_eq!(
-        media_changed, 1,
-        "only that attachment changed: {removed:?}"
+        real_media.len(),
+        1,
+        "only that attachment changed: {real_media:?}"
+    );
+    assert_eq!(photos.len(), 33, "two thirds of 50 sample people's photos");
+    assert_eq!(
+        scalar(&app.db, "select count(*) from media").await,
+        1,
+        "the real attachment, detached"
     );
     assert_eq!(
         scalar(&app.db, "select count(*) from post_attachments").await,
@@ -1199,6 +1218,7 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     // It counts what was sample and what was real apart, and names the real posts and comments
     // that went, with their authors.
     let details = &removed_entries[0].details;
+    assert_eq!(details["photos"], 33);
     assert_eq!(details["sample"], added["counts"], "{details}");
     assert_eq!(
         details["real"],
@@ -1654,6 +1674,12 @@ async fn a_failed_run_keeps_nothing_and_says_so(db: PgPool) {
     assert_eq!(status["canAdd"], true);
     assert_eq!(status["canRemove"], true);
     assert_eq!(snapshot(&app.db).await, before, "nothing changed");
+    assert_eq!(
+        stored_files(&app),
+        (0, 0),
+        "the photos made for it are taken back, files and all"
+    );
+    assert_eq!(app.state.media().unwrap().images_queued(), 0);
     assert!(app.audit("sample_data.added").await.is_empty());
     let email: String = sqlx::query_scalar("select email::text from users where id = $1")
         .bind(real)
@@ -1661,6 +1687,404 @@ async fn a_failed_run_keeps_nothing_and_says_so(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(email, taken);
+}
+
+// Photos.
+
+/// The files in the media store, and how many different files (inodes) they are.
+fn stored_files(app: &TestApp) -> (usize, usize) {
+    use std::os::unix::fs::MetadataExt;
+
+    fn walk(dir: &std::path::Path, found: &mut Vec<(u64, u64)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            let metadata = std::fs::metadata(&path).unwrap();
+            if metadata.is_dir() {
+                walk(&path, found);
+            } else {
+                found.push((metadata.dev(), metadata.ino()));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&app.media_root().join("objects"), &mut found);
+    let distinct: HashSet<(u64, u64)> = found.iter().copied().collect();
+    (found.len(), distinct.len())
+}
+
+/// `GET` of a path as `viewer`: its status, content type and body.
+async fn fetch(app: &TestApp, viewer: &Person, path: &str) -> (StatusCode, String, Vec<u8>) {
+    let response = app.send(viewer.get(path)).await;
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .map(|value| value.to_str().unwrap().to_owned())
+        .unwrap_or_default();
+    (status, content_type, body_bytes(response).await.to_vec())
+}
+
+fn side_of(jpeg: &[u8]) -> (u32, u32) {
+    let dimensions = beacon_media::probe(jpeg, beacon_media::ImageFormat::Jpeg).unwrap();
+    (dimensions.width, dimensions.height)
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn two_thirds_of_sample_people_have_profile_photos_that_removal_takes_files_and_all(
+    db: PgPool,
+) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let member = app.person("Mo Member", "member").await;
+
+    add(&app, &owner, 300).await;
+
+    // The people the generator chose, each with their own photo.
+    let chosen: BTreeSet<String> = beacon_server::sample_data::generate(
+        300,
+        beacon_server::sample_data::SEED,
+        OffsetDateTime::now_utc(),
+    )
+    .unwrap()
+    .people
+    .into_iter()
+    .filter(|person| person.photo.is_some())
+    .map(|person| person.email)
+    .collect();
+    let with: Vec<(Uuid, String, Uuid)> = sqlx::query_as(
+        "select id, email::text, photo_media_id from users \
+         where is_sample and photo_media_id is not null order by id",
+    )
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(with.len(), 200);
+    assert_eq!(
+        with.iter()
+            .map(|row| row.1.clone())
+            .collect::<BTreeSet<_>>(),
+        chosen
+    );
+    // Stored as if each had set it: their own media row, attached, two JPEG squares, from an
+    // upload.
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "select jsonb_build_object('theirs', m.owner_id = u.id, 'kind', m.kind, 'name', m.name, \
+                    'variants', m.variant_types, 'width', m.width, 'height', m.height, \
+                    'attached', m.attached_at is not null, 'current', m.detached_at is null, \
+                    'source', u.photo_source) \
+         from users u join media m on m.id = u.photo_media_id where u.is_sample",
+    )
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 200);
+    let expected_row = json!({
+        "theirs": true,
+        "kind": "image",
+        "name": "photo.jpg",
+        "variants": {"large": "image/jpeg", "thumb": "image/jpeg"},
+        "width": 256,
+        "height": 256,
+        "attached": true,
+        "current": true,
+        "source": "upload",
+    });
+    assert!(
+        rows.iter().all(|row| *row == expected_row),
+        "never scaled up, and each the person's own: {:?}",
+        rows.iter().find(|row| **row != expected_row)
+    );
+    assert_eq!(scalar(&app.db, "select count(*) from media").await, 200);
+    assert_eq!(
+        stored_files(&app),
+        (400, 80),
+        "each person's two files are their own names for the two files of one of 40 photos"
+    );
+    assert_eq!(app.state.media().unwrap().images_queued(), 0);
+
+    // Every answer that names a sample person carries their photo, served to anyone signed in.
+    let (person, _, photo) = with[0];
+    let (status, profile) = answer(
+        app.send(member.get(&format!("/api/v1/users/{person}")))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{profile}");
+    let expected = json!({
+        "thumb": format!("/api/v1/media/{photo}/thumb"),
+        "large": format!("/api/v1/media/{photo}/large"),
+    });
+    assert_eq!(profile["photo"], expected);
+    let (_, directory) = answer(
+        app.send(member.get("/api/v1/users?q=sample.invalid&limit=100"))
+            .await,
+    )
+    .await;
+    let listed = directory["items"].as_array().unwrap();
+    assert!(listed.iter().any(|item| item["photo"] == expected));
+    assert!(
+        listed.iter().any(|item| item["photo"].is_null()),
+        "initials"
+    );
+    for (variant, side) in [("thumb", 128), ("large", 256)] {
+        let (status, content_type, bytes) =
+            fetch(&app, &member, expected[variant].as_str().unwrap()).await;
+        assert_eq!(status, StatusCode::OK, "{variant}");
+        assert_eq!(content_type, "image/jpeg");
+        assert_eq!(side_of(&bytes), (side, side), "{variant}");
+    }
+
+    remove(&app, &owner).await;
+
+    assert_eq!(scalar(&app.db, "select count(*) from media").await, 0);
+    assert_eq!(stored_files(&app), (0, 0), "no file is left behind");
+    let (status, _, _) = fetch(&app, &member, expected["large"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.audit("sample_data.added").await[0].details["photos"],
+        200
+    );
+    assert_eq!(
+        app.audit("sample_data.removed").await[0].details["photos"],
+        200
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn real_peoples_photos_stay_when_sample_data_goes(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Member", "member").await;
+    let upload = app.upload(&ada, "ada.jpg", &phone_photo(300, 300, 1)).await;
+    let (status, me) = answer(
+        app.send(ada.put("/api/v1/users/me/photo", json!({"uploadId": upload["id"]})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    let media_before: Vec<Value> =
+        sqlx::query_scalar("select to_jsonb(m) from media m order by id")
+            .fetch_all(&app.db)
+            .await
+            .unwrap();
+    let files_before = stored_files(&app);
+    add(&app, &owner, 50).await;
+    // A sample person's photo removed by an admin: detached, no longer anyone's, but still theirs.
+    let removed: Uuid = sqlx::query_scalar(
+        "select id from users where is_sample and photo_media_id is not null order by id limit 1",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let (status, _) = answer(
+        app.send(owner.delete(&format!("/api/v1/users/{removed}/photo")))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    remove(&app, &owner).await;
+
+    let media_after: Vec<Value> = sqlx::query_scalar("select to_jsonb(m) from media m order by id")
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(media_after, media_before, "only Ada's photo and its upload");
+    assert_eq!(stored_files(&app), files_before);
+    let (status, content_type, _) =
+        fetch(&app, &owner, me["photo"]["large"].as_str().unwrap()).await;
+    assert_eq!(
+        (status, content_type.as_str()),
+        (StatusCode::OK, "image/jpeg")
+    );
+    let (_, again) = answer(app.send(ada.get("/api/v1/auth/session")).await).await;
+    assert_eq!(again["user"]["photo"], me["photo"]);
+}
+
+/// Waits until a connection is waiting for a lock on `table`.
+async fn until_waiting_on_table(db: &PgPool, table: &str) {
+    let started = Instant::now();
+    loop {
+        let waiting: bool = sqlx::query_scalar(
+            "select exists (select 1 from pg_locks \
+                            where relation = $1::regclass and not granted)",
+        )
+        .bind(table)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        if waiting {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "nothing waits for {table}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Whether `media_totals` says what the media table holds.
+async fn media_totals_agree(db: &PgPool) -> bool {
+    sqlx::query_scalar(
+        "select t.files = (select count(*) from media) \
+            and t.bytes = (select coalesce(sum(size), 0) from media) \
+         from media_totals t",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// Removal holds what it deletes until it commits, seconds at 3,000 people, but never
+/// `media_totals`' one row, which every media row added or deleted anywhere on the instance
+/// updates: sample people's photos are only let go of in its transaction (no longer theirs, and
+/// due for purging: a change of no size, which leaves the totals alone), and deleted after it.
+/// Here removal is held just before its commit, with everything deleted (its audit entry waits
+/// for the audit log, which the test locks), while a media row is added and deleted from another
+/// connection that gives up on any lock after a second, and a file is uploaded.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn uploads_dont_wait_for_a_removal_in_progress(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let member = app.person("Mo Member", "member").await;
+    add(&app, &owner, 50).await;
+    let photos = scalar(&app.db, "select count(*) from media").await;
+    assert!(photos > 0);
+    let options = app.db.connect_options();
+    let connect = || PgConnection::connect_with(&options);
+    let mut holder = connect().await.unwrap();
+    sqlx::raw_sql("begin; lock table audit_log in share mode")
+        .execute(&mut holder)
+        .await
+        .unwrap();
+
+    let (status, body) = answer(app.send(owner.delete(URI)).await).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    until_waiting_on_table(&app.db, "audit_log").await;
+    assert_eq!(
+        scalar(&app.db, "select count(*) from users where is_sample").await,
+        50,
+        "the removal hasn't committed"
+    );
+
+    let mut uploader = connect().await.unwrap();
+    sqlx::query("set lock_timeout = '1s'")
+        .execute(&mut uploader)
+        .await
+        .unwrap();
+    let added: Result<Uuid, sqlx::Error> = sqlx::query_scalar(
+        "insert into media (owner_id, kind, name, content_type, size, storage_key) \
+         values ($1, 'file', 'notes.pdf', 'application/pdf', 1234, 'test/notes') returning id",
+    )
+    .bind(member.id)
+    .fetch_one(&mut uploader)
+    .await;
+    let added = added.expect("adding media doesn't wait for the removal");
+    sqlx::query("delete from media where id = $1")
+        .bind(added)
+        .execute(&mut uploader)
+        .await
+        .expect("nor does deleting it, as the clean-up does");
+    let upload = tokio::time::timeout(
+        Duration::from_secs(10),
+        app.upload(&member, "notes.pdf", PDF),
+    )
+    .await
+    .expect("an upload doesn't wait for the removal");
+
+    sqlx::query("rollback").execute(&mut holder).await.unwrap();
+    assert_eq!(settled(&app, &owner).await["state"], "none");
+    let left: Vec<Uuid> = ids(&app.db, "select id from media").await;
+    assert_eq!(
+        left,
+        [upload["id"].as_str().unwrap().parse::<Uuid>().unwrap()],
+        "the photos went after the commit"
+    );
+    assert!(media_totals_agree(&app.db).await);
+    assert_eq!(
+        app.audit("sample_data.removed").await[0].details["photos"],
+        photos
+    );
+}
+
+/// Removal deletes the photos' rows and files after it commits. If that fails, or the server
+/// stops first, the rows it let go of are due for purging, so the next hourly clean-up takes them,
+/// files and all, and nothing serves them meanwhile. Here every delete of a media row fails after
+/// the removal commits (it only updates media before).
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn photos_a_removal_couldnt_delete_after_its_commit_go_with_the_next_clean_up(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let member = app.person("Mo Member", "member").await;
+    add(&app, &owner, 50).await;
+    let photos = scalar(&app.db, "select count(*) from media").await;
+    assert_eq!(photos, 33);
+    let photo: Uuid = sqlx::query_scalar(
+        "select photo_media_id from users where photo_media_id is not null order by id limit 1",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let large = format!("/api/v1/media/{photo}/large");
+    assert_eq!(fetch(&app, &member, &large).await.0, StatusCode::OK);
+    sqlx::raw_sql(
+        "create function refuse_media_deletes() returns trigger language plpgsql as $$ \
+         begin raise exception 'media deletes are refused'; end $$; \
+         create trigger refuse_media_deletes before delete on media \
+         for each row execute function refuse_media_deletes()",
+    )
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    remove(&app, &owner).await;
+
+    assert_eq!(
+        scalar(&app.db, "select count(*) from users where is_sample").await,
+        0
+    );
+    assert_eq!(
+        scalar(
+            &app.db,
+            "select count(*) from media where owner_id is null and detached_at is not null \
+             and purge_at <= now()"
+        )
+        .await,
+        photos,
+        "let go of, and due for purging"
+    );
+    assert_eq!(
+        stored_files(&app).0,
+        66,
+        "their files (two each) are still there"
+    );
+    assert_eq!(
+        fetch(&app, &member, &large).await.0,
+        StatusCode::NOT_FOUND,
+        "and never served"
+    );
+    assert!(media_totals_agree(&app.db).await);
+
+    sqlx::raw_sql("drop trigger refuse_media_deletes on media")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let report = beacon_server::cleanup::run(&app.db, app.state.media().unwrap())
+        .await
+        .unwrap()
+        .expect("nobody else is cleaning up");
+    assert_eq!(report.purged_chat_attachments, 33, "{report:?}");
+    assert_eq!(scalar(&app.db, "select count(*) from media").await, 0);
+    assert_eq!(stored_files(&app), (0, 0), "no file is left behind");
+    assert!(media_totals_agree(&app.db).await);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -1875,7 +2299,7 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     ),
     (
         "media (owner_id) -> users, on delete no action",
-        "sample people never upload",
+        "sample people's photos (they upload nothing else): rows deleted, then files after the commit",
     ),
     (
         "moderation_cases (author_id) -> users, on delete cascade",
@@ -2114,7 +2538,7 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "notifications (case_id) -> moderation_cases, on delete cascade",
         "what reporters and authors were told about a case goes with it",
     ),
-    // Into media, which removal only detaches.
+    // Into media, which removal only detaches, but for sample people's photos.
     (
         "instance (logo_media_id) -> media, on delete no action",
         "the organisation's logo is never sample media",
@@ -2133,7 +2557,7 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     ),
     (
         "users (photo_media_id) -> media, on delete set null",
-        "sample people never have photos (they can't sign in), and media rows stay",
+        "cleared on sample people as their photos go, just before they do; real people's photos stay",
     ),
 ];
 

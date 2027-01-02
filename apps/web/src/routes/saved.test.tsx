@@ -1,9 +1,12 @@
 import type {Post} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
-import {postFixture} from '../test/fixtures';
-import {json, type MockHandler, problem} from '../test/mockApi';
+import {announcementFixture} from '../test/announcementFixtures';
+import {conversationsPageFixture, directFixture} from '../test/chatFixtures';
+import {design, groupSummaryOf, postFixture} from '../test/fixtures';
+import {json, type MockHandler, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const SAVED = 'GET /api/v1/me/saved-posts';
 
@@ -104,5 +107,43 @@ describe('Saved page', () => {
     const article = within(feed).getByRole('article');
     await waitFor(() => expect(within(article).queryByText('Saved')).toBeNull());
     expect(within(feed).getAllByRole('article')).toHaveLength(1);
+  });
+
+  describe('beside the saved posts', () => {
+    const SIDE = 'Announcements, groups and chats';
+    const routes: MockRoutes = {
+      [SAVED]: pages([saved(1)]),
+      'GET /api/v1/groups': () => json({items: [groupSummaryOf(design)], nextCursor: null}),
+      'GET /api/v1/announcements': () =>
+        json({items: [announcementFixture(1)], nextCursor: null, viewerCanPublish: false}),
+      'GET /api/v1/conversations': () => json(conversationsPageFixture([directFixture()]))
+    };
+
+    it('shows the feeds’ side column from 1280px, after the posts', async () => {
+      setScreenWidth(1280);
+      renderApp('/saved', {routes});
+
+      const feed = await screen.findByRole('feed', {name: 'Saved posts'});
+      const side = await screen.findByRole('region', {name: SIDE});
+      expect(feed.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(await within(side).findByRole('row', {name: /^Design /})).toBeDefined();
+      expect(
+        within(side)
+          .getAllByRole('heading', {level: 2})
+          .map(heading => heading.textContent)
+      ).toEqual(['Announcements', 'Your groups', 'Chats']);
+      expect(document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth).toBe(
+        'columns'
+      );
+    });
+
+    it('leaves it out below 1280px, asking for none of it', async () => {
+      const {api} = renderApp('/saved', {routes});
+
+      await screen.findByRole('feed', {name: 'Saved posts'});
+      expect(screen.queryByRole('region', {name: SIDE})).toBeNull();
+      expect(api.calls('GET /api/v1/announcements')).toHaveLength(0);
+      expect(api.calls('GET /api/v1/conversations')).toHaveLength(0);
+    });
   });
 });

@@ -15,14 +15,29 @@ const COPY = {
     signOut: 'Sign out without saving?',
     waiting: 'Your changes will be saved once your files have uploaded.',
     lost: 'they won’t be saved.'
+  },
+  message: {
+    leave: 'Leave without sending?',
+    signOut: 'Sign out without sending?',
+    waiting: 'Your message and its files haven’t been sent.',
+    lost: 'they’ll be discarded.'
   }
 } as const;
 
 export interface LeaveGuardProps {
-  /** What's waiting: a new post, or changes to one. */
+  /** What's waiting: a new post, changes to one, or a chat message with files attached. */
   what: keyof typeof COPY;
-  /** Whether it's waiting for files: going to another page, or signing out, would lose it. */
+  /**
+   * Whether something would be lost by going to another page, or signing out: a post or changes
+   * waiting for their files, or a chat message's files.
+   */
   when: boolean;
+  /**
+   * Which navigations ask: any, by default (a post's composer can go with a change of tab, such
+   * as `?tab=about`), or only those to another path (a chat conversation, whose page has no tabs;
+   * following a `#` link, such as "Skip to content", then never asks).
+   */
+  asksOn?: 'any' | 'path';
   /**
    * The wait is over and what was waiting is being saved: nothing new is asked (the files are
    * there), and a question already open waits, out of sight, for how the save ends.
@@ -52,11 +67,21 @@ export function LeaveGuard(props: LeaveGuardProps) {
 
 const everyPage = () => true;
 
-function Blocker({what, when, settling = false, hasFailed, onLeave}: LeaveGuardProps) {
+const anotherPath = ({current, next}: {current: {pathname: string}; next: {pathname: string}}) =>
+  current.pathname !== next.pathname;
+
+function Blocker({
+  what,
+  when,
+  asksOn = 'any',
+  settling = false,
+  hasFailed,
+  onLeave
+}: LeaveGuardProps) {
   const copy = COPY[what];
   const {history} = useRouter();
   const blocker = useBlocker({
-    shouldBlockFn: everyPage,
+    shouldBlockFn: asksOn === 'path' ? anotherPath : everyPage,
     disabled: !when,
     enableBeforeUnload: false,
     withResolver: true

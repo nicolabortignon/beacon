@@ -235,3 +235,22 @@ describe('admin: organisation', () => {
     );
   });
 });
+
+/** What the page element says about its width. */
+const pageWidth = () =>
+  document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+describe('admin: organisation’s width', () => {
+  beforeEach(() => {
+    mockXhr();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps to a form’s width, the name and the logo in one column', async () => {
+    renderOrganisation();
+
+    await screen.findByRole('textbox', {name: 'Organisation name'});
+    expect(pageWidth()).toBe('form');
+    expect(screen.getByRole('heading', {level: 2, name: 'Logo'})).toBeDefined();
+  });
+});

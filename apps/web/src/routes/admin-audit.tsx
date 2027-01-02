@@ -48,6 +48,7 @@ import {groupHref, personHref, postHref} from '../lib/links';
 import {profileQuery, roleLine} from '../lib/people';
 import {useShowMore} from '../lib/useShowMore';
 import {MetaButton} from '../ui/MetaButton';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** Typing pauses this long before people are searched for the Person filter. */
@@ -66,7 +67,9 @@ const mono = style({
 // at least 50 pixels tall, opens the entry too).
 const timeButton = style({minHeight: 24});
 
-// Filters sit side by side while they fit, then wrap.
+// Filters sit side by side while they fit, then wrap: S2 fields with their labels on top, lined
+// up by their bottoms, where Clear filters (a button without a label) sits too. So none has help
+// text under it: "Whose changes to show." under Person once pushed its label above the others.
 const filterBar = style({
   display: 'flex',
   flexWrap: 'wrap',
@@ -74,8 +77,15 @@ const filterBar = style({
   gap: 16
 });
 
-// The table scrolls sideways inside its own region on narrow screens, never the page.
-const tableRegion = style({minWidth: 0, width: 'full'});
+// The table scrolls sideways inside its own region on narrow screens, never the page. Its
+// columns' least widths add up to 630px, which fits at 1024px even beside a classic scrollbar
+// (688px). Inline-size containment keeps the region's width from depending on the table's,
+// whatever sizes the boxes around it.
+const tableRegion = style({minWidth: 0, width: 'full', contain: 'inline-size'});
+
+// The "Show more" controls hold a sentence when a page fails: it keeps a readable length on the
+// page's whole width.
+const readable = style({...measure()});
 
 const facts = style({
   display: 'grid',
@@ -170,15 +180,25 @@ export function AdminAuditPage() {
             overflowMode="wrap"
             loadingState={log.isPending ? 'loading' : 'idle'}
             onAction={key => setOpen(entries.find(entry => entry.id === key) ?? null)}>
+            {/* Weighted, so the page's extra width goes to what each change was about, the
+                longest values ("Invite for mia.moderator@northwind.…", a group's or an
+                announcement's name): the target takes twice the share of who did it and what they
+                did. Those are short phrases: a name stops at 280px, and an action at 320px, which
+                holds the longest ("Joined a group as an organisation admin") on one line. The
+                time keeps its 150 to 170px. */}
             <TableHeader>
-              <Column minWidth={150} defaultWidth={170}>
+              <Column minWidth={150} defaultWidth={170} maxWidth={170}>
                 Time
               </Column>
-              <Column minWidth={140}>Person</Column>
-              <Column isRowHeader minWidth={180}>
+              <Column minWidth={140} defaultWidth="1fr" maxWidth={280}>
+                Person
+              </Column>
+              <Column isRowHeader minWidth={180} defaultWidth="1fr" maxWidth={320}>
                 Action
               </Column>
-              <Column minWidth={160}>Target</Column>
+              <Column minWidth={160} defaultWidth="2fr">
+                Target
+              </Column>
             </TableHeader>
             <TableBody
               items={entries}
@@ -214,7 +234,7 @@ export function AdminAuditPage() {
         </div>
       )}
       {log.hasNextPage && (
-        <div ref={controls}>
+        <div ref={controls} className={readable}>
           {log.isFetchNextPageError ? (
             <InlineAlert variant="negative">
               <Heading>More entries couldn’t be loaded</Heading>
@@ -349,7 +369,6 @@ function PersonFilter({
   return (
     <ComboBox
       label="Person"
-      description="Whose changes to show."
       items={options}
       inputValue={text}
       onInputChange={next => {

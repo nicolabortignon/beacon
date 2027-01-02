@@ -36,6 +36,17 @@ describe('canSend', () => {
   it('never sends while the composer is disabled', () => {
     expect(canSend('Hello', true)).toBe(false);
   });
+
+  it('sends attachments without text', () => {
+    expect(canSend('', false, { hasAttachments: true })).toBe(true);
+    expect(canSend(' \n', false, { hasAttachments: true })).toBe(true);
+    expect(canSend('', true, { hasAttachments: true })).toBe(false);
+  });
+
+  it('waits while something must finish first, such as an upload', () => {
+    expect(canSend('Hello', false, { isBlocked: true })).toBe(false);
+    expect(canSend('', false, { hasAttachments: true, isBlocked: true })).toBe(false);
+  });
 });
 
 describe('textToSend', () => {
@@ -46,6 +57,11 @@ describe('textToSend', () => {
 
   it('is null when there is only whitespace', () => {
     expect(textToSend(' \n ')).toBeNull();
+  });
+
+  it('is empty when there is only whitespace and attachments go without text', () => {
+    expect(textToSend(' \n ', true)).toBe('');
+    expect(textToSend(' Look ', true)).toBe('Look');
   });
 });
 

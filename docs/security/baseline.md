@@ -143,7 +143,7 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | `MarkRead` | 120 / min | person | notifications read (one, all); **now also** `POST /feed/seen` |
 | `Announce` | 10 / hour | person | `POST /announcements` |
 | `Search` | 60 / min | person | `GET /search` |
-| `Typeahead` | 300 / min | person | `GET /search/typeahead`; **now also** `GET /users?q=` |
+| `Typeahead` | 300 / min | person | `GET /search/typeahead`; **now also** `GET /users?q=`; since Canopus slice 2, `GET /users` with a `department` or `location` and `GET /users/facets` (each may read every active person) |
 | `RealtimeConnect` | 30 / min | person | `GET /realtime` (plus per-person and per-address socket caps) |
 | `ChatMessage` | 60 / min | person | `POST /conversations/{id}/messages` |
 | `ChatRead` | 300 / min | person | `POST /conversations/{id}/read` |

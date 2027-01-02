@@ -75,6 +75,7 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(preferences::get, preferences::update))
         .routes(routes!(users::update_me))
         .routes(routes!(users::list))
+        .routes(routes!(users::facets))
         .routes(routes!(users::get))
         .routes(routes!(photos::set_mine, photos::remove_mine))
         .routes(routes!(photos::remove_theirs))

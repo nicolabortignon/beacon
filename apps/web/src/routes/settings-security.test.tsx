@@ -200,6 +200,23 @@ describe('security settings', () => {
   });
 });
 
+/** What the page element says about its width. */
+const pageWidth = () =>
+  document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+describe('security settings’ width', () => {
+  it('keeps to a form’s width, its sign-out button within it', async () => {
+    renderSecurity();
+
+    await deviceList();
+    expect(pageWidth()).toBe('form');
+    const page = document.querySelector<HTMLElement>('[data-page-width]')!;
+    expect(
+      within(page).getByRole('button', {name: 'Sign out of this device'})
+    ).toBeDefined();
+  });
+});
+
 describe('security settings: password', () => {
   const OLD = 'old harbour lantern';
   const NEW = 'quiet harbour lantern';

@@ -78,6 +78,15 @@ export function imageLabel(image: Pick<Attachment, 'altText'>, index: number, co
   return description !== '' ? description : `Image ${index + 1} of ${count}`;
 }
 
+/**
+ * An attachment's label with something said before it: a chat message's label, when nothing else of
+ * the message shows ("Ada Lovelace, 14:05: 2 photos. The team at the offsite"). As it is without one.
+ */
+export function prefixedLabel(prefix: string | null | undefined, label: string): string {
+  const before = prefix?.trim() ?? '';
+  return before === '' ? label : `${before}. ${label}`;
+}
+
 /** A post's images, for the grid and the viewer, and its files, for the rows below; each in order. */
 export function splitAttachments(attachments: readonly Attachment[]): { readonly images: Attachment[]; readonly files: Attachment[] } {
   return { images: attachments.filter((item) => item.kind === 'image'), files: attachments.filter((item) => item.kind !== 'image') };

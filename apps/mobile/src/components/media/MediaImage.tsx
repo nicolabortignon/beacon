@@ -1,13 +1,15 @@
 // One of a post's images from the server, filling its box: the grid's cells and the images placed in
 // a post's text (PlacedImage) both draw it. It comes with the session token, shows its ThumbHash
 // while it loads and the photos icon if it can't be loaded; an animated GIF is a still here, marked
-// "GIF", and plays in the viewer. Decorative: the button around it names it.
+// "GIF", and plays in the viewer. Decorative: the button around it names it. A chat message's
+// images (in the grid) are kept in memory only (`cachePolicy`, lib/media/imageCache.ts).
 
 import type { Attachment } from '@beacon/core';
 import { Text, useTheme } from '@beacon/ui-native';
 import { Image } from 'expo-image';
 import { useState } from 'react';
 import { View } from 'react-native';
+import type { ImageCachePolicy } from '@/lib/media/imageCache';
 import { useMediaSource, useReduceMotion } from './hooks';
 import { MediaIcon } from './MediaIcon';
 
@@ -17,9 +19,11 @@ export interface MediaImageProps {
   path: string;
   width: number;
   height: number;
+  /** Where expo-image keeps it: on disk too (posts, the default), or in memory only (chat). */
+  cachePolicy?: ImageCachePolicy;
 }
 
-export function MediaImage({ image, path, width, height }: MediaImageProps) {
+export function MediaImage({ image, path, width, height, cachePolicy = 'disk' }: MediaImageProps) {
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
   const source = useMediaSource(path);
@@ -35,6 +39,7 @@ export function MediaImage({ image, path, width, height }: MediaImageProps) {
           placeholder={image.placeholder !== null ? { thumbhash: image.placeholder } : undefined}
           placeholderContentFit="cover"
           contentFit="cover"
+          cachePolicy={cachePolicy}
           transition={reduceMotion ? 0 : 150}
           autoplay={false}
           recyclingKey={image.id}

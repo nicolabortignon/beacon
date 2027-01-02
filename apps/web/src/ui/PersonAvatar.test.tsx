@@ -1,5 +1,5 @@
 import type {PersonPhoto} from '@beacon/core';
-import {AvatarContext, AvatarGroup} from '@react-spectrum/s2';
+import {AvatarContext, AvatarGroup, Content, Text, UserCard} from '@react-spectrum/s2';
 import {fireEvent, render} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {Initials} from '../app/Initials';
@@ -116,6 +116,58 @@ describe('PersonAvatar', () => {
     const plain = render(<PersonAvatar name="Maya Lindqvist" id={MAYA} photo={null} />);
 
     expect(initials(container)?.dataset.hue).toBe(initials(plain.container)?.dataset.hue);
+  });
+
+  describe('in an S2 UserCard', () => {
+    function card(size: 'S' | 'M' | 'L' | 'XL', photo: PersonPhoto | null) {
+      return render(
+        <UserCard size={size}>
+          <PersonAvatar name="Maya Lindqvist" id={MAYA} photo={photo} />
+          <Content>
+            <Text slot="title">Maya Lindqvist</Text>
+          </Content>
+        </UserCard>
+      );
+    }
+    const inCard = (container: HTMLElement) =>
+      container.querySelector<HTMLElement>('[aria-hidden="true"]');
+
+    it('takes the card’s avatar size for the initials: 48px at S, 64px at M and L, 80px at XL', () => {
+      // S2 draws a UserCard's own Avatar at these sizes; the initials stand in for it.
+      const expected = {S: 'card-S', M: 'card-M', L: 'card-M', XL: 'L'} as const;
+      for (const size of ['S', 'M', 'L', 'XL'] as const) {
+        const {container, unmount} = card(size, null);
+        expect(inCard(container)?.outerHTML).toBe(
+          initialsMarkup({name: 'Maya Lindqvist', id: MAYA, size: expected[size]})
+        );
+        unmount();
+      }
+    });
+
+    it('draws the photo at the card’s avatar size too, the thumbnail up to 64px', () => {
+      const large = card('L', PHOTO);
+      const extraLarge = card('XL', PHOTO);
+
+      expect(image(large.container)?.parentElement?.style.width).toBe('4rem');
+      expect(image(large.container)?.getAttribute('src')).toBe(PHOTO.thumb);
+      expect(image(extraLarge.container)?.parentElement?.style.width).toBe('5rem');
+      expect(image(extraLarge.container)?.getAttribute('src')).toBe(PHOTO.large);
+    });
+
+    it('is neither overlapped nor outlined, as people in a group are', () => {
+      const inGroup = render(
+        <AvatarGroup size={20}>
+          <PersonAvatar name="Maya Lindqvist" id={MAYA} photo={PHOTO} />
+        </AvatarGroup>
+      );
+      const alone = render(<PersonAvatar name="Maya Lindqvist" id={MAYA} photo={PHOTO} />);
+      const {container} = card('L', PHOTO);
+
+      expect(inCard(container)?.className).toBe(root(alone.container).className);
+      expect(inCard(container)?.className).not.toBe(
+        inGroup.container.querySelector('[role="group"] > *')?.className
+      );
+    });
   });
 
   describe('in an S2 AvatarGroup', () => {

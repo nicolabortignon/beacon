@@ -101,7 +101,8 @@ describe('admin: sample data', () => {
 
     expect(await screen.findByRole('heading', {level: 2, name: 'Add sample data'})).toBeDefined();
     expect(screen.getByRole('list').textContent).toContain(
-      'People with job titles, departments, cities and reporting lines.'
+      'People with job titles, departments, cities and reporting lines, most with a placeholder ' +
+        'photo.'
     );
     expect(screen.getByText('@sample.invalid').tagName).toBe('CODE');
     const sizes = screen.getByRole('radiogroup', {name: 'Size'});
@@ -370,5 +371,18 @@ describe('admin: sample data', () => {
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
     expect(await screen.findByRole('heading', {level: 2, name: 'Add sample data'})).toBeDefined();
+  });
+});
+
+/** What the page element says about its width. */
+const pageWidth = () =>
+  document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+describe('admin: sample data’s width', () => {
+  it('keeps to a form’s width', async () => {
+    renderSampleData({[STATUS]: statusAnswers(noSampleData).handler});
+
+    await screen.findByRole('button', {name: 'Add sample data'});
+    expect(pageWidth()).toBe('form');
   });
 });

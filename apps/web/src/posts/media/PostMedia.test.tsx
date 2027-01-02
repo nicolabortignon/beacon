@@ -225,6 +225,19 @@ describe('PostMedia: files', () => {
     expect(grid.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('shows its images in a smaller frame when given one, as a chat message’s', () => {
+    renderComponent(
+      <PostMedia
+        attachments={[imageFixture(1, {width: 1200, height: 1600})]}
+        imageSize={{maxWidth: 320, maxHeight: 320}}
+      />
+    );
+
+    expect(screen.getByRole('button', {name: 'Image 1 of 1'}).style.width).toBe(
+      'min(100%, 240px)'
+    );
+  });
+
   it('shows nothing for a post without media', () => {
     const {container} = renderComponent(<PostMedia attachments={[]} linkPreview={null} />);
 

@@ -3,7 +3,8 @@
 //! deleting posts and comments, group settings and membership, reactions, votes and
 //! acknowledgements, view reports, uploads and link previews, announcements, marking
 //! notifications and the feed read, profiles and preferences, chat, reports and moderation, and
-//! the admin consoles; and for searches, typeahead and opening realtime sockets. An attempt counts
+//! the admin consoles; and for searches, typeahead, the directory's filters and opening realtime
+//! sockets. An attempt counts
 //! against every (limit, key) it carries, each over its own sliding window. Limits are per server
 //! process, which is fine for one replica.
 //!
@@ -82,8 +83,9 @@ pub enum Limit {
     Announce,
     /// Searches by one person: 60 a minute.
     Search,
-    /// Typeahead suggestions and directory searches one person asks for, as they type: 300 a
-    /// minute.
+    /// Typeahead suggestions and directory searches one person asks for, as they type, plus the
+    /// directory's department and location filters and their choices (`GET /users/facets`),
+    /// which may read every active person too: 300 a minute.
     Typeahead,
     /// Realtime sockets one person opens: 30 a minute, so a client reconnecting in a loop
     /// can't make the server replay for it over and over.
