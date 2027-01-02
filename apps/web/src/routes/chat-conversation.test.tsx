@@ -274,7 +274,13 @@ describe('a conversation', () => {
     renderConversation(
       directFixture(1, {
         members: [memberOf(member, {active: false})],
-        viewer: {canSend: false, canRename: false, canManageMembers: false, canLeave: false}
+        viewer: {
+          canSend: false,
+          canRename: false,
+          canManageMembers: false,
+          canLeave: false,
+          history: 'from_start'
+        }
       }),
       [messageFixture(1)]
     );
