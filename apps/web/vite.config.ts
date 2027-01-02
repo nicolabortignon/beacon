@@ -80,6 +80,9 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs', 'plugins/**/*.test.ts'],
     restoreMocks: true,
     unstubGlobals: true,
+    // Tests leave CSS out, except a stylesheet imported as text (`?raw`), which they get as the
+    // build does: app/frame.test.ts checks global.css's breakpoint.
+    css: {include: [/\.css\?raw$/]},
     // The macro plugin keeps the CSS it generates in memory while transforming a file. A module
     // restored from Vitest's on-disk cache skips that transform, so its macro-*.css import can't
     // be resolved.

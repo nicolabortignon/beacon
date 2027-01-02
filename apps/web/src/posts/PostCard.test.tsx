@@ -1,3 +1,4 @@
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {formatDateTime} from '../lib/format';
@@ -39,6 +40,17 @@ describe('PostCard', () => {
     await user.tab();
     expect(document.activeElement).toBe(time);
     expect((await screen.findByRole('tooltip')).textContent).toBe(formatDateTime(post.createdAt));
+  });
+
+  it('draws Spectrum’s focus ring on the post itself, the element a feed focuses', () => {
+    // The ring was on an inner box that never takes focus, so the browser's black outline showed.
+    const [focusRing] = style({outlineColor: 'focus-ring'})
+      .split(/\s+/)
+      .filter(name => name !== '' && !name.startsWith('-macro'));
+    renderComponent(<PostCard post={postFixture(1)} posInSet={1} setSize={1} />);
+
+    expect(article().tabIndex).toBe(0);
+    expect(article().className.split(/\s+/)).toContain(focusRing);
   });
 
   it('is labelled by its byline and described by its body', () => {
