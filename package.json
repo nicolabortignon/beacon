@@ -1,6 +1,6 @@
 {
   "name": "beacon",
-  "version": "0.0.30",
+  "version": "0.0.31",
   "private": true,
   "description": "Beacon: self-hosted company communications (groups, feeds, announcements, chat) for web, iOS and Android.",
   "workspaces": [
