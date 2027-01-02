@@ -42,7 +42,8 @@ function renderChat(conversations: Conversation[], routes: MockRoutes = {}) {
 
 async function list() {
   const grid = await screen.findByRole('grid', {name: 'Conversations'});
-  await within(grid).findAllByRole('row');
+  // While it loads, the list's one row is its spinner.
+  await waitFor(() => expect(within(grid).queryByRole('progressbar')).toBeNull());
   return grid;
 }
 
@@ -136,7 +137,7 @@ describe('the chat split view, from 1280px', () => {
     expect(within(nav).getByRole('heading', {level: 1, name: 'Chat'})).toBeDefined();
     expect(within(nav).getByRole('button', {name: 'New chat'})).toBeDefined();
     const grid = await within(nav).findByRole('grid', {name: 'Conversations'});
-    expect(await within(grid).findAllByRole('row')).toHaveLength(2);
+    await waitFor(() => expect(within(grid).getAllByRole('row')).toHaveLength(2));
     const choose = await screen.findByRole('heading', {level: 2, name: 'Choose a conversation'});
     expect(nav.contains(choose)).toBe(false);
     expect(comesBefore(nav, choose)).toBe(true);
@@ -229,7 +230,11 @@ describe('the chat split view, from 1280px', () => {
     const nav = await screen.findByRole('navigation', {name: 'Conversations'});
     const grid = await within(nav).findByRole('grid', {name: 'Conversations'});
 
-    await user.click(within(await within(grid).findByRole('row')).getByText('Theo Mensah'));
+    await user.click(
+      within(await within(grid).findByRole('row', {name: /^Theo Mensah, /})).getByText(
+        'Theo Mensah'
+      )
+    );
     const title = await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
     await waitFor(() => expect(document.activeElement).toBe(title));
 
