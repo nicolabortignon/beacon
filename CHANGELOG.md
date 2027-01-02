@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.57] - 2027-01-02
+
+The list of reports and a report's page read better: the right typeface throughout, and shorter rows (Eltanin).
+
+### Fixed
+- The people who reported something show in the right typeface on a report's page, and long excerpts in the list of reports stop after two lines (the whole excerpt shows when you point at it, and on the report's page).
+
 ## [0.0.56] - 2027-01-02
 
 Profile photos on the server: people set, replace and remove their own photo, cleaned of metadata and cropped to a square, and owners and admins can remove one, which is recorded in the audit log. Nothing shows them yet (Canopus, slice 3).
