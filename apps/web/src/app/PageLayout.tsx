@@ -221,9 +221,8 @@ interface WithoutAside {
 /**
  * A side column from `xl` (1280px): the children become the main (reading) column, up to 800px
  * and centred in the width the side column leaves, and the heading block spans the page. See
- * `PageColumns`. Pass `aside` in every state of the page,
- * `null` while it loads: the layout (and the heading element, which may have focus) then stays put
- * when it arrives.
+ * `PageColumns`. Pass `aside` in every state of the page, `null` while it loads: the layout (and
+ * the heading element, which may have focus) then stays put when it arrives.
  */
 interface WithAside {
   aside: ReactNode;
