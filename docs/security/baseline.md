@@ -118,7 +118,7 @@ Browsers' state-changing requests are protected three ways: `SameSite=Lax`, an `
 
 ## Rate limits
 
-Every limit in `auth/rate_limit.rs` at 0.0.47 (per server process, sliding windows):
+Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with what this branch added in bold:
 
 | Limit | Allowed | Key | Used by |
 |---|---|---|---|
@@ -126,16 +126,17 @@ Every limit in `auth/rate_limit.rs` at 0.0.47 (per server process, sliding windo
 | `LoginPerAccount` (+ `LoginFailedHere`) | 50 failures / 15 min | email, for addresses that failed on it | `POST /auth/login` |
 | `Setup` | 5 / min | address, email | `POST /setup` |
 | `InviteAccept` | 10 / min | address, invite | `POST /invites/{token}/accept` |
+| `InvitePreview` (new) | 30 / min | address | `GET /invites/{token}/preview` |
 | `Create` | 20 / min | person | posts, comments, groups, conversations (new and direct) |
 | `React` | 120 / min | person | reactions (set and remove), poll votes and withdrawals, acknowledgements, save/follow/mute |
 | `ViewReport` | 60 / min | person | `POST /post-views` |
-| `Edit` | 30 / min | person | post edits; conversation renames, members and roles |
+| `Edit` | 30 / min | person | post edits; conversation renames, members and roles; **now also** comment edits, deleting posts and comments, pins, closing polls, group settings (edit, archive, unarchive), ending and unpublishing announcements, profile and preferences |
 | `Upload` | 30 / min | person | `POST /uploads` |
 | `LinkPreview` | 30 / min | person | `POST /link-previews` |
-| `MarkRead` | 120 / min | person | notifications read (one, all) |
+| `MarkRead` | 120 / min | person | notifications read (one, all); **now also** `POST /feed/seen` |
 | `Announce` | 10 / hour | person | `POST /announcements` |
 | `Search` | 60 / min | person | `GET /search` |
-| `Typeahead` | 300 / min | person | `GET /search/typeahead` |
+| `Typeahead` | 300 / min | person | `GET /search/typeahead`; **now also** `GET /users?q=` |
 | `RealtimeConnect` | 30 / min | person | `GET /realtime` (plus per-person and per-address socket caps) |
 | `ChatMessage` | 60 / min | person | `POST /conversations/{id}/messages` |
 | `ChatRead` | 300 / min | person | `POST /conversations/{id}/read` |
@@ -145,13 +146,14 @@ Every limit in `auth/rate_limit.rs` at 0.0.47 (per server process, sliding windo
 | `ImportPreview` | 30 / min | person | CSV import previews |
 | `ImportPeople` | 10 / hour | person | CSV imports |
 | `ManageGroups` | 60 / min | person | Admin › Groups: appointing admins, privacy, delete, restore, required groups |
+| `Membership` (new) | 60 / min | person | joining, asking to join and cancelling, leaving, approving and declining requests, adding and removing members, changing their roles |
 
 | Item | Status | Enforced at | Test |
 |---|---|---|---|
 | Every public endpoint that checks a secret is limited (sign-in, setup, accepting an invite) | met | see the table | `tests/auth.rs`, `tests/setup.rs`, `tests/invites.rs` |
-| The public invite preview (`GET /invites/{token}/preview`) had no limit: an unauthenticated database lookup per request | **gap**, fixing on this branch | a new `InvitePreview` limit, 30 a minute per address | `tests/rate_limits.rs` |
+| The public invite preview (`GET /invites/{token}/preview`) had no limit: an unauthenticated database lookup per request | **fixed** | a new `Limit::InvitePreview`, 30 a minute per address, in `invites::preview` | `tests/rate_limits.rs` `invite_previews_are_limited_per_address` |
 | The expensive reads are limited: search, typeahead, link previews, realtime connects, uploads | met | see the table | `tests/search.rs`, `tests/link_previews.rs`, `tests/realtime.rs`, `tests/uploads.rs` |
-| Writes without a limit at 0.0.47: group settings (edit, archive, unarchive), membership (join, leave, add, remove, change role, cancel, approve and decline requests), comment edits, deleting posts and comments, pinning, closing polls, ending and unpublishing announcements, profile and preferences, marking the feed seen; and the directory search (`GET /users?q=`, a trigram scan like typeahead). Each writes rows, and most fan out realtime events, notifications or audit entries, so one person could flood others or the audit log | **gap**, fixing on this branch | `Edit` (30 / min) now also covers group settings, comment edits, deleting posts and comments, pins, closing polls, ending and unpublishing announcements, profile and preferences; a new `Membership` (60 / min) covers joining, leaving, requests and member changes; `MarkRead` covers marking the feed seen; `Typeahead` covers directory searches | `tests/rate_limits.rs` |
+| Writes without a limit at 0.0.47: group settings (edit, archive, unarchive), membership (join, leave, add, remove, change role, cancel, approve and decline requests), comment edits, deleting posts and comments, pinning, closing polls, ending and unpublishing announcements, profile and preferences, marking the feed seen; and the directory search (`GET /users?q=`, a trigram scan like typeahead). Each writes rows, and most fan out realtime events, notifications or audit entries, so one person could flood others or the audit log | **fixed** | `Limit::Edit` (30 / min) now also covers group settings, comment edits, deleting posts and comments, pins, closing polls, ending and unpublishing announcements, profile and preferences; a new `Limit::Membership` (60 / min, `groups::limit_membership`) covers joining, asking and cancelling, leaving, deciding requests and member changes; `MarkRead` covers marking the feed seen; `Typeahead` covers directory searches. Each is checked after the permission and validation checks, and only changes that change something count | `tests/rate_limits.rs` (eight tests, one per family, each refused with `429` and nothing changed; `group_settings_are_limited_after_who_may_and_whats_wrong` shows a forbidden or invalid request still answered as such) |
 | Left without a limit, by choice: signing out and ending one's own sessions, deleting one's own unattached uploads, the required-group preview (an admin-only count), and the reads that page through lists | met | cheap, or bounded by their page size | — |
 | Limits are per process: with more than one replica each would have its own | follow-up | Fine for one container (the design's capacity plan). Move them to Postgres or a shared store before running replicas | — |
 

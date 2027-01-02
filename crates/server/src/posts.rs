@@ -1223,6 +1223,7 @@ async fn check_new_attachments(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn delete(
@@ -1240,6 +1241,9 @@ pub(crate) async fn delete(
         )?)
     })
     .await?;
+    state
+        .rate_limiter()
+        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
     let is_author = post.author_id == auth.user.id;
     delete_for_everyone(
         &mut tx,
@@ -1337,6 +1341,7 @@ pub(crate) async fn delete_for_everyone(
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`pin_limit`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn pin(
@@ -1362,6 +1367,7 @@ pub(crate) async fn pin(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn unpin(
@@ -1397,6 +1403,9 @@ async fn set_pinned(
             .await?;
             policy::pin_limit(pinned)?;
         }
+        state
+            .rate_limiter()
+            .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
         sqlx::query(
             "update posts set pinned_at = case when $2 then now() end, \
                     pinned_by = case when $2 then $3 end \

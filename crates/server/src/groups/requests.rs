@@ -131,6 +131,7 @@ pub(super) async fn lock_pending(
         (status = 204, description = "Cancelled."),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such group, or no pending request.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn cancel(
@@ -140,6 +141,7 @@ pub(crate) async fn cancel(
 ) -> Result<StatusCode, ApiError> {
     let group = super::visible(&auth, &id).await?;
     policy::cancel_request(&group.facts(), &group.actor(auth.user.org_role)?)?;
+    super::limit_membership(&state, &auth)?;
     let mut tx = auth.db.begin().await?;
     let cancelled = sqlx::query(
         "update group_join_requests set status = 'cancelled', decided_at = now(), \
@@ -222,6 +224,7 @@ pub(crate) async fn list(
         (status = 403, description = "`forbidden`: not a group admin or moderator.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such group or pending request.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: the person who asked is no longer active.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn approve(
@@ -250,6 +253,7 @@ pub(crate) async fn approve(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not a group admin or moderator.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such group or pending request.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn decline(
@@ -289,6 +293,7 @@ async fn decide(
             "The person who asked is no longer active.",
         ));
     }
+    super::limit_membership(state, &auth)?;
     if approve {
         // Adding them closes the request as approved.
         super::add_member(&mut tx, group.id, user, GroupRole::Member, auth.user.id).await?;

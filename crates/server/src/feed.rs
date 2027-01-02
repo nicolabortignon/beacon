@@ -10,6 +10,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content;
 use crate::groups;
@@ -141,9 +142,11 @@ pub struct FeedSeenRequest {
         (status = 403, description = "`forbidden`: a post in a closed group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such post the caller can see.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn seen(
+    State(state): State<AppState>,
     auth: AuthSession,
     ApiJson(request): ApiJson<FeedSeenRequest>,
 ) -> Result<StatusCode, ApiError> {
@@ -151,6 +154,9 @@ pub(crate) async fn seen(
         .await?
         .ok_or(ApiError::NotFound)?
         .readable_by(&auth.user)?;
+    state
+        .rate_limiter()
+        .check(&[(Limit::MarkRead, rate_limit::user_key(auth.user.id))])?;
     sqlx::query(
         "insert into feed_markers (user_id, seen_post_id) values ($1, $2) \
          on conflict (user_id) do update \

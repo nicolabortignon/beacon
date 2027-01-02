@@ -3,9 +3,12 @@
 //! they never show up in the directory, on a profile or in an invite.
 
 use axum::Json;
+use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::AppState;
+use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::users::present;
@@ -101,9 +104,11 @@ pub(crate) async fn get(auth: AuthSession) -> Result<Json<Preferences>, ApiError
         (status = 200, description = "The caller's preferences, updated.", body = Preferences),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn update(
+    State(state): State<AppState>,
     auth: AuthSession,
     ApiJson(update): ApiJson<PreferencesUpdate>,
 ) -> Result<Json<Preferences>, ApiError> {
@@ -113,6 +118,9 @@ pub(crate) async fn update(
         // There's always a theme; `system` is the way back to the default.
         Some(None) => return Err(ApiError::invalid("theme", CHOOSE_A_THEME)),
     };
+    state
+        .rate_limiter()
+        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
     let preferences = sqlx::query_as::<_, Preferences>(
         "update users set theme = coalesce($2, theme) where id = $1 returning theme",
     )

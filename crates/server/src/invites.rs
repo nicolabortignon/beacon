@@ -700,12 +700,20 @@ async fn usable_invite(db: &PgPool, hash: Option<TokenHash>) -> Result<OpenInvit
         (status = 200, description = "The invite can be accepted.", body = InvitePreview),
         (status = 404, description = "`invite_invalid`: unknown, used or revoked.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`invite_expired`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn preview(
+    State(state): State<AppState>,
     Db(db): Db,
+    meta: RequestMeta,
     Path(token): Path<String>,
 ) -> Result<Json<InvitePreview>, ApiError> {
+    if let Some(ip) = meta.ip {
+        state
+            .rate_limiter()
+            .check(&[(Limit::InvitePreview, rate_limit::ip_key(ip))])?;
+    }
     let invite = usable_invite(&db, token::hash_token(&token)).await?;
     let org_name: Option<String> = sqlx::query_scalar("select name from instance")
         .fetch_one(&db)

@@ -1063,6 +1063,7 @@ pub(crate) async fn acknowledge(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn end(
@@ -1078,6 +1079,9 @@ pub(crate) async fn end(
     };
     let row = readable(&auth.db, &id, &auth.user).await?;
     may_manage(&row)?;
+    state
+        .rate_limiter()
+        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
     let mut tx = auth.db.begin().await?;
     if row.live() {
         // Waits for acknowledgements on their way (see `acknowledge`).
@@ -1146,6 +1150,7 @@ pub(crate) async fn end(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn unpublish(
@@ -1155,6 +1160,9 @@ pub(crate) async fn unpublish(
 ) -> Result<StatusCode, ApiError> {
     let row = readable(&auth.db, &id, &auth.user).await?;
     policy::manage_announcement(&row.facts(), &row.actor(&auth.user)?)?;
+    state
+        .rate_limiter()
+        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
     let mut tx = auth.db.begin().await?;
     // Waits for acknowledgements on their way, so the audit entry counts them.
     let unpublished: Option<(Uuid, bool)> = sqlx::query_as(
