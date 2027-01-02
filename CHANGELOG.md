@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.55] - 2027-01-02
+
+Reports sit under Admin for owners and admins (Eltanin).
+
+### Changed
+- Owners and admins find Reports under Admin only, with its count on Admin; group admins and moderators still have it in the navigation.
+
 ## [0.0.54] - 2027-01-02
 
 Beacon's security baseline is checked and tightened: stricter browser headers, limits on every kind of change, harder-to-guess passwords and, over HTTPS, a session cookie no other page can touch (Hadar, security baseline).

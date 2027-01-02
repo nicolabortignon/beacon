@@ -54,6 +54,14 @@ export function unreadLabel(label: string, count: number, counts = 'unread'): st
   return `${label}, ${unread >= UNREAD_COUNT_CAP ? '99+' : unread} ${counts}`;
 }
 
+/**
+ * What Admin's count counts for owners and admins, whose Reports is one of Admin's tabs: the
+ * `counts` of "Admin, 1 open report" or "Admin, 3 open reports".
+ */
+export function openReports(count: number): string {
+  return unreadCount(count) === 1 ? 'open report' : 'open reports';
+}
+
 // A count is a value, so it's Geist Mono at 12px, as Beacon's type rules have it; S2's badge would
 // set it in the text face at 11-12px. Its L size is 16px tall, one line of that.
 const MONO_COUNT = {fontFamily: 'var(--beacon-font-mono)', fontSize: 12};
