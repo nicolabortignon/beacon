@@ -6,6 +6,11 @@
 //! post, group or conversation either commits first, and its row is removed too, or waits and then
 //! finds it gone.
 //!
+//! Photos: sample people's photos (current, or removed by an admin) go with them, their rows in
+//! the transaction and their files once it has committed, as the clean-up deletes rows and then
+//! files, so no row ever points at deleted files. Each person's files are their own (links, in a
+//! local store), so deleting them leaves everyone else's photo whole.
+//!
 //! Chats: sample conversations go whole, and so do one-to-ones with a sample person (both
 //! people's messages); sample people's memberships and messages leave other group
 //! conversations, a group left with nobody real in it goes, and one whose admin went gets the
@@ -18,9 +23,10 @@ use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{Progress, Requester, SampleDataCounts};
+use super::{Progress, Requester, SampleDataCounts, photos};
 use crate::audit::{self, Action};
 use crate::chat::ChatRole;
+use crate::media::Media;
 use crate::realtime::{self, Change, Scope};
 
 /// Why removing stopped before deleting anything: something real the owner has to put right
@@ -47,11 +53,12 @@ struct Doomed {
 }
 
 /// What went: rows by sample people, and rows by real people (what they added to sample posts
-/// and inside sample groups), counted apart.
+/// and inside sample groups), counted apart, and where sample people's photos were stored.
 #[derive(Default)]
 struct Removed {
     sample: SampleDataCounts,
     real: SampleDataCounts,
+    photos: Vec<String>,
 }
 
 /// The real posts and comments the audit entry names, in ID order.
@@ -66,11 +73,13 @@ struct Authored {
 }
 
 /// Removes everything sample, audits it as `requester`'s, and clears the status, all in one
-/// transaction on `conn` (the run's connection).
+/// transaction on `conn` (the run's connection), then deletes sample people's photo files from
+/// `media`.
 pub(super) async fn remove(
     conn: &mut PgConnection,
     progress: &mut Progress,
     requester: Requester,
+    media: Option<&Media>,
 ) -> anyhow::Result<()> {
     let mut tx = conn.begin().await?;
     let doomed = lock_what_goes(&mut tx).await?;
@@ -98,6 +107,7 @@ pub(super) async fn remove(
                 "real": removed.real,
                 "realPosts": {"items": real_posts, "more": more_posts},
                 "realComments": {"items": real_comments, "more": more_comments},
+                "photos": removed.photos.len(),
             }),
             ip: requester.ip,
         },
@@ -107,6 +117,13 @@ pub(super) async fn remove(
         .execute(&mut *tx)
         .await?;
     tx.commit().await.context("committing the removal")?;
+    match media {
+        Some(media) => photos::delete_files(media, &removed.photos).await,
+        None if !removed.photos.is_empty() => {
+            tracing::warn!("no media store, so sample people's photo files are left behind");
+        }
+        None => {}
+    }
     Ok(())
 }
 
@@ -396,6 +413,13 @@ async fn delete_everything(
         .execute(&mut **tx)
         .await?;
     sample.groups = i64::try_from(groups.rows_affected()).unwrap_or(i64::MAX);
+    // Sample people's photos, current or removed by an admin: the only media they own, since
+    // they upload nothing. Deleting a photo's row clears its person's `photo_media_id`.
+    removed.photos =
+        sqlx::query_scalar("delete from media where owner_id = any($1) returning storage_key")
+            .bind(&doomed.people)
+            .fetch_all(&mut **tx)
+            .await?;
     sample.people = delete(tx, doomed, "delete from users where id = any($3)").await?;
     progress.set(None, 95).await;
     Ok(removed)
