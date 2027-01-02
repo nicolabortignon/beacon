@@ -4,9 +4,10 @@ import type {
   AdminGroupsPage,
   ApiErrorCode,
   GroupPrivacy,
-  GroupState
+  GroupState,
+  SetGroupRequirementRequest
 } from '@beacon/core';
-import {infiniteQueryOptions} from '@tanstack/react-query';
+import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 import {api, contractData} from './api';
 import {errorMessage} from './errors';
 import {formatDateTime} from './format';
@@ -29,8 +30,8 @@ const STATES = Object.keys(STATE_LABELS) as GroupState[];
 
 /**
  * The filters in the address, keeping only what the page offers: a search the server takes, a
- * privacy, a state, and whether to show only groups without an admin. Every key is set, since the
- * router merges this over the raw parameters.
+ * privacy, a state, and whether to show only groups without an admin, or only required groups.
+ * Every key is set, since the router merges this over the raw parameters.
  */
 export function groupsFiltersFrom(search: Record<string, unknown>): AdminGroupsFilters {
   const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
@@ -42,7 +43,8 @@ export function groupsFiltersFrom(search: Record<string, unknown>): AdminGroupsF
     privacy: PRIVACIES.find(known => known === privacy),
     state: STATES.find(known => known === state),
     // The router reads `?needsAdmin=true` as the boolean.
-    needsAdmin: search.needsAdmin === true || search.needsAdmin === 'true' ? true : undefined
+    needsAdmin: search.needsAdmin === true || search.needsAdmin === 'true' ? true : undefined,
+    required: search.required === true || search.required === 'true' ? true : undefined
   };
 }
 
@@ -60,15 +62,37 @@ export function hiddenCreated(group: Pick<AdminGroup, 'createdAt'>): string {
 }
 
 /** Something the reader may do to a group, from the actions menu. */
-export type GroupAction = 'appoint-admin' | 'change-privacy' | 'archive' | 'unarchive';
+export type GroupAction =
+  | 'appoint-admin'
+  | 'change-privacy'
+  | 'require'
+  | 'edit-requirement'
+  | 'stop-requiring'
+  | 'archive'
+  | 'unarchive';
 
 /** What the reader may do to `group`, as the server says (`viewer`), in the menu's order. */
 export function groupActions(group: AdminGroup): GroupAction[] {
   const actions: GroupAction[] = [];
   if (group.viewer.canAppointAdmin) actions.push('appoint-admin');
   if (group.viewer.privacyOptions.length > 0) actions.push('change-privacy');
+  if (group.viewer.canRequire) actions.push(group.isRequired ? 'edit-requirement' : 'require');
+  if (group.isRequired && group.viewer.canStopRequiring) actions.push('stop-requiring');
   if (group.viewer.canArchive) actions.push(group.archivedAt ? 'unarchive' : 'archive');
   return actions;
+}
+
+/**
+ * The badge a required group gets in the list: "Required" for everyone (and for a hidden group,
+ * whose list is its own), "Required for 12 people" for a list; `null` when it isn't required.
+ */
+export function requirementLabel(group: Pick<AdminGroup, 'isRequired' | 'requirement'>): string | null {
+  if (!group.isRequired) return null;
+  const count = group.requirement?.peopleCount;
+  if (group.requirement?.scope !== 'people' || count === null || count === undefined) {
+    return 'Required';
+  }
+  return `Required for ${count === 1 ? '1 person' : `${count.toLocaleString('en-GB')} people`}`;
 }
 
 /**
@@ -121,11 +145,47 @@ export const groupsAdminApi = {
         params: {path: {id}},
         body: {privacy}
       })
-    )
+    ),
+  /** Who the group is required for, with its list's people (Gacrux). */
+  requirement: (id: string, signal?: AbortSignal) =>
+    contractData(
+      api.GET('/api/v1/admin/groups/{id}/requirement', {params: {path: {id}}, signal})
+    ),
+  /** How many people a requirement would cover and add; changes nothing. */
+  previewRequirement: (id: string, body: SetGroupRequirementRequest, signal?: AbortSignal) =>
+    contractData(
+      api.POST('/api/v1/admin/groups/{id}/requirement/preview', {
+        params: {path: {id}},
+        body,
+        signal
+      })
+    ),
+  setRequirement: (id: string, body: SetGroupRequirementRequest) =>
+    contractData(
+      api.PUT('/api/v1/admin/groups/{id}/requirement', {params: {path: {id}}, body})
+    ),
+  stopRequiring: (id: string) =>
+    contractData(api.DELETE('/api/v1/admin/groups/{id}/requirement', {params: {path: {id}}}))
 };
 
 /** Every page of the console's groups, whatever the filters. */
 export const ADMIN_GROUPS_KEY = ['admin', 'groups'] as const;
+
+/** Who group `id` is required for, with its list's people: what editing the requirement starts from. */
+export function requirementQuery(id: string) {
+  return queryOptions({
+    queryKey: [...ADMIN_GROUPS_KEY, 'requirement', id],
+    queryFn: ({signal}) => groupsAdminApi.requirement(id, signal)
+  });
+}
+
+/** What setting `request` as group `id`'s requirement would do. */
+export function requirementPreviewQuery(id: string, request: SetGroupRequirementRequest) {
+  return queryOptions({
+    queryKey: [...ADMIN_GROUPS_KEY, 'requirement-preview', id, request],
+    queryFn: ({signal}) => groupsAdminApi.previewRequirement(id, request, signal)
+  });
+}
 
 /** The console's groups for `filters`, by name, a page at a time. */
 export function adminGroupsQuery(filters: AdminGroupsFilters) {

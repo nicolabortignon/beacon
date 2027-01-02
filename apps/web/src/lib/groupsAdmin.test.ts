@@ -1,7 +1,13 @@
 import {ApiProblemError} from './http';
 import {describe, expect, it} from 'vitest';
 import {adminGroup, hiddenGroup} from '../test/groupsAdminFixtures';
-import {groupActions, groupLabel, groupsFiltersFrom, refusal} from './groupsAdmin';
+import {
+  groupActions,
+  groupLabel,
+  groupsFiltersFrom,
+  refusal,
+  requirementLabel
+} from './groupsAdmin';
 
 describe('groupsFiltersFrom', () => {
   it('keeps what the page offers and drops the rest', () => {
@@ -11,8 +17,42 @@ describe('groupsFiltersFrom', () => {
     expect(groupsFiltersFrom({needsAdmin: 'true'}).needsAdmin).toBe(true);
     expect(
       groupsFiltersFrom({q: '', privacy: 'public', state: 'gone', needsAdmin: false, x: 1})
-    ).toEqual({q: undefined, privacy: undefined, state: undefined, needsAdmin: undefined});
+    ).toEqual({
+      q: undefined,
+      privacy: undefined,
+      state: undefined,
+      needsAdmin: undefined,
+      required: undefined
+    });
     expect(groupsFiltersFrom({q: 'a'.repeat(101), privacy: 7}).q).toBeUndefined();
+  });
+
+  it('keeps whether to show only required groups', () => {
+    expect(groupsFiltersFrom({required: true}).required).toBe(true);
+    expect(groupsFiltersFrom({required: 'true'}).required).toBe(true);
+    expect(groupsFiltersFrom({required: 'yes'}).required).toBeUndefined();
+  });
+});
+
+describe('requirementLabel', () => {
+  it('says who a required group is for, and nothing about who for a hidden one', () => {
+    expect(requirementLabel(adminGroup(1))).toBeNull();
+    expect(
+      requirementLabel(
+        adminGroup(1, {isRequired: true, requirement: {scope: 'everyone', peopleCount: null}})
+      )
+    ).toBe('Required');
+    expect(
+      requirementLabel(
+        adminGroup(1, {isRequired: true, requirement: {scope: 'people', peopleCount: 12}})
+      )
+    ).toBe('Required for 12 people');
+    expect(
+      requirementLabel(
+        adminGroup(1, {isRequired: true, requirement: {scope: 'people', peopleCount: 1}})
+      )
+    ).toBe('Required for 1 person');
+    expect(requirementLabel(hiddenGroup(2, {isRequired: true}))).toBe('Required');
   });
 });
 
@@ -25,21 +65,60 @@ describe('groupLabel', () => {
 
 describe('groupActions', () => {
   it('offers what the server allows, archiving or unarchiving by state', () => {
-    expect(groupActions(adminGroup(1))).toEqual(['appoint-admin', 'change-privacy', 'archive']);
-    expect(groupActions(adminGroup(1, {archivedAt: '2027-01-01T00:00:00Z'}))).toEqual([
+    expect(groupActions(adminGroup(1))).toEqual([
       'appoint-admin',
       'change-privacy',
-      'unarchive'
+      'require',
+      'archive'
     ]);
+    expect(
+      groupActions(
+        adminGroup(1, {archivedAt: '2027-01-01T00:00:00Z', viewer: {canRequire: false}})
+      )
+    ).toEqual(['appoint-admin', 'change-privacy', 'unarchive']);
     expect(groupActions(hiddenGroup(2))).toEqual(['appoint-admin']);
     expect(
       groupActions(
         adminGroup(3, {
           isCompany: true,
-          viewer: {canAppointAdmin: false, canArchive: false, privacyOptions: []}
+          viewer: {
+            canAppointAdmin: false,
+            canArchive: false,
+            privacyOptions: [],
+            canRequire: false
+          }
         })
       )
     ).toEqual([]);
+  });
+
+  it('offers making a group required, or changing and stopping its requirement', () => {
+    const plain = {canAppointAdmin: false, privacyOptions: []};
+    expect(groupActions(adminGroup(1, {viewer: plain}))).toEqual(['require', 'archive']);
+    expect(
+      groupActions(
+        adminGroup(1, {
+          isRequired: true,
+          requirement: {scope: 'everyone', peopleCount: null},
+          viewer: {...plain, canArchive: false, canStopRequiring: true}
+        })
+      )
+    ).toEqual(['edit-requirement', 'stop-requiring']);
+    // A hidden row that's required: only stopping.
+    expect(
+      groupActions(
+        hiddenGroup(2, {
+          isRequired: true,
+          viewer: {
+            canAppointAdmin: false,
+            canArchive: false,
+            privacyOptions: [],
+            canRequire: false,
+            canStopRequiring: true
+          }
+        })
+      )
+    ).toEqual(['stop-requiring']);
   });
 });
 

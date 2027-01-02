@@ -4,11 +4,13 @@ import {
   AlertDialog,
   Button,
   Content,
+  ContextualHelpPopover,
   DialogContainer,
   Heading,
   InlineAlert,
   MenuItem,
-  Text
+  Text,
+  UnavailableMenuItemTrigger
 } from '@react-spectrum/s2';
 import ArchiveIcon from '@react-spectrum/s2/icons/Archive';
 import LeaveIcon from '@react-spectrum/s2/icons/Leave';
@@ -53,7 +55,8 @@ type OpenDialog = 'settings' | 'archive' | 'unarchive' | 'leave';
  * The top of a group's page: its name, privacy and size, and what the reader can do there. Every
  * action shown comes from the server's `group.viewer` flags. Organisation owners and admins may
  * join closed groups without asking, so for them Join replaces Ask to join, and it shows beside a
- * request they made before.
+ * request they made before. A member the organisation requires to be in the group
+ * (`viewer.isRequired`) sees Leave as unavailable, with why, rather than not at all.
  */
 export function GroupHeader({group}: {group: Group}) {
   const queryClient = useQueryClient();
@@ -119,7 +122,8 @@ export function GroupHeader({group}: {group: Group}) {
         'negative',
         `You didn’t leave the group. ${errorMessage(error, {
           last_admin: 'You’re its only admin: make someone else an admin first.',
-          company_group: 'Everyone stays in the company group.'
+          company_group: 'Everyone stays in the company group.',
+          required_group: 'Your organisation requires you to be in it.'
         })}`,
         tryAgain(error, () => leave.mutate())
       )
@@ -134,7 +138,11 @@ export function GroupHeader({group}: {group: Group}) {
     },
     onError: (error, archived) => {
       const what = archived ? 'The group wasn’t archived' : 'The group wasn’t unarchived';
-      const why = errorMessage(error, {company_group: 'The company group can’t be archived.'});
+      const why = errorMessage(error, {
+        company_group: 'The company group can’t be archived.',
+        required_group:
+          'It’s required by your organisation. An owner or admin has to stop requiring it first.'
+      });
       toast('negative', `${what}. ${why}`, tryAgain(error, () => archive.mutate(archived)));
     }
   });
@@ -155,11 +163,28 @@ export function GroupHeader({group}: {group: Group}) {
         <Text slot="label">{group.archivedAt ? 'Unarchive group…' : 'Archive group…'}</Text>
       </MenuItem>
     ),
-    viewer.canLeave && (
+    viewer.canLeave ? (
       <MenuItem key="leave" id="leave" textValue="Leave group">
         <LeaveIcon />
         <Text slot="label">Leave group…</Text>
       </MenuItem>
+    ) : (
+      viewer.isRequired &&
+      group.viewerRole !== null && (
+        <UnavailableMenuItemTrigger key="leave" isUnavailable>
+          <MenuItem id="leave" textValue="Leave group">
+            <LeaveIcon />
+            <Text slot="label">Leave group…</Text>
+          </MenuItem>
+          <ContextualHelpPopover>
+            <Heading>Required group</Heading>
+            <Content>
+              {`Your organisation requires you to be in ${group.name}. You can leave once an ` +
+                `owner or admin stops requiring it.`}
+            </Content>
+          </ContextualHelpPopover>
+        </UnavailableMenuItemTrigger>
+      )
     )
   ].filter(Boolean);
 

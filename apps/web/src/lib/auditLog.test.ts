@@ -6,7 +6,8 @@ import {
   actionLabel,
   auditFiltersFrom,
   auditQueryParams,
-  detailsText
+  detailsText,
+  entryLabel
 } from './auditLog';
 
 describe('action labels', () => {
@@ -22,6 +23,21 @@ describe('action labels', () => {
     expect(actionLabel('post.removed')).toBe('Removed a post');
     expect(actionLabel('group.joined_as_org_admin')).toBe(
       'Joined a group as an organisation admin'
+    );
+  });
+
+  it('say when Beacon added someone to a required group as they became active', () => {
+    expect(entryLabel({action: 'group.member_added', details: {userId: 'u', role: 'member'}})).toBe(
+      'Added someone to a group'
+    );
+    expect(
+      entryLabel({
+        action: 'group.member_added',
+        details: {userId: 'u', role: 'member', via: 'requirement'}
+      })
+    ).toBe('Added to a required group');
+    expect(entryLabel({action: 'group.required_set', details: {scope: 'everyone'}})).toBe(
+      'Made a group required'
     );
   });
 

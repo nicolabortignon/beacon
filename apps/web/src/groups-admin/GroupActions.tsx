@@ -33,10 +33,14 @@ import {
   refusal
 } from '../lib/groupsAdmin';
 import {toast, tryAgain} from '../lib/toast';
+import {RequirementDialog, StopRequiring} from './RequirementDialog';
 
 const MENU_LABELS: Record<GroupAction, string> = {
   'appoint-admin': 'Appoint an admin…',
   'change-privacy': 'Change privacy…',
+  require: 'Make required…',
+  'edit-requirement': 'Edit requirement…',
+  'stop-requiring': 'Stop requiring…',
   archive: 'Archive…',
   unarchive: 'Unarchive…'
 };
@@ -85,6 +89,10 @@ export function GroupActions({group, onSettled}: {group: AdminGroup; onSettled: 
         {(open === 'archive' || open === 'unarchive') && (
           <Archive group={group} archive={open === 'archive'} onSettled={onSettled} />
         )}
+        {(open === 'require' || open === 'edit-requirement') && (
+          <RequirementDialog group={group} onDone={close} onSettled={onSettled} />
+        )}
+        {open === 'stop-requiring' && <StopRequiring group={group} onSettled={onSettled} />}
       </DialogContainer>
     </>
   );
