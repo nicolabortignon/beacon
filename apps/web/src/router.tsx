@@ -22,7 +22,9 @@ import {profileQuery} from './lib/people';
 import {peopleFiltersFrom} from './lib/peopleAdmin';
 import {
   loadSession,
+  loadSessionOrReason,
   safeReturnPath,
+  type SignedOutReason,
   setupStatusQuery,
   watchForSignIn,
   watchForSignOut
@@ -143,15 +145,21 @@ function SignedInShell() {
 
 /**
  * Pages inside the app frame (navigation, search, account menu). They need a signed-in person:
- * anyone else goes to the sign-in page, which brings them back here afterwards.
+ * anyone else goes to the sign-in page, which brings them back here afterwards, and says why
+ * when their session ended because their password was changed.
  */
 const shellRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'shell',
   beforeLoad: async ({context: {queryClient}, location}) => {
     await requireCompletedSetup(queryClient);
-    if (!(await loadSession(queryClient))) {
-      throw redirect({to: '/sign-in', search: {redirect: location.href}, replace: true});
+    const signedIn = await loadSessionOrReason(queryClient);
+    if (!signedIn.session) {
+      throw redirect({
+        to: '/sign-in',
+        search: {redirect: location.href, reason: signedIn.reason},
+        replace: true
+      });
     }
   },
   component: SignedInShell
@@ -471,13 +479,19 @@ const unknownPageRoute = createRoute({
   component: NotFoundPage
 });
 
-/** Outside the app frame. Someone already signed in goes straight on. */
+/**
+ * Outside the app frame. Someone already signed in goes straight on. `reason` says why the last
+ * session ended, when the page explains it (their password was changed).
+ */
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'sign-in',
   // Set explicitly even when refused: the router merges this over the raw parameters.
-  validateSearch: (search: Record<string, unknown>): {redirect?: string} => ({
-    redirect: safeReturnPath(search.redirect)
+  validateSearch: (
+    search: Record<string, unknown>
+  ): {redirect?: string; reason?: SignedOutReason} => ({
+    redirect: safeReturnPath(search.redirect),
+    reason: search.reason === 'password_changed' ? 'password_changed' : undefined
   }),
   beforeLoad: async ({context: {queryClient}, search}) => {
     await requireCompletedSetup(queryClient);
@@ -583,11 +597,11 @@ export function createAppRouter({
   // with any posts that weren't published. Pages outside the app frame (sign-in, setup, invites,
   // reset links) handle their own 401s.
   watchForSignIn(queryClient);
-  watchForSignOut(queryClient, () => {
+  watchForSignOut(queryClient, reason => {
     if (!router.state.matches.some(match => match.routeId === shellRoute.id)) return;
     void router.navigate({
       to: '/sign-in',
-      search: {redirect: router.state.location.href},
+      search: {redirect: router.state.location.href, reason},
       replace: true,
       // Nothing waiting on the page can stop this, or go without the session anyway.
       ignoreBlocker: true

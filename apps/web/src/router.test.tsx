@@ -1,4 +1,4 @@
-import {screen} from '@testing-library/react';
+import {screen, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {json, problem} from './test/mockApi';
 import {renderApp} from './test/renderApp';
@@ -24,6 +24,22 @@ describe('route guards', () => {
     expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
     expect(router.state.location.pathname).toBe('/sign-in');
     expect(router.state.location.search).toEqual({redirect: '/people?q=maya'});
+  });
+
+  it('say why when a password change ended the session, on arrival', async () => {
+    const {router} = renderApp('/people?q=maya', {
+      user: null,
+      routes: {'GET /api/v1/auth/session': () => problem(401, 'password_changed')}
+    });
+
+    expect(
+      await screen.findByText('Your password was changed. Sign in again.')
+    ).toBeDefined();
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(router.state.location.search).toEqual({
+      redirect: '/people?q=maya',
+      reason: 'password_changed'
+    });
   });
 
   it('close setup once it is done', async () => {
@@ -76,5 +92,38 @@ describe('route guards', () => {
     });
 
     expect(await screen.findByRole('heading', {name: 'Something went wrong'})).toBeDefined();
+  });
+});
+
+describe('a session ending while in use', () => {
+  it('goes to sign in, saying why, when the password was changed elsewhere', async () => {
+    const {user, api, router} = renderApp('/groups');
+    await screen.findByRole('heading', {level: 1, name: 'Groups'});
+    // Changed on another device: every request is now refused, with the reason.
+    api.setUser(null);
+    api.on('GET /api/v1/users', () => problem(401, 'password_changed'));
+
+    const nav = screen.getByRole('navigation', {name: 'Main'});
+    await user.click(within(nav).getByRole('link', {name: 'People'}));
+
+    expect(
+      await screen.findByText('Your password was changed. Sign in again.')
+    ).toBeDefined();
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(router.state.location.search).toEqual({redirect: '/people', reason: 'password_changed'});
+  });
+
+  it('gives no reason when the session simply ended', async () => {
+    const {user, api, router} = renderApp('/groups');
+    await screen.findByRole('heading', {level: 1, name: 'Groups'});
+    api.setUser(null);
+    api.on('GET /api/v1/users', () => problem(401, 'unauthorized'));
+
+    const nav = screen.getByRole('navigation', {name: 'Main'});
+    await user.click(within(nav).getByRole('link', {name: 'People'}));
+
+    await screen.findByRole('heading', {level: 1, name: 'Sign in'});
+    expect(router.state.location.search).toEqual({redirect: '/people'});
+    expect(screen.queryByText(/Your password was changed/)).toBeNull();
   });
 });
