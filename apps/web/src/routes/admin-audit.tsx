@@ -50,6 +50,7 @@ import {useShowMore} from '../lib/useShowMore';
 import {MetaButton} from '../ui/MetaButton';
 import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {tableHeight} from '../ui/table';
 
 /** Typing pauses this long before people are searched for the Person filter. */
 export const PERSON_SEARCH_DELAY_MS = 300;
@@ -174,9 +175,11 @@ export function AdminAuditPage() {
         </IllustratedMessage>
       ) : (
         <div ref={area} className={tableRegion}>
-          {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore). */}
+          {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore).
+              Without rows it has one, for its empty state (ui/table.ts). */}
           <TableView
             aria-label="Audit log"
+            styles={tableHeight(entries.length)}
             overflowMode="wrap"
             loadingState={log.isPending ? 'loading' : 'idle'}
             onAction={key => setOpen(entries.find(entry => entry.id === key) ?? null)}>

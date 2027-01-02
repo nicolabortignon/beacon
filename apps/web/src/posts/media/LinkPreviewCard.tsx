@@ -120,7 +120,7 @@ export function LinkPreviewContent({
         </span>
         <span id={ids?.title} className={title({isHovered})}>
           {preview.title || preview.url}
-          {titleSuffix && <VisuallyHidden>{titleSuffix}</VisuallyHidden>}
+          {titleSuffix && <VisuallyHidden elementType="span">{titleSuffix}</VisuallyHidden>}
         </span>
         {preview.description && (
           <span id={ids?.description} className={description}>

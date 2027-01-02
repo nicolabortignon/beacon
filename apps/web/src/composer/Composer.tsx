@@ -166,6 +166,11 @@ export interface NewPostFrameProps {
   initialText?: string;
   /** Put the caret in the editor, at the end, when it appears: focus was waiting for it. */
   autoFocus?: boolean;
+  /**
+   * Called on posting without a group, where there's a picker to say so on (and to focus).
+   * Without it, the editor says so itself.
+   */
+  onNoGroup?: () => void;
 }
 
 /**
@@ -175,7 +180,7 @@ export interface NewPostFrameProps {
  * if the server refuses it, it stays in the feeds as "Not posted", with the reason, to send again,
  * edit or discard (see lib/unsent.ts).
  */
-export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps) {
+export function NewPostFrame({group, initialText, autoFocus, onNoGroup}: NewPostFrameProps) {
   const queryClient = useQueryClient();
   const me = useCurrentUser();
   const orgName = useQuery(setupStatusQuery).data?.orgName;
@@ -207,7 +212,12 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
       : bodyProblem(body, counts, {allowsEmpty: attachments.items.length > 0});
     if (problem || !group) {
       setWaitingToPost(false);
-      setError(problem ?? 'Choose a group to post in.');
+      if (!problem && onNoGroup) {
+        setError(null);
+        onNoGroup();
+      } else {
+        setError(problem ?? 'Choose a group to post in.');
+      }
       return;
     }
     setError(null);

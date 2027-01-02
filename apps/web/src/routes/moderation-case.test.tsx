@@ -21,6 +21,8 @@ import {
 } from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+import {hasStyle} from '../test/styles';
+import {breadcrumbsBox} from '../ui/breadcrumbs';
 
 const CASE = 'GET /api/v1/moderation/cases/:id';
 const DISMISS = 'POST /api/v1/moderation/cases/:id/dismiss';
@@ -90,6 +92,8 @@ describe('moderation case', () => {
     const [reports] = within(crumbs).getAllByRole('link', {name: 'Reports'});
     expect(reports?.getAttribute('href')).toBe('/moderation');
     expect(within(crumbs).getAllByText('Report about a post').length).toBeGreaterThan(0);
+    // Kept from widening the page by S2's hidden copy of the crumbs.
+    expect(hasStyle(crumbs, breadcrumbsBox)).toBe(true);
 
     const reported = within(main()).getByRole('region', {name: 'What was reported'});
     expect(within(reported).getByText('Cheap').tagName).toBe('STRONG');

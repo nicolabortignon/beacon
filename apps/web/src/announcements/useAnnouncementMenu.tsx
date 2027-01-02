@@ -157,7 +157,7 @@ function PublishDialog({
       storeAnnouncement(queryClient, announcement);
       void queryClient.invalidateQueries({queryKey: announcementKeys.list()});
       void queryClient.invalidateQueries({queryKey: announcementKeys.pending()});
-      toast('positive', 'Announcement published.');
+      toast('positive', 'Announcement published');
       // Closed with Escape meanwhile: it's published, but the reader stays where they are.
       if (!isOpen.current) return;
       close();

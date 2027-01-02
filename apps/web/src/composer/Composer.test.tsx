@@ -90,7 +90,7 @@ describe('PostComposer', () => {
     expect(request?.body).toEqual({body: 'Launch day!'});
     expect(request?.headers.get(IDEMPOTENCY_KEY_HEADER)).toMatch(/^[0-9a-f]{32}$/);
     expect(box.textContent).toBe('');
-    expect(await screen.findByText('Posted in Design.')).toBeDefined();
+    expect(await screen.findByText('Posted in Design')).toBeDefined();
   });
 
   it('explains when the server asks to slow down', async () => {
@@ -127,8 +127,13 @@ describe('PostComposer', () => {
     await user.keyboard(`Board pack is ready${sendShortcut}`);
     expect(await screen.findByText('Choose a group to post in.')).toBeDefined();
     expect(api.calls(CREATE)).toHaveLength(0);
+    // On the picker itself, as its error, and focus goes there (playbook §4.1).
+    const picker = screen.getByRole('button', {name: /Post in/});
+    await waitFor(() => expect(document.activeElement).toBe(picker));
+    expect(descriptionOf(picker)).toContain('Choose a group to post in.');
+    expect(screen.queryByRole('alert')).toBeNull();
 
-    await user.click(screen.getByRole('button', {name: /Post in/}));
+    await user.click(picker);
     await user.click(await screen.findByRole('option', {name: 'Leadership'}));
 
     expect(descriptionOf(box)).toContain(
@@ -137,6 +142,19 @@ describe('PostComposer', () => {
     expect(screen.queryByText('Choose a group to post in.')).toBeNull();
     await user.click(postButton());
     await waitFor(() => expect(api.calls(CREATE)[0]?.params.id).toBe(leadership.id));
+  });
+
+  it('takes focus from Post to the group picker when no group is chosen', async () => {
+    const {api, user, editor} = renderComposer({}, [groupRefOf(design), groupRefOf(leadership)]);
+    await user.click(await editor());
+    await user.keyboard('Board pack is ready');
+
+    await user.click(postButton());
+
+    const picker = screen.getByRole('button', {name: /Post in/});
+    await waitFor(() => expect(document.activeElement).toBe(picker));
+    expect(descriptionOf(picker)).toContain('Choose a group to post in.');
+    expect(api.calls(CREATE)).toHaveLength(0);
   });
 
   it('suggests people after @ and posts the mention', async () => {

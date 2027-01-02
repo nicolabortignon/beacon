@@ -16,6 +16,7 @@ import {
 } from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+import {hasEmptyTableHeight} from '../test/tables';
 
 const CASES = 'GET /api/v1/moderation/cases';
 
@@ -255,10 +256,13 @@ describe('moderation queue', () => {
 
     const grid = await table();
     expect(await within(grid).findByText('No open reports')).toBeDefined();
+    // Tall enough to show it: S2 draws it inside the table, which has no height of its own.
+    expect(hasEmptyTableHeight(grid)).toBe(true);
 
     await user.click(screen.getByRole('radio', {name: 'Resolved'}));
     const resolvedGrid = await screen.findByRole('grid', {name: 'Resolved reports'});
     expect(await within(resolvedGrid).findByText('No resolved reports yet')).toBeDefined();
+    expect(hasEmptyTableHeight(resolvedGrid)).toBe(true);
   });
 
   it('tells people who moderate nothing that reports are not for them', async () => {

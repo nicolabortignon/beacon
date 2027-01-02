@@ -59,6 +59,8 @@ describe('a comment a moderator removed', () => {
     const author = within(removed!).getByRole('link', {name: 'Theo Mensah'});
     expect(author.getAttribute('href')).toBe(`/people/${tombstone.author.id}`);
     expect(removed!.textContent).toMatch(/^.*Theo Mensah, .+:Removed by a moderator/);
+    // Inside the name's paragraph, the hidden time is inline: a div there is invalid HTML.
+    expect(author.closest('p')?.querySelector('div')).toBeNull();
     expect(removed!.querySelector(`time[datetime="${tombstone.createdAt}"]`)).not.toBeNull();
     // No menu, reactions or Reply (the thread's "View 2 replies" is under it, not on it), and
     // none of its words.

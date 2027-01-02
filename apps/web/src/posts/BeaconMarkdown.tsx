@@ -239,7 +239,8 @@ function PostLink({href, content}: {href: string; content: ReactNode}) {
   return (
     <Link href={href as ExternalHref} target="_blank" rel="noopener noreferrer">
       {content}
-      <VisuallyHidden> (opens in a new tab)</VisuallyHidden>
+      {/* A span, not VisuallyHidden's default div, which a paragraph can't hold. */}
+      <VisuallyHidden elementType="span"> (opens in a new tab)</VisuallyHidden>
     </Link>
   );
 }

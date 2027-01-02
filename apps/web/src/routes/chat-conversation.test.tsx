@@ -41,6 +41,8 @@ import {
 import {loadLightbox} from '../posts/media/loadLightbox';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+import {hasStyle} from '../test/styles';
+import {breadcrumbsBox} from '../ui/breadcrumbs';
 
 // The image viewer loads in a chunk of its own the first time an image is opened. On a busy
 // machine that first load can take longer than a test's one-second wait for the viewer (over ten
@@ -403,6 +405,8 @@ describe('a conversation', () => {
 
     const breadcrumbs = await screen.findByRole('navigation', {name: 'Breadcrumbs'});
     expect(within(breadcrumbs).getAllByText('Theo Mensah').length).toBeGreaterThan(0);
+    // Kept from widening the page by a long title or S2's hidden copy of the crumbs.
+    expect(hasStyle(breadcrumbs, breadcrumbsBox)).toBe(true);
     // S2 draws the crumbs twice, once to measure them.
     const [chat] = within(breadcrumbs).getAllByRole('link', {name: 'Chat'});
     await user.click(chat!);

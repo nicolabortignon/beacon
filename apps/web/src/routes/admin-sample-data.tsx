@@ -180,9 +180,9 @@ function SampleData() {
     previousState.current = state;
     const outcome =
       before === 'adding' && state === 'ready'
-        ? 'Sample data added.'
+        ? 'Sample data added'
         : before === 'removing' && state === 'none'
-          ? 'Sample data removed.'
+          ? 'Sample data removed'
           : null;
     if (outcome) {
       setFailure(null);
