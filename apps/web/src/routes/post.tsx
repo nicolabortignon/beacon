@@ -12,7 +12,7 @@ import {postQuery} from '../lib/posts';
 import {isRemovedByModerator, RemovedPost} from '../moderation/RemovedPost';
 import {useReportViewOnOpen} from '../posts/engagement/useViewReport';
 import {PostCard} from '../posts/PostCard';
-import {LoadingHeadingText, PostPlaceholders} from '../ui/PageSkeletons';
+import {LoadingHeadingText, PostPagePlaceholders} from '../ui/PageSkeletons';
 
 /**
  * A single post, as reached from its time link or a shared address. With `?comment=` (and
@@ -37,7 +37,7 @@ export function PostPage() {
         title="Post"
         heading={<LoadingHeadingText status="Loading post…" placeholder="Post by someone" />}
         isNarrow>
-        <PostPlaceholders />
+        <PostPagePlaceholders />
       </PageLayout>
     );
   }

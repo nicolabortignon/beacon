@@ -4,6 +4,8 @@ import { contrastRatio } from './contrast';
 import {
   TOAST_TIMEOUT_MS,
   ToastQueue,
+  ToastRegions,
+  presentationCoversToasts,
   toastActionColors,
   toastAnnouncement,
   toastBottomOffset,
@@ -331,5 +333,108 @@ describe('toastBottomOffset', () => {
 
   it('sits above the keyboard when it’s up', () => {
     expect(toastBottomOffset({ safeAreaBottom: 34, tabBarHeight: 83, keyboardHeight: 336, gap: 16 })).toBe(352);
+  });
+});
+
+describe('ToastRegions', () => {
+  it('lets the root region draw while no screen has claimed the toasts', () => {
+    const regions = new ToastRegions();
+    expect(regions.getOwner()).toBeNull();
+  });
+
+  it('hands the toasts to a modal screen’s region while it has them, and back to the root after', () => {
+    const regions = new ToastRegions();
+    const compose = Symbol('compose');
+    const release = regions.claim(compose);
+    expect(regions.getOwner()).toBe(compose);
+    release();
+    expect(regions.getOwner()).toBeNull();
+  });
+
+  it('gives them to the latest claim, and back to the one before when it lets go', () => {
+    const regions = new ToastRegions();
+    const first = Symbol('first');
+    const second = Symbol('second');
+    regions.claim(first);
+    const releaseSecond = regions.claim(second);
+    expect(regions.getOwner()).toBe(second);
+    releaseSecond();
+    expect(regions.getOwner()).toBe(first);
+  });
+
+  it('keeps them where they are when an earlier claim lets go, and moves them to one that claims again', () => {
+    const regions = new ToastRegions();
+    const first = Symbol('first');
+    const second = Symbol('second');
+    const releaseFirst = regions.claim(first);
+    regions.claim(second);
+    regions.claim(first);
+    expect(regions.getOwner()).toBe(first);
+    releaseFirst();
+    expect(regions.getOwner()).toBe(second);
+  });
+
+  it('ignores letting go twice', () => {
+    const regions = new ToastRegions();
+    const first = Symbol('first');
+    const second = Symbol('second');
+    regions.claim(first);
+    const releaseSecond = regions.claim(second);
+    releaseSecond();
+    releaseSecond();
+    expect(regions.getOwner()).toBe(first);
+  });
+
+  it('tells listeners only when another region draws, and stops when unsubscribed', () => {
+    const regions = new ToastRegions();
+    const listener = vi.fn();
+    const unsubscribe = regions.subscribe(listener);
+    const first = Symbol('first');
+    const second = Symbol('second');
+    const releaseFirst = regions.claim(first);
+    expect(listener).toHaveBeenCalledTimes(1);
+    regions.claim(first);
+    expect(listener).toHaveBeenCalledTimes(1);
+    const releaseSecond = regions.claim(second);
+    expect(listener).toHaveBeenCalledTimes(2);
+    releaseFirst();
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsubscribe();
+    releaseSecond();
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('never announces a toast again when another region takes it over', () => {
+    const { queue } = setup();
+    const regions = new ToastRegions();
+    queue.add('negative', 'Couldn’t send', { actionLabel: 'Try again', onAction: () => undefined });
+    const key = queue.getVisible()?.key ?? '';
+    // The root region shows it first and says it…
+    expect(queue.takeAnnouncement(key)).toBe('Couldn’t send. Try again at the bottom of the screen.');
+    // …then a modal screen opens over it, and its own region shows the same toast, silently.
+    const release = regions.claim(Symbol('compose'));
+    expect(queue.takeAnnouncement(key)).toBeNull();
+    // Closing it gives the toast back to the root region, silently too.
+    release();
+    expect(queue.takeAnnouncement(key)).toBeNull();
+  });
+});
+
+describe('presentationCoversToasts', () => {
+  it('is true for every modal presentation on iOS, which draws over the app’s root view', () => {
+    for (const presentation of ['modal', 'fullScreenModal', 'pageSheet', 'formSheet', 'transparentModal', 'containedModal', 'containedTransparentModal']) {
+      expect(presentationCoversToasts(presentation, 'ios')).toBe(true);
+    }
+  });
+
+  it('is false for a screen pushed onto the stack', () => {
+    expect(presentationCoversToasts(undefined, 'ios')).toBe(false);
+    expect(presentationCoversToasts('card', 'ios')).toBe(false);
+  });
+
+  it('is false on Android, where modal screens are drawn in the stack, under the root region', () => {
+    for (const presentation of [undefined, 'card', 'modal', 'fullScreenModal', 'formSheet', 'transparentModal']) {
+      expect(presentationCoversToasts(presentation, 'android')).toBe(false);
+    }
   });
 });

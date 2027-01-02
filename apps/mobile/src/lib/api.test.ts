@@ -129,6 +129,14 @@ describe('createApiClient', () => {
     }
   });
 
+  it('knows the code leaving a required group answers with', async () => {
+    const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 409, body: { code: 'required_group', title: 'Conflict' } }) });
+    expect(await api.request('DELETE', '/groups/g-1/members/u-1')).toMatchObject({
+      ok: false,
+      error: { kind: 'http', status: 409, code: 'required_group' },
+    });
+  });
+
   it('knows the code saving a post answers with at the limit', async () => {
     const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 409, body: { code: 'saved_limit', title: 'Conflict' } }) });
     expect(await api.request('PUT', '/posts/p-1/save')).toMatchObject({ ok: false, error: { kind: 'http', status: 409, code: 'saved_limit' } });

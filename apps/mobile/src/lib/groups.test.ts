@@ -31,6 +31,7 @@ const NO_FLAGS: GroupViewer = {
   canJoin: false,
   canRequest: false,
   canLeave: false,
+  isRequired: false,
 };
 
 const group = (viewer: Partial<GroupViewer> = {}, overrides: Partial<Group> = {}): Group => ({
@@ -50,10 +51,11 @@ const group = (viewer: Partial<GroupViewer> = {}, overrides: Partial<Group> = {}
   ...overrides,
 });
 
-const member = (id: string, role: GroupRole): GroupMember => ({
+const member = (id: string, role: GroupRole, isRequired: boolean | null = null): GroupMember => ({
   user: { id, displayName: `Person ${id}`, jobTitle: null, department: null },
   role,
   joinedAt: '',
+  isRequired,
 });
 
 describe('the group header', () => {
@@ -179,6 +181,15 @@ describe('removing members (the plan’s rules table)', () => {
     expect(canRemoveMember(moderator, member('u-2', 'member'), 'u-1')).toBe(true);
     expect(canRemoveMember(moderator, member('u-2', 'moderator'), 'u-1')).toBe(false);
     expect(canRemoveMember(moderator, member('u-2', 'admin'), 'u-1')).toBe(false);
+  });
+
+  it('never offers it for someone the organisation requires to be in the group', () => {
+    const admin = { isCompany: false, viewerRole: 'admin' as const };
+    expect(canRemoveMember(admin, member('u-2', 'member', true), 'u-1')).toBe(false);
+    expect(canRemoveMember(admin, member('u-2', 'member', false), 'u-1')).toBe(true);
+    expect(memberActions(group({ canChangeRoles: true }, { viewerRole: 'admin' }), member('u-2', 'member', true), 'u-1')).not.toContainEqual({
+      kind: 'remove',
+    });
   });
 
   it('never offers it to members, non-members, or in the company group', () => {

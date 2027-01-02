@@ -218,11 +218,12 @@ export function postMenuActions(
 
 /**
  * Whether to offer "Remove from group", following the plan's rules table: group admins can remove
- * anyone, moderators can remove members only. Nobody is removed from the company group, and people
- * leave rather than remove themselves.
+ * anyone, moderators can remove members only. Nobody is removed from the company group, nor anyone
+ * the organisation requires to be in the group (`isRequired`), and people leave rather than remove
+ * themselves.
  */
 export function canRemoveMember(group: Pick<GroupSummary, 'isCompany' | 'viewerRole'>, member: GroupMember, viewerId: string | null): boolean {
-  if (group.isCompany || member.user.id === viewerId) return false;
+  if (group.isCompany || member.user.id === viewerId || member.isRequired === true) return false;
   if (group.viewerRole === 'admin') return true;
   return group.viewerRole === 'moderator' && member.role === 'member';
 }

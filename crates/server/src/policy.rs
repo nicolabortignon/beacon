@@ -6,6 +6,7 @@ use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::ApiError;
 use crate::invites::InviteRole;
 use crate::moderation::{ContentKind, ModerationScope};
+use crate::required_groups::RequiredScope;
 use crate::users::{OrgRole, UserStatus};
 
 /// Whether `actor` may invite people, see pending invites and revoke them.
@@ -188,6 +189,8 @@ pub enum Denied {
     LastOwner,
     /// The person has [`MAX_SAVED`] saved posts already: `409 saved_limit`.
     SavedLimit,
+    /// The organisation requires the group: `409 required_group`, saying why.
+    RequiredGroup(&'static str),
 }
 
 /// A rule's answer.
@@ -208,6 +211,7 @@ impl From<Denied> for ApiError {
             Denied::AnnouncementLimit => Self::AnnouncementLimit,
             Denied::LastOwner => Self::LastOwner,
             Denied::SavedLimit => Self::SavedLimit,
+            Denied::RequiredGroup(why) => Self::RequiredGroup(why),
         }
     }
 }
@@ -459,6 +463,94 @@ pub fn restore_group(group: &GroupFacts, actor: &Actor) -> Decision {
     allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
     if !group.deleted && hidden_by_privacy(group, actor) {
         Err(Denied::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+// Required groups (Gacrux). Owners and admins make a group required, from the console, for
+// everyone or for chosen people; the people it covers are members, can't leave or be removed, and
+// the group can't be archived, until it's no longer required. The rules about a requirement
+// itself take the group; whether one covers a person is [`required_for`], with its SQL twin
+// [`sql_required_for!`].
+
+/// Making `group` required, changing who it's required for, or previewing either, from the
+/// console: owners and admins, on a group they can see. A secret group they aren't in is
+/// `NotFound`, as everywhere: its members are its own, and adding people would reveal it to them
+/// on an outsider's say-so; so is a deleted group, as everywhere ([`see_group`]). Never the
+/// company group, which everyone is in, nor an archived group (and a required group can't be
+/// archived: [`archive_required_group`]). Deleting a required group is allowed: its requirement
+/// stays, inert (nobody joins a deleted group), and applies again once it's restored.
+pub fn require_group(group: &GroupFacts, actor: &Actor) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    see_group(group, actor)?;
+    if group.is_company {
+        return Err(Denied::CompanyGroup(
+            "Everyone is in the company group already.",
+        ));
+    }
+    unless_archived(group)
+}
+
+/// Stopping a group's requirement from the console: owners and admins, on any group, a secret
+/// group they aren't in included. That reveals nothing (the console already shows that it's
+/// required, and nothing about whom), only relaxes a rule, and is the way out when no owner or
+/// admin is left in the group. Stopping a requirement there isn't changes nothing. Not a deleted
+/// group, where every action but restoring is `NotFound`: its requirement waits for a restore.
+pub fn stop_requiring(group: &GroupFacts, actor: &Actor) -> Decision {
+    allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
+    unless_deleted(group)
+}
+
+/// Whether a group's requirement (`None`: it has none) covers a person: everyone, or only the
+/// people on its list (`on_list`). Never across the sample line: a real group's requirement
+/// covers only real people, as real groups never gain sample members, and a sample group's only
+/// sample people, so making someone real active never touches a sample group (which removing
+/// sample data may be deleting at that moment). Their status doesn't matter: someone deactivated
+/// is still covered, so they can't be removed (they'd be added again when reactivated), though
+/// only active people are ever added.
+pub fn required_for(
+    requirement: Option<RequiredScope>,
+    on_list: bool,
+    group_is_sample: bool,
+    person_is_sample: bool,
+) -> bool {
+    match requirement {
+        None => false,
+        Some(_) if person_is_sample != group_is_sample => false,
+        Some(RequiredScope::Everyone) => true,
+        Some(RequiredScope::People) => on_list,
+    }
+}
+
+const REQUIRED_TO_STAY: &str = "Your organisation requires you to be in this group, so you can't \
+                                leave it. An owner or admin can stop requiring it.";
+const REQUIRED_TO_KEEP: &str = "The organisation requires this person to be in this group, so \
+                                they can't be removed. An owner or admin can stop requiring it.";
+
+/// Leaving a group (`leaving`), or being removed from it, when its requirement covers the person
+/// (`required`, from [`required_for`]): never, until it no longer does. Checked after [`leave`]
+/// and [`remove_member`], and before [`keep_an_admin`]: someone required who is also the last
+/// admin hears the reason that holds whatever else they do.
+pub fn stay_in_required_group(required: bool, leaving: bool) -> Decision {
+    if !required {
+        Ok(())
+    } else if leaving {
+        Err(Denied::RequiredGroup(REQUIRED_TO_STAY))
+    } else {
+        Err(Denied::RequiredGroup(REQUIRED_TO_KEEP))
+    }
+}
+
+/// Archiving a group that's required (`required`): refused until it's no longer required, rather
+/// than clearing the requirement as a side effect. A group's own admins archive too, and a
+/// requirement is the organisation's decision, not theirs. Checked after [`archive`].
+pub fn archive_required_group(required: bool) -> Decision {
+    if required {
+        Err(Denied::RequiredGroup(
+            "This group is required, so it can't be archived. An owner or admin can stop \
+             requiring it in Admin › Groups first.",
+        ))
     } else {
         Ok(())
     }
@@ -1211,6 +1303,25 @@ macro_rules! sql_moderates_group_case {
 }
 pub(crate) use sql_moderates_group_case;
 
+/// SQL for [`required_for`], so the member list, the group page, leaving, removing and every
+/// insert of required members agree with the rule: whether group `g`'s requirement covers the
+/// person whose ID is `$person` and whose sample flag is `$is_sample` (each a literal: a column or
+/// a parameter). A literal for `concat!`.
+macro_rules! sql_required_for {
+    ($person:literal, $is_sample:literal) => {
+        concat!(
+            "exists (select 1 from group_requirements rq where rq.group_id = g.id \
+               and g.is_sample = ",
+            $is_sample,
+            " and (rq.scope = 'everyone' or exists (select 1 from group_required_people rp \
+               where rp.group_id = g.id and rp.user_id = ",
+            $person,
+            ")))"
+        )
+    };
+}
+pub(crate) use sql_required_for;
+
 /// SQL for [`read_conversation`] and [`see_message`] together, so every list, page, preview and
 /// count shows exactly the messages a member sees: whether the caller sees message `msg`, where
 /// `m` is the caller's membership row of its conversation, left-joined (null when they aren't a
@@ -1524,6 +1635,7 @@ mod group_tests {
             Err(Denied::AnnouncementLimit) => 'M',
             Err(Denied::LastOwner) => 'O',
             Err(Denied::SavedLimit) => 'S',
+            Err(Denied::RequiredGroup(_)) => 'R',
         }
     }
 
@@ -2396,6 +2508,8 @@ mod group_tests {
             "show_group_notification".into(),
             Box::new(|g, a| yes_or_no(show_group_notification(g, a))),
         );
+        add("require_group".into(), Box::new(require_group));
+        add("stop_requiring".into(), Box::new(stop_requiring));
         for flag in bools {
             add(
                 format!("edit_post {flag}"),
@@ -2475,7 +2589,9 @@ mod group_tests {
                                 group_role,
                             };
                             let console = label.starts_with("appoint_group_admin")
-                                || label.starts_with("oversee_privacy");
+                                || label.starts_with("oversee_privacy")
+                                || label == "require_group"
+                                || label == "stop_requiring";
                             let expected = if console && org_role == OrgRole::Member {
                                 'F'
                             } else {
@@ -2677,6 +2793,114 @@ mod group_tests {
             )),
             'N'
         );
+    }
+
+    #[test]
+    fn members_require_no_groups() {
+        for rule in [require_group, stop_requiring] {
+            check(
+                rule,
+                &ANY_POSTING,
+                &[OrgRole::Member],
+                [
+                    ("open", "F F F F"),
+                    ("open archived", "F F F F"),
+                    ("closed", "F F F F"),
+                    ("closed archived", "F F F F"),
+                    ("secret", "F F F F"),
+                    ("secret archived", "F F F F"),
+                    ("company", "F F F F"),
+                    ("company archived", "F F F F"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn org_admins_require_groups_they_can_see_but_not_the_company_group_or_archived_ones() {
+        check(
+            require_group,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                // admin moderator member non-member
+                ("open", "Y Y Y Y"),
+                ("open archived", "A A A A"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "A A A A"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "A A A N"),
+                ("company", "C C C C"),
+                ("company archived", "C C C C"),
+            ],
+        );
+    }
+
+    #[test]
+    fn org_admins_stop_requiring_any_group_secret_ones_they_arent_in_too() {
+        check(
+            stop_requiring,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y Y"),
+                ("secret archived", "Y Y Y Y"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_requirement_covers_everyone_or_its_list_and_never_crosses_the_sample_line() {
+        use RequiredScope::{Everyone, People};
+        // (requirement, on the list, sample group, sample person) -> covered
+        let table = [
+            (None, false, false, false, false),
+            (None, true, false, false, false),
+            (None, true, true, true, false),
+            (Some(Everyone), false, false, false, true),
+            (Some(Everyone), false, false, true, false),
+            (Some(Everyone), false, true, false, false),
+            (Some(Everyone), false, true, true, true),
+            (Some(People), false, false, false, false),
+            (Some(People), true, false, false, true),
+            (Some(People), true, false, true, false),
+            (Some(People), false, true, true, false),
+            (Some(People), true, true, false, false),
+            (Some(People), true, true, true, true),
+        ];
+        for (requirement, on_list, sample_group, sample_person, covered) in table {
+            assert_eq!(
+                required_for(requirement, on_list, sample_group, sample_person),
+                covered,
+                "{requirement:?}, on the list {on_list}, sample group {sample_group}, \
+                 sample person {sample_person}"
+            );
+        }
+    }
+
+    #[test]
+    fn people_a_requirement_covers_stay_in_the_group() {
+        assert_eq!(letter(stay_in_required_group(false, true)), 'Y');
+        assert_eq!(letter(stay_in_required_group(false, false)), 'Y');
+        assert_eq!(letter(stay_in_required_group(true, true)), 'R');
+        assert_eq!(letter(stay_in_required_group(true, false)), 'R');
+        // Each says why in its own words.
+        assert_ne!(
+            stay_in_required_group(true, true),
+            stay_in_required_group(true, false)
+        );
+    }
+
+    #[test]
+    fn required_groups_are_not_archived() {
+        assert_eq!(letter(archive_required_group(false)), 'Y');
+        assert_eq!(letter(archive_required_group(true)), 'R');
     }
 
     #[test]
@@ -3307,6 +3531,11 @@ mod group_tests {
             (Denied::PollClosed, StatusCode::CONFLICT, "poll_closed"),
             (Denied::SavedLimit, StatusCode::CONFLICT, "saved_limit"),
             (Denied::LastOwner, StatusCode::CONFLICT, "last_owner"),
+            (
+                Denied::RequiredGroup("no"),
+                StatusCode::CONFLICT,
+                "required_group",
+            ),
         ];
         for (denied, status, code) in answers {
             let problem = ApiError::from(denied).problem();
@@ -3389,6 +3618,103 @@ mod group_tests {
             |g, a| yes_or_no(show_group_notification(g, a)),
         )
         .await;
+    }
+
+    /// `sql_required_for!`, which the member list, the group page, leaving, removing and every
+    /// insert of required members go by, agrees with [`required_for`] for every kind of
+    /// requirement, list, sample group and sample person.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_requirements_agrees_with_the_rule(db: sqlx::PgPool) {
+        let creator: uuid::Uuid = sqlx::query_scalar(
+            "insert into users (email, display_name, org_role) \
+             values ('owner@example.test', 'Owner', 'owner') returning id",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let mut people = Vec::new();
+        for is_sample in [false, true] {
+            let id: uuid::Uuid = sqlx::query_scalar(
+                "insert into users (email, display_name, org_role, is_sample) \
+                 values ($1, 'Someone', 'member', $2) returning id",
+            )
+            .bind(format!("person-{is_sample}@example.test"))
+            .bind(is_sample)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            people.push((id, is_sample));
+        }
+        let sql = concat!(
+            "select ",
+            sql_required_for!("$2", "u.is_sample"),
+            " from groups g, users u where g.id = $1 and u.id = $2"
+        );
+        let requirements = [
+            None,
+            Some(RequiredScope::Everyone),
+            Some(RequiredScope::People),
+        ];
+        for group_is_sample in [false, true] {
+            for requirement in requirements {
+                for on_list in [false, true] {
+                    let mut tx = db.begin().await.unwrap();
+                    let group: uuid::Uuid = sqlx::query_scalar(
+                        "insert into groups (name, privacy, posting, created_by, is_sample) \
+                         values ('Design', 'open', 'members', $1, $2) returning id",
+                    )
+                    .bind(creator)
+                    .bind(group_is_sample)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+                    if let Some(scope) = requirement {
+                        sqlx::query(
+                            "insert into group_requirements (group_id, scope) values ($1, $2)",
+                        )
+                        .bind(group)
+                        .bind(scope.as_str())
+                        .execute(&mut *tx)
+                        .await
+                        .unwrap();
+                        if on_list {
+                            for (person, _) in &people {
+                                sqlx::query(
+                                    "insert into group_required_people (group_id, user_id) \
+                                     values ($1, $2)",
+                                )
+                                .bind(group)
+                                .bind(person)
+                                .execute(&mut *tx)
+                                .await
+                                .unwrap();
+                            }
+                        }
+                    }
+                    for (person, person_is_sample) in &people {
+                        let covered: bool = sqlx::query_scalar(sql)
+                            .bind(group)
+                            .bind(person)
+                            .fetch_one(&mut *tx)
+                            .await
+                            .unwrap();
+                        assert_eq!(
+                            covered,
+                            required_for(
+                                requirement,
+                                on_list && requirement.is_some(),
+                                group_is_sample,
+                                *person_is_sample
+                            ),
+                            "{requirement:?}, on the list {on_list}, sample group \
+                             {group_is_sample}, sample person {person_is_sample}"
+                        );
+                    }
+                    tx.rollback().await.unwrap();
+                }
+            }
+        }
     }
 
     /// Checks that `sql` (which answers for group `$1` and person `$2`) agrees with `rule` for

@@ -27,7 +27,7 @@ use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::invites::{self, CreateInviteResponse, InviteRole};
 use crate::page::{self, Cursor};
 use crate::users::{self, OrgRole, UserStatus, UserSummary};
-use crate::{AppState, policy};
+use crate::{AppState, policy, required_groups};
 
 /// The advisory lock every change to a person's role or status holds, as the two-key form
 /// (`classid`, `objid`), which can't collide with one-key locks: `pg_advisory_xact_lock`.
@@ -736,7 +736,8 @@ pub(crate) async fn deactivate(
 /// Reactivate someone
 ///
 /// Lets a deactivated person sign in again, with their existing password; their old sessions
-/// stay ended. Only owners reactivate owners. Reactivating someone active changes nothing.
+/// stay ended. They join the groups required of them they aren't in. Only owners reactivate
+/// owners. Reactivating someone active changes nothing.
 #[utoipa::path(
     post,
     path = "/v1/admin/people/{id}/reactivate",
@@ -776,6 +777,9 @@ pub(crate) async fn reactivate(
     .bind(target.id)
     .execute(&mut *tx)
     .await?;
+    // Now that they're active again, the groups required of them (Gacrux): for everyone, or
+    // with them still on the list.
+    required_groups::join_required(&mut tx, target.id, auth.user.id, auth.meta.ip).await?;
     audit::record(
         &mut tx,
         audit::Entry {
@@ -789,6 +793,7 @@ pub(crate) async fn reactivate(
     .await?;
     let person = load(&mut tx, target.id).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(person))
 }
 

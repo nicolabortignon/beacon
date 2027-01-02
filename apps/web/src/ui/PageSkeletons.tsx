@@ -4,28 +4,49 @@
  * profile pages while it waits (router.tsx), and the pages themselves while their query is
  * pending.
  *
- * - S2 gap: S2 1.9.0 has `Skeleton`, which turns `Text` into shimmering, inert line boxes (as
+ * - S2 gap: S2 1.9.0 has `Skeleton`, which turns `Text` and icons into shimmering, inert boxes (as
  *   `FeedSkeleton` in posts/Feed.tsx uses it), but no page skeleton, and its `Heading`, `Tabs`,
- *   `Button` and `LabeledValue` don't render as placeholders. So headings, tabs and details are
- *   `Text` placeholders in boxes the size of the real ones.
- * - Composes: S2 `Skeleton` and `Text`; React Aria `VisuallyHidden`; Beacon's `PageHeading`,
- *   `PageLayout` and `Initials` (grey, without a name, where the person's circle will be).
+ *   `Button`, `ActionButton` and `LabeledValue` don't render as placeholders. So headings, tabs,
+ *   buttons and details are `Text` (and icon) placeholders in boxes the size of the real ones.
+ * - Composes: S2 `Skeleton`, `Text` and the buttons' own S2 icons; React Aria `VisuallyHidden`;
+ *   Beacon's `PageHeading`, `PageLayout` and `Initials` (grey, without a name, where the person's
+ *   circle will be).
  * - Tokens: the real pages' own: page padding 16/32 and gaps, `heading-xl`, `title`, `title-lg`,
- *   `ui`, `body`, Beacon's metadata size (`metaFont()`, Geist Mono 12/16), tabs 48px high, and
- *   the post card's 16px padding, `lg` radius and `gray-200` border.
+ *   `ui`, `body`, Beacon's metadata size (`metaFont()`, Geist Mono 12/16), tabs 48px high, the
+ *   post card's 16px padding, `lg` radius and `gray-200` border, and S2's size M buttons: 32px
+ *   high (40px on touch screens), `pill` or `edge-to-text` padding, `text-to-visual` gap.
+ * - Buttons: a place is kept for the buttons the reader will have, where the skeleton can tell or
+ *   nearly every reader has them: a post's menu (everyone's), a post page's "More from" its
+ *   group, on a profile Message, or Edit profile and Saved posts on the reader's own (the route
+ *   says whose it is), and a post's Like (with its reaction picker) and Comment. Those two are for
+ *   the group's members, who are nearly every reader of a post (it reached them through their
+ *   feed or a notification); a non-member reading an open group won't have them. A group's Join,
+ *   Ask to join or menu, and its new post box, depend on the reader's membership and role, which
+ *   only the group's data says, so they get none. The header's buttons sit beside the name on
+ *   wide screens, where they move nothing; on a phone, whether they wrap below it depends on the
+ *   name.
  * - Behaviour: each page has one `role="status"` line, which is its level-1 heading's text
  *   ("Loading group…"): the heading keeps a name when it has focus, and screen readers hear the
  *   wait once. Every placeholder is hidden from them and inert. Sizes follow the real layout, so
- *   the header and tabs don't move when the content arrives (on a phone, action buttons that wrap
- *   below a long group name still can).
- * - Exit: an S2 page or heading skeleton.
+ *   the header, tabs and buttons don't move when the content arrives (on a phone, a group's
+ *   buttons that wrap below a long name still can).
+ * - Exit: an S2 page or heading skeleton, or S2 buttons that render as placeholders.
  */
 import {Skeleton, Text} from '@react-spectrum/s2';
+import BookmarkIcon from '@react-spectrum/s2/icons/Bookmark';
+import ChatIcon from '@react-spectrum/s2/icons/Chat';
+import CommentIcon from '@react-spectrum/s2/icons/Comment';
+import EditIcon from '@react-spectrum/s2/icons/Edit';
+import EmojiIcon from '@react-spectrum/s2/icons/Emoji';
+import MoreIcon from '@react-spectrum/s2/icons/More';
+import ThumbUpIcon from '@react-spectrum/s2/icons/ThumbUp';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import type {ReactNode} from 'react';
 import {VisuallyHidden} from 'react-aria-components';
 import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
+import {useCurrentUser} from '../lib/session';
 import {metaFont} from './meta' with {type: 'macro'};
 
 const page = style<{isProfile?: boolean}>({
@@ -49,6 +70,47 @@ function Placeholder({children}: {children: string}) {
     <span aria-hidden="true">
       <Skeleton isLoading>
         <Text>{children}</Text>
+      </Skeleton>
+    </span>
+  );
+}
+
+// A size M button's box, as S2 draws it: 32px high and at least 32px wide (40px on touch screens),
+// with a `Button`'s pill padding and bold label, a quiet `ActionButton`'s padding and medium
+// label, or an icon button's square.
+const buttonBox = style<{kind: 'button' | 'action' | 'icon'}>({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+  boxSizing: 'border-box',
+  height: 32,
+  minWidth: 32,
+  paddingX: {kind: {button: 'pill', action: 'edge-to-text', icon: 0}},
+  columnGap: 'text-to-visual',
+  font: 'ui',
+  fontWeight: {kind: {button: 'bold', action: 'medium', icon: 'medium'}}
+});
+
+/**
+ * The place of an S2 button at size M (`kind`: a `Button`, a quiet `ActionButton`, or an icon
+ * button such as `ActionMenu`): its box, with its icon and label shimmering where they will be.
+ * Hidden from screen readers.
+ */
+function ButtonPlaceholder({
+  kind,
+  icon,
+  label
+}: {
+  kind: 'button' | 'action' | 'icon';
+  icon?: ReactNode;
+  label?: string;
+}) {
+  return (
+    <span aria-hidden="true" data-placeholder={kind} className={buttonBox({kind})}>
+      <Skeleton isLoading>
+        {icon}
+        {label && <Text>{label}</Text>}
       </Skeleton>
     </span>
   );
@@ -82,7 +144,26 @@ const postCard = style({
   backgroundColor: 'layer-2'
 });
 
-/** Posts on their way, shaped like `PostCard`: author, time, a few lines and the actions. */
+// The post's own actions, as PostEngagement lays them out: a line above, then Like with its
+// reaction picker, and Comment.
+const postActions = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 8,
+  paddingTop: 4,
+  borderTopWidth: 1,
+  borderBottomWidth: 0,
+  borderStartWidth: 0,
+  borderEndWidth: 0,
+  borderStyle: 'solid',
+  borderColor: 'gray-200'
+});
+
+/**
+ * Posts on their way, shaped like `PostCard`: author, time and the post's menu, a few lines, and
+ * Like and Comment.
+ */
 export function PostPlaceholders({count = 1}: {count?: number}) {
   return (
     <div aria-hidden="true" className={style({display: 'flex', flexDirection: 'column', gap: 16})}>
@@ -90,7 +171,14 @@ export function PostPlaceholders({count = 1}: {count?: number}) {
         <div key={index} className={postCard}>
           <div className={style({display: 'flex', alignItems: 'start', gap: 12})}>
             <Initials name="" />
-            <div className={style({display: 'flex', flexDirection: 'column', gap: 4})}>
+            <div
+              className={style({
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+                flexGrow: 1,
+                minWidth: 0
+              })}>
               <p className={style({font: 'ui', margin: 0})}>
                 <Placeholder>Author name in Group name</Placeholder>
               </p>
@@ -98,6 +186,8 @@ export function PostPlaceholders({count = 1}: {count?: number}) {
                 <Placeholder>3 hours ago</Placeholder>
               </p>
             </div>
+            {/* The post's actions menu: every reader has it, for their own settings. */}
+            <ButtonPlaceholder kind="icon" icon={<MoreIcon />} />
           </div>
           <p className={style({font: 'body', margin: 0})}>
             <Placeholder>
@@ -105,12 +195,31 @@ export function PostPlaceholders({count = 1}: {count?: number}) {
               way.
             </Placeholder>
           </p>
-          <p className={style({font: 'ui', margin: 0})}>
-            <Placeholder>Like · Comment</Placeholder>
-          </p>
+          <div className={postActions}>
+            <span className={style({display: 'flex', alignItems: 'center', gap: 2})}>
+              <ButtonPlaceholder kind="action" icon={<ThumbUpIcon />} label="Like" />
+              <ButtonPlaceholder kind="icon" icon={<EmojiIcon />} />
+            </span>
+            <ButtonPlaceholder kind="action" icon={<CommentIcon />} label="Comment" />
+          </div>
         </div>
       ))}
     </div>
+  );
+}
+
+/**
+ * The post page's content while it loads (routes/post.tsx): the post, then the button to more
+ * posts from its group.
+ */
+export function PostPagePlaceholders() {
+  return (
+    <>
+      <PostPlaceholders />
+      <div>
+        <ButtonPlaceholder kind="button" label="More from the group" />
+      </div>
+    </>
   );
 }
 
@@ -156,7 +265,7 @@ export function PostPageSkeleton() {
       title="Post"
       heading={<LoadingHeadingText status="Loading post…" placeholder="Post by someone" />}
       isNarrow>
-      <PostPlaceholders />
+      <PostPagePlaceholders />
     </PageLayout>
   );
 }
@@ -182,10 +291,14 @@ function DetailPlaceholder({label, value}: {label: string; value: string}) {
 }
 
 /**
- * A person's profile (routes/person.tsx) while it loads: their circle, name and role, then the
- * start of their contact details.
+ * A person's profile (routes/person.tsx) while it loads: their circle, name and role, their
+ * buttons, then the start of their contact details. With `personId`, the profile being loaded,
+ * the reader's own shows Edit profile and Saved posts; anyone else's shows Message (which a
+ * deactivated person's won't have, once it arrives).
  */
-export function ProfilePageSkeleton() {
+export function ProfilePageSkeleton({personId}: {personId?: string}) {
+  const me = useCurrentUser();
+  const isOwn = personId !== undefined && me?.id === personId;
   return (
     <div className={page({isProfile: true})}>
       <title>Profile · Beacon</title>
@@ -199,6 +312,14 @@ export function ProfilePageSkeleton() {
             <Placeholder>Job title, Department</Placeholder>
           </p>
         </div>
+        {isOwn ? (
+          <div className={style({display: 'flex', flexWrap: 'wrap', gap: 8})}>
+            <ButtonPlaceholder kind="button" icon={<EditIcon />} label="Edit profile" />
+            <ButtonPlaceholder kind="button" icon={<BookmarkIcon />} label="Saved posts" />
+          </div>
+        ) : (
+          <ButtonPlaceholder kind="button" icon={<ChatIcon />} label="Message" />
+        )}
       </div>
       <div className={style({display: 'flex', flexDirection: 'column', gap: 16})}>
         <p className={style({font: 'title-lg', margin: 0})}>

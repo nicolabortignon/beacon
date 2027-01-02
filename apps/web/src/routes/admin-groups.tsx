@@ -29,7 +29,13 @@ import {PRIVACY_LABELS, PrivacyIcon} from '../groups/privacy';
 import {GroupActions} from '../groups-admin/GroupActions';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatDateTime, formatRelativeTime, plural} from '../lib/format';
-import {adminGroupsQuery, groupLabel, hiddenCreated, STATE_LABELS} from '../lib/groupsAdmin';
+import {
+  adminGroupsQuery,
+  groupLabel,
+  hiddenCreated,
+  requirementLabel,
+  STATE_LABELS
+} from '../lib/groupsAdmin';
 import {groupHref} from '../lib/links';
 import {useCurrentUser} from '../lib/session';
 import {useAnnounceResults} from '../lib/useAnnounceResults';
@@ -173,6 +179,11 @@ export function AdminGroupsPage() {
           onChange={selected => filter({needsAdmin: selected ? true : undefined})}>
           Without an admin
         </Checkbox>
+        <Checkbox
+          isSelected={filters.required === true}
+          onChange={selected => filter({required: selected ? true : undefined})}>
+          Required
+        </Checkbox>
         {isFiltered && (
           <Button variant="secondary" onPress={clearFilters}>
             Clear filters
@@ -305,11 +316,13 @@ export function AdminGroupsPage() {
 }
 
 /**
- * The row header: a link to the group, with what kind of group it is. A secret group the reader
- * isn't in says so, quietly, in place of the name they can't see, and screen readers also hear
- * when it was created, so two such rows never sound the same.
+ * The row header: a link to the group, with what kind of group it is, and whether it's required
+ * (for everyone, or for how many people). A secret group the reader isn't in says so, quietly, in
+ * place of the name they can't see, and screen readers also hear when it was created, so two such
+ * rows never sound the same.
  */
 function Name({group}: {group: AdminGroup}) {
+  const required = requirementLabel(group);
   const badges = (
     <>
       {group.isCompany && (
@@ -320,6 +333,11 @@ function Name({group}: {group: AdminGroup}) {
       {group.isSample && (
         <Badge variant="neutral" size="S">
           Sample
+        </Badge>
+      )}
+      {required && (
+        <Badge variant="neutral" size="S">
+          {required}
         </Badge>
       )}
     </>

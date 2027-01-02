@@ -23,7 +23,7 @@ import ReportAbuseIcon from '@react-spectrum/s2/icons/ReportAbuse';
 import SettingsIcon from '@react-spectrum/s2/icons/Settings';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
-import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {css, focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {
   type NavigateOptions,
   Outlet,
@@ -54,6 +54,7 @@ import {
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useColorSchemePreference, useThemeFromAccount} from '../lib/themePreference';
 import {useSignOut} from '../lib/useSignOut';
+import {hitArea} from '../ui/hitArea' with {type: 'macro'};
 import {NotificationsLink} from '../ui/NotificationsLink';
 import {TabBar, type TabBarItem} from '../ui/TabBar';
 import {
@@ -308,6 +309,8 @@ const navBadge = style({gridArea: 'badge', display: 'flex', marginStart: 8});
 // S2 ActionButton would shrink an avatar to one line (about 18px) and its initials below 11px.
 const accountButton = style({
   ...focusRing(),
+  // The box the hit area is centred on.
+  position: 'relative',
   display: 'flex',
   flexShrink: 0,
   // The header's last item: pushed to the far end, past the search field (which stops at 480px).
@@ -318,6 +321,10 @@ const accountButton = style({
   backgroundColor: 'transparent',
   opacity: {default: 1, isPressed: 0.8}
 });
+
+// The circle is 32px, and 40px on touch screens; what can be pressed there is 44px, Beacon's size
+// for custom controls on touch screens (ui/hitArea.ts). The bell is 8px away and grows by 2px too.
+const accountTarget = css(hitArea(24, 44));
 
 const mainPanel = style<{isWindowHigh: boolean}>({
   gridArea: 'main',
@@ -461,7 +468,9 @@ function AccountMenu() {
   return (
     <MenuTrigger align="end">
       {/* Their initials on their own Spectrum colour, until Beacon has profile photos. */}
-      <AriaButton aria-label="Account" className={renderProps => accountButton(renderProps)}>
+      <AriaButton
+        aria-label="Account"
+        className={renderProps => `${accountButton(renderProps)} ${accountTarget}`}>
         <Initials name={user?.displayName ?? ''} id={user?.id} />
       </AriaButton>
       <Menu

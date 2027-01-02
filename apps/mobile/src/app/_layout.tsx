@@ -1,9 +1,10 @@
-import { ThemeProvider, ToastProvider, useClearToasts, useTheme, type FontFamilies } from '@beacon/ui-native';
+import { ScreenToastRegion, ThemeProvider, ToastProvider, presentationCoversToasts, useClearToasts, useTheme, type FontFamilies } from '@beacon/ui-native';
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider, useIsFocused, type NativeStackNavigationOptions } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, type ReactElement, type ReactNode } from 'react';
+import { Platform } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheetHost } from '@/components/ActionSheetHost';
 import { ReportSheetHost } from '@/components/moderation/ReportSheet';
@@ -66,6 +67,19 @@ function Toasts({ children }: { children: ReactNode }) {
 }
 
 /**
+ * A screen iOS presents as a modal (compose) is drawn over the root view and its toasts, so it shows
+ * them itself while it's on show, and the root region stands down. Other screens are left as they are.
+ */
+function modalScreenLayout({ children, options }: { children: ReactElement; options: NativeStackNavigationOptions }) {
+  return presentationCoversToasts(options.presentation, Platform.OS) ? <ModalScreenToasts>{children}</ModalScreenToasts> : children;
+}
+
+function ModalScreenToasts({ children }: { children: ReactNode }) {
+  const focused = useIsFocused();
+  return <ScreenToastRegion active={focused}>{children}</ScreenToastRegion>;
+}
+
+/**
  * Signing out closes every toast, and so does the session ending any other way (the server rejected
  * it): nothing said to one person stays for the next.
  */
@@ -114,7 +128,7 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
     <NavigationThemeProvider value={navigationTheme}>
       {/* Follows the theme in use, which may not be the device's. */}
       <StatusBar style={statusBarStyleFor(theme.colorScheme)} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.colors.backgroundBase } }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.colors.backgroundBase } }} screenLayout={modalScreenLayout}>
         {/* Every signed-in screen is listed here, so signing out (or a rejected token) removes them all. */}
         <Stack.Protected guard={session.signedIn}>
           <Stack.Screen name="(tabs)" />

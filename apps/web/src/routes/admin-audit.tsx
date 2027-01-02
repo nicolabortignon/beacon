@@ -37,9 +37,9 @@ import {
   ACTION_KINDS,
   ACTION_LABELS,
   type AuditFilters,
-  actionLabel,
   auditLogQuery,
   detailsText,
+  entryLabel,
   SYSTEM_ACTOR
 } from '../lib/auditLog';
 import {errorMessage} from '../lib/errors';
@@ -203,7 +203,7 @@ export function AdminAuditPage() {
                   <Cell>
                     <Actor actor={entry.actor} />
                   </Cell>
-                  <Cell>{actionLabel(entry.action)}</Cell>
+                  <Cell>{entryLabel(entry)}</Cell>
                   <Cell>
                     <Target entry={entry} />
                   </Cell>
@@ -446,7 +446,7 @@ function Target({entry}: {entry: AuditEntry}): ReactNode {
 function EntryDetails({entry}: {entry: AuditEntry}) {
   return (
     <Dialog isDismissible>
-      <Heading slot="title">{actionLabel(entry.action)}</Heading>
+      <Heading slot="title">{entryLabel(entry)}</Heading>
       <Content>
         <dl className={facts}>
           <dt className={factName}>When</dt>

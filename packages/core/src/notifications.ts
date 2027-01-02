@@ -22,7 +22,10 @@ export type NotificationKind =
   // Alpheratz: a comment on a post the recipient follows (at most one unread per post).
   | 'followed_post_comment'
   // Fomalhaut: an owner or admin made the recipient an admin of a group. About the group: no post.
-  | 'group_admin_appointed';
+  | 'group_admin_appointed'
+  // Gacrux: the recipient was added to a group the organisation requires of them, by whoever
+  // required it. About the group: no post.
+  | 'required_group_added';
 
 /** Every kind. `NOTIFICATION_ACTIONS` words each one. */
 export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
@@ -33,6 +36,7 @@ export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'poll_closed',
   'followed_post_comment',
   'group_admin_appointed',
+  'required_group_added',
 ];
 
 /**
@@ -48,6 +52,7 @@ export const NOTIFICATION_ACTIONS: Readonly<Record<NotificationKind, string>> = 
   poll_closed: 'closed a poll you voted in, in',
   followed_post_comment: 'commented on a post you follow in',
   group_admin_appointed: 'made you an admin of',
+  required_group_added: 'added you to the required group',
 };
 
 /**
@@ -136,10 +141,11 @@ export interface Notification {
   kind: NotificationKind;
   /**
    * Who did it; for `poll_closed`, whoever closed the poll (its author when it closed by itself);
-   * for `group_admin_appointed`, whoever appointed the recipient.
+   * for `group_admin_appointed`, whoever appointed the recipient; for `required_group_added`,
+   * whoever required the group.
    */
   actor: UserSummary;
-  /** The group of the post it's about, or the group it's about (`group_admin_appointed`). */
+  /** The group of the post it's about, or the group it's about (`group_admin_appointed`, `required_group_added`). */
   group: GroupRef;
   /** The post it's about; `null` for a notification about the group itself, which opens the group. */
   postId: string | null;

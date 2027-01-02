@@ -1,4 +1,6 @@
 import {initialsHueFor} from '@beacon/tokens';
+// The style macro's `css()`, called as a plain function, names the class a macro call would make.
+import {css} from '@react-spectrum/s2/style';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import type {ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
@@ -8,6 +10,7 @@ import {json, type MockRoutes, problem} from '../test/mockApi';
 import {moderationCase, moderationQueue} from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+import {hitArea} from '../ui/hitArea';
 import {UnreadCountsProvider} from '../ui/unread';
 
 const SECTIONS = ['Home', 'Groups', 'Chat', 'People', 'Admin'];
@@ -134,6 +137,14 @@ describe('AppShell', () => {
     expect(account.querySelector('[data-hue]')?.getAttribute('data-hue')).toBe(
       initialsHueFor(owner.id)
     );
+  });
+
+  it('lets the account button be pressed over 44px square on touch screens', async () => {
+    renderApp('/');
+
+    const account = await screen.findByRole('button', {name: 'Account'});
+    // The circle is 32px (40px on touch screens); ui/hitArea.test.ts.
+    expect(account.className.split(' ')).toContain(css(hitArea(24, 44)));
   });
 
   it("opens the account menu with the person's name, then Profile, Saved, Settings and Sign out", async () => {

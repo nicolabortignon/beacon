@@ -74,6 +74,11 @@ pub enum NotificationKind {
     /// An owner or admin made the recipient an admin of a group, from the admin console. About
     /// the group itself: no post.
     GroupAdminAppointed,
+    /// The recipient was added to a group the organisation requires of them (Gacrux): when an
+    /// owner or admin made it required, or when they joined it later (accepting their invite,
+    /// being reactivated, the group being restored). The actor is whoever last set the
+    /// requirement. About the group itself: no post.
+    RequiredGroupAdded,
 }
 
 impl NotificationKind {
@@ -86,6 +91,7 @@ impl NotificationKind {
             Self::PollClosed => "poll_closed",
             Self::FollowedPostComment => "followed_post_comment",
             Self::GroupAdminAppointed => "group_admin_appointed",
+            Self::RequiredGroupAdded => "required_group_added",
         }
     }
 }
@@ -102,6 +108,7 @@ impl TryFrom<String> for NotificationKind {
             "poll_closed" => Ok(Self::PollClosed),
             "followed_post_comment" => Ok(Self::FollowedPostComment),
             "group_admin_appointed" => Ok(Self::GroupAdminAppointed),
+            "required_group_added" => Ok(Self::RequiredGroupAdded),
             _ => Err(format!("unknown notification kind {value:?}")),
         }
     }
@@ -114,12 +121,13 @@ pub struct Notification {
     pub id: Uuid,
     pub kind: NotificationKind,
     /// Who did it: the author of the post or comment, whoever closed the poll (its author when it
-    /// closed by itself), or whoever appointed the recipient.
+    /// closed by itself), whoever appointed the recipient, or whoever required the group.
     pub actor: UserSummary,
-    /// The group of the post it's about, or the group it's about (`group_admin_appointed`).
+    /// The group of the post it's about, or the group it's about (`group_admin_appointed`,
+    /// `required_group_added`).
     pub group: GroupRef,
     /// The post it's about; `null` for a notification about the group itself
-    /// (`group_admin_appointed`), which leads to the group.
+    /// (`group_admin_appointed`, `required_group_added`), which leads to the group.
     #[schema(required = true)]
     pub post_id: Option<Uuid>,
     /// The comment it's about (`comment_mention`, `post_comment`, `comment_reply`,
@@ -291,6 +299,38 @@ pub(crate) async fn group_admin_appointed(
     .fetch_one(&mut *conn)
     .await?;
     announce_created(conn, &[created]).await
+}
+
+/// Tells each person in `added`, a group and someone just added to it as a member because it's
+/// required of them, that they were (`required_group_added`), all in one statement: whoever last
+/// set the group's requirement did it (`by` when they're gone). Sample people aren't told, nor is
+/// whoever set it, about adding themselves. Call it in the transaction that added them, and wake
+/// the realtime stream once it has committed.
+pub(crate) async fn required_group_added(
+    conn: &mut PgConnection,
+    added: &[(Uuid, Uuid)],
+    by: Uuid,
+) -> Result<(), sqlx::Error> {
+    if added.is_empty() {
+        return Ok(());
+    }
+    let (groups, people): (Vec<Uuid>, Vec<Uuid>) = added.iter().copied().unzip();
+    let created: Vec<Created> = sqlx::query_as(
+        "insert into notifications (recipient_id, kind, actor_id, group_id) \
+         select a.person, $3, coalesce(r.set_by, $4), a.group_id \
+         from unnest($1::uuid[], $2::uuid[]) as a (group_id, person) \
+         join group_requirements r on r.group_id = a.group_id \
+         join users u on u.id = a.person \
+         where not u.is_sample and a.person <> coalesce(r.set_by, $4) \
+         returning id, recipient_id, kind",
+    )
+    .bind(&groups)
+    .bind(&people)
+    .bind(NotificationKind::RequiredGroupAdded.as_str())
+    .bind(by)
+    .fetch_all(&mut *conn)
+    .await?;
+    announce_created(conn, &created).await
 }
 
 /// Keeps one unread `followed_post_comment` per person per post: each one just written in
@@ -720,7 +760,8 @@ pub(crate) async fn unread_counts(
 ///
 /// The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
 /// posts and comments, comments on their posts and on posts they follow, replies to their
-/// comments, polls they voted in closing, and being made a group's admin. Only those they can
+/// comments, polls they voted in closing, being made a group's admin, and being added to a
+/// required group. Only those they can
 /// still read show: one about a deleted post or comment, in a group they can no longer read (or
 /// that's been deleted), or about a post they've muted, is left out (and not counted as unread).
 #[utoipa::path(
@@ -980,6 +1021,7 @@ mod tests {
             NotificationKind::PollClosed,
             NotificationKind::FollowedPostComment,
             NotificationKind::GroupAdminAppointed,
+            NotificationKind::RequiredGroupAdded,
         ] {
             assert_eq!(
                 NotificationKind::try_from(kind.as_str().to_owned()),

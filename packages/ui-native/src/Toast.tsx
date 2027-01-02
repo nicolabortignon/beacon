@@ -13,6 +13,12 @@
 //   AccessibilityInfo's queued announcement (iOS has no live regions in React Native, and Android's
 //   would read it again whenever it re-rendered); the message, the action and "Dismiss" can be
 //   reached by swiping to the end of the screen. Nothing moves focus.
+// - Modal screens: iOS draws a screen presented as a modal over the app's root view, toasts included,
+//   so such a screen wraps its content in `ScreenToastRegion`. While it's on show its region draws the
+//   toasts and the root one stands down (`ToastRegions`): one region at a time, handing a toast over
+//   without its exit, so it's never on screen in two places and is announced once, by whichever region
+//   shows it first. Its action stays at the end of the screen on top. Android draws modal screens
+//   under the root region, so they need none.
 // - Exit: S2 for React Native, or a Button with `staticColor` for the action and close button.
 
 import type { ColorPalette } from '@beacon/tokens';
@@ -29,6 +35,7 @@ import {
   TOAST_MAX_WIDTH,
   TOAST_TIMEOUT_MS,
   ToastQueue,
+  ToastRegions,
   toastActionColors,
   toastBottomOffset,
   toastColors,
@@ -43,10 +50,22 @@ export type ShowToast = ToastControls['showToast'];
 
 interface ToastContextValue extends ToastControls {
   readonly queue: ToastQueue;
+  readonly regions: ToastRegions;
   readonly setBottomInset: (id: symbol, height: number | null) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
+
+/** Where toasts sit: clear of the safe areas and of whatever is docked at the bottom. Read by the regions. */
+interface ToastPlacement {
+  readonly safeAreaBottom: number;
+  /** The tallest bar docked at the bottom (`useToastBottomInset`), including the safe area under it. */
+  readonly dockedHeight: number;
+  readonly left: number;
+  readonly right: number;
+}
+
+const ToastPlacementContext = createContext<ToastPlacement>({ safeAreaBottom: 0, dockedHeight: 0, left: 0, right: 0 });
 
 export interface ToastProviderProps {
   children: ReactNode;
@@ -57,15 +76,17 @@ export interface ToastProviderProps {
 /**
  * The app's toasts: put it around the navigator, inside ThemeProvider, and call `useShowToast()` in
  * screens. Tab bars and other bars docked at the bottom keep toasts above them with
- * `useToastBottomInset`.
+ * `useToastBottomInset`; screens iOS presents as modals wrap their content in `ScreenToastRegion`.
  */
 export function ToastProvider({ children, insets }: ToastProviderProps) {
   const [queue] = useState(() => new ToastQueue());
+  const [regions] = useState(() => new ToastRegions());
   const [docked, setDocked] = useState<ReadonlyMap<symbol, number>>(() => new Map());
 
   const value = useMemo<ToastContextValue>(
     () => ({
       queue,
+      regions,
       ...toastControls(queue),
       setBottomInset: (id, height) =>
         setDocked((current) => {
@@ -76,7 +97,7 @@ export function ToastProvider({ children, insets }: ToastProviderProps) {
           return next;
         }),
     }),
-    [queue],
+    [queue, regions],
   );
 
   // A toast's time doesn't run out while the app is in the background.
@@ -99,12 +120,49 @@ export function ToastProvider({ children, insets }: ToastProviderProps) {
     };
   }, [queue]);
 
-  const tabBarHeight = Math.max(0, ...docked.values());
+  const safeAreaBottom = insets?.bottom ?? 0;
+  const left = insets?.left ?? 0;
+  const right = insets?.right ?? 0;
+  const placement = useMemo<ToastPlacement>(
+    () => ({ safeAreaBottom, dockedHeight: Math.max(0, ...docked.values()), left, right }),
+    [safeAreaBottom, docked, left, right],
+  );
   return (
     <ToastContext.Provider value={value}>
-      {children}
-      <ToastRegion queue={queue} safeAreaBottom={insets?.bottom ?? 0} tabBarHeight={tabBarHeight} left={insets?.left ?? 0} right={insets?.right ?? 0} />
+      <ToastPlacementContext.Provider value={placement}>
+        {children}
+        <ToastRegion queue={queue} regions={regions} region={null} placement={placement} />
+      </ToastPlacementContext.Provider>
     </ToastContext.Provider>
+  );
+}
+
+export interface ScreenToastRegionProps {
+  children: ReactNode;
+  /** Whether the screen is the one on show (Expo Router's `useIsFocused()`): it draws the toasts only then. */
+  active?: boolean;
+}
+
+/**
+ * Toasts on a screen drawn over the app's root view, where the provider's region can't be seen: on
+ * iOS, a screen presented as a modal (`presentationCoversToasts`). Wrap the screen's content in it.
+ * While `active`, it draws the toasts, the same queue, above its content, and the root region stands
+ * down; tab bars and bars docked with `useToastBottomInset` count as they do there.
+ */
+export function ScreenToastRegion({ children, active = true }: ScreenToastRegionProps) {
+  const context = useContext(ToastContext);
+  const placement = useContext(ToastPlacementContext);
+  const [region] = useState(() => Symbol('screen-toast-region'));
+  const regions = context?.regions;
+  useEffect(() => {
+    if (regions === undefined || !active) return;
+    return regions.claim(region);
+  }, [regions, region, active]);
+  return (
+    <View style={{ flex: 1 }}>
+      {children}
+      {context !== null ? <ToastRegion queue={context.queue} regions={context.regions} region={region} placement={placement} /> : null}
+    </View>
   );
 }
 
@@ -154,16 +212,21 @@ function useKeyboardHeight(): number {
 
 interface ToastRegionProps {
   queue: ToastQueue;
-  safeAreaBottom: number;
-  tabBarHeight: number;
-  left: number;
-  right: number;
+  regions: ToastRegions;
+  /** This region's claim in `regions`, or null for the provider's root region. */
+  region: symbol | null;
+  placement: ToastPlacement;
 }
 
-function ToastRegion({ queue, safeAreaBottom, tabBarHeight, left, right }: ToastRegionProps) {
+function ToastRegion({ queue, regions, region, placement }: ToastRegionProps) {
   const theme = useTheme();
   const { spacing } = theme;
-  const visible = useSyncExternalStore(queue.subscribe, queue.getVisible, queue.getVisible);
+  const { safeAreaBottom, dockedHeight, left, right } = placement;
+  const owner = useSyncExternalStore(regions.subscribe, regions.getOwner, regions.getOwner);
+  const drawing = owner === region;
+  const queued = useSyncExternalStore(queue.subscribe, queue.getVisible, queue.getVisible);
+  // The toast this region should show: none while another region draws them.
+  const visible = drawing ? queued : null;
   const reduceMotion = useReduceMotion();
   const keyboardHeight = useKeyboardHeight();
   // The toast drawn, which stays while it leaves after the queue has moved on.
@@ -176,13 +239,20 @@ function ToastRegion({ queue, safeAreaBottom, tabBarHeight, left, right }: Toast
       if (visible !== null) setShown(visible);
       return;
     }
+    if (!drawing) {
+      // Another region has taken the toasts (a modal screen opened or closed over this one): let go of
+      // this one at once, without the exit, so it's never on screen in two places.
+      progress.setValue(0);
+      setShown(null);
+      return;
+    }
     const entering = visible?.key === shown.key;
     const animation = Animated.timing(progress, { toValue: entering ? 1 : 0, ...(entering ? ENTER_MOTION : EXIT_MOTION), useNativeDriver: true });
     animation.start(({ finished }) => {
       if (finished && !entering) setShown(visible);
     });
     return () => animation.stop();
-  }, [visible, shown, progress]);
+  }, [drawing, visible, shown, progress]);
 
   // Say it as it appears, once, after whatever is being read. A toast that goes mid-touch (its
   // action or Dismiss was pressed) mustn't leave the count paused.
@@ -207,8 +277,8 @@ function ToastRegion({ queue, safeAreaBottom, tabBarHeight, left, right }: Toast
     [reduceMotion, progress, spacing],
   );
 
-  if (shown === null) return null;
-  const bottom = toastBottomOffset({ safeAreaBottom, tabBarHeight, keyboardHeight, gap: spacing[300] });
+  if (shown === null || !drawing) return null;
+  const bottom = toastBottomOffset({ safeAreaBottom, tabBarHeight: dockedHeight, keyboardHeight, gap: spacing[300] });
   return (
     <View
       style={[
