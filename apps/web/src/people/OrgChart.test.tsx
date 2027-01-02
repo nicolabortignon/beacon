@@ -12,7 +12,14 @@ function idOf(n: number): string {
 }
 
 function chartPerson(n: number, displayName: string, reportCount = 0): OrgChartPerson {
-  return {id: idOf(n), displayName, jobTitle: `Job ${n}`, department: 'Finance', reportCount};
+  return {
+    id: idOf(n),
+    displayName,
+    jobTitle: `Job ${n}`,
+    department: 'Finance',
+    photo: null,
+    reportCount
+  };
 }
 
 const ceo = chartPerson(1, 'Zara Chief', 2);

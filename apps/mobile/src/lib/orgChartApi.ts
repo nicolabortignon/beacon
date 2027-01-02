@@ -3,6 +3,7 @@
 // malformed answer becomes an `invalid-response` error instead of a crash while rendering.
 
 import type { OrgChartPage, OrgChartPerson } from '@beacon/core';
+import { parsePersonPhoto } from './accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from './api';
 import { contractPath, type QueryParams, type ResponseJson } from './contract';
 import { nullableText, parseEvery, parseList, wholeNumber } from './parsing';
@@ -68,7 +69,7 @@ export function parseOrgChartPerson(data: unknown): OrgChartPerson | undefined {
   const department = nullableText(data.department);
   const reportCount = wholeNumber(data.reportCount);
   if (jobTitle === undefined || department === undefined || reportCount === undefined) return undefined;
-  return { id: data.id, displayName: data.displayName, jobTitle, department, reportCount };
+  return { id: data.id, displayName: data.displayName, jobTitle, department, photo: parsePersonPhoto(data.photo), reportCount };
 }
 
 /** A level's page: malformed people are dropped, so one bad record doesn't hide the rest. */

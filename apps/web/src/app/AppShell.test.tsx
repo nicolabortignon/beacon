@@ -6,8 +6,8 @@ import {act, screen, waitFor, within} from '@testing-library/react';
 import type {ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {personHref} from '../lib/links';
-import {member, owner} from '../test/fixtures';
-import {json, type MockRoutes, problem} from '../test/mockApi';
+import {admin, member, owner} from '../test/fixtures';
+import {json, type MockRoutes, personPhoto, problem, withPhoto} from '../test/mockApi';
 import {moderationCase, moderationQueue} from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
@@ -154,7 +154,9 @@ describe('AppShell', () => {
     renderApp('/');
 
     const footer = await screen.findByRole('contentinfo');
-    expect(footer.textContent).toBe('Beacon 0.0.2 · dev');
+    expect(within(footer).getAllByRole('link')[0]?.textContent).toBe('Beacon 0.0.2 · dev');
+    // The owner also has the Current deployment link beside it (Nunki).
+    expect(within(footer).getByRole('link', {name: 'Current deployment'})).toBeDefined();
   });
 
   it('shows your initials on your own Spectrum colour as the account button', async () => {
@@ -165,6 +167,17 @@ describe('AppShell', () => {
     expect(account.querySelector('[data-hue]')?.getAttribute('data-hue')).toBe(
       initialsHueFor(owner.id)
     );
+  });
+
+  it('shows your photo as the account button, once you have one', async () => {
+    renderApp('/', {user: withPhoto(owner, 7)});
+
+    const account = await screen.findByRole('button', {name: 'Account'});
+    await waitFor(() =>
+      expect(account.querySelector('img')?.getAttribute('src')).toBe(personPhoto(7).thumb)
+    );
+    // The button keeps its name; the photo is decorative.
+    expect(account.querySelector('img')?.getAttribute('alt')).toBe('');
   });
 
   it('lets the account button be pressed over 44px square on touch screens', async () => {
@@ -448,15 +461,20 @@ describe('unread counts', () => {
 });
 
 // People who moderate (the overview's scope isn't `none`) get Reports in the main navigation,
-// with the open cases as its badge. On narrow screens it opens from the Me page.
+// with the open cases as its badge. Owners and admins find it under Admin instead, one of Admin's
+// tabs, so Admin carries the count for them. On narrow screens it opens from the Me page.
 describe('Reports', () => {
   const OVERVIEW = 'GET /api/v1/moderation/overview';
   const moderating = (openCases: number, scope = 'groups'): MockRoutes => ({
     [OVERVIEW]: () => json({scope, openCases})
   });
   const mainNav = () => screen.getByRole('navigation', {name: 'Main'});
+  const hrefs = () =>
+    within(mainNav())
+      .getAllByRole('link')
+      .map(link => link.getAttribute('href'));
 
-  it('is in the main navigation for people who moderate, with the open count', async () => {
+  it('is in the main navigation for group moderators, with the open count', async () => {
     renderApp('/', {user: member, routes: moderating(3)});
 
     const reports = await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole(
@@ -465,23 +483,41 @@ describe('Reports', () => {
     );
     expect(reports.getAttribute('href')).toBe('/moderation');
     expect(within(reports).getByText('3').closest('[aria-hidden="true"]')).not.toBeNull();
-    expect(
-      within(mainNav())
-        .getAllByRole('link')
-        .map(link => link.getAttribute('href'))
-    ).toEqual(['/', '/groups', '/chat', '/people', '/moderation']);
+    expect(hrefs()).toEqual(['/', '/groups', '/chat', '/people', '/moderation']);
   });
 
-  it('is not there for people who moderate nothing', async () => {
+  it('is under Admin for owners, so Admin carries the open count', async () => {
+    renderApp('/', {routes: moderating(3, 'organisation')});
+
+    const adminLink = await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole(
+      'link',
+      {name: 'Admin, 3 open reports'}
+    );
+    expect(adminLink.getAttribute('href')).toBe('/admin/people');
+    expect(within(adminLink).getByText('3').closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(hrefs()).toEqual(['/', '/groups', '/chat', '/people', '/admin/people']);
+  });
+
+  it('is under Admin for admins too, counting one open report', async () => {
+    renderApp('/', {user: admin, routes: moderating(1, 'organisation')});
+
+    await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole('link', {
+      name: 'Admin, 1 open report'
+    });
+    expect(within(mainNav()).queryByRole('link', {name: /Reports/})).toBeNull();
+  });
+
+  it('is not there for people who moderate nothing, and nor is Admin', async () => {
     const {api} = renderApp('/', {user: member});
 
     await screen.findByRole('navigation', {name: 'Main'});
     await waitFor(() => expect(api.calls(OVERVIEW)).toHaveLength(1));
     expect(within(mainNav()).queryByRole('link', {name: /Reports/})).toBeNull();
+    expect(within(mainNav()).queryByRole('link', {name: /Admin/})).toBeNull();
   });
 
   it('shows 99+ once the server stops counting, and no badge with nothing open', async () => {
-    const {unmount} = renderApp('/', {routes: moderating(100, 'organisation')});
+    const {unmount} = renderApp('/', {user: member, routes: moderating(100)});
     const reports = await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole(
       'link',
       {name: 'Reports, 99+ open'}
@@ -489,7 +525,14 @@ describe('Reports', () => {
     expect(within(reports).getByText('99+')).toBeDefined();
     unmount();
 
-    renderApp('/', {routes: moderating(0, 'organisation')});
+    const {unmount: unmountOwner} = renderApp('/', {routes: moderating(100, 'organisation')});
+    const adminLink = await within(
+      await screen.findByRole('navigation', {name: 'Main'})
+    ).findByRole('link', {name: 'Admin, 99+ open reports'});
+    expect(within(adminLink).getByText('99+')).toBeDefined();
+    unmountOwner();
+
+    renderApp('/', {user: member, routes: moderating(0)});
     const quiet = await within(await screen.findByRole('navigation', {name: 'Main'})).findByRole(
       'link',
       {name: 'Reports'}
@@ -497,13 +540,32 @@ describe('Reports', () => {
     expect(quiet.textContent).toBe('Reports');
   });
 
-  it('is the current section on the queue and on a case', async () => {
+  it('is the current section on the queue and on a case, for group moderators', async () => {
     const c = moderationCase(1);
-    renderApp(`/moderation/${c.id}`, {routes: moderationQueue({cases: [c]})});
+    renderApp(`/moderation/${c.id}`, {
+      user: member,
+      routes: moderationQueue({cases: [c], scope: 'groups'})
+    });
 
     await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
     const reports = await within(mainNav()).findByRole('link', {name: /^Reports/});
     expect(reports.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('leaves Admin the current section on the queue and on a case, for owners', async () => {
+    const c = moderationCase(1);
+    const {unmount} = renderApp('/moderation', {routes: moderationQueue({cases: [c]})});
+
+    await screen.findByRole('heading', {level: 1, name: 'Reports'});
+    const adminLink = await within(mainNav()).findByRole('link', {name: /^Admin/});
+    expect(adminLink.getAttribute('aria-current')).toBe('page');
+    unmount();
+
+    renderApp(`/moderation/${c.id}`, {routes: moderationQueue({cases: [c]})});
+    await screen.findByRole('heading', {level: 1, name: 'Report about a post'});
+    expect(
+      within(mainNav()).getByRole('link', {name: /^Admin/}).getAttribute('aria-current')
+    ).toBe('page');
   });
 
   it('marks Me on the queue below 1024px, as it opens from the Me page', async () => {

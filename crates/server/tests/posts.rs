@@ -1147,8 +1147,8 @@ async fn edits_change_at_least_one_field_and_refuse_polls(db: PgPool) {
         (
             json!({"attachments": [{"id": Uuid::now_v7(), "altText": "A photo"}]}),
             "attachments[0].id",
-            "This upload isn't available: it may be on another post or deleted. Upload the file \
-             again.",
+            "This upload isn't available: it may be attached elsewhere or deleted. Upload the \
+             file again.",
         ),
         (
             json!({"body": "With a poll", "poll": {"options": ["Yes", "No"]}}),

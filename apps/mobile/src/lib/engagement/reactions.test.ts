@@ -46,6 +46,11 @@ describe('withReaction', () => {
     expect(withReaction(current, 'like')).toBe(current);
   });
 
+  it('keeps a post’s faces until the server’s answer replaces them', () => {
+    const bea = { id: 'u-bea', displayName: 'Bea', jobTitle: null, department: null, photo: null };
+    expect(withReaction({ ...summary({ love: 1 }), recent: [bea] }, 'like')).toEqual({ ...summary({ like: 1, love: 1 }, 'like'), recent: [bea] });
+  });
+
   it('keeps reactions the app does not know in the total', () => {
     expect(withReaction(summary({ like: 1 }, null, 4), 'sad')).toEqual(summary({ like: 1, sad: 1 }, 'sad', 5));
   });

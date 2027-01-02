@@ -229,6 +229,54 @@ describe('PostComposer', () => {
     await waitFor(() => expect(api.calls(CREATE)[0]?.body).toEqual({body: '- Agenda'}));
   });
 
+  it('makes the paragraph a heading from the toolbar', async () => {
+    const {api, user, editor} = renderComposer();
+    const box = await editor();
+
+    await user.click(box);
+    await user.keyboard('Launch plan');
+    await user.click(screen.getByRole('button', {name: /Text style/}));
+    await user.click(await screen.findByRole('option', {name: 'Heading 2'}));
+
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(screen.getByRole('button', {name: /Text style/}).textContent).toContain('Heading 2');
+    await user.keyboard(`{Enter}Details${sendShortcut}`);
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({body: '## Launch plan\n\nDetails'})
+    );
+  });
+
+  it('shows a typed heading as its style, and turns it back into a paragraph', async () => {
+    const {api, user, editor} = renderComposer();
+    const box = await editor();
+
+    await user.click(box);
+    await user.keyboard('# Agenda');
+    await waitFor(() =>
+      expect(screen.getByRole('button', {name: /Text style/}).textContent).toContain('Heading 1')
+    );
+    await user.click(screen.getByRole('button', {name: /Text style/}));
+    await user.click(await screen.findByRole('option', {name: 'Paragraph'}));
+
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    await user.keyboard(sendShortcut);
+    await waitFor(() => expect(api.calls(CREATE)[0]?.body).toEqual({body: 'Agenda'}));
+  });
+
+  it('offers headings 1 to 3 only', async () => {
+    const {user, editor} = renderComposer();
+    await user.click(await editor());
+
+    await user.click(screen.getByRole('button', {name: /Text style/}));
+    const options = await screen.findAllByRole('option');
+    expect(options.map(option => option.textContent)).toEqual([
+      'Paragraph',
+      'Heading 1',
+      'Heading 2',
+      'Heading 3'
+    ]);
+  });
+
   it('links the selected text, refusing addresses it can’t link', async () => {
     const {api, user, editor} = renderComposer();
     const box = await editor();

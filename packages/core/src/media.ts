@@ -44,7 +44,7 @@ export interface Attachment {
 /** `POST /uploads` answers with an unattached attachment (`altText` is ''). */
 export type Upload = Attachment;
 
-/** One entry of `attachments` in post create and edit: display order is array order. */
+/** One entry of `attachments` in post create and edit, and in sending a chat message: display order is array order. */
 export interface AttachmentInput {
   id: string;
   /** Images only: 0–1,000 code points on one line. */

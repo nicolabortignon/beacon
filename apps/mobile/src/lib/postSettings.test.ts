@@ -32,13 +32,13 @@ function sent(fetch: ReturnType<typeof answering>['fetch']) {
 const post = (id: string): Post => ({
   id,
   group: { id: 'g-1', name: 'Design', privacy: 'open' },
-  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null },
   body: 'Hello',
   createdAt: '2026-12-31T09:00:00Z',
   editedAt: null,
   pinned: false,
   ...postPlaceholders(),
-  reactions: noReactionsFixture(),
+  reactions: { ...noReactionsFixture(), recent: [] },
   viewer: postViewer({ saved: true }),
 });
 

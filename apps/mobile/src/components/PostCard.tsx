@@ -4,7 +4,7 @@
 // by). Images the body places show in it, the rest in the grid, and one viewer pages through both.
 
 import { parseBeaconMarkdown, type ImageBlock, type Post } from '@beacon/core';
-import { ActionButton, Avatar, Text, useShowToast, useTheme } from '@beacon/ui-native';
+import { ActionButton, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, Linking, Pressable, View } from 'react-native';
@@ -16,6 +16,7 @@ import { Icon } from '@/components/Icon';
 import { MediaViewer } from '@/components/media/MediaViewer';
 import { PlacedImage } from '@/components/media/PlacedImage';
 import { PostMedia } from '@/components/media/PostMedia';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { useReportSheet } from '@/components/moderation/ReportSheet';
 import { announcementsStore, mayPublishAnnouncement } from '@/lib/announcements';
 import { appEvents } from '@/lib/events';
@@ -275,7 +276,7 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
             backgroundColor: pressed ? colors.gray[200] : 'transparent',
           })}
         >
-          <Avatar name={post.author.displayName} id={post.author.id} size={40} />
+          <PersonAvatar person={post.author} size={40} />
           <View style={{ flex: 1, gap: spacing[25] }}>
             <Text variant="titleSm">{post.author.displayName}</Text>
             {timeText !== '' ? <Text variant="meta">{timeText}</Text> : null}

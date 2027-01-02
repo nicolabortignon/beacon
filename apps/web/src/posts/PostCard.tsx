@@ -19,7 +19,6 @@ import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {memo, type Ref, useId, useMemo, useRef, useState} from 'react';
 import {VisuallyHidden} from 'react-aria-components';
 import {useAnnouncementMenu} from '../announcements/useAnnouncementMenu';
-import {Initials} from '../app/Initials';
 import {PostEditor} from '../composer';
 import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
@@ -27,6 +26,7 @@ import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast, tryAgain} from '../lib/toast';
 import {useReportMenu} from '../moderation/useReportMenu';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {PersonAvatar} from '../ui/PersonAvatar';
 import {BeaconMarkdown} from './BeaconMarkdown';
 import type {CommentTarget} from './engagement/comments/Comments';
 import {PostEngagement} from './engagement/PostEngagement';
@@ -46,7 +46,14 @@ export const card = style({
   borderWidth: 1,
   borderStyle: 'solid',
   borderColor: 'gray-200',
-  backgroundColor: 'layer-2'
+  // Its colour, held where S2 looks for what things sit on, as S2's Card and Popover hold theirs:
+  // the rings of the faces under a post (S2's avatar groups) are drawn in it, which would
+  // otherwise be the Provider's background, not the card's.
+  '--s2-container-bg': {
+    type: 'backgroundColor',
+    value: {default: 'layer-2', forcedColors: 'Background'}
+  },
+  backgroundColor: '--s2-container-bg'
 });
 
 // The post is the article, which a feed moves focus to (Page Down, Page Up), so Spectrum's focus
@@ -160,7 +167,11 @@ export const PostCard = memo(function PostCard({
       )}
       <div className={card}>
         <div className={header}>
-          <Initials name={post.author.displayName} id={post.author.id} />
+          <PersonAvatar
+            name={post.author.displayName}
+            id={post.author.id}
+            photo={post.author.photo}
+          />
           <div className={byline}>
             <Byline id={titleId} author={post.author} group={post.group} showGroup={showGroup} />
             <div className={metaRow}>

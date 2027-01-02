@@ -166,6 +166,7 @@ async fn entries_say_who_did_what_to_what_from_where(db: PgPool) {
         added["actor"],
         json!({
             "id": owner.id, "displayName": "Olive Owner", "jobTitle": null, "department": null,
+            "photo": null,
         })
     );
     assert_eq!(added["targetType"], "group");

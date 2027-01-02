@@ -204,6 +204,87 @@
         ]
       }
     },
+    "/api/v1/admin/deployment": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Current deployment",
+        "description": "What's running (version, commit, when it started and was deployed), what the server uses\n(memory, CPU, threads, connections), what's stored (the database, media, the media volume's\nspace) and how much is in Beacon, with one series for `range`: `1h` and `24h` from one-minute\nsamples (a point a minute, every 10 minutes), `7d`, `30d` and `90d` from hourly ones (a point\nan hour, every 6 hours, a day). Figures that can't be read here are `null`. The current\nnumbers are shared between callers for 5 seconds. For owners and admins; 30 a minute.",
+        "operationId": "getDeploymentStats",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "description": "The series' span: `1h`, `24h` (the default), `7d`, `30d` or `90d`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DeploymentRange"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The current deployment's numbers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentStats"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: an unknown `range`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: over 30 a minute.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/groups": {
       "get": {
         "tags": [
@@ -1201,7 +1282,7 @@
           "admin"
         ],
         "summary": "Set the organisation's logo",
-        "description": "Makes one of the caller's uploads the organisation's logo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). Its longest side must be\nat least 96 px. The media worker remakes it, from the upload's `large` variant, as two\nlossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,\ncentred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The\nlogo is media of its own; the upload is deleted. A logo it replaces stops being served at\nonce. For owners and admins; audited (`instance.updated`); counted against the limit of 20\nchanges a minute before the image is processed.",
+        "description": "Makes one of the caller's uploads the organisation's logo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). Its longest side must be\nat least 96 px. The media worker remakes it, from the upload's `large` variant, as two\nlossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,\ncentred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The\nlogo is media of its own; the upload stops being served, and is deleted with its files 30\ndays later. A logo it replaces stops being served at once. For owners and admins; audited (`instance.updated`); counted against the limit of 20\nchanges a minute before the image is processed.",
         "operationId": "setOrganisationLogo",
         "requestBody": {
           "content": {
@@ -2605,6 +2686,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2881,6 +2972,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2899,7 +3000,7 @@
           "auth"
         ],
         "summary": "Sign in",
-        "description": "Signs in with an email address and password. Web clients get the `beacon_session` cookie,\nmobile clients a bearer token. A wrong email and a wrong password get the same answer.\nFailed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email\nfrom addresses that have failed on it, so others can't lock someone out.",
+        "description": "Signs in with an email address and password. Web clients get the session cookie\n(`__Host-beacon_session` over HTTPS, `beacon_session` otherwise), mobile clients a bearer\ntoken. A wrong email and a wrong password get the same answer.\nFailed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email\nfrom addresses that have failed on it, so others can't lock someone out.",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -3101,6 +3202,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3194,6 +3305,16 @@
           },
           "422": {
             "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4579,7 +4700,7 @@
           "chat"
         ],
         "summary": "Send a message",
-        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request\n(same conversation, same body) returns the message already sent with `200` instead of sending\nit again; reusing the key in the same conversation for a different message is\n`validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per\nperson.",
+        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). A message can carry up to 10 images and files:\nupload each with `POST /uploads`, then list them in `attachments`; with attachments the body\nmay be empty. They're the members' whose history includes the message, and can't be changed\nafterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body,\nsame attachments in the same order with the same descriptions) returns the message already\nsent with `200` instead of sending it again (a message deleted since comes back as its\ntombstone); reusing the key in the same conversation for a different message is\n`validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per\nperson.",
         "operationId": "sendMessage",
         "parameters": [
           {
@@ -4667,7 +4788,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message.",
+            "description": "`validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); or an `Idempotency-Key` that's malformed or was used for a different message.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5045,6 +5166,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5372,6 +5503,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5454,6 +5595,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5526,6 +5677,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5574,6 +5735,16 @@
           },
           "404": {
             "description": "`not_found`: no such group, or no pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5738,6 +5909,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5806,6 +5987,16 @@
           },
           "404": {
             "description": "`not_found`: no such group or pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6006,6 +6197,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -6084,6 +6285,16 @@
           },
           "409": {
             "description": "`last_admin`, `company_group` or `required_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6194,6 +6405,16 @@
           },
           "422": {
             "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6501,6 +6722,16 @@
           },
           "404": {
             "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7041,6 +7272,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -7416,6 +7657,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -7682,13 +7933,13 @@
           "media"
         ],
         "summary": "An image or file",
-        "description": "The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,\n`large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments\nare for anyone who can read their post, unattached uploads for their uploader, and link-preview\nimages for anyone signed in; everything else is `not_found`. Files are always downloads, and\n`?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.",
+        "description": "The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images\nhave `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and\n`thumb`); files have `full` only. A post's attachments are for anyone who can read the post; a\nchat message's for the members of its conversation whose history includes it, while it isn't\ndeleted; unattached uploads for their uploader; and link-preview images and people's current\nprofile photos for anyone signed in. Everything else (a replaced or removed photo, say) is\n`not_found`. Chat attachments are served `Cache-Control: private, no-cache`, so every display\nrevalidates (a `304` while the reader still may) and they stop loading the moment their\nmessage is deleted or the reader leaves; so are unattached uploads, whose URL stays the same\nonce sent. Everything else is `private, immutable`. Files are always downloads, and\n`?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.",
         "operationId": "getMedia",
         "parameters": [
           {
             "name": "id",
             "in": "path",
-            "description": "The upload's or attachment's ID.",
+            "description": "The upload's, attachment's or profile photo's ID.",
             "required": true,
             "schema": {
               "type": "string",
@@ -8690,6 +8941,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -9391,6 +9652,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -9454,6 +9725,16 @@
           },
           "404": {
             "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9536,6 +9817,16 @@
           },
           "409": {
             "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9892,11 +10183,11 @@
         },
         "responses": {
           "200": {
-            "description": "The post's reactions now.",
+            "description": "The post's reactions now, with the last people to react.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReactionSummary"
+                  "$ref": "#/components/schemas/PostReactionSummary"
                 }
               }
             }
@@ -9992,11 +10283,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The post's reactions now.",
+            "description": "The post's reactions now, with the last people to react.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReactionSummary"
+                  "$ref": "#/components/schemas/PostReactionSummary"
                 }
               }
             }
@@ -11220,6 +11511,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -11273,6 +11574,154 @@
           },
           "422": {
             "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/me/photo": {
+      "put": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Set my profile photo",
+        "description": "Makes one of the caller's uploads their profile photo. Upload it first (`POST /uploads`:\nJPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). It must be at least 128\npx on each side, both as uploaded and in its `large` variant (at most 1,600 px long), which\nthe media worker remakes (an animation's first frame) as two JPEG squares cropped from the\ncentre, laid over white, with no metadata but the colour profile: `large`, up to 512 px, and\n`thumb`, 128 px. Nothing is scaled up. The photo is media of its own; the upload stops being\nserved, and is deleted with its files 30 days later. A photo it replaces stops being served\nat once. Audited (`user.updated` with `photo`). At most 10 new photos an hour, counted before\nthe image is processed.",
+        "operationId": "setMyPhoto",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPhotoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller's account, with the new photo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller was deactivated while the request waited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `uploadId`: not one of the caller's uploads that no post or chat message has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: 10 new photos an hour, or 10 images of the caller's waiting to be processed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: the server is busy with other images, and this one waited 2 minutes for its turn. Try again after the `Retry-After` header's seconds (30).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Remove my profile photo",
+        "description": "Leaves the caller without a photo, so clients show their initials. The photo stops being\nserved at once. Without a photo, it changes nothing and writes no entry. Audited\n(`user.updated` with `photo`). Not rate-limited.",
+        "operationId": "removeMyPhoto",
+        "responses": {
+          "200": {
+            "description": "The caller's account, without a photo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller was deactivated while the request waited.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11335,6 +11784,71 @@
           },
           "404": {
             "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/photo": {
+      "delete": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Remove someone's profile photo",
+        "description": "For moderation: an owner or admin removes anyone's photo (an offensive photo shouldn't wait\nfor its owner), deactivated people's included. It stops being served at once, and Entra's\nphoto (when Beacon syncs them) isn't brought back until the person uploads one of their own.\nNobody sets someone else's photo. Audited (`user.photo_removed`, with where the photo came\nfrom: `upload` or `entra`). With the caller's own ID, anyone active removes their own photo,\nexactly as `DELETE /users/me/photo` does (audited as `user.updated`, no block on Entra's\nphoto, and 204 even without a photo); that route also returns the account.",
+        "operationId": "removePhoto",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin (or no longer one when the removal's turn came), or, with the caller's own ID, deactivated while the request waited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such person, or they have no photo.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11771,6 +12285,7 @@
           "displayName",
           "jobTitle",
           "department",
+          "photo",
           "orgRole",
           "status",
           "createdAt",
@@ -11847,6 +12362,17 @@
           },
           "orgRole": {
             "$ref": "#/components/schemas/OrgRole"
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonPhoto",
+                "description": "Their profile photo; `null` without one. Owners and admins can remove it\n(`DELETE /users/{id}/photo`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/UserStatus"
@@ -12180,7 +12706,7 @@
       },
       "Attachment": {
         "type": "object",
-        "description": "A photo or file on a post, or an upload not attached yet.",
+        "description": "A photo or file on a post or chat message, or an upload not attached yet.",
         "required": [
           "id",
           "kind",
@@ -12251,7 +12777,7 @@
       },
       "AttachmentInput": {
         "type": "object",
-        "description": "One entry of a post's attachments: display order is array order.",
+        "description": "One entry of a post's or chat message's attachments: display order is array order.",
         "required": [
           "id"
         ],
@@ -12263,7 +12789,7 @@
           "id": {
             "type": "string",
             "format": "uuid",
-            "description": "An upload of the caller's that isn't attached yet, or one of the post's attachments."
+            "description": "An upload of the caller's that isn't attached yet, or (editing a post) one of the post's\nattachments."
           }
         },
         "additionalProperties": false
@@ -12289,6 +12815,7 @@
           "user.role_changed",
           "user.deactivated",
           "user.reactivated",
+          "user.photo_removed",
           "group.created",
           "group.updated",
           "group.archived",
@@ -12442,7 +12969,7 @@
       },
       "AuthResponse": {
         "type": "object",
-        "description": "Signed in: the account and, for mobile clients, the session token. Web clients get an\nHttpOnly `beacon_session` cookie instead.",
+        "description": "Signed in: the account and, for mobile clients, the session token. Web clients get the\nHttpOnly session cookie instead.",
         "required": [
           "user"
         ],
@@ -13082,11 +13609,19 @@
           "conversationId",
           "author",
           "body",
+          "attachments",
           "createdAt",
           "deletedAt",
           "removedByModerator"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "description": "Its images and files, in display order: `[]` when it has none, and once it's deleted.\nOnly members whose history includes the message can fetch them, while it isn't deleted."
+          },
           "author": {
             "$ref": "#/components/schemas/UserSummary"
           },
@@ -13109,7 +13644,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its\nauthor and time, with `body` empty."
+            "description": "When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its\nauthor and time, with `body` empty and no attachments."
           },
           "id": {
             "type": "string",
@@ -13128,11 +13663,19 @@
           "id",
           "author",
           "excerpt",
+          "attachmentCount",
           "createdAt",
           "deletedAt",
           "removedByModerator"
         ],
         "properties": {
+          "attachmentCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many images and files it has (so a message with only a photo can say so); 0 once it's\ndeleted.",
+            "maximum": 10,
+            "minimum": 0
+          },
           "author": {
             "$ref": "#/components/schemas/UserSummary"
           },
@@ -13442,6 +13985,474 @@
           }
         },
         "additionalProperties": false
+      },
+      "DeploymentActivity": {
+        "type": "object",
+        "description": "How much is in Beacon.",
+        "required": [
+          "peopleActive",
+          "peopleTotal",
+          "groups",
+          "posts",
+          "messages"
+        ],
+        "properties": {
+          "groups": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Groups, archived ones included, deleted ones not."
+          },
+          "messages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Chat messages, approximately (Postgres's estimate)."
+          },
+          "peopleActive": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "People whose accounts are active."
+          },
+          "peopleTotal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "People with accounts, active or deactivated (not those only invited)."
+          },
+          "posts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Posts, approximately (Postgres's estimate, which includes deleted posts awaiting purge)."
+          }
+        }
+      },
+      "DeploymentDisk": {
+        "type": "object",
+        "description": "What's stored. Figures that can't be read here are `null`.",
+        "required": [
+          "databaseBytes",
+          "mediaBytes",
+          "mediaFiles",
+          "volumeFreeBytes",
+          "volumeTotalBytes"
+        ],
+        "properties": {
+          "databaseBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The database's size on disk."
+          },
+          "mediaBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The photos and files stored, each at its stored size (without an image's smaller copies)."
+          },
+          "mediaFiles": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many photos and files are stored."
+          },
+          "volumeFreeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Free space on the media volume."
+          },
+          "volumeTotalBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The media volume's size."
+          }
+        }
+      },
+      "DeploymentPoint": {
+        "type": "object",
+        "description": "One point of a series: the samples of its time averaged (memory, CPU, threads, connections),\nor their last value (sizes, space, counts). `null` where nothing was measured.",
+        "required": [
+          "at",
+          "memoryUsedBytes",
+          "processMemoryBytes",
+          "cpuPercent",
+          "threads",
+          "realtimeConnections",
+          "databaseConnections",
+          "databaseBytes",
+          "mediaBytes",
+          "mediaFiles",
+          "volumeFreeBytes",
+          "volumeTotalBytes",
+          "peopleActive",
+          "peopleTotal",
+          "groups",
+          "posts",
+          "messages"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The start of the time the point covers."
+          },
+          "cpuPercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "databaseBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "databaseConnections": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "groups": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "mediaBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "mediaFiles": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "memoryUsedBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "messages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "peopleActive": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "peopleTotal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "posts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "processMemoryBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "realtimeConnections": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "threads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "volumeFreeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "volumeTotalBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "DeploymentRange": {
+        "type": "string",
+        "description": "The span of time a series covers.",
+        "enum": [
+          "1h",
+          "24h",
+          "7d",
+          "30d",
+          "90d"
+        ]
+      },
+      "DeploymentRelease": {
+        "type": "object",
+        "description": "What's running.",
+        "required": [
+          "version",
+          "commit",
+          "startedAt",
+          "uptimeSeconds",
+          "deployedAt"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "The Git commit the server was built from."
+          },
+          "deployedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a server of this version and commit first started here; `null` until it's recorded\n(within a minute of starting)."
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this server process started."
+          },
+          "uptimeSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since it started."
+          },
+          "version": {
+            "type": "string",
+            "example": "0.0.51"
+          }
+        }
+      },
+      "DeploymentScope": {
+        "type": "string",
+        "description": "What the memory and CPU figures cover.",
+        "enum": [
+          "container",
+          "process"
+        ]
+      },
+      "DeploymentSeries": {
+        "type": "object",
+        "description": "The numbers over a range.",
+        "required": [
+          "range",
+          "stepSeconds",
+          "from",
+          "to",
+          "points"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Where the range starts."
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeploymentPoint"
+            },
+            "description": "Oldest first; times with no samples have no point."
+          },
+          "range": {
+            "$ref": "#/components/schemas/DeploymentRange"
+          },
+          "stepSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The time each point covers, in seconds.",
+            "example": 600
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Where it ends: now."
+          }
+        }
+      },
+      "DeploymentServer": {
+        "type": "object",
+        "description": "What the server uses. Figures that can't be read here are `null`.",
+        "required": [
+          "scope",
+          "memoryUsedBytes",
+          "memoryLimitBytes",
+          "machineMemoryBytes",
+          "processMemoryBytes",
+          "cpuPercent",
+          "cpuCores",
+          "threads",
+          "realtimeConnections",
+          "databaseConnections"
+        ],
+        "properties": {
+          "cpuCores": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The cores available: the container's CPU limit, or the cores the server may use.",
+            "example": 4.0
+          },
+          "cpuPercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "CPU in use, as a percentage of `cpuCores`: since the last reading, at least 5 seconds\nbefore.",
+            "example": 3.5
+          },
+          "databaseConnections": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Database connections this server holds open."
+          },
+          "machineMemoryBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The machine's memory."
+          },
+          "memoryLimitBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The container's memory limit; `null` without one."
+          },
+          "memoryUsedBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Memory in use, without page cache the system can drop."
+          },
+          "processMemoryBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The server process's resident memory."
+          },
+          "realtimeConnections": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Realtime sockets open to this server."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/DeploymentScope"
+          },
+          "threads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The server process's threads."
+          }
+        }
+      },
+      "DeploymentStats": {
+        "type": "object",
+        "description": "The Current deployment page.",
+        "required": [
+          "measuredAt",
+          "release",
+          "server",
+          "disk",
+          "activity",
+          "series"
+        ],
+        "properties": {
+          "activity": {
+            "$ref": "#/components/schemas/DeploymentActivity"
+          },
+          "disk": {
+            "$ref": "#/components/schemas/DeploymentDisk"
+          },
+          "measuredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the current numbers were read: up to 5 seconds before the answer."
+          },
+          "release": {
+            "$ref": "#/components/schemas/DeploymentRelease"
+          },
+          "series": {
+            "$ref": "#/components/schemas/DeploymentSeries"
+          },
+          "server": {
+            "$ref": "#/components/schemas/DeploymentServer"
+          }
+        }
       },
       "EmptyData": {
         "type": "object",
@@ -15251,6 +16262,7 @@
           "displayName",
           "jobTitle",
           "department",
+          "photo",
           "reportCount"
         ],
         "properties": {
@@ -15275,6 +16287,17 @@
               "null"
             ],
             "example": "Analyst"
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonPhoto",
+                "description": "Their profile photo; `null` without one, when clients show their initials."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reportCount": {
             "type": "integer",
@@ -15395,6 +16418,26 @@
           "usable": {
             "type": "boolean",
             "description": "Whether the link still works: false once it has expired, its sender was deactivated, or its\nsender no longer holds a role that may send it (an admin link from someone no longer an\nowner)."
+          }
+        }
+      },
+      "PersonPhoto": {
+        "type": "object",
+        "description": "A person's profile photo, square, cropped from the centre: paths under the server's origin.\nA new photo has new paths, so clients may keep each as long as they like.",
+        "required": [
+          "thumb",
+          "large"
+        ],
+        "properties": {
+          "large": {
+            "type": "string",
+            "description": "Up to 512 × 512 px (smaller when the photo was), for the profile.",
+            "example": "/api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/large"
+          },
+          "thumb": {
+            "type": "string",
+            "description": "128 × 128 px, for lists and small avatars.",
+            "example": "/api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/thumb"
           }
         }
       },
@@ -15635,6 +16678,7 @@
           "reactions",
           "commentCount",
           "seenCount",
+          "recentlySeenBy",
           "viewer"
         ],
         "properties": {
@@ -15707,7 +16751,14 @@
             ]
           },
           "reactions": {
-            "$ref": "#/components/schemas/ReactionSummary"
+            "$ref": "#/components/schemas/PostReactionSummary"
+          },
+          "recentlySeenBy": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            },
+            "description": "The last people to see it: at most 3, newest first, as \"Seen by\" lists them. Empty\nunless `viewer.canSeeSeenBy`; never the author."
           },
           "seenCount": {
             "type": "integer",
@@ -15759,6 +16810,29 @@
             "format": "uuid"
           }
         }
+      },
+      "PostReactionSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ReactionSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "recent"
+            ],
+            "properties": {
+              "recent": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UserSummary"
+                },
+                "description": "The last people to react: at most 3, newest first, whatever their reaction, as \"Who\nreacted\" lists them (changing one's reaction counts as reacting again)."
+              }
+            }
+          }
+        ],
+        "description": "A post's reactions: the counts, and the last people to react."
       },
       "PostResult": {
         "type": "object",
@@ -16051,7 +17125,8 @@
           "commentId",
           "groupId",
           "counts",
-          "total"
+          "total",
+          "recent"
         ],
         "properties": {
           "commentId": {
@@ -16072,6 +17147,16 @@
           "postId": {
             "type": "string",
             "format": "uuid"
+          },
+          "recent": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            },
+            "description": "A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);\n`null` for a comment's reactions."
           },
           "total": {
             "type": "integer",
@@ -17277,9 +18362,17 @@
           "body"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "description": "Up to 10 of the caller's unattached uploads (`POST /uploads`), in display order, with\ndescriptions for images. They can't be changed once sent.",
+            "maxItems": 10
+          },
           "body": {
             "type": "string",
-            "description": "Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. Only posts place images in\ntheir text: an image block (`![alt text](attachment:<id>)` on a line of its own) is\n`validation_failed` on `body`.",
+            "description": "Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. With attachments it may be\nempty (`''`). Only posts place images in their text: an image block\n(`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.",
             "example": "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
           }
         },
@@ -17423,6 +18516,21 @@
             "type": "string",
             "format": "uuid",
             "description": "One of the caller's uploads (`POST /uploads`) that no post has: a JPEG, PNG, GIF or WebP\nwhose longest side is at least 96 px."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetPhotoRequest": {
+        "type": "object",
+        "description": "`PUT /users/me/photo`.",
+        "required": [
+          "uploadId"
+        ],
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "One of the caller's uploads (`POST /uploads`) that no post has: a JPEG, PNG, GIF or WebP\nat least 128 px on each side."
           }
         },
         "additionalProperties": false
@@ -17715,7 +18823,8 @@
           "timeZone",
           "orgRole",
           "status",
-          "createdAt"
+          "createdAt",
+          "photo"
         ],
         "properties": {
           "bio": {
@@ -17763,6 +18872,17 @@
           },
           "orgRole": {
             "$ref": "#/components/schemas/OrgRole"
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonPhoto",
+                "description": "Their profile photo; `null` without one, when clients show their initials."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pronouns": {
             "type": [
@@ -17858,7 +18978,8 @@
           "id",
           "displayName",
           "jobTitle",
-          "department"
+          "department",
+          "photo"
         ],
         "properties": {
           "department": {
@@ -17882,6 +19003,17 @@
               "null"
             ],
             "example": "Analyst"
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonPhoto",
+                "description": "Their profile photo; `null` without one, when clients show their initials."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -17955,7 +19087,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "beacon_session",
-        "description": "The web app's HttpOnly session cookie. Unsafe requests (POST, PUT, PATCH, DELETE) must also send `X-Beacon-Client: web`."
+        "description": "The web app's HttpOnly session cookie: `beacon_session` over plain HTTP, `__Host-beacon_session` over HTTPS (only that name counts there). Unsafe requests (POST, PUT, PATCH, DELETE) must also send `X-Beacon-Client: web`."
       }
     }
   },
@@ -18050,7 +19182,7 @@
     },
     {
       "name": "admin",
-      "description": "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy, deleting and restoring, and required groups), the organisation's name and logo, and the audit log, for owners and admins, and sample data, for owners."
+      "description": "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy, deleting and restoring, and required groups), the organisation's name and logo, the audit log, and the current deployment's numbers, for owners and admins, and sample data, for owners."
     }
   ]
 }

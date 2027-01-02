@@ -26,6 +26,7 @@ use crate::groups::{self, GroupRole};
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::invites::{self, CreateInviteResponse, InviteRole};
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::users::{self, OrgRole, UserStatus, UserSummary};
 use crate::{AppState, policy, required_groups};
 
@@ -55,6 +56,10 @@ pub struct AdminPerson {
     pub job_title: Option<String>,
     #[schema(required = true, example = "Engines")]
     pub department: Option<String>,
+    /// Their profile photo; `null` without one. Owners and admins can remove it
+    /// (`DELETE /users/{id}/photo`).
+    #[schema(required = true)]
+    pub photo: Option<PersonPhoto>,
     pub org_role: OrgRole,
     pub status: UserStatus,
     /// When they joined, or for invited people, when they were first invited.
@@ -151,6 +156,8 @@ struct PersonRow {
     display_name: Option<String>,
     job_title: Option<String>,
     department: Option<String>,
+    #[sqlx(rename = "photo_media_id")]
+    photo: Option<PersonPhoto>,
     #[sqlx(try_from = "String")]
     org_role: OrgRole,
     #[sqlx(try_from = "String")]
@@ -171,6 +178,7 @@ struct PersonRow {
     inviter_display_name: Option<String>,
     inviter_job_title: Option<String>,
     inviter_department: Option<String>,
+    inviter_photo: Option<PersonPhoto>,
 }
 
 impl From<PersonRow> for AdminPerson {
@@ -197,6 +205,7 @@ impl From<PersonRow> for AdminPerson {
                     display_name: row.inviter_display_name.unwrap_or_default(),
                     job_title: row.inviter_job_title,
                     department: row.inviter_department,
+                    photo: row.inviter_photo,
                 },
                 created_at,
                 expires_at,
@@ -209,6 +218,7 @@ impl From<PersonRow> for AdminPerson {
             display_name: row.display_name,
             job_title: row.job_title,
             department: row.department,
+            photo: row.photo,
             org_role: row.org_role,
             status: row.status,
             created_at: row.created_at,
@@ -236,7 +246,7 @@ macro_rules! select_people {
         concat!(
             "select u.id, u.email::text as email, nullif(u.display_name, '') as display_name, \
                     u.job_title, u.department, u.org_role, u.status, u.created_at, \
-                    u.deactivated_at, u.is_sample, \
+                    u.deactivated_at, u.is_sample, u.photo_media_id, \
                     (select max(s.last_seen_at) from sessions s where s.user_id = u.id) \
                         as last_active_at, ",
             sort_name!(),
@@ -247,7 +257,8 @@ macro_rules! select_people {
                         as invite_open, \
                     inv.org_role as invite_role, b.org_role as inviter_role, \
                     b.id as inviter_id, b.display_name as inviter_display_name, \
-                    b.job_title as inviter_job_title, b.department as inviter_department \
+                    b.job_title as inviter_job_title, b.department as inviter_department, \
+                    b.photo_media_id as inviter_photo \
              from users u \
              left join lateral ( \
                  select i.id, i.created_at, i.expires_at, i.revoked_at, i.invited_by, i.org_role \

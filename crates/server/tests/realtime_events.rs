@@ -244,19 +244,74 @@ async fn reactions_send_the_counts_without_anyones_own(db: PgPool) {
     let on_comment = socket.event("reactions.changed").await;
 
     let (post_id, group_id) = (id_of(&post), id_of(&group));
-    let expect = |comment: Value, reactions: &[(&str, i64)], total: i64| {
+    let expect = |comment: Value, reactions: &[(&str, i64)], total: i64, recent: Value| {
         json!({
             "postId": post_id, "commentId": comment, "groupId": group_id,
-            "counts": counts(reactions), "total": total,
+            "counts": counts(reactions), "total": total, "recent": recent,
         })
     };
-    assert_eq!(liked, expect(Value::Null, &[("like", 1)], 1));
-    assert_eq!(loved, expect(Value::Null, &[("love", 1)], 1));
-    assert_eq!(removed, expect(Value::Null, &[], 0));
+    // A post's carry its last reactors, as `Post.reactions.recent`; a comment's carry none.
+    let owner_face = json!([post["author"]]);
+    assert_eq!(
+        liked,
+        expect(Value::Null, &[("like", 1)], 1, owner_face.clone())
+    );
+    assert_eq!(loved, expect(Value::Null, &[("love", 1)], 1, owner_face));
+    assert_eq!(removed, expect(Value::Null, &[], 0, json!([])));
     assert_eq!(
         on_comment,
-        expect(comment["id"].clone(), &[("funny", 1)], 1)
+        expect(comment["id"].clone(), &[("funny", 1)], 1, Value::Null)
     );
+}
+
+#[sqlx::test]
+async fn merged_reaction_changes_carry_the_faces_as_they_are_at_delivery(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bea = app.person("Bea", "member").await;
+    let group = app.group(&owner, "Open", "open").await;
+    app.make_member(&group, &ada, "member").await;
+    app.make_member(&group, &bea, "member").await;
+    let post = app.write(&owner, &group, "Hello").await;
+    let server = TestServer::start(&app).await;
+    let mut socket = server.connect(&owner).await;
+    let cursor = socket.expect("ready").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    socket.close().await;
+
+    // Two quick reactions, while the owner is away: replay merges them into one event.
+    ok(
+        &app,
+        ada.put(&post_uri(&post, "/reaction"), json!({"type": "like"})),
+        StatusCode::OK,
+    )
+    .await;
+    let newest = ok(
+        &app,
+        bea.put(&post_uri(&post, "/reaction"), json!({"type": "love"})),
+        StatusCode::OK,
+    )
+    .await;
+    server.caught_up().await;
+    let mut socket = server.connect_after(&owner, Some(&cursor)).await;
+
+    let changed = socket.expect("reactions.changed").await["data"].clone();
+    assert_eq!(changed["total"], 2);
+    let faces: Vec<Value> = changed["recent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|person| person["id"].clone())
+        .collect();
+    assert_eq!(faces, [json!(bea.id), json!(ada.id)], "newest first");
+    assert_eq!(
+        changed["recent"], newest["recent"],
+        "the faces as they are at delivery, as the last answer gave them"
+    );
+    socket.expect("ready").await;
 }
 
 #[sqlx::test]
@@ -552,7 +607,9 @@ async fn closed_and_secret_groups_are_heard_only_by_their_members(db: PgPool) {
         members.event("post.created").await["postId"],
         in_secret["id"]
     );
-    members.event("reactions.changed").await;
+    let reacted = members.event("reactions.changed").await;
+    assert_eq!(reacted["postId"], hidden["id"]);
+    assert_eq!(reacted["recent"], json!([hidden["author"]]));
     members.event("comment.created").await;
     members.event("seen.changed").await;
     assert_eq!(members.event("post.created").await["postId"], in_open["id"]);

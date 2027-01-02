@@ -14,7 +14,7 @@ import {
 const ana: Notification = {
   id: '01900000-0000-7000-8000-000000000002',
   kind: 'comment_reply',
-  actor: { id: 'u-1', displayName: 'Ana Silva', jobTitle: 'Designer', department: null },
+  actor: { id: 'u-1', displayName: 'Ana Silva', jobTitle: 'Designer', department: null, photo: null },
   group: { id: 'g-1', name: 'Marketing', privacy: 'closed' },
   postId: 'p-1',
   commentId: 'c-9',

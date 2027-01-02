@@ -10,7 +10,6 @@ import AlertTriangleIcon from '@react-spectrum/s2/icons/AlertTriangle';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQueryClient} from '@tanstack/react-query';
 import {useId, useMemo, useRef, useState} from 'react';
-import {Initials} from '../app/Initials';
 import {DraftEditor} from '../composer';
 import {
   discardUnsentPost,
@@ -20,6 +19,7 @@ import {
   type UnsentVersion
 } from '../lib/unsent';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {PersonAvatar} from '../ui/PersonAvatar';
 import {BeaconMarkdown} from './BeaconMarkdown';
 import {UnsentPollPreview} from './engagement/poll/UnsentPollPreview';
 import {PostMedia} from './media/PostMedia';
@@ -103,7 +103,11 @@ export function UnsentPostCard({
       data-unsent-id={unsent.id}
       className={card}>
       <div className={header}>
-        <Initials name={unsent.author.displayName} id={unsent.author.id} />
+        <PersonAvatar
+          name={unsent.author.displayName}
+          id={unsent.author.id}
+          photo={unsent.author.photo}
+        />
         <div className={byline}>
           <Byline id={titleId} author={unsent.author} group={unsent.group} showGroup={showGroup} />
           <div id={statusId} className={metaRow}>

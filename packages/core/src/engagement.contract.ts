@@ -25,6 +25,7 @@ export type EngagementMatchesTheContract = [
   // `counts` is a record of every reaction type; the contract spells out the seven fields.
   Expect<Same<Engagement.ReactionSummary['counts'], Schemas['ReactionCounts']>>,
   Expect<Same<Engagement.ReactionSummary, Schemas['ReactionSummary']>>,
+  Expect<Same<Engagement.PostReactionSummary, Schemas['PostReactionSummary']>>,
   Expect<Same<Engagement.SetReactionRequest, Schemas['SetReactionRequest']>>,
   Expect<Same<Engagement.Reactor, Schemas['Reactor']>>,
   Expect<Same<Engagement.ReactorsPage, Schemas['ReactorsPage']>>,

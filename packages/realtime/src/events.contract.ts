@@ -39,9 +39,13 @@ export type RealtimeMatchesTheContract = [
   Expect<Same<Schemas['GroupRole'], Events.GroupRole>>,
   Expect<Same<Schemas['AnnouncementEndReason'], Events.AnnouncementEndReason>>,
   Expect<Same<Schemas['NotificationKind'], Events.NotificationKind>>,
+  Expect<Same<Schemas['PersonPhoto'], Events.PersonPhoto>>,
   Expect<Same<Schemas['UserSummary'], Events.UserSummary>>,
   Expect<Same<Schemas['ChatRole'], Events.ChatRole>>,
   Expect<Same<Schemas['ConversationMessage'], Events.ConversationMessage>>,
+  Expect<Same<Schemas['Attachment'], Events.Attachment>>,
+  Expect<Same<Schemas['AttachmentKind'], Events.AttachmentKind>>,
+  Expect<Same<Schemas['MediaUrls'], Events.MediaUrls>>,
   // Every event type is listed in REALTIME_EVENT_TYPES.
   Expect<Same<(typeof Events.REALTIME_EVENT_TYPES)[number], Events.RealtimeEventType>>,
 ];

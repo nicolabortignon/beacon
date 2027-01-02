@@ -25,6 +25,13 @@ pub enum MediaError {
         megapixels: u64,
         max_megapixels: u64,
     },
+    /// Shorter than allowed on a side: a profile photo, which is never scaled up.
+    #[error("Choose a photo at least {min_side} pixels wide and tall.")]
+    TooSmall {
+        width: u32,
+        height: u32,
+        min_side: u32,
+    },
     /// Processing went past the caller's deadline.
     #[error("This image takes too long to process. Try a smaller one.")]
     TooSlow,

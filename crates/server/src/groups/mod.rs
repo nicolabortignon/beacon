@@ -952,9 +952,11 @@ where
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`privacy_widening` or `company_group`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn update(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
     ApiJson(update): ApiJson<GroupUpdate>,
@@ -995,6 +997,9 @@ pub(crate) async fn update(
     .filter_map(|(field, changed)| changed.then_some(field))
     .collect();
     if !changed.is_empty() {
+        state
+            .rate_limiter()
+            .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
         sqlx::query(
             "update groups set name = $2, description = $3, privacy = $4, posting = $5, \
                     updated_at = now() \
@@ -1050,13 +1055,15 @@ pub(crate) async fn update(
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`company_group`, or `required_group`: the group is required.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn archive(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<Group>, ApiError> {
-    set_archived(auth, &id, true).await
+    set_archived(&state, auth, &id, true).await
 }
 
 /// Unarchive a group
@@ -1075,16 +1082,32 @@ pub(crate) async fn archive(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn unarchive(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<Group>, ApiError> {
-    set_archived(auth, &id, false).await
+    set_archived(&state, auth, &id, false).await
 }
 
-async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json<Group>, ApiError> {
+/// Counts a change to a group's members (joining, asking and cancelling, leaving, deciding
+/// requests, adding and removing people, changing roles) against the caller's
+/// [`Limit::Membership`]. Called once the change is allowed and the request is sound.
+pub(crate) fn limit_membership(state: &AppState, auth: &AuthSession) -> Result<(), ApiError> {
+    state
+        .rate_limiter()
+        .check(&[(Limit::Membership, rate_limit::user_key(auth.user.id))])
+}
+
+async fn set_archived(
+    state: &AppState,
+    auth: AuthSession,
+    id: &str,
+    archive: bool,
+) -> Result<Json<Group>, ApiError> {
     let mut tx = auth.db.begin().await?;
     let (current, facts, _) = lock_visible(&mut tx, &auth, id).await?;
     // Organisation owners and admins archive as oversight, so their role counts as it is now,
@@ -1104,6 +1127,9 @@ async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json
         policy::unarchive(&facts, &actor)?;
     }
     if facts.archived != archive {
+        state
+            .rate_limiter()
+            .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
         sqlx::query(
             "update groups set archived_at = case when $2 then now() end, updated_at = now() \
              where id = $1",

@@ -10,7 +10,7 @@ import {
   type DirectoryState,
 } from './directory';
 
-const person = (id: string, displayName = `Person ${id}`): UserSummary => ({ id, displayName, jobTitle: null, department: null });
+const person = (id: string, displayName = `Person ${id}`): UserSummary => ({ id, displayName, jobTitle: null, department: null, photo: null });
 const run = (actions: DirectoryAction[], from: DirectoryState = initialDirectoryState) => actions.reduce(directoryReducer, from);
 
 /** First page of everyone loaded, with more to come. */

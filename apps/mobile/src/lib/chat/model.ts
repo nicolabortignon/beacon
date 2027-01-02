@@ -11,8 +11,16 @@ import {
   type ConversationMessage,
   type ConversationMessagePreview,
   type ConversationMessagesPage,
+  type UserSummary,
 } from '@beacon/core';
-import type { AvatarGroupPerson, ChatMessage, ChatMessageDeletion, ChatMessageStatus } from '@beacon/ui-native';
+import type { AvatarGroupPerson, AvatarPhoto, ChatMessage, ChatMessageDeletion, ChatMessageStatus } from '@beacon/ui-native';
+import type { PhotoSource } from '../media/urls';
+
+/**
+ * The largest avatar chat shows, in points (a one-to-one's row; the thread's and its header's are
+ * 32 and a group's 20), for the variant of people's photos: the 128 px `thumb` suits them all.
+ */
+const CHAT_AVATAR_PT = 40;
 
 /** IDs are UUIDv7s, the same length in lowercase hex, so they sort in time order as text. */
 export function isNewerId(a: string, b: string | null | undefined): boolean {
@@ -26,6 +34,8 @@ export interface ConversationRow {
   readonly name: string;
   /** A one-to-one's other person, whose initials take their colour; undefined for a group. */
   readonly avatarId: string | undefined;
+  /** A one-to-one's other person's photo, over their initials (null without one); undefined for a group. */
+  readonly avatarPhoto: AvatarPhoto | null | undefined;
   /**
    * A group's other members as the server lists them (up to 5, those there longest first), whose
    * avatars the row overlaps; undefined for a one-to-one.
@@ -45,14 +55,42 @@ export interface ConversationRow {
   readonly unreadCount: number;
 }
 
-export function conversationRow(conversation: Conversation, myId: string | null): ConversationRow {
+/** Who a conversation's avatar shows: the fields of `ConversationRow` that the kit's `ConversationAvatar` takes. */
+export type ConversationAvatarFields = Pick<ConversationRow, 'avatarId' | 'avatarPhoto' | 'members' | 'memberCount'>;
+
+/**
+ * Who a conversation's avatar shows, in the list and the thread's header: a one-to-one's other
+ * person, for their colour and photo; a group's listed members (up to 5, those there longest first,
+ * never the reader) and its size, for the overlapping avatars and their "+N". `photoSource` loads
+ * people's photos (the app's `usePhotoSource`); without it, initials.
+ */
+export function conversationAvatar(conversation: Conversation, photoSource?: PhotoSource): ConversationAvatarFields {
   const isGroup = conversation.kind === 'group';
+  const photo = (user: UserSummary | undefined) => photoSource?.(user?.photo, CHAT_AVATAR_PT) ?? null;
+  return {
+    avatarId: isGroup ? undefined : conversation.members[0]?.user.id,
+    avatarPhoto: isGroup ? undefined : photo(conversation.members[0]?.user),
+    members: isGroup ? conversation.members.map(({ user }) => ({ id: user.id, name: user.displayName, photo: photo(user) })) : undefined,
+    memberCount: isGroup ? conversation.memberCount : undefined,
+  };
+}
+
+/**
+ * The widest the thread's header title (its avatar and name) may be: the window less the back
+ * button and "More actions" on both sides, as iOS centres the title between them (each a touch
+ * target, `touchTarget`, with the header's `inset`), so a long name ends in "…" instead of running
+ * under them.
+ */
+export function headerTitleMaxWidth(windowWidth: number, touchTarget: number, inset: number): number {
+  return Math.max(0, windowWidth - 2 * (touchTarget + inset));
+}
+
+/** `photoSource` loads people's photos (the app's `usePhotoSource`); without it, rows show initials. */
+export function conversationRow(conversation: Conversation, myId: string | null, photoSource?: PhotoSource): ConversationRow {
   return {
     id: conversation.id,
     name: conversationTitle(conversation),
-    avatarId: isGroup ? undefined : conversation.members[0]?.user.id,
-    members: isGroup ? conversation.members.map(({ user }) => ({ id: user.id, name: user.displayName })) : undefined,
-    memberCount: isGroup ? conversation.memberCount : undefined,
+    ...conversationAvatar(conversation, photoSource),
     excerpt: previewText(conversation, myId),
     lastMessageDeletion: lastMessageDeletion(conversation),
     lastActivityAt: conversation.lastActivityAt,
@@ -84,30 +122,34 @@ export function messageText(body: string): string {
 }
 
 // Each message is converted (and its Markdown parsed) once, not on every render, so rows already
-// shown keep the same object and aren't drawn again when a message arrives.
-const converted = new WeakMap<object, { readonly myId: string | null; readonly message: ChatMessage }>();
+// shown keep the same object and aren't drawn again when a message arrives. Again for another
+// reader, or another session's photos (a new token).
+const converted = new WeakMap<object, { readonly myId: string | null; readonly photoSource: PhotoSource | undefined; readonly message: ChatMessage }>();
 
-function once(source: object, myId: string | null, convert: () => ChatMessage): ChatMessage {
+function once(source: object, myId: string | null, photoSource: PhotoSource | undefined, convert: () => ChatMessage): ChatMessage {
   const known = converted.get(source);
-  if (known !== undefined && known.myId === myId) return known.message;
+  if (known !== undefined && known.myId === myId && known.photoSource === photoSource) return known.message;
   const message = convert();
-  converted.set(source, { myId, message });
+  converted.set(source, { myId, photoSource, message });
   return message;
 }
 
 /**
  * A server message as the thread takes it. The reader's own are `sent`. A deleted one says how, for
- * its tombstone, and has no text.
+ * its tombstone, and has no text. Someone else's carries their photo, for the avatar beside it, when
+ * `photoSource` can load it.
  */
-export function toChatMessage(message: ConversationMessage, myId: string | null): ChatMessage {
-  return once(message, myId, () => {
+export function toChatMessage(message: ConversationMessage, myId: string | null, photoSource?: PhotoSource): ChatMessage {
+  return once(message, myId, photoSource, () => {
     const isOwn = message.author.id === myId;
     const { deletedAt, removedByModerator } = message;
     const isDeleted = deletedAt !== null || removedByModerator;
+    const authorPhoto = isOwn ? null : (photoSource?.(message.author.photo, CHAT_AVATAR_PT) ?? null);
     return {
       id: message.id,
       authorId: message.author.id,
       authorName: message.author.displayName,
+      ...(authorPhoto !== null ? { authorPhoto } : {}),
       text: isDeleted ? '' : messageText(message.body),
       sentAt: message.createdAt,
       isOwn,
@@ -140,12 +182,14 @@ export function threadMessages(
   messages: readonly ConversationMessage[],
   pending: readonly PendingChatMessage[],
   reader: Reader | null,
+  photoSource?: PhotoSource,
 ): ChatMessage[] {
   const myId = reader?.id ?? null;
-  const shown = messages.map((message) => toChatMessage(message, myId));
+  const shown = messages.map((message) => toChatMessage(message, myId, photoSource));
   for (const entry of pending) {
     shown.push(
-      once(entry, myId, () => ({
+      // The reader's own: no avatar, so no photo.
+      once(entry, myId, undefined, () => ({
         id: entry.localId,
         authorId: myId ?? '',
         authorName: reader?.displayName ?? '',

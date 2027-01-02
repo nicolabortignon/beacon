@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApiClient, type ApiFetch } from './api';
 import { parseSearchResults, search, searchTypeParam, suggestsNothing, typeahead } from './searchApi';
 
-const summary = { id: 'u1', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: null };
+const summary = { id: 'u1', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: null, photo: null };
 const groupSummary = {
   id: 'g1',
   name: 'Engines',

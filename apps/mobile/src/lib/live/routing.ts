@@ -4,8 +4,10 @@
 // Counts are set in place; anything else is fetched again, by the screens showing it. Pure apart from
 // the injected client and API, so it can be unit-tested in Node.
 
+import type { UserSummary } from '@beacon/core';
 import type { RealtimeClient, ReactionCounts } from '@beacon/realtime';
 import type { ApiClient } from '../api';
+import { parseFaces } from '../engagementApi';
 import { getPost, listMyGroups } from '../groupsApi';
 import { notificationsStore } from '../notifications';
 import { ownSettings as appOwnSettings, type OwnSettings } from '../postSettings';
@@ -213,9 +215,10 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
     });
   }
 
-  function setReactions(postId: string, commentId: string | null, counts: ReactionCounts, total: number) {
+  /** `recent`, a post's last reactors, replaces its faces; undefined leaves them as they are. */
+  function setReactions(postId: string, commentId: string | null, counts: ReactionCounts, total: number, recent: readonly UserSummary[] | undefined) {
     const apply = () => {
-      if (commentId === null) setCounts(postId, { reactions: { counts, total } });
+      if (commentId === null) setCounts(postId, { reactions: recent === undefined ? { counts, total } : { counts, total, recent } });
       else signals.emit({ type: 'comment-reactions', postId, commentId, counts, total });
     };
     const key = commentId === null ? localChangeKeys.reaction('post', postId) : localChangeKeys.reaction('comment', commentId);
@@ -255,11 +258,21 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
       signals.emit({ type: 'comment-deleted', postId, commentId, removedByModerator: removedByModerator === true });
     }),
 
-    client.on('reactions.changed', ({ postId, commentId, counts, total }) => setReactions(postId, commentId, counts, total)),
+    client.on('reactions.changed', ({ postId, commentId, counts, total, recent }) =>
+      // Events aren't checked on their way in: the faces are read as a post's are. A server from
+      // before faces sends none, and a comment's are null: the faces shown stay as they are.
+      setReactions(postId, commentId, counts, total, Array.isArray(recent) ? parseFaces(recent) : undefined),
+    ),
 
     client.on('poll.changed', ({ postId, options: votes, voterCount, closedAt }) => setCounts(postId, { poll: { options: votes, voterCount, closedAt } })),
 
-    client.on('seen.changed', ({ postId, seenCount }) => setCounts(postId, { seenCount })),
+    client.on('seen.changed', ({ postId, seenCount }) => {
+      setCounts(postId, { seenCount });
+      // The faces beside "Seen by" aren't in the event, which reaches everyone who can read the post:
+      // a screen showing them to a reader who may see who (the author, the group's admins and
+      // moderators) fetches the post, spread and gathered as for an edit.
+      if (holders.isHeldSeeingWho(postId)) refreshPost(postId);
+    }),
 
     client.on('membership.changed', ({ groupId, role }) => {
       if (myGroups instanceof Set) updateMyGroups(myGroups, groupId, role);

@@ -37,6 +37,7 @@ use crate::engagement::{self, CommentLock, PostTarget, ReactionSummary};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::notifications::{self, NewComment};
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy::{self, sql_comment_listed};
 use crate::post_settings;
 use crate::posts;
@@ -192,6 +193,7 @@ struct CommentRow {
     author_display_name: String,
     author_job_title: Option<String>,
     author_department: Option<String>,
+    author_photo: Option<PersonPhoto>,
     reply_count: i64,
     /// A tombstone: a moderator removed it.
     removed_by_moderator: bool,
@@ -207,6 +209,7 @@ macro_rules! select_comments {
             "select c.id, c.post_id, c.parent_id, c.body, c.created_at, c.edited_at, \
                     c.author_id, a.display_name as author_display_name, \
                     a.job_title as author_job_title, a.department as author_department, \
+                    a.photo_media_id as author_photo, \
                     (select count(*) from comments r where r.parent_id = c.id and ",
             sql_comment_listed!("r"),
             ") as reply_count, \
@@ -264,6 +267,7 @@ async fn present<'e>(
                     display_name: row.author_display_name,
                     job_title: row.author_job_title,
                     department: row.author_department,
+                    photo: row.author_photo,
                 },
                 body,
                 created_at: row.created_at,
@@ -714,6 +718,7 @@ pub(crate) async fn replies(
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`group_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn update(
@@ -736,6 +741,9 @@ pub(crate) async fn update(
         .await?;
     let (body, extracted) = checked?;
     if body != current.body {
+        state
+            .rate_limiter()
+            .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
         sqlx::query(
             "insert into comment_revisions (id, comment_id, body, edited_by) \
              values ($1, $2, $3, $4)",
@@ -792,6 +800,7 @@ pub(crate) async fn update(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn delete(
@@ -810,6 +819,15 @@ pub(crate) async fn delete(
             )?)
         })
         .await?;
+    // Taking down someone else's comment is moderation, and counts as moderation does.
+    let limit = if comment.by(&auth.user) {
+        Limit::Edit
+    } else {
+        Limit::Moderate
+    };
+    state
+        .rate_limiter()
+        .check(&[(limit, rate_limit::user_key(auth.user.id))])?;
     delete_for_everyone(
         &mut tx,
         Deletion {

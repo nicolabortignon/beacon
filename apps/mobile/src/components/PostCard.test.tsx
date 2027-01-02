@@ -58,7 +58,7 @@ function post(body: string, attachments: Attachment[] = [attachmentFixture(A), a
   return {
     id: '01900000-0000-7000-8000-000000000001',
     group: { id: 'g-1', name: 'Design', privacy: 'open' },
-    author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+    author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null },
     body,
     createdAt: '2026-12-31T09:00:00Z',
     editedAt: null,

@@ -22,13 +22,14 @@ use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content::{self, Extracted, PlacedImage};
-use crate::engagement::{self, Poll, PollInput, PostTarget, ReactionSummary};
+use crate::engagement::{self, Poll, PollInput, PostReactionSummary, PostTarget};
 use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::link_previews;
 use crate::media::attach::{self, Wanted};
 use crate::media::{Attachment, AttachmentInput, AttachmentKind, LinkPreview};
 use crate::notifications;
+use crate::photos::PersonPhoto;
 use crate::policy::{self, Actor, GroupFacts};
 use crate::polls;
 use crate::post_settings::{self, PostSettings};
@@ -101,11 +102,14 @@ pub struct Post {
     /// The post's poll, whose question is the body, or `null`.
     #[schema(required = true)]
     pub poll: Option<Poll>,
-    pub reactions: ReactionSummary,
+    pub reactions: PostReactionSummary,
     /// Visible comments, replies included.
     pub comment_count: i64,
     /// People other than the author who have seen the post, each counted once.
     pub seen_count: i64,
+    /// The last people to see it: at most 3, newest first, as "Seen by" lists them. Empty
+    /// unless `viewer.canSeeSeenBy`; never the author.
+    pub recently_seen_by: Vec<UserSummary>,
     pub viewer: PostViewer,
 }
 
@@ -115,9 +119,10 @@ pub(crate) struct PostExtras {
     pub attachments: Vec<Attachment>,
     pub link_preview: Option<LinkPreview>,
     pub poll: Option<Poll>,
-    pub reactions: ReactionSummary,
+    pub reactions: PostReactionSummary,
     pub comment_count: i64,
     pub seen_count: i64,
+    pub recently_seen_by: Vec<UserSummary>,
     pub can_comment: bool,
     pub can_react: bool,
     pub can_see_seen_by: bool,
@@ -126,8 +131,9 @@ pub(crate) struct PostExtras {
 }
 
 /// The one source of placeholders: what a post carries before [`load_extras`] fills in what it
-/// has. No attachments, link preview or poll, no reactions, comments or views, and none of the
-/// new permissions. Each track's batch loaders in [`load_extras`] fill in its own fields.
+/// has. No attachments, link preview or poll, no reactions, comments or views (and so no
+/// faces), and none of the new permissions. Each track's batch loaders in [`load_extras`] fill
+/// in its own fields.
 pub(crate) fn placeholder_extras() -> PostExtras {
     PostExtras {
         // Media: track A4b.
@@ -135,9 +141,10 @@ pub(crate) fn placeholder_extras() -> PostExtras {
         link_preview: None,
         // Engagement: track A4a.
         poll: None,
-        reactions: ReactionSummary::default(),
+        reactions: PostReactionSummary::default(),
         comment_count: 0,
         seen_count: 0,
+        recently_seen_by: Vec::new(),
         can_comment: false,
         can_react: false,
         can_see_seen_by: false,
@@ -161,6 +168,7 @@ pub(crate) struct PostRow {
     author_display_name: String,
     author_job_title: Option<String>,
     author_department: Option<String>,
+    author_photo: Option<PersonPhoto>,
     group_id: Uuid,
     group_name: String,
     #[sqlx(try_from = "String")]
@@ -185,7 +193,8 @@ macro_rules! select_posts {
         "select p.id, p.body, p.created_at, p.edited_at, p.pinned_at, \
                 p.deleted_at is not null as deleted, p.removed_by_moderator, p.author_id, \
                 a.display_name as author_display_name, a.job_title as author_job_title, \
-                a.department as author_department, g.id as group_id, g.name as group_name, \
+                a.department as author_department, a.photo_media_id as author_photo, \
+                g.id as group_id, g.name as group_name, \
                 g.privacy as group_privacy, g.posting as group_posting, \
                 g.is_company as group_is_company, g.archived_at is not null as group_archived, \
                 g.deleted_at is not null as group_deleted, vm.role as viewer_role, \
@@ -267,6 +276,7 @@ impl PostRow {
                 display_name: self.author_display_name,
                 job_title: self.author_job_title,
                 department: self.author_department,
+                photo: self.author_photo,
             },
             body: self.body,
             created_at: self.created_at,
@@ -279,6 +289,7 @@ impl PostRow {
             reactions: extras.reactions,
             comment_count: extras.comment_count,
             seen_count: extras.seen_count,
+            recently_seen_by: extras.recently_seen_by,
         })
     }
 }
@@ -348,6 +359,7 @@ async fn load_extras(
             extras.reactions = engagement.reactions;
             extras.comment_count = engagement.comment_count;
             extras.seen_count = engagement.seen_count;
+            extras.recently_seen_by = engagement.recently_seen_by;
             extras.can_comment = engagement.can_comment;
             extras.can_react = engagement.can_react;
             extras.can_see_seen_by = engagement.can_see_seen_by;
@@ -477,7 +489,7 @@ const NOTHING_TO_CHANGE: &str = "Change the body, the attachments or the link pr
 
 /// Everything the checks of a request refused, in one answer: each `validation_failed`'s field
 /// errors, in order, or else the first refusal that isn't about fields.
-fn one_answer(refusals: impl IntoIterator<Item = ApiError>) -> ApiError {
+pub(crate) fn one_answer(refusals: impl IntoIterator<Item = ApiError>) -> ApiError {
     let mut errors = Vec::new();
     for refusal in refusals {
         match refusal {
@@ -1400,6 +1412,7 @@ async fn check_new_attachments(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn delete(
@@ -1418,6 +1431,15 @@ pub(crate) async fn delete(
     })
     .await?;
     let is_author = post.author_id == auth.user.id;
+    // Taking down someone else's post is moderation, and counts as moderation does.
+    let limit = if is_author {
+        Limit::Edit
+    } else {
+        Limit::Moderate
+    };
+    state
+        .rate_limiter()
+        .check(&[(limit, rate_limit::user_key(auth.user.id))])?;
     delete_for_everyone(
         &mut tx,
         Deletion {
@@ -1514,6 +1536,7 @@ pub(crate) async fn delete_for_everyone(
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`pin_limit`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn pin(
@@ -1539,6 +1562,7 @@ pub(crate) async fn pin(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn unpin(
@@ -1574,6 +1598,9 @@ async fn set_pinned(
             .await?;
             policy::pin_limit(pinned)?;
         }
+        state
+            .rate_limiter()
+            .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
         sqlx::query(
             "update posts set pinned_at = case when $2 then now() end, \
                     pinned_by = case when $2 then $3 end \

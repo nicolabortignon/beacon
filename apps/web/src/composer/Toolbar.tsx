@@ -7,7 +7,12 @@ import {
   REMOVE_LIST_COMMAND
 } from '@lexical/list';
 import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
-import {$createQuoteNode, $isQuoteNode} from '@lexical/rich-text';
+import {
+  $createHeadingNode,
+  $createQuoteNode,
+  $isHeadingNode,
+  $isQuoteNode
+} from '@lexical/rich-text';
 import {$setBlocksType} from '@lexical/selection';
 import {$findMatchingParent} from '@lexical/utils';
 import {
@@ -17,6 +22,8 @@ import {
   DialogTrigger,
   Divider,
   Form,
+  Picker,
+  PickerItem,
   Popover,
   TextField,
   ToggleButton,
@@ -47,7 +54,7 @@ import {
   SELECTION_CHANGE_COMMAND,
   type TextFormatType
 } from 'lexical';
-import {type FormEvent, type ReactNode, useCallback, useEffect, useState} from 'react';
+import {type FormEvent, type Key, type ReactNode, useCallback, useEffect, useState} from 'react';
 import {Toolbar as AriaToolbar} from 'react-aria-components';
 import {shortcut, toolbar} from './frame';
 import {CodeBlockIcon, QuoteIcon} from './icons';
@@ -68,7 +75,23 @@ export function refocus(editor: LexicalEditor) {
   editor.getRootElement()?.focus({preventScroll: true});
 }
 
-type Block = 'paragraph' | 'bullet' | 'number' | 'quote' | 'code' | 'other';
+/** Headings 1 to 3: Beacon Markdown renders 4 to 6 as 3, so the editor offers no more. */
+const HEADINGS = ['h1', 'h2', 'h3'] as const;
+type HeadingTag = (typeof HEADINGS)[number];
+
+type Block = 'paragraph' | HeadingTag | 'bullet' | 'number' | 'quote' | 'code' | 'other';
+
+/** The text styles the toolbar's picker offers, in order: a paragraph and headings 1 to 3. */
+const TEXT_STYLES: ReadonlyArray<{id: 'paragraph' | HeadingTag; name: string}> = [
+  {id: 'paragraph', name: 'Paragraph'},
+  {id: 'h1', name: 'Heading 1'},
+  {id: 'h2', name: 'Heading 2'},
+  {id: 'h3', name: 'Heading 3'}
+];
+
+function isHeadingTag(value: unknown): value is HeadingTag {
+  return (HEADINGS as readonly unknown[]).includes(value);
+}
 
 interface ToolbarState {
   formats: Record<'bold' | 'italic' | 'strikethrough' | 'code', boolean>;
@@ -87,6 +110,11 @@ function $blockOf(node: LexicalNode): Block {
   if (list && $isListNode(list)) return list.getListType() === 'number' ? 'number' : 'bullet';
   if ($findMatchingParent(node, $isQuoteNode)) return 'quote';
   if ($findMatchingParent(node, $isCodeNode)) return 'code';
+  const heading = $findMatchingParent(node, $isHeadingNode);
+  if (heading && $isHeadingNode(heading)) {
+    const tag = heading.getTag();
+    return isHeadingTag(tag) ? tag : 'h3';
+  }
   const top = node.getTopLevelElement();
   return top === null || top.getType() === 'paragraph' ? 'paragraph' : 'other';
 }
@@ -180,8 +208,38 @@ export function Toolbar() {
     refocus(editor);
   };
 
+  const setTextStyle = (key: Key | null) => {
+    if (key !== 'paragraph' && !isHeadingTag(key)) return;
+    editor.update(() => {
+      const selection = $getSelection();
+      if (!$isRangeSelection(selection)) return;
+      $setBlocksType(selection, () =>
+        key === 'paragraph' ? $createParagraphNode() : $createHeadingNode(key)
+      );
+    });
+    // The picker's popover gives focus back to its button as it closes: back to the text after.
+    requestAnimationFrame(() => refocus(editor));
+  };
+
+  // The picker names the current style; lists, quotes and code blocks aren't one of them.
+  const textStyle = state.block === 'paragraph' || isHeadingTag(state.block) ? state.block : null;
+
   return (
     <AriaToolbar aria-label="Formatting" className={toolbar}>
+      <Picker
+        aria-label="Text style"
+        placeholder="Text style"
+        size="S"
+        isQuiet
+        items={TEXT_STYLES}
+        selectedKey={textStyle}
+        onSelectionChange={setTextStyle}
+        styles={style({width: 128, flexShrink: 0})}>
+        {item => <PickerItem id={item.id}>{item.name}</PickerItem>}
+      </Picker>
+      <span className={style({display: 'flex', height: 20, marginX: 4})}>
+        <Divider orientation="vertical" size="S" />
+      </span>
       <FormatButton
         label="Bold"
         keys={shortcut('B')}

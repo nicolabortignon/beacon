@@ -1,5 +1,5 @@
 import { GROUP_LIMITS, type UserSummary } from '@beacon/core';
-import { Avatar, InlineAlert, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, Text, useTheme } from '@beacon/ui-native';
+import { InlineAlert, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, Text, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { AccessibilityInfo, FlatList, Pressable, View } from 'react-native';
@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { HeaderButton } from '@/components/HeaderButton';
 import { Icon } from '@/components/Icon';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { listUsers } from '@/lib/accountsApi';
 import { SEARCH_DEBOUNCE_MS, canLoadMore, directoryReducer, initialDirectoryState, normalizeQuery, type DirectoryRequest } from '@/lib/directory';
 import { addMembers } from '@/lib/groupsApi';
@@ -184,7 +185,7 @@ function ChoosablePerson({ person, chosen, disabled, onPress }: { person: UserSu
     >
       {/* Disabled (the limit is reached): Spectrum's disabled colours, and its disabled opacity for the avatar. */}
       <View style={{ opacity: disabled ? theme.opacity.disabled : 1 }}>
-        <Avatar name={person.displayName} id={person.id} size={44} />
+        <PersonAvatar person={person} size={44} />
       </View>
       <View style={{ flex: 1, gap: spacing[50] }}>
         <Text variant="titleSm" tone={disabled ? 'disabled' : 'default'}>

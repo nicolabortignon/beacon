@@ -68,6 +68,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/deployment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current deployment
+         * @description What's running (version, commit, when it started and was deployed), what the server uses
+         *     (memory, CPU, threads, connections), what's stored (the database, media, the media volume's
+         *     space) and how much is in Beacon, with one series for `range`: `1h` and `24h` from one-minute
+         *     samples (a point a minute, every 10 minutes), `7d`, `30d` and `90d` from hourly ones (a point
+         *     an hour, every 6 hours, a day). Figures that can't be read here are `null`. The current
+         *     numbers are shared between callers for 5 seconds. For owners and admins; 30 a minute.
+         */
+        get: operations["getDeploymentStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/groups": {
         parameters: {
             query?: never;
@@ -294,8 +319,8 @@ export interface paths {
          *     at least 96 px. The media worker remakes it, from the upload's `large` variant, as two
          *     lossless WebP squares, 192 and 96 px: the image scaled so its longest side fills each,
          *     centred on transparent pixels, so a wide logo is padded rather than squeezed or cropped. The
-         *     logo is media of its own; the upload is deleted. A logo it replaces stops being served at
-         *     once. For owners and admins; audited (`instance.updated`); counted against the limit of 20
+         *     logo is media of its own; the upload stops being served, and is deleted with its files 30
+         *     days later. A logo it replaces stops being served at once. For owners and admins; audited (`instance.updated`); counted against the limit of 20
          *     changes a minute before the image is processed.
          */
         put: operations["setOrganisationLogo"];
@@ -672,8 +697,9 @@ export interface paths {
         put?: never;
         /**
          * Sign in
-         * @description Signs in with an email address and password. Web clients get the `beacon_session` cookie,
-         *     mobile clients a bearer token. A wrong email and a wrong password get the same answer.
+         * @description Signs in with an email address and password. Web clients get the session cookie
+         *     (`__Host-beacon_session` over HTTPS, `beacon_session` otherwise), mobile clients a bearer
+         *     token. A wrong email and a wrong password get the same answer.
          *     Failed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email
          *     from addresses that have failed on it, so others can't lock someone out.
          */
@@ -1004,9 +1030,13 @@ export interface paths {
          * Send a message
          * @description Sends a message to one of the caller's conversations, and marks the conversation read up to
          *     it. Its members get `message.created`, with the message. Not to a one-to-one with someone
-         *     whose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request
-         *     (same conversation, same body) returns the message already sent with `200` instead of sending
-         *     it again; reusing the key in the same conversation for a different message is
+         *     whose account is deactivated (`forbidden`). A message can carry up to 10 images and files:
+         *     upload each with `POST /uploads`, then list them in `attachments`; with attachments the body
+         *     may be empty. They're the members' whose history includes the message, and can't be changed
+         *     afterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body,
+         *     same attachments in the same order with the same descriptions) returns the message already
+         *     sent with `200` instead of sending it again (a message deleted since comes back as its
+         *     tombstone); reusing the key in the same conversation for a different message is
          *     `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
          *     person.
          */
@@ -1776,10 +1806,16 @@ export interface paths {
         };
         /**
          * An image or file
-         * @description The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,
-         *     `large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments
-         *     are for anyone who can read their post, unattached uploads for their uploader, and link-preview
-         *     images for anyone signed in; everything else is `not_found`. Files are always downloads, and
+         * @description The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images
+         *     have `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and
+         *     `thumb`); files have `full` only. A post's attachments are for anyone who can read the post; a
+         *     chat message's for the members of its conversation whose history includes it, while it isn't
+         *     deleted; unattached uploads for their uploader; and link-preview images and people's current
+         *     profile photos for anyone signed in. Everything else (a replaced or removed photo, say) is
+         *     `not_found`. Chat attachments are served `Cache-Control: private, no-cache`, so every display
+         *     revalidates (a `304` while the reader still may) and they stop loading the moment their
+         *     message is deleted or the reader leaves; so are unattached uploads, whose URL stays the same
+         *     once sent. Everything else is `private, immutable`. Files are always downloads, and
          *     `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
          */
         get: operations["getMedia"];
@@ -2554,6 +2590,40 @@ export interface paths {
         patch: operations["updateMyProfile"];
         trace?: never;
     };
+    "/api/v1/users/me/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set my profile photo
+         * @description Makes one of the caller's uploads their profile photo. Upload it first (`POST /uploads`:
+         *     JPEG, PNG, GIF or WebP, as for any image; SVG isn't an image there). It must be at least 128
+         *     px on each side, both as uploaded and in its `large` variant (at most 1,600 px long), which
+         *     the media worker remakes (an animation's first frame) as two JPEG squares cropped from the
+         *     centre, laid over white, with no metadata but the colour profile: `large`, up to 512 px, and
+         *     `thumb`, 128 px. Nothing is scaled up. The photo is media of its own; the upload stops being
+         *     served, and is deleted with its files 30 days later. A photo it replaces stops being served
+         *     at once. Audited (`user.updated` with `photo`). At most 10 new photos an hour, counted before
+         *     the image is processed.
+         */
+        put: operations["setMyPhoto"];
+        post?: never;
+        /**
+         * Remove my profile photo
+         * @description Leaves the caller without a photo, so clients show their initials. The photo stops being
+         *     served at once. Without a photo, it changes nothing and writes no entry. Audited
+         *     (`user.updated` with `photo`). Not rate-limited.
+         */
+        delete: operations["removeMyPhoto"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{id}": {
         parameters: {
             query?: never;
@@ -2570,6 +2640,32 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove someone's profile photo
+         * @description For moderation: an owner or admin removes anyone's photo (an offensive photo shouldn't wait
+         *     for its owner), deactivated people's included. It stops being served at once, and Entra's
+         *     photo (when Beacon syncs them) isn't brought back until the person uploads one of their own.
+         *     Nobody sets someone else's photo. Audited (`user.photo_removed`, with where the photo came
+         *     from: `upload` or `entra`). With the caller's own ID, anyone active removes their own photo,
+         *     exactly as `DELETE /users/me/photo` does (audited as `user.updated`, no block on Entra's
+         *     photo, and 204 even without a photo); that route also returns the account.
+         */
+        delete: operations["removePhoto"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2783,6 +2879,7 @@ export interface components {
              */
             lastActiveAt: string | null;
             orgRole: components["schemas"]["OrgRole"];
+            photo: components["schemas"]["PersonPhoto"] | null;
             status: components["schemas"]["UserStatus"];
         };
         /** @description A company announcement: a post in the company group, published by its author. */
@@ -2935,7 +3032,7 @@ export interface components {
              */
             userId?: string;
         };
-        /** @description A photo or file on a post, or an upload not attached yet. */
+        /** @description A photo or file on a post or chat message, or an upload not attached yet. */
         Attachment: {
             /** @description The image's description; empty when there is none. Always empty for files. */
             altText: string;
@@ -2961,13 +3058,14 @@ export interface components {
             /** Format: int32 */
             width: number | null;
         };
-        /** @description One entry of a post's attachments: display order is array order. */
+        /** @description One entry of a post's or chat message's attachments: display order is array order. */
         AttachmentInput: {
             /** @description Images only: 0 to 1,000 characters after trimming, on one line. Files leave it empty. */
             altText?: string;
             /**
              * Format: uuid
-             * @description An upload of the caller's that isn't attached yet, or one of the post's attachments.
+             * @description An upload of the caller's that isn't attached yet, or (editing a post) one of the post's
+             *     attachments.
              */
             id: string;
         };
@@ -2981,7 +3079,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.photo_removed" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -3032,8 +3130,8 @@ export interface components {
          */
         AuditTargetType: "instance" | "invite" | "session" | "user" | "group" | "post" | "comment" | "announcement" | "moderation_case";
         /**
-         * @description Signed in: the account and, for mobile clients, the session token. Web clients get an
-         *     HttpOnly `beacon_session` cookie instead.
+         * @description Signed in: the account and, for mobile clients, the session token. Web clients get the
+         *     HttpOnly session cookie instead.
          */
         AuthResponse: {
             /** @description The bearer token, for mobile clients only. */
@@ -3320,6 +3418,11 @@ export interface components {
         };
         /** @description A message in a conversation. */
         ConversationMessage: {
+            /**
+             * @description Its images and files, in display order: `[]` when it has none, and once it's deleted.
+             *     Only members whose history includes the message can fetch them, while it isn't deleted.
+             */
+            attachments: components["schemas"]["Attachment"][];
             author: components["schemas"]["UserSummary"];
             /**
              * @description Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.
@@ -3334,7 +3437,7 @@ export interface components {
             /**
              * Format: date-time
              * @description When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its
-             *     author and time, with `body` empty.
+             *     author and time, with `body` empty and no attachments.
              */
             deletedAt: string | null;
             /** Format: uuid */
@@ -3344,6 +3447,12 @@ export interface components {
         };
         /** @description The last message of a conversation, for the list. */
         ConversationMessagePreview: {
+            /**
+             * Format: int64
+             * @description How many images and files it has (so a message with only a photo can say so); 0 once it's
+             *     deleted.
+             */
+            attachmentCount: number;
             author: components["schemas"]["UserSummary"];
             /** Format: date-time */
             createdAt: string;
@@ -3506,6 +3615,225 @@ export interface components {
              * @example Design
              */
             confirmName: string;
+        };
+        /** @description How much is in Beacon. */
+        DeploymentActivity: {
+            /**
+             * Format: int64
+             * @description Groups, archived ones included, deleted ones not.
+             */
+            groups: number | null;
+            /**
+             * Format: int64
+             * @description Chat messages, approximately (Postgres's estimate).
+             */
+            messages: number | null;
+            /**
+             * Format: int64
+             * @description People whose accounts are active.
+             */
+            peopleActive: number | null;
+            /**
+             * Format: int64
+             * @description People with accounts, active or deactivated (not those only invited).
+             */
+            peopleTotal: number | null;
+            /**
+             * Format: int64
+             * @description Posts, approximately (Postgres's estimate, which includes deleted posts awaiting purge).
+             */
+            posts: number | null;
+        };
+        /** @description What's stored. Figures that can't be read here are `null`. */
+        DeploymentDisk: {
+            /**
+             * Format: int64
+             * @description The database's size on disk.
+             */
+            databaseBytes: number | null;
+            /**
+             * Format: int64
+             * @description The photos and files stored, each at its stored size (without an image's smaller copies).
+             */
+            mediaBytes: number | null;
+            /**
+             * Format: int64
+             * @description How many photos and files are stored.
+             */
+            mediaFiles: number | null;
+            /**
+             * Format: int64
+             * @description Free space on the media volume.
+             */
+            volumeFreeBytes: number | null;
+            /**
+             * Format: int64
+             * @description The media volume's size.
+             */
+            volumeTotalBytes: number | null;
+        };
+        /**
+         * @description One point of a series: the samples of its time averaged (memory, CPU, threads, connections),
+         *     or their last value (sizes, space, counts). `null` where nothing was measured.
+         */
+        DeploymentPoint: {
+            /**
+             * Format: date-time
+             * @description The start of the time the point covers.
+             */
+            at: string;
+            /** Format: double */
+            cpuPercent: number | null;
+            /** Format: int64 */
+            databaseBytes: number | null;
+            /** Format: int32 */
+            databaseConnections: number | null;
+            /** Format: int32 */
+            groups: number | null;
+            /** Format: int64 */
+            mediaBytes: number | null;
+            /** Format: int64 */
+            mediaFiles: number | null;
+            /** Format: int64 */
+            memoryUsedBytes: number | null;
+            /** Format: int64 */
+            messages: number | null;
+            /** Format: int32 */
+            peopleActive: number | null;
+            /** Format: int32 */
+            peopleTotal: number | null;
+            /** Format: int64 */
+            posts: number | null;
+            /** Format: int64 */
+            processMemoryBytes: number | null;
+            /** Format: int32 */
+            realtimeConnections: number | null;
+            /** Format: int32 */
+            threads: number | null;
+            /** Format: int64 */
+            volumeFreeBytes: number | null;
+            /** Format: int64 */
+            volumeTotalBytes: number | null;
+        };
+        /**
+         * @description The span of time a series covers.
+         * @enum {string}
+         */
+        DeploymentRange: "1h" | "24h" | "7d" | "30d" | "90d";
+        /** @description What's running. */
+        DeploymentRelease: {
+            /** @description The Git commit the server was built from. */
+            commit: string;
+            /**
+             * Format: date-time
+             * @description When a server of this version and commit first started here; `null` until it's recorded
+             *     (within a minute of starting).
+             */
+            deployedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When this server process started.
+             */
+            startedAt: string;
+            /**
+             * Format: int64
+             * @description Seconds since it started.
+             */
+            uptimeSeconds: number;
+            /** @example 0.0.51 */
+            version: string;
+        };
+        /**
+         * @description What the memory and CPU figures cover.
+         * @enum {string}
+         */
+        DeploymentScope: "container" | "process";
+        /** @description The numbers over a range. */
+        DeploymentSeries: {
+            /**
+             * Format: date-time
+             * @description Where the range starts.
+             */
+            from: string;
+            /** @description Oldest first; times with no samples have no point. */
+            points: components["schemas"]["DeploymentPoint"][];
+            range: components["schemas"]["DeploymentRange"];
+            /**
+             * Format: int64
+             * @description The time each point covers, in seconds.
+             * @example 600
+             */
+            stepSeconds: number;
+            /**
+             * Format: date-time
+             * @description Where it ends: now.
+             */
+            to: string;
+        };
+        /** @description What the server uses. Figures that can't be read here are `null`. */
+        DeploymentServer: {
+            /**
+             * Format: double
+             * @description The cores available: the container's CPU limit, or the cores the server may use.
+             * @example 4
+             */
+            cpuCores: number | null;
+            /**
+             * Format: double
+             * @description CPU in use, as a percentage of `cpuCores`: since the last reading, at least 5 seconds
+             *     before.
+             * @example 3.5
+             */
+            cpuPercent: number | null;
+            /**
+             * Format: int64
+             * @description Database connections this server holds open.
+             */
+            databaseConnections: number;
+            /**
+             * Format: int64
+             * @description The machine's memory.
+             */
+            machineMemoryBytes: number | null;
+            /**
+             * Format: int64
+             * @description The container's memory limit; `null` without one.
+             */
+            memoryLimitBytes: number | null;
+            /**
+             * Format: int64
+             * @description Memory in use, without page cache the system can drop.
+             */
+            memoryUsedBytes: number | null;
+            /**
+             * Format: int64
+             * @description The server process's resident memory.
+             */
+            processMemoryBytes: number | null;
+            /**
+             * Format: int64
+             * @description Realtime sockets open to this server.
+             */
+            realtimeConnections: number;
+            scope: components["schemas"]["DeploymentScope"];
+            /**
+             * Format: int64
+             * @description The server process's threads.
+             */
+            threads: number | null;
+        };
+        /** @description The Current deployment page. */
+        DeploymentStats: {
+            activity: components["schemas"]["DeploymentActivity"];
+            disk: components["schemas"]["DeploymentDisk"];
+            /**
+             * Format: date-time
+             * @description When the current numbers were read: up to 5 seconds before the answer.
+             */
+            measuredAt: string;
+            release: components["schemas"]["DeploymentRelease"];
+            series: components["schemas"]["DeploymentSeries"];
+            server: components["schemas"]["DeploymentServer"];
         };
         /** @description `resync` and `heartbeat` carry no data. */
         EmptyData: Record<string, never>;
@@ -4243,6 +4571,7 @@ export interface components {
             id: string;
             /** @example Analyst */
             jobTitle: string | null;
+            photo: components["schemas"]["PersonPhoto"] | null;
             /**
              * Format: int64
              * @description Active people who report to them directly.
@@ -4308,6 +4637,22 @@ export interface components {
              *     owner).
              */
             usable: boolean;
+        };
+        /**
+         * @description A person's profile photo, square, cropped from the centre: paths under the server's origin.
+         *     A new photo has new paths, so clients may keep each as long as they like.
+         */
+        PersonPhoto: {
+            /**
+             * @description Up to 512 × 512 px (smaller when the photo was), for the profile.
+             * @example /api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/large
+             */
+            large: string;
+            /**
+             * @description 128 × 128 px, for lists and small avatars.
+             * @example /api/v1/media/0192f1e4-7c3a-7d2e-9b10-3f6e8a1c2d4b/thumb
+             */
+            thumb: string;
         };
         /** @description A person search found. */
         PersonResult: {
@@ -4437,7 +4782,12 @@ export interface components {
             linkPreviewOff: boolean;
             pinned: boolean;
             poll: components["schemas"]["Poll"] | null;
-            reactions: components["schemas"]["ReactionSummary"];
+            reactions: components["schemas"]["PostReactionSummary"];
+            /**
+             * @description The last people to see it: at most 3, newest first, as "Seen by" lists them. Empty
+             *     unless `viewer.canSeeSeenBy`; never the author.
+             */
+            recentlySeenBy: components["schemas"]["UserSummary"][];
             /**
              * Format: int64
              * @description People other than the author who have seen the post, each counted once.
@@ -4460,6 +4810,14 @@ export interface components {
             groupId: string;
             /** Format: uuid */
             postId: string;
+        };
+        /** @description A post's reactions: the counts, and the last people to react. */
+        PostReactionSummary: components["schemas"]["ReactionSummary"] & {
+            /**
+             * @description The last people to react: at most 3, newest first, whatever their reaction, as "Who
+             *     reacted" lists them (changing one's reaction counts as reacting again).
+             */
+            recent: components["schemas"]["UserSummary"][];
         };
         /** @description A post search found. */
         PostResult: {
@@ -4589,6 +4947,11 @@ export interface components {
             groupId: string;
             /** Format: uuid */
             postId: string;
+            /**
+             * @description A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);
+             *     `null` for a comment's reactions.
+             */
+            recent: components["schemas"]["UserSummary"][] | null;
             /** Format: int64 */
             total: number;
         };
@@ -5034,10 +5397,15 @@ export interface components {
         /** @description Send a message. */
         SendMessageRequest: {
             /**
+             * @description Up to 10 of the caller's unattached uploads (`POST /uploads`), in display order, with
+             *     descriptions for images. They can't be changed once sent.
+             */
+            attachments?: components["schemas"]["AttachmentInput"][];
+            /**
              * @description Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,
-             *     mentioning at most 50 people and using at most 30 hashtags. Only posts place images in
-             *     their text: an image block (`![alt text](attachment:<id>)` on a line of its own) is
-             *     `validation_failed` on `body`.
+             *     mentioning at most 50 people and using at most 30 hashtags. With attachments it may be
+             *     empty (`''`). Only posts place images in their text: an image block
+             *     (`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.
              * @example Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?
              */
             body: string;
@@ -5101,6 +5469,15 @@ export interface components {
              * Format: uuid
              * @description One of the caller's uploads (`POST /uploads`) that no post has: a JPEG, PNG, GIF or WebP
              *     whose longest side is at least 96 px.
+             */
+            uploadId: string;
+        };
+        /** @description `PUT /users/me/photo`. */
+        SetPhotoRequest: {
+            /**
+             * Format: uuid
+             * @description One of the caller's uploads (`POST /uploads`) that no post has: a JPEG, PNG, GIF or WebP
+             *     at least 128 px on each side.
              */
             uploadId: string;
         };
@@ -5263,6 +5640,7 @@ export interface components {
             /** @example London */
             location: string | null;
             orgRole: components["schemas"]["OrgRole"];
+            photo: components["schemas"]["PersonPhoto"] | null;
             /** @example she/her */
             pronouns: string | null;
             status: components["schemas"]["UserStatus"];
@@ -5299,6 +5677,7 @@ export interface components {
             id: string;
             /** @example Analyst */
             jobTitle: string | null;
+            photo: components["schemas"]["PersonPhoto"] | null;
         };
         /** @description Vote in a poll, replacing the caller's votes. */
         VoteRequest: {
@@ -5447,6 +5826,65 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad filter, `limit` or `cursor`; every one is named. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getDeploymentStats: {
+        parameters: {
+            query?: {
+                /** @description The series' span: `1h`, `24h` (the default), `7d`, `30d` or `90d`. */
+                range?: components["schemas"]["DeploymentRange"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current deployment's numbers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentStats"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: an unknown `range`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: over 30 a minute. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7188,6 +7626,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     acknowledgeAnnouncement: {
@@ -7375,6 +7822,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     login: {
@@ -7548,6 +8004,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     updateComment: {
@@ -7613,6 +8078,15 @@ export interface operations {
             };
             /** @description `validation_failed`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8605,7 +9079,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message. */
+            /** @description `validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); or an `Idempotency-Key` that's malformed or was used for a different message. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8870,6 +9344,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     listGroups: {
@@ -9084,6 +9567,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     archiveGroup: {
@@ -9143,6 +9635,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     joinGroup: {
@@ -9193,6 +9694,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     cancelJoinRequest: {
@@ -9225,6 +9735,15 @@ export interface operations {
             };
             /** @description `not_found`: no such group, or no pending request. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9341,6 +9860,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     declineJoinRequest: {
@@ -9384,6 +9912,15 @@ export interface operations {
             };
             /** @description `not_found`: no such group or pending request. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9514,6 +10051,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     removeGroupMember: {
@@ -9566,6 +10112,15 @@ export interface operations {
             };
             /** @description `last_admin`, `company_group` or `required_group`. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9640,6 +10195,15 @@ export interface operations {
             };
             /** @description `validation_failed`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9847,6 +10411,15 @@ export interface operations {
             };
             /** @description `not_found`. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10232,6 +10805,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     previewLink: {
@@ -10498,6 +11080,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     listSavedPosts: {
@@ -10680,7 +11271,7 @@ export interface operations {
                 Range?: string | null;
             };
             path: {
-                /** @description The upload's or attachment's ID. */
+                /** @description The upload's, attachment's or profile photo's ID. */
                 id: string;
                 /** @description Which size: files have `full` only, link-preview images `large` only. */
                 variant: "full" | "large" | "thumb";
@@ -11348,6 +11939,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     updatePost: {
@@ -11836,6 +12436,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     unpinPost: {
@@ -11879,6 +12488,15 @@ export interface operations {
             };
             /** @description `not_found`. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11938,6 +12556,15 @@ export interface operations {
             };
             /** @description `group_archived`. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12169,13 +12796,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The post's reactions now. */
+            /** @description The post's reactions now, with the last people to react. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReactionSummary"];
+                    "application/json": components["schemas"]["PostReactionSummary"];
                 };
             };
             /** @description `unauthorized`. */
@@ -12246,13 +12873,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The post's reactions now. */
+            /** @description The post's reactions now, with the last people to react. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReactionSummary"];
+                    "application/json": components["schemas"]["PostReactionSummary"];
                 };
             };
             /** @description `unauthorized`. */
@@ -13122,6 +13749,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     updateMyProfile: {
@@ -13164,6 +13800,122 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    setMyPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPhotoRequest"];
+            };
+        };
+        responses: {
+            /** @description The caller's account, with the new photo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller was deactivated while the request waited. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `uploadId`: not one of the caller's uploads that no post or chat message has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: 10 new photos an hour, or 10 images of the caller's waiting to be processed. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the server is busy with other images, and this one waited 2 minutes for its turn. Try again after the `Retry-After` header's seconds (30). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    removeMyPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's account, without a photo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller was deactivated while the request waited. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
         };
     };
     getUser: {
@@ -13197,6 +13949,54 @@ export interface operations {
                 };
             };
             /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    removePhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin (or no longer one when the removal's turn came), or, with the caller's own ID, deactivated while the request waited. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such person, or they have no photo. */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -33,7 +33,7 @@ const keyRejected = http(422, { code: 'validation_failed', fieldErrors: [{ field
 const created = (groupId: string, body: string): Post => ({
   id: 'p-1',
   group: { id: groupId, name: 'Design', privacy: 'open' },
-  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null },
   body,
   createdAt: '2026-12-31T09:00:00Z',
   editedAt: null,

@@ -1,5 +1,5 @@
 import type { Group, GroupMember } from '@beacon/core';
-import { ActionButton, Avatar, Badge, Button, ListGroup, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, SegmentedControl, Text, useShowToast, useTheme } from '@beacon/ui-native';
+import { ActionButton, Badge, Button, ListGroup, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, SegmentedControl, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactElement } from 'react';
 import { Alert, FlatList, ScrollView, View } from 'react-native';
@@ -10,6 +10,7 @@ import { ErrorNotice } from '@/components/ErrorNotice';
 import { FeedRowView, NewPostsOverlay, feedEmpty, feedFooter, feedRefreshing, feedRowPost } from '@/components/FeedList';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { Icon } from '@/components/Icon';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { usePostMenu } from '@/components/PostCard';
 import { isProblem, type ApiError, type ApiResult } from '@/lib/api';
 import { SEARCH_DEBOUNCE_MS, normalizeQuery } from '@/lib/directory';
@@ -672,7 +673,7 @@ function MemberRow({ member, onPress }: { member: GroupMember; onPress: () => vo
       title={member.user.displayName}
       strong
       description={job}
-      leading={<Avatar name={member.user.displayName} id={member.user.id} size={44} />}
+      leading={<PersonAvatar person={member.user} size={44} />}
       trailing={
         role !== null ? (
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">

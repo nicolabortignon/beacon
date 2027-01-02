@@ -10,8 +10,10 @@ import {
   owner
 } from '../test/chatFixtures';
 import {summaryOf} from '../test/fixtures';
+import {personPhoto, withPhoto} from '../test/mockApi';
 import {excerptOf, parsedBody} from './body';
 import {
+  conversationAvatar,
   conversationItem,
   conversationSubtitle,
   excerptLine,
@@ -22,6 +24,7 @@ const lastBy = (author: typeof owner, excerpt: string | null = 'See you at ten')
   id: messageId(9),
   author: summaryOf(author),
   excerpt,
+  attachmentCount: 0,
   createdAt: messageTime(9),
   deletedAt: null,
   removedByModerator: false
@@ -34,6 +37,7 @@ describe('conversationItem', () => {
       id: directFixture().id,
       name: 'Theo Mensah',
       avatarId: member.id,
+      avatarPhoto: null,
       excerpt: 'Message number 1',
       lastActivityAt: messageTime(1),
       unreadCount: 3,
@@ -54,10 +58,50 @@ describe('conversationItem', () => {
   it('gives a group’s members, in the server’s order, and its size, the reader included', () => {
     const item = conversationItem(groupChatFixture(2, {memberCount: 20}), owner.id);
     expect(item.members).toEqual([
-      {id: admin.id, name: 'Priya Raman'},
-      {id: member.id, name: 'Theo Mensah'}
+      {id: admin.id, name: 'Priya Raman', photo: null},
+      {id: member.id, name: 'Theo Mensah', photo: null}
     ]);
     expect(item.memberCount).toBe(20);
+  });
+
+  it('carries the other person’s photo, and each member’s, for their avatars', () => {
+    const direct = directFixture(1, {members: [memberOf(withPhoto(member, 3))]});
+    const group = groupChatFixture(2, {
+      members: [memberOf(withPhoto(admin, 2)), memberOf(member)]
+    });
+
+    expect(conversationItem(direct, owner.id).avatarPhoto).toEqual(personPhoto(3));
+    expect(conversationItem(group, owner.id).members?.map(person => person.photo)).toEqual([
+      personPhoto(2),
+      null
+    ]);
+  });
+});
+
+describe('conversationAvatar', () => {
+  it('is a one-to-one’s other person, or a group’s listed members and its size', () => {
+    const direct = directFixture(1, {members: [memberOf(withPhoto(member, 3))]});
+    expect(conversationAvatar(direct)).toStrictEqual({
+      avatarId: member.id,
+      avatarPhoto: personPhoto(3)
+    });
+    expect(conversationAvatar(groupChatFixture(2, {memberCount: 20}))).toStrictEqual({
+      avatarId: undefined,
+      avatarPhoto: undefined,
+      members: [
+        {id: admin.id, name: 'Priya Raman', photo: null},
+        {id: member.id, name: 'Theo Mensah', photo: null}
+      ],
+      memberCount: 20
+    });
+  });
+
+  it('is what the list row shows', () => {
+    for (const conversation of [directFixture(), groupChatFixture()]) {
+      expect(conversationItem(conversation, owner.id)).toMatchObject(
+        conversationAvatar(conversation)
+      );
+    }
   });
 });
 

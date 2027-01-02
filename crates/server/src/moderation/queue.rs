@@ -28,9 +28,10 @@ use crate::groups::{GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::notifications;
 use crate::page::{self, Cursor};
+use crate::photos::PersonPhoto;
 use crate::policy::{
     self, Actor, GroupFacts, sql_comment_listed, sql_group_live, sql_moderates_any_case,
-    sql_moderates_group_case,
+    sql_moderates_group_case, sql_moderating_role,
 };
 use crate::users::{self, User, UserSummary};
 
@@ -281,6 +282,7 @@ pub(super) struct CaseRow {
     author_display_name: String,
     author_job_title: Option<String>,
     author_department: Option<String>,
+    author_photo: Option<PersonPhoto>,
     pub group_id: Option<Uuid>,
     group_name: Option<String>,
     group_privacy: Option<String>,
@@ -293,6 +295,7 @@ pub(super) struct CaseRow {
     resolver_display_name: Option<String>,
     resolver_job_title: Option<String>,
     resolver_department: Option<String>,
+    resolver_photo: Option<PersonPhoto>,
     pub report_count: i64,
 }
 
@@ -305,13 +308,13 @@ macro_rules! select_cases {
                 mc.status, mc.opened_at, mc.last_reported_at, mc.resolved_at, mc.outcome, \
                 mc.note, mc.conversation_kind, mc.author_id, \
                 a.display_name as author_display_name, a.job_title as author_job_title, \
-                a.department as author_department, g.id as group_id, g.name as group_name, \
+                a.department as author_department, a.photo_media_id as author_photo, g.id as group_id, g.name as group_name, \
                 g.privacy as group_privacy, g.posting as group_posting, \
                 g.is_company as group_is_company, g.archived_at is not null as group_archived, \
                 g.deleted_at is not null as group_deleted, \
                 vm.role as viewer_role, rb.id as resolver_id, \
                 rb.display_name as resolver_display_name, rb.job_title as resolver_job_title, \
-                rb.department as resolver_department, \
+                rb.department as resolver_department, rb.photo_media_id as resolver_photo, \
                 (select count(*) from content_reports r where r.case_id = mc.id) as report_count \
          from moderation_cases mc join users a on a.id = mc.author_id \
          left join groups g on g.id = mc.group_id \
@@ -389,6 +392,7 @@ impl CaseRow {
             display_name: self.author_display_name.clone(),
             job_title: self.author_job_title.clone(),
             department: self.author_department.clone(),
+            photo: self.author_photo.clone(),
         }
     }
 
@@ -454,6 +458,7 @@ impl CaseRow {
                 display_name: name,
                 job_title: self.resolver_job_title.clone(),
                 department: self.resolver_department.clone(),
+                photo: self.resolver_photo.clone(),
             },
             note: self.note.clone(),
         }))
@@ -550,7 +555,9 @@ fn summarise(
 async fn moderates_a_group(conn: &mut PgConnection, user: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(concat!(
         "select exists (select 1 from group_members m join groups g on g.id = m.group_id \
-                        where m.user_id = $1 and m.role in ('admin', 'moderator') and ",
+                        where m.user_id = $1 and ",
+        sql_moderating_role!("m"),
+        " and ",
         sql_group_live!(),
         ")"
     ))
@@ -630,6 +637,7 @@ struct ReportRow {
     reporter_display_name: String,
     reporter_job_title: Option<String>,
     reporter_department: Option<String>,
+    reporter_photo: Option<PersonPhoto>,
 }
 
 /// A post or comment as [`live`] reads it.
@@ -788,7 +796,7 @@ async fn present(
     let reports: Vec<ReportRow> = sqlx::query_as(
         "select r.id, r.reason, r.note, r.created_at, r.snapshot_id, u.id as reporter_id, \
                 u.display_name as reporter_display_name, u.job_title as reporter_job_title, \
-                u.department as reporter_department \
+                u.department as reporter_department, u.photo_media_id as reporter_photo \
          from content_reports r join users u on u.id = r.reporter_id \
          where r.case_id = $1 order by r.created_at desc, r.id desc limit $2",
     )
@@ -819,6 +827,7 @@ async fn present(
                     display_name: report.reporter_display_name,
                     job_title: report.reporter_job_title,
                     department: report.reporter_department,
+                    photo: report.reporter_photo,
                 },
                 reason: report.reason,
                 note: report.note,

@@ -5,7 +5,7 @@ import {describe, expect, it, vi} from 'vitest';
 import {createQueryClient} from '../lib/queryClient';
 import {sessionQueryKey} from '../lib/session';
 import {healthQueryKey} from '../lib/useHealth';
-import {owner, sessionFor} from '../test/fixtures';
+import {admin, member, owner, sessionFor} from '../test/fixtures';
 import {VersionFooter} from './VersionFooter';
 
 const health: Health = {
@@ -17,9 +17,9 @@ const health: Health = {
 };
 
 /** Renders the footer; `signedIn` puts a session in the cache, as the route guards do. */
-function renderFooter({signedIn = false} = {}) {
+function renderFooter({signedIn = false, as = owner} = {}) {
   const queryClient = createQueryClient({maxRetries: 0});
-  if (signedIn) queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
+  if (signedIn) queryClient.setQueryData(sessionQueryKey, sessionFor(as));
   const result = render(
     <QueryClientProvider client={queryClient}>
       <VersionFooter />
@@ -86,5 +86,26 @@ describe('VersionFooter', () => {
 
     await waitFor(() => expect(queryClient.getQueryState(healthQueryKey)?.status).toBe('error'));
     expect(container.textContent).toBe('');
+  });
+  it('links owners and admins to the Current deployment page (Nunki)', async () => {
+    stubHealth();
+    for (const who of [owner, admin]) {
+      const {unmount} = renderFooter({signedIn: true, as: who});
+      const link = await screen.findByRole('link', {name: 'Current deployment'});
+      expect(link.getAttribute('href')).toBe('/admin/deployment');
+      unmount();
+    }
+  });
+
+  it('offers members, and the sign-in screen, no Current deployment link', async () => {
+    stubHealth();
+    const {unmount} = renderFooter({signedIn: true, as: member});
+    await screen.findByRole('link', {name: "Beacon 0.0.1, build 0123456, what's new"});
+    expect(screen.queryByRole('link', {name: 'Current deployment'})).toBeNull();
+    unmount();
+
+    renderFooter();
+    await screen.findByText('Beacon 0.0.1 · 0123456');
+    expect(screen.queryByRole('link', {name: 'Current deployment'})).toBeNull();
   });
 });

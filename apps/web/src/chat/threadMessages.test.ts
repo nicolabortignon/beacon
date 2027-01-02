@@ -7,6 +7,7 @@ import {
   owner
 } from '../test/chatFixtures';
 import {summaryOf} from '../test/fixtures';
+import {personPhoto, withPhoto} from '../test/mockApi';
 import type {MessagesData} from '../lib/chat';
 import type {OutboxEntry} from './outbox';
 import {chatMessageOf, threadContent} from './threadMessages';
@@ -31,10 +32,19 @@ describe('chatMessageOf', () => {
         id: messageId(1),
         authorId: messageFixture(1).author.id,
         authorName: 'Theo Mensah',
+        authorPhoto: null,
         text: 'See you at <b>ten</b>',
         sentAt: messageTime(1),
         isOwn: false
       }
+    );
+  });
+
+  it('carries the author’s photo, for the head of their messages', () => {
+    const author = withPhoto(messageFixture(1).author, 4);
+
+    expect(chatMessageOf(messageFixture(1, {author}), owner.id).authorPhoto).toEqual(
+      personPhoto(4)
     );
   });
 
@@ -59,6 +69,7 @@ describe('chatMessageOf for a deleted message', () => {
       id: messageId(1),
       authorId: removed.author.id,
       authorName: 'Theo Mensah',
+      authorPhoto: null,
       text: '',
       sentAt: messageTime(1),
       isOwn: false,

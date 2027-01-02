@@ -2,7 +2,8 @@
 // the screens' signals, the stores and the network. Timers are fake, and spreading waits nothing
 // (random() is 0), so each test runs the waits when it chooses to.
 
-import type { Post } from '@beacon/core';
+import type { Post, UserSummary } from '@beacon/core';
+import type { ReactionsChangedData } from '@beacon/realtime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeRealtimeClient } from '../../test/fakeRealtime';
 import { postPlaceholders, postViewer } from '../../test/fixtures';
@@ -16,10 +17,12 @@ const ORIGIN = 'https://beacon.example.com';
 const READER = 'u-reader';
 const counts = { like: 1, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 };
 
+const person = (n: number): UserSummary => ({ id: `u-${n}`, displayName: `Person ${n}`, jobTitle: null, department: null, photo: null });
+
 const post = (id: string): Post => ({
   id,
   group: { id: 'g-1', name: 'Design', privacy: 'open' },
-  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null },
   body: 'Edited',
   createdAt: '2027-01-01T09:00:00Z',
   editedAt: '2027-01-01T10:00:00Z',
@@ -168,7 +171,7 @@ describe('posts', () => {
     await live.waits();
     expect(live.requests).toEqual([]);
 
-    live.holders.hold((postId) => postId === 'p-1');
+    live.holders.hold((postId) => (postId === 'p-1' ? post(postId) : undefined));
     live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
     live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
     await live.waits();
@@ -179,7 +182,7 @@ describe('posts', () => {
 
   it('keeps counts that arrive while an edited post is on its way over its older copy', async () => {
     const live = setup();
-    live.holders.hold(() => true);
+    live.holders.hold((postId) => post(postId));
     live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
     await live.waits();
     live.socket().send('seen.changed', { postId: 'p-1', groupId: 'g-1', seenCount: 9 });
@@ -190,7 +193,7 @@ describe('posts', () => {
 
   it('calls off an older fetch of the same edited post, so its copy can’t land last', async () => {
     const live = setup();
-    live.holders.hold(() => true);
+    live.holders.hold((postId) => post(postId));
     live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
     await live.waits();
     live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
@@ -203,7 +206,7 @@ describe('posts', () => {
 
   it('keeps the reader’s own settings, changed while an edited post was on its way, over its older copy', async () => {
     const live = setup();
-    live.holders.hold(() => true);
+    live.holders.hold((postId) => post(postId));
     live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
     await live.waits();
     // The reader saves the post here meanwhile, and the server has it before the copy arrives.
@@ -215,7 +218,7 @@ describe('posts', () => {
 
   it('says nothing when the edited post can’t be fetched: its deletion takes it from there', async () => {
     const live = setup();
-    live.holders.hold(() => true);
+    live.holders.hold((postId) => post(postId));
     live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
     await live.waits();
     await live.requests[0]?.answer(404, { code: 'not_found' });
@@ -226,6 +229,32 @@ describe('posts', () => {
     const live = setup();
     live.socket().send('post.deleted', { postId: 'p-1', groupId: 'g-1' });
     expect(live.received).toEqual([{ type: 'post-deleted', postId: 'p-1' }]);
+  });
+
+  it('fetches a held post again when it’s seen, for its "Seen by" faces, where its reader may see who', async () => {
+    const live = setup({ random: () => 0.5 });
+    live.holders.hold((postId) => (postId === 'p-1' ? { ...post(postId), viewer: postViewer({ canSeeSeenBy: true }) } : undefined));
+    live.socket().send('seen.changed', { postId: 'p-1', groupId: 'g-1', seenCount: 7 });
+    live.socket().send('seen.changed', { postId: 'p-1', groupId: 'g-1', seenCount: 8 });
+    // The count at once; the post, once for a burst, spread over up to five seconds.
+    expect(live.of('post-counts')).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(LIVE_REFETCH_SPREAD_MS.content / 2 - 1);
+    expect(live.requests).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(live.requests.map((request) => request.path)).toEqual(['/api/v1/posts/p-1']);
+    const faced = { ...post('p-1'), seenCount: 8, recentlySeenBy: [person(2), person(1)], viewer: postViewer({ canSeeSeenBy: true }) };
+    await live.requests[0]?.answer(200, faced);
+    expect(live.of('post-refreshed')).toEqual([{ type: 'post-refreshed', post: faced }]);
+  });
+
+  it('only sets the seen count for posts whose reader may not see who, or that no screen holds', async () => {
+    const live = setup();
+    live.holders.hold((postId) => (postId === 'p-1' ? post(postId) : undefined));
+    live.socket().send('seen.changed', { postId: 'p-1', groupId: 'g-1', seenCount: 7 });
+    live.socket().send('seen.changed', { postId: 'p-2', groupId: 'g-1', seenCount: 3 });
+    await live.waits();
+    expect(live.requests).toEqual([]);
+    expect(live.of('post-counts')).toHaveLength(2);
   });
 
   it('sets poll votes and seen counts in place', () => {
@@ -324,21 +353,36 @@ describe('comments', () => {
 describe('reactions', () => {
   it('sets a post’s or a comment’s counts in place', () => {
     const live = setup();
-    live.socket().send('reactions.changed', { postId: 'p-1', commentId: null, groupId: 'g-1', counts, total: 1 });
-    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts, total: 1 });
+    live.socket().send('reactions.changed', { postId: 'p-1', commentId: null, groupId: 'g-1', counts, total: 1, recent: [] });
+    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts, total: 1, recent: null });
     expect(live.received).toEqual([
-      { type: 'post-counts', postId: 'p-1', counts: { reactions: { counts, total: 1 } } },
+      { type: 'post-counts', postId: 'p-1', counts: { reactions: { counts, total: 1, recent: [] } } },
       { type: 'comment-reactions', postId: 'p-1', commentId: 'c-1', counts, total: 1 },
+    ]);
+  });
+
+  it('passes on a post’s last reactors, dropping malformed people, and none from an older server', () => {
+    const live = setup();
+    // As a server might send it, whatever the types say.
+    const raw = (data: Record<string, unknown>) => data as unknown as ReactionsChangedData;
+    live.socket().send('reactions.changed', raw({ postId: 'p-1', commentId: null, groupId: 'g-1', counts, total: 1, recent: [person(1), { id: 7 }, person(2)] }));
+    // An older server's event has no faces: the post's stay as they are.
+    live.socket().send('reactions.changed', raw({ postId: 'p-1', commentId: null, groupId: 'g-1', counts, total: 1 }));
+    live.socket().send('reactions.changed', { postId: 'p-1', commentId: null, groupId: 'g-1', counts, total: 1, recent: null });
+    expect(live.of('post-counts')).toEqual([
+      { type: 'post-counts', postId: 'p-1', counts: { reactions: { counts, total: 1, recent: [person(1), person(2)] } } },
+      { type: 'post-counts', postId: 'p-1', counts: { reactions: { counts, total: 1 } } },
+      { type: 'post-counts', postId: 'p-1', counts: { reactions: { counts, total: 1 } } },
     ]);
   });
 
   it('leaves them to the reader’s own reaction on its way, then sets the last ones', async () => {
     const live = setup();
     const end = live.changes.begin(localChangeKeys.reaction('comment', 'c-1'));
-    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts, total: 1 });
-    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts: { ...counts, love: 1 }, total: 2 });
+    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts, total: 1, recent: null });
+    live.socket().send('reactions.changed', { postId: 'p-1', commentId: 'c-1', groupId: 'g-1', counts: { ...counts, love: 1 }, total: 2, recent: null });
     // Another post's aren't held back.
-    live.socket().send('reactions.changed', { postId: 'p-2', commentId: null, groupId: 'g-1', counts, total: 1 });
+    live.socket().send('reactions.changed', { postId: 'p-2', commentId: null, groupId: 'g-1', counts, total: 1, recent: [] });
     expect(live.received.map((signal) => signal.type)).toEqual(['post-counts']);
     end();
     await live.waits();

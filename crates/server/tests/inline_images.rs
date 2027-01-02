@@ -22,7 +22,7 @@ const TWICE: &str = "Each image can be in the text only once.";
 const STILL_PLACED: &str =
     "An image you removed is still in the text. Take it out of the text too.";
 const UNAVAILABLE: &str =
-    "This upload isn't available: it may be on another post or deleted. Upload the file again.";
+    "This upload isn't available: it may be attached elsewhere or deleted. Upload the file again.";
 /// The last migration before posts had `image_text` (0026).
 const BEFORE_IMAGE_TEXT: i64 = 25;
 
