@@ -18,10 +18,10 @@ The checklist of Beacon's security baseline: what each item requires, whether Be
 | Input and output | 10 | 0 | 1 | 0 |
 | Uploads | 7 | 0 | 0 | 0 |
 | Authorization and audit | 4 | 1 | 0 | 0 |
-| Secrets and logging | 5 | 0 | 1 | 0 |
+| Secrets and logging | 5 | 0 | 2 | 0 |
 | Dependencies | 3 | 1 | 2 | 0 |
 | Deployment | 6 | 0 | 4 | 0 |
-| **Total** | **77** | **16** | **13** | **1** |
+| **Total** | **77** | **16** | **14** | **1** |
 
 The biggest gaps aren't code this branch should write: **there's no TLS in front of staging**, and **the HTTP server has no header-read timeout**. Both are in [Follow-ups](#follow-ups), and in the list [before 0.1.0](#before-010). (The third, **nobody could change or reset a password**, was closed by Hadar's passwords feature: [F1](#f1-password-change-and-reset).)
 
