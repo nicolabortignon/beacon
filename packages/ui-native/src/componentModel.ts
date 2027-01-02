@@ -161,3 +161,19 @@ export function avatarFontSize(size: number): number {
 export function combinedLabel(parts: readonly (string | null | undefined)[]): string {
   return parts.filter((part): part is string => part !== null && part !== undefined && part.trim() !== '').join(', ');
 }
+
+export interface ListItemAccessibility {
+  readonly role: 'button' | 'checkbox' | undefined;
+  readonly state: { readonly checked?: boolean; readonly disabled?: boolean } | undefined;
+}
+
+/**
+ * How a list row presents itself to screen readers: a checkbox with its state when it's selectable
+ * (Spectrum's list view with multiple selection), a button when pressing it opens something, and
+ * neither when it only shows information.
+ */
+export function listItemAccessibility({ selected, disabled = false, pressable }: { selected?: boolean; disabled?: boolean; pressable: boolean }): ListItemAccessibility {
+  if (selected !== undefined) return { role: 'checkbox', state: { checked: selected, disabled } };
+  if (pressable) return { role: 'button', state: disabled ? { disabled } : undefined };
+  return { role: undefined, state: undefined };
+}

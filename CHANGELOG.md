@@ -13,6 +13,14 @@ People whose names aren't in Latin script get a generic avatar instead of a lett
 - Avatars without a photo show initials only for names in Latin script, accented letters included ("Élodie Durand" is "ÉD"). A name with no Latin letters, such as one in Chinese, Greek or Cyrillic, or only emoji, gets a generic person on a grey circle instead of its first character, on the web and in the mobile app. In a name that mixes them, words that start with another script or with an emoji are skipped. Group tiles in the mobile app are unchanged.
 - A pinned announcement's "Announcement" label is now a neutral grey badge instead of plain grey text, on the web and in the mobile app. Screen readers still hear it first, before the title.
 
+## [0.0.33] - 2027-01-02
+
+Chat in the mobile app: your conversations in the Chat tab, live, with unread counts.
+
+### Added
+- Chat in the mobile app: the Chat tab lists your one-to-one and group conversations, latest first, with how many messages are unread in each ("99+" from 100) and a badge on the tab counting the conversations with unread messages. A conversation opens at its first unread message, under an "Unread messages" line; new messages arrive as they're sent (and screen readers hear them), older ones load as you scroll up, and messages render Beacon Markdown, links, mentions and hashtags included. Reading a conversation marks it read, at most once a second. Messages you send show at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" with "Try again", and is never sent twice, even if the first try did arrive. Start a one-to-one with "Message" on a colleague's profile, or a one-to-one or group (with a name, if you like) from "New chat"; see a group's people and leave it. A one-to-one with someone whose account is deactivated says why you can't write to it.
+- The mobile app's building blocks for this: list rows you can select, with a checkbox (Spectrum 2's list view with multiple selection), and removable tags.
+
 ## [0.0.32] - 2027-01-02
 
 Fixes from a visual check of the web app at every screen width, in light and dark: readable post headings and lists, clearer comments and search, nothing pushed off a phone's screen, and the whole width for pages on tablets.

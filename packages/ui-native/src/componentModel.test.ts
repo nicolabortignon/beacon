@@ -1,6 +1,6 @@
 import { colors, initialsColors, initialsHueFor } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
-import { avatarColors, avatarFontSize, avatarGlyphSize, combinedLabel, initials, personInitials, statusColors, statusGlyph, type StatusVariant } from './componentModel';
+import { avatarColors, avatarFontSize, avatarGlyphSize, combinedLabel, initials, listItemAccessibility, personInitials, statusColors, statusGlyph, type StatusVariant } from './componentModel';
 import componentModelSource from './componentModel.ts?raw';
 
 describe('personInitials', () => {
@@ -134,5 +134,17 @@ describe('avatarColors', () => {
   it('stays grey without an ID', () => {
     expect(avatarColors(colors.light, 'light', undefined)).toEqual({ background: colors.light.gray[200], content: colors.light.gray[800] });
     expect(avatarColors(colors.dark, 'dark', undefined)).toEqual({ background: colors.dark.gray[200], content: colors.dark.gray[800] });
+  });
+});
+
+describe('listItemAccessibility', () => {
+  it('makes a selectable row a checkbox with its state', () => {
+    expect(listItemAccessibility({ selected: true, pressable: true })).toEqual({ role: 'checkbox', state: { checked: true, disabled: false } });
+    expect(listItemAccessibility({ selected: false, disabled: true, pressable: true })).toEqual({ role: 'checkbox', state: { checked: false, disabled: true } });
+  });
+
+  it('makes a row that opens something a button, and leaves an information row without a role', () => {
+    expect(listItemAccessibility({ pressable: true })).toEqual({ role: 'button', state: undefined });
+    expect(listItemAccessibility({ pressable: false })).toEqual({ role: undefined, state: undefined });
   });
 });
