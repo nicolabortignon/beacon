@@ -45,6 +45,7 @@ import {
   type PostHref,
   personHref
 } from '../lib/links';
+import type {ModerationCaseHref} from '../lib/moderation';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useColorSchemePreference, useThemeFromAccount} from '../lib/themePreference';
 import {useSignOut} from '../lib/useSignOut';
@@ -81,6 +82,8 @@ declare module 'react-aria-components' {
       | HashtagHref
       // A chat conversation (Atria).
       | ChatHref
+      // A moderation case (Eltanin).
+      | ModerationCaseHref
       | ExternalHref
       | MediaHref
       | `mailto:${string}`;
