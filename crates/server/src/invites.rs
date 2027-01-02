@@ -26,10 +26,10 @@ use crate::auth::token::{self, Token, TokenHash};
 use crate::auth::{Secret, password};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
 use crate::users::{self, CreateUserError, NewLocalUser, OrgRole, User, UserSummary, user_columns};
-use crate::{AppState, groups, policy, validate};
+use crate::{AppState, groups, people_admin, policy, validate};
 
 /// How long an invite link works.
-const VALID_DAYS: i32 = 7;
+pub(crate) const VALID_DAYS: i32 = 7;
 
 /// The role an invite grants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -249,6 +249,9 @@ pub(crate) async fn create(
         .check(&[(Limit::ManagePeople, rate_limit::user_key(auth.user.id))])?;
 
     let mut tx = auth.db.begin().await?;
+    // Changes to people one at a time: an import holds many invited people's invites and rows,
+    // and waiting for it here keeps the two from deadlocking.
+    people_admin::take_console_lock(&mut tx).await?;
     // One invite at a time per address, so two can't race past the checks below.
     sqlx::query("select pg_advisory_xact_lock(hashtextextended(lower($1), 0))")
         .bind(&email)
@@ -592,6 +595,7 @@ pub(crate) async fn revoke(
     }
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
     let mut tx = auth.db.begin().await?;
+    people_admin::take_console_lock(&mut tx).await?;
     // The caller before the invite, as role changes lock the person before their invites.
     let actor = current_role(&mut tx, &auth, "Only owners and admins can revoke invites.").await?;
     let pending: Option<(String, Option<Uuid>)> = sqlx::query_as(

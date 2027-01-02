@@ -26,6 +26,7 @@ beacon-content = { path = "../content" }
 beacon-linkpreview = { path = "../linkpreview" }
 beacon-media = { path = "../media" }
 clap.workspace = true
+csv.workspace = true
 form_urlencoded.workspace = true
 futures-core.workspace = true
 getrandom.workspace = true

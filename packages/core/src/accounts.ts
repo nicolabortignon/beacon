@@ -212,6 +212,70 @@ export interface AdminPeopleFilters {
   role?: OrgRole;
 }
 
+/** A column an import reads (`email` is required). */
+export type ImportColumn =
+  | 'email'
+  | 'name'
+  | 'title'
+  | 'department'
+  | 'location'
+  | 'managerEmail'
+  | 'role';
+
+/** What importing a row does. */
+export type ImportOutcome = 'create' | 'update' | 'unchanged' | 'problem';
+
+/** Something in a row to fix before the file can be imported. */
+export interface ImportProblem {
+  /** The cell at fault; `null` for the row as a whole. */
+  column: ImportColumn | null;
+  message: string;
+}
+
+/** A row of an imported file, and what importing it does. */
+export interface ImportRow {
+  /** The file's line where the row starts (the header is line 1). */
+  line: number;
+  email: string;
+  /** The name it gives, or the person's own. */
+  name: string | null;
+  outcome: ImportOutcome;
+  /** What it sets on someone new, or changes on someone already in Beacon. */
+  changes: ImportColumn[];
+  /** Whether they get a new invite link: everyone new, and invited people whose link changes. */
+  newLink: boolean;
+  problems: ImportProblem[];
+  /** What the row says that's left as it is, and why. */
+  notes: string[];
+}
+
+export interface ImportCounts {
+  create: number;
+  update: number;
+  unchanged: number;
+  problem: number;
+}
+
+/** `POST /admin/people/import/preview` and `POST /admin/people/import` */
+export interface ImportPeopleRequest {
+  /** The CSV file's text: UTF-8, at most 1 MiB. */
+  csv: string;
+}
+
+/** What importing a file would do (`POST /admin/people/import/preview`). */
+export interface ImportPreview {
+  rows: ImportRow[];
+  counts: ImportCounts;
+}
+
+/** What an import did (`POST /admin/people/import`). */
+export interface ImportResult extends ImportPreview {
+  /** Invite links sent: one per new person, and per invited person given a new link. */
+  invitesSent: number;
+  /** The result file: email, name, result, invite link, link expires. The links are nowhere else. */
+  resultCsv: string;
+}
+
 /** `POST /invites/{token}/accept` */
 export interface AcceptInviteRequest {
   displayName: string;

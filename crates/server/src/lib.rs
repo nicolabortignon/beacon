@@ -26,6 +26,7 @@ pub mod openapi;
 pub mod org_chart;
 mod page;
 pub mod people_admin;
+pub mod people_import;
 pub mod policy;
 pub mod polls;
 pub mod post_settings;
