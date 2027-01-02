@@ -127,7 +127,9 @@ describe('admin: groups', () => {
     expect(row.textContent).toContain('Secret group you’re not in');
     expect(within(row).queryByRole('link')).toBeNull();
     expect(row.textContent).toContain('Secret');
-    expect(row.textContent).not.toContain('4');
+    // No cell shows a count: the time of day elsewhere in the row has digits in every zone.
+    const cells = within(row).getAllByRole('gridcell');
+    expect(cells.some((cell) => /^\s*\d+\s*$/.test(cell.textContent ?? ''))).toBe(false);
     expect(row.textContent?.match(/Hidden/g)).toHaveLength(2);
     expect(row.textContent).toContain('3 Jan 2027');
     expect(row.textContent).not.toContain('Sample');
