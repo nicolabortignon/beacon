@@ -139,6 +139,26 @@ describe('security settings', () => {
     ).toBeDefined();
   });
 
+  it('signs the device out when the reader tries again from the toast', async () => {
+    const {user, api} = renderSecurity();
+    await deviceList();
+    let failing = true;
+    api.on('DELETE /api/v1/me/sessions/:id', () =>
+      failing ? new Response('Bad gateway', {status: 502}) : noContent()
+    );
+
+    await user.click(screen.getByRole('button', {name: 'Sign out of Beacon app on iOS'}));
+    await screen.findByText(/^Beacon app on iOS wasn’t signed out\./);
+    failing = false;
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    expect(await screen.findByText('Signed out of Beacon app on iOS.')).toBeDefined();
+    expect(api.calls('DELETE /api/v1/me/sessions/:id').map(call => call.path)).toEqual([
+      `/api/v1/me/sessions/${otherSessions[1]!.id}`,
+      `/api/v1/me/sessions/${otherSessions[1]!.id}`
+    ]);
+  });
+
   it('offers to try again when the devices cannot be loaded', async () => {
     const {user, api} = renderSecurity();
     await deviceList();
