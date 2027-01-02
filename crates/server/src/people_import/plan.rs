@@ -598,9 +598,7 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole, fol
             manager_of.insert(key.clone(), manager);
         }
     }
-    // Each walk up a line stops at what earlier walks learned: people whose line ends without a
-    // loop, and people in a loop (with the loop from them). So the whole check is linear.
-    let mut known: HashMap<&str, Reaches> = HashMap::new();
+    let mut reporting = Lines::new(&manager_of);
     for (index, cells) in cells.iter().enumerate() {
         let Some((_, start)) = &cells.email else {
             continue;
@@ -608,14 +606,10 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole, fol
         if planned[index].manager.is_none() {
             continue;
         }
-        let start = start.as_str();
-        if !known.contains_key(start) {
-            walk(start, &manager_of, &mut known);
-        }
-        if let Some(Reaches::Loop(path)) = known.get(start) {
+        if let Some(text) = reporting.loop_from(start) {
             planned[index].row.problems.push(problem(
                 Some(Column::ManagerEmail),
-                format!("This makes a reporting loop: {}.", loop_text(path)),
+                format!("This makes a reporting loop: {text}."),
             ));
         }
     }
@@ -637,71 +631,106 @@ pub fn plan(rows: &[Row], people: &[Person], lines: &[Line], actor: OrgRole, fol
 }
 
 /// Where someone's reporting line leads.
-enum Reaches<'a> {
-    /// Someone without a manager: no loop.
+#[derive(Debug, Clone, Copy)]
+enum Reaches {
+    /// To someone without a manager: no loop.
     Top,
-    /// Round to them again, through these people (them first and last).
-    Loop(Vec<&'a str>),
+    /// Round to them again: they're at `offset` in loop `index` of [`Lines::loops`].
+    Loop { index: usize, offset: usize },
+    /// Into a loop they aren't on.
+    IntoLoop,
 }
 
-/// Walks up from `start` until the line ends, meets someone already `known`, or comes round to
-/// someone met on the way, and records what it learned: everyone on a line that ends is at
-/// [`Reaches::Top`]'s side, everyone on a loop gets the loop from them. People on the way into
-/// a loop that isn't theirs are left out: a walk from them stops at the loop at once.
-fn walk<'a>(
-    start: &'a str,
+/// Reporting lines (each person's manager, by folded address), checked for loops. Each walk up a
+/// line stops at what earlier walks learned and records where everyone it passed leads, so each
+/// person is stepped from once at most, and each loop is kept once: the check is linear in time
+/// and memory, which matters as importing runs it under the console's lock.
+struct Lines<'a> {
     manager_of: &'a HashMap<String, String>,
-    known: &mut HashMap<&'a str, Reaches<'a>>,
-) {
-    let mut path: Vec<&str> = vec![start];
-    let mut at: HashMap<&str, usize> = HashMap::from([(start, 0)]);
-    loop {
-        let Some(next) = manager_of
-            .get(*path.last().unwrap_or(&start))
-            .map(String::as_str)
-        else {
-            for person in path {
-                known.insert(person, Reaches::Top);
+    known: HashMap<&'a str, Reaches>,
+    /// Each loop found, its people in order, each followed by their manager.
+    loops: Vec<Vec<&'a str>>,
+    /// The steps up a line taken, all told.
+    #[cfg(test)]
+    steps: usize,
+}
+
+impl<'a> Lines<'a> {
+    fn new(manager_of: &'a HashMap<String, String>) -> Self {
+        Self {
+            manager_of,
+            known: HashMap::new(),
+            loops: Vec::new(),
+            #[cfg(test)]
+            steps: 0,
+        }
+    }
+
+    /// The loop `person`'s line makes, from them round to them again, if they're on one.
+    fn loop_from(&mut self, person: &'a str) -> Option<String> {
+        if !self.known.contains_key(person) {
+            self.walk(person);
+        }
+        match self.known.get(person) {
+            Some(&Reaches::Loop { index, offset }) => Some(loop_text(&self.loops[index], offset)),
+            _ => None,
+        }
+    }
+
+    /// Walks up from `start` until the line ends, meets someone already known, or comes round to
+    /// someone met on the way, and records where everyone on the way leads.
+    fn walk(&mut self, start: &'a str) {
+        let mut path: Vec<&'a str> = vec![start];
+        let mut at: HashMap<&'a str, usize> = HashMap::from([(start, 0)]);
+        let reaches = loop {
+            #[cfg(test)]
+            {
+                self.steps += 1;
             }
-            return;
-        };
-        match known.get(next) {
-            Some(Reaches::Top) => {
-                for person in path {
-                    known.insert(person, Reaches::Top);
+            let last = path[path.len() - 1];
+            let Some(next) = self.manager_of.get(last).map(String::as_str) else {
+                break Reaches::Top;
+            };
+            match self.known.get(next) {
+                Some(Reaches::Top) => break Reaches::Top,
+                Some(Reaches::Loop { .. } | Reaches::IntoLoop) => break Reaches::IntoLoop,
+                None => {}
+            }
+            if let Some(&from) = at.get(next) {
+                // Round again: everyone from `next` on is on the loop, and anyone before leads
+                // into it.
+                let cycle = path.split_off(from);
+                let index = self.loops.len();
+                for (offset, person) in cycle.iter().enumerate() {
+                    self.known.insert(person, Reaches::Loop { index, offset });
                 }
-                return;
+                self.loops.push(cycle);
+                break Reaches::IntoLoop;
             }
-            // A loop further up that isn't ours.
-            Some(Reaches::Loop(_)) => return,
-            None => {}
+            at.insert(next, path.len());
+            path.push(next);
+        };
+        for person in path {
+            self.known.insert(person, reaches);
         }
-        if let Some(&from) = at.get(next) {
-            // Round again: everyone from `next` on is in the loop.
-            let cycle = &path[from..];
-            for (offset, person) in cycle.iter().enumerate() {
-                let mut round: Vec<&str> = cycle[offset..].to_vec();
-                round.extend(&cycle[..offset]);
-                round.push(person);
-                known.insert(person, Reaches::Loop(round));
-            }
-            return;
-        }
-        at.insert(next, path.len());
-        path.push(next);
     }
 }
 
-/// A loop's people, in order and back to the first: “a → b → a”, shortened in the middle when
-/// it's long.
-fn loop_text(path: &[&str]) -> String {
-    if path.len() <= 6 {
-        return path.join(" → ");
+/// A loop's people from the one at `offset` in `cycle`, in order and back to them: “a → b → a”,
+/// shortened in the middle when it's long.
+fn loop_text(cycle: &[&str], offset: usize) -> String {
+    let count = cycle.len();
+    let names = |steps: std::ops::Range<usize>| {
+        steps
+            .map(|step| cycle[(offset + step) % count])
+            .collect::<Vec<_>>()
+            .join(" → ")
+    };
+    if count < 6 {
+        names(0..count + 1)
+    } else {
+        format!("{} → … → {}", names(0..4), names(count - 1..count + 1))
     }
-    let mut shown: Vec<&str> = path[..4].to_vec();
-    shown.push("…");
-    shown.extend(&path[path.len() - 2..]);
-    shown.join(" → ")
 }
 
 #[cfg(test)]
@@ -1103,6 +1132,102 @@ mod tests {
     }
 
     #[test]
+    fn a_long_line_into_someone_elses_loop_is_checked_quickly() {
+        // p0 → p1 → … → p2997 → a → b → a: 2,998 people leading into a loop of 2.
+        let mut emails: Vec<String> = (0..2998).map(|n| format!("p{n}@x.org")).collect();
+        emails.extend(["a@x.org".to_owned(), "b@x.org".to_owned()]);
+        let cells: Vec<Vec<(Column, &str)>> = emails
+            .iter()
+            .enumerate()
+            .map(|(n, email)| {
+                let manager = if n == 2999 { 2998 } else { n + 1 };
+                vec![
+                    (Email, email.as_str()),
+                    (ManagerEmail, emails[manager].as_str()),
+                ]
+            })
+            .collect();
+        let cells: Vec<&[(Column, &str)]> = cells.iter().map(Vec::as_slice).collect();
+        let started = std::time::Instant::now();
+        let planned = owner_plans(&cells, &[]);
+        // Linear: well under a second even in a debug build (3.9 s when each of the 2,998
+        // walked all the way to the loop again).
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+        // Only the loop's two are told; the people leading into it aren't on it.
+        assert!(
+            planned[..2998]
+                .iter()
+                .all(|planned| planned.row.problems.is_empty())
+        );
+        assert_eq!(
+            messages(&planned[2998]),
+            [(
+                Some(ManagerEmail),
+                "This makes a reporting loop: a@x.org → b@x.org → a@x.org."
+            )]
+        );
+        assert_eq!(
+            messages(&planned[2999]),
+            [(
+                Some(ManagerEmail),
+                "This makes a reporting loop: b@x.org → a@x.org → b@x.org."
+            )]
+        );
+    }
+
+    #[test]
+    fn each_line_is_walked_once_and_each_loop_kept_once() {
+        // 2,998 people leading into a loop of 2, then a loop of 3,000.
+        let mut manager_of: HashMap<String, String> = HashMap::new();
+        for n in 0..2998 {
+            let manager = if n == 2997 {
+                "a".to_owned()
+            } else {
+                format!("p{}", n + 1)
+            };
+            manager_of.insert(format!("p{n}"), manager);
+        }
+        manager_of.insert("a".into(), "b".into());
+        manager_of.insert("b".into(), "a".into());
+        for n in 0..3000 {
+            manager_of.insert(format!("q{n}"), format!("q{}", (n + 1) % 3000));
+        }
+        let chain: Vec<String> = (0..2998).map(|n| format!("p{n}")).collect();
+        let pair = ["a".to_owned(), "b".to_owned()];
+        let ring: Vec<String> = (0..3000).map(|n| format!("q{n}")).collect();
+        let mut lines = Lines::new(&manager_of);
+        let mut looped = Vec::new();
+        for person in chain.iter().chain(&pair).chain(&ring) {
+            if let Some(text) = lines.loop_from(person) {
+                looped.push((person.as_str(), text));
+            }
+        }
+        // One step up from each of the 6,000 people, wherever the walks began.
+        assert_eq!(lines.steps, 6000);
+        // Each loop once, not a copy for each of its people.
+        let kept: Vec<usize> = lines.loops.iter().map(Vec::len).collect();
+        assert_eq!(kept, [2, 3000]);
+        assert_eq!(looped.len(), 3002);
+        assert_eq!(looped[0], ("a", "a → b → a".to_owned()));
+        assert_eq!(looped[1], ("b", "b → a → b".to_owned()));
+        assert_eq!(
+            looped[3],
+            ("q1", "q1 → q2 → q3 → q4 → … → q0 → q1".to_owned())
+        );
+        assert_eq!(
+            looped[3001],
+            (
+                "q2999",
+                "q2999 → q0 → q1 → q2 → … → q2998 → q2999".to_owned()
+            )
+        );
+    }
+
+    #[test]
     fn managers_come_from_the_file_or_from_beacon() {
         let mut bo = active("bo@x.org");
         let cy = invited("cy@x.org");
@@ -1220,8 +1345,11 @@ mod tests {
 
     #[test]
     fn long_loops_are_shortened_in_the_middle() {
-        let path = ["a", "b", "c", "d", "e", "f", "g", "a"];
-        assert_eq!(loop_text(&path), "a → b → c → d → … → g → a");
+        let cycle = ["a", "b", "c", "d", "e", "f", "g"];
+        assert_eq!(loop_text(&cycle, 0), "a → b → c → d → … → g → a");
+        assert_eq!(loop_text(&cycle, 2), "c → d → e → f → … → b → c");
+        assert_eq!(loop_text(&cycle[..5], 4), "e → a → b → c → d → e");
+        assert_eq!(loop_text(&cycle[..6], 1), "b → c → d → e → … → a → b");
     }
 
     #[test]
