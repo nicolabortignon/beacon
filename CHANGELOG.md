@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.49] - 2027-01-02
+
 Anyone can report a post or a comment to the moderators, on the web and in the app, and the people who moderate review reports on the web under Reports (Eltanin, part 2 of 3).
 
 ### Added
