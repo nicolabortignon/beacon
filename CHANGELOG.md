@@ -14,6 +14,42 @@ Filter the People directory by department and by location, on the web and in the
 - A profile's department and location open the directory filtered by them.
 - Choosing a department keeps the departments on offer while its locations load, and the other way round; in the mobile app, a filter says "Loading choices…" meanwhile. If the choices can't be loaded, both filters still work, offering everyone and the value in use, beside Try again. On the web, a search that finds nobody within the filters says so ("No one in Engines matches “zzz”"), and a filter typed into the address is spelt as its picker spells it.
 
+## [0.0.72] - 2027-01-02
+
+Add people to a group chat in the mobile app, and choose whether they can read its history (Bellatrix, part 9 of 9).
+
+### Added
+- Group chat admins can add people in the app, with "Add people" in the conversation's menu: find them in the directory (people already in the chat aren't offered), then, once the chat has messages, choose "Only new messages", the default, or "Share the chat's history", which lets them read earlier messages too, as far back as you can, and tap Add. A toast says how many people were added, and how many of those chosen were already in it. A group chat can have up to 250 people: once it's full, Add people says so.
+- People shows who added each person and what they chose, such as "Added by Ada Lovelace · Chat history shared" or "Added by you · New messages only", and keeps up as people are added, removed or made admins, without pulling to refresh.
+- Someone added with only new messages sees "You can read messages sent since you joined" above the chat's oldest message, or under "No messages yet" while there are none.
+
+## [0.0.71] - 2027-01-02
+
+Add people to a group chat on the web, and choose whether they can read its history (Bellatrix, part 8 of 9).
+
+### Added
+- Group chat admins can add people on the web, with "Add people…" in the conversation's More actions: find them in the directory (people already in the chat aren't offered), then, once the chat has messages, choose "Only new messages", the default, or "Share the chat's history", which lets them read earlier messages too, as far back as you can. A toast says how many people were added, and how many of those chosen were already in it. A group chat can have up to 250 people: once it's full, Add people stays in the menu, turned off, saying so.
+- People shows who added each person and what they chose, such as "Added by Ada Lovelace · Chat history shared" or "Added by you · New messages only".
+- Someone added with only new messages sees "You can read messages sent since you joined" above the chat's oldest message.
+
+## [0.0.70] - 2027-01-02
+
+People added to a group chat can be given its history, on the server (Bellatrix, part 7 of 9: sharing a group chat's history (server)); nothing shows until the apps are updated.
+
+### Added
+- Sharing a group chat's history on the server (not yet in the apps): an admin adding people to a group chat can share the chat's history with them, as far back as the admin can read, or give them only new messages, as before and still the default. Shared messages arrive already read, deleted and removed ones stay deleted, their images and files open as for everyone else, and nothing from before is sent to the newcomers live or notified: they scroll back to it. Someone added back after leaving gets the same choice. Everyone in the chat can see who added each person and which was chosen, and it can't be changed afterwards.
+- The API: `shareHistory` on adding people to a conversation (left out, only new messages); `history` (`from_start`, `shared` or `since_joining`) and `addedBy` on each person in a conversation; `viewer.history` for the caller's own. A conversation shared with someone comes to the top of their list when they're added: `lastActivityAt` is the later of the last message they can see and when they joined.
+
+## [0.0.69] - 2027-01-02
+
+A post's reaction count and faces always agree, and removing sample data is faster.
+
+### Fixed
+- A post's reaction and "Seen by" counts and the faces beside them are read at the same moment, in feeds, single posts, Saved and live updates, so a reaction arriving mid-answer can no longer show, say, one reaction with two faces.
+
+### Changed
+- Removing sample data takes about 2 seconds for 3,000 people instead of about 5 (new database indexes, added by an automatic migration on upgrade).
+
 ## [0.0.68] - 2027-01-02
 
 People can change their password, owners and admins can give someone who forgot theirs a link to set a new one, and a session no longer lasts forever (Hadar, passwords).

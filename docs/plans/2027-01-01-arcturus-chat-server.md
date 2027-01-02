@@ -36,7 +36,7 @@
 
 ### History: from when you joined
 
-Someone added to a group sees the messages sent from then on, not the ones before. Each membership stores `history_from`, the conversation's message number when they joined; messages numbered at or below it don't exist for them, in lists, pages, previews, counts and realtime events alike, and neither does when they were sent: a conversation's `lastActivityAt` is the last message the caller can see, or when they joined. Leaving deletes the membership, so someone added again starts afresh: they don't see what was said while they were out, nor before. Why: people wrote to the people who were there; a later newcomer reading everything is a choice the conversation's members didn't make. (The owner wants a "share history" option, 2027-01-02: it comes with Bellatrix. Whoever adds people to a group chooses "Share the chat's history" or "Only new messages", the default; the members can see which was chosen; sharing sets the new membership's `history_from` to the start.) One-to-one conversations start with both people, so this never hides anything there.
+Someone added to a group sees the messages sent from then on, not the ones before. Each membership stores `history_from`, the conversation's message number when they joined; messages numbered at or below it don't exist for them, in lists, pages, previews, counts and realtime events alike, and neither does when they were sent: a conversation's `lastActivityAt` is the last message the caller can see, or when they joined. Leaving deletes the membership, so someone added again starts afresh: they don't see what was said while they were out, nor before. Why: people wrote to the people who were there; a later newcomer reading everything is a choice the conversation's members didn't make. (The owner wants a "share history" option, 2027-01-02: it comes with Bellatrix. Whoever adds people to a group chooses "Share the chat's history" or "Only new messages", the default; the members can see which was chosen; sharing sets the new membership's `history_from` to the adder's, so they read back as far as the adder can. Built in Bellatrix part 7: see "Sharing a group chat's history" in `docs/plans/2027-01-01-bellatrix-chat-extras.md`.) One-to-one conversations start with both people, so this never hides anything there.
 
 ### Messages
 
@@ -273,6 +273,6 @@ Capella's search leaves chats out. When chat search comes: a `plain_text` column
 ## Follow-ups
 - Betelgeuse: typing and presence (client messages on the socket, kept in memory), read receipts from the members' markers, `conversation.read` for a person's other devices.
 - Bellatrix: `edited_at`, `deleted_at`, reply and attachment columns on `chat_messages`; `message.updated` and `message.deleted` events; unread counts leave deleted messages out.
-- A "share history with new members" option for groups; an `after` cursor for jumping to the first unread message.
+- An `after` cursor for jumping to the first unread message. (Sharing a group's history with people added is Bellatrix part 7.)
 - Enif: hand a group's admin role on when its last active admin is deactivated.
 - Chat search, push (Denebola), retention policies (F51) and the compliance flow (F66).

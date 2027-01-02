@@ -8,7 +8,7 @@ mod common;
 use std::path::PathBuf;
 
 use axum::http::{StatusCode, header};
-use beacon_server::{AppState, app, openapi};
+use beacon_server::{AppState, app, engagement, openapi};
 use common::{body_text, get};
 use serde_json::{Value, json};
 
@@ -80,4 +80,36 @@ fn the_document_describes_health_and_ready_in_openapi_3_1() {
         schemas["NotReady"]["properties"]["reason"]["enum"],
         json!(["database", "media"])
     );
+}
+
+#[test]
+fn the_contract_caps_every_faces_list_at_the_servers_limit() {
+    let document: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let schemas = &document["components"]["schemas"];
+    // `PostReactionSummary` is `ReactionSummary` with `recent` added.
+    let added = schemas["PostReactionSummary"]["allOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["properties"].get("recent").is_some())
+        .expect("PostReactionSummary adds `recent`");
+    let lists = [
+        (
+            "Post.recentlySeenBy",
+            &schemas["Post"]["properties"]["recentlySeenBy"],
+        ),
+        ("PostReactionSummary.recent", &added["properties"]["recent"]),
+        (
+            "ReactionsChangedData.recent",
+            &schemas["ReactionsChangedData"]["properties"]["recent"],
+        ),
+    ];
+
+    for (list, schema) in lists {
+        assert_eq!(
+            schema["maxItems"],
+            json!(engagement::RECENT_PEOPLE),
+            "{list}: core reads `maxItems` as its RECENT_PEOPLE"
+        );
+    }
 }

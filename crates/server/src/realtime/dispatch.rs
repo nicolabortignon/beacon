@@ -251,6 +251,9 @@ struct ChatMembership {
     role: ChatRole,
     /// They see messages numbered above this.
     history_from: i64,
+    /// The conversation's last message when they joined: `message.created` reaches them only for
+    /// messages after it, even when their history reaches further back (it was shared with them).
+    joined_seq: i64,
     /// Nothing about the conversation from before this reaches them.
     joined_at: OffsetDateTime,
 }
@@ -371,12 +374,15 @@ impl Facts {
         let (groups, posts, comments) = (list(groups), list(posts), list(comments));
 
         let mut facts = Self::default();
+        // One moment for the whole batch, so counts and faces (and everything else) agree.
+        let mut snapshot = db.begin_with(crate::db::READ_SNAPSHOT).await?;
+        let conn = &mut *snapshot;
         let people: Vec<(Uuid, String)> = sqlx::query_as(
             "select id, org_role from users \
              where id = any($1) and status = 'active' and not is_sample",
         )
         .bind(recipients)
-        .fetch_all(db)
+        .fetch_all(&mut *conn)
         .await?;
         for (id, role) in people {
             facts
@@ -390,7 +396,7 @@ impl Facts {
                  from groups where id = any($1)",
             )
             .bind(&groups)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?;
             for row in rows {
                 facts.groups.insert(
@@ -410,7 +416,7 @@ impl Facts {
             )
             .bind(&groups)
             .bind(recipients)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?;
             for (group, user, role) in roles {
                 let role = GroupRole::try_from(role).map_err(anyhow::Error::msg)?;
@@ -422,7 +428,7 @@ impl Facts {
                 "select id from posts where id = any($1) and deleted_at is null",
             )
             .bind(&posts)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?
             .into_iter()
             .collect();
@@ -436,44 +442,47 @@ impl Facts {
                 sql_comment_listed!("t")
             ))
             .bind(&comments)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?
             .into_iter()
             .collect();
         }
         // Nobody's own reaction: the nil ID never reacted.
-        facts.post_reactions = reactions::for_posts(db, &list(reacted_posts), Uuid::nil()).await?;
+        facts.post_reactions =
+            reactions::for_posts(&mut *conn, &list(reacted_posts), Uuid::nil()).await?;
         let still_reacted: Vec<Uuid> = facts.post_reactions.keys().copied().collect();
-        facts.post_faces = reactions::recent_for_posts(db, &still_reacted).await?;
+        facts.post_faces = reactions::recent_for_posts(&mut *conn, &still_reacted).await?;
         facts.comment_reactions =
-            reactions::for_comments(db, &list(reacted_comments), Uuid::nil()).await?;
-        facts.comment_counts = comments::counts(db, &list(counted_posts)).await?;
-        facts.seen_counts = views::counts(db, &list(seen_posts)).await?;
-        facts.polls = polls::results(db, &list(poll_posts)).await?;
-        facts.showing_notifications = notifications::showing(db, &notified).await?;
+            reactions::for_comments(&mut *conn, &list(reacted_comments), Uuid::nil()).await?;
+        facts.comment_counts = comments::counts(&mut *conn, &list(counted_posts)).await?;
+        facts.seen_counts = views::counts(&mut *conn, &list(seen_posts)).await?;
+        facts.polls = polls::results(&mut *conn, &list(poll_posts)).await?;
+        facts.showing_notifications = notifications::showing(&mut *conn, &notified).await?;
         if !conversations.is_empty() {
-            let rows: Vec<(Uuid, Uuid, String, i64, OffsetDateTime)> = sqlx::query_as(
-                "select conversation_id, user_id, role, history_from, joined_at \
+            let rows: Vec<(Uuid, Uuid, String, i64, i64, OffsetDateTime)> = sqlx::query_as(
+                "select conversation_id, user_id, role, history_from, joined_seq, joined_at \
                  from conversation_members \
                  where conversation_id = any($1) and user_id = any($2)",
             )
             .bind(list(conversations))
             .bind(recipients)
-            .fetch_all(db)
+            .fetch_all(&mut *conn)
             .await?;
-            for (conversation, user, role, history_from, joined_at) in rows {
+            for (conversation, user, role, history_from, joined_seq, joined_at) in rows {
                 let role = ChatRole::try_from(role).map_err(anyhow::Error::msg)?;
                 facts.chat_members.insert(
                     (conversation, user),
                     ChatMembership {
                         role,
                         history_from,
+                        joined_seq,
                         joined_at,
                     },
                 );
             }
         }
-        facts.messages = chat::messages::for_delivery(db, &messages).await?;
+        facts.messages = chat::messages::for_delivery(&mut *conn, &messages).await?;
+        snapshot.commit().await?;
         Ok(facts)
     }
 }
@@ -554,11 +563,14 @@ fn audience(facts: &Facts, event: &StoredEvent) -> Option<Audience> {
         }
         Scope::Conversation(conversation) => {
             // A message goes only to those whose history includes it, and nothing from before
-            // someone joined (a rename, say) reaches them, even replayed.
-            let seq = match event.change {
-                Change::MessageCreated { message_id } => Some(facts.messages.get(&message_id)?.0),
-                Change::MessageDeleted { seq, .. } => Some(seq),
-                _ => None,
+            // someone joined (a rename, say) reaches them, even replayed. A new message only to
+            // those who joined before it: shared history is read in pages, never sent.
+            let (seq, new_message) = match event.change {
+                Change::MessageCreated { message_id } => {
+                    (Some(facts.messages.get(&message_id)?.0), true)
+                }
+                Change::MessageDeleted { seq, .. } => (Some(seq), false),
+                _ => (None, false),
             };
             let people: HashSet<Uuid> = facts
                 .people
@@ -567,9 +579,16 @@ fn audience(facts: &Facts, event: &StoredEvent) -> Option<Audience> {
                     let Some(member) = facts.chat_members.get(&(conversation, **user)) else {
                         return policy::receive_conversation_events(None);
                     };
+                    let sees = |seq: i64| {
+                        if new_message {
+                            policy::deliver_new_message(member.history_from, member.joined_seq, seq)
+                        } else {
+                            policy::see_message(member.history_from, seq)
+                        }
+                    };
                     policy::receive_conversation_events(Some(member.role))
                         && event.occurred_at >= member.joined_at
-                        && seq.is_none_or(|seq| policy::see_message(member.history_from, seq))
+                        && seq.is_none_or(sees)
                 })
                 .copied()
                 .collect();

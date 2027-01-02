@@ -512,8 +512,8 @@ async fn announce_created(conn: &mut PgConnection, created: &[Created]) -> Resul
 /// Which of `notifications` still show to their recipients, as the list and the unread counts
 /// decide ([`crate::policy::show_notification`]): the realtime stream sends `notification.created`
 /// only for those.
-pub(crate) async fn showing(
-    db: &PgPool,
+pub(crate) async fn showing<'e>(
+    db: impl PgExecutor<'e>,
     notifications: &[Uuid],
 ) -> Result<HashSet<Uuid>, sqlx::Error> {
     if notifications.is_empty() {
