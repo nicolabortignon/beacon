@@ -25,7 +25,7 @@ pub(super) const BATCH: usize = 5_000;
 pub(super) const ANALYSE: &str = "analyze users, media, groups, group_members, posts, \
     post_mentions, post_hashtags, polls, poll_options, poll_votes, comments, comment_mentions, \
     post_reactions, comment_reactions, post_views, post_subscriptions, conversations, \
-    conversation_members, chat_messages, group_hashtag_counts";
+    conversation_members, chat_messages, chat_reactions, group_hashtag_counts";
 
 /// Adds a sample organisation of `size` people, audits it as `requester`'s and marks the status
 /// ready, all in one transaction on `conn` (the run's connection). With `media`, two thirds of
