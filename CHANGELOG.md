@@ -10,13 +10,14 @@ Each release opens with a one-line summary: a sentence under its heading, before
 People who report something hear what came of it, authors hear when a moderator removes their post, comment or message, and a removed comment stays in its thread as "Removed by a moderator" with its replies (Eltanin, part 3 of 3).
 
 ### Added
-- Everyone who reported something is told once it's been reviewed: "Your report was reviewed: the post was removed" (or the comment, or the message), or "Your report was reviewed: no action was needed". It never says who decided, who else reported it, or the moderator's note. When nothing was done and they can still see what they reported, it opens it; otherwise it opens nothing, and it shows no text from a group they've left.
+- Everyone who reported something is told once it's been reviewed: "Your report was reviewed: the post was removed" (or the comment, or the message), "Your report was reviewed: the post is no longer there" when it had gone before the decision, or "Your report was reviewed: no action was needed". It never says who decided, who else reported it, or the moderator's note. When nothing was done and they can still see what they reported, it opens it; otherwise it opens nothing, and it shows no text from a group they've left.
 - Authors are told when a moderator removes something they wrote: "A moderator removed your post in Design" (or "your comment"; "your message in a chat"; "in a group" once they can't see the group). It doesn't say who reported it, who removed it, or why. Nobody is told about content they'd deleted already.
 - A comment a moderator removed stays in its place in the thread, saying "Removed by a moderator" with who wrote it and when, with nothing to react to or reply to. The replies under it stay, and can still be read, reacted to, edited and reported; its thread takes no new replies. It updates as it happens on the web and in the mobile app.
-- The API: notifications can name nobody (`actor` and `group` may be `null`) and gain `moderation`, with the kinds `report_resolved` and `content_removed`; comments gain `removedByModerator`, and `comment.deleted` says `removedByModerator` too. Older versions of the mobile app leave these two notifications out of their list until they're updated.
+- The API: notifications can name nobody (`actor` and `group` may be `null`) and gain `moderation` (what was reported, what was decided, and `contentGone`), with the kinds `report_resolved` and `content_removed`; comments gain `removedByModerator`, and `comment.deleted` says `removedByModerator` too. Older versions of the mobile app leave these two notifications out of their list until they're updated.
 
 ### Changed
 - A moderator removing a comment no longer takes its replies away: they stay under its tombstone, and still count among the post's comments. A comment deleted by its author still goes with its replies, as before.
+- This applies to comments moderators removed before this version too (since 0.0.42): on upgrade, each becomes a tombstone, so its replies come back into the thread and the post's comment count, and unread notifications about those replies show again. Unread counts can go up once because of this.
 
 ## [0.0.49] - 2027-01-02
 
