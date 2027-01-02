@@ -168,3 +168,7 @@ Where the decisions above were silent, building them settled these (2027-01-02):
 - Images in chat messages (Bellatrix), if wanted: lift the refusal in `check_markdown` for messages, with the message's own attachments.
 - Search snippets that show the alt text that matched (today: the start of the text).
 - Captions (a visible line under an image), if writers ask for them.
+- **From the review (2027-01-02), left for later:**
+  - A manual browser pass on the arrow keys onto an image from a line of text, above and below it (jsdom can't move a caret across lines, so the tests select the image from the line next to it).
+  - Mobile: editing a placed image's description in the composer changes only the attachment's description, not the block's alt text in the body, which is what readers of the post see.
+  - Web: in the editor of a post that wasn't published, an image's "Remove image" only takes it out of the text (its attachment goes back to the grid, as attachments can't change there); its name should say so.
