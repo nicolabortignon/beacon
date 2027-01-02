@@ -139,9 +139,9 @@ export interface AuditEntry {
   /** `null` for the organisation itself. */
   targetId: string | null;
   /**
-   * A group's name (unless it's a secret group the reader isn't in), a person's name, an invite's
-   * email address or an announcement's title; `null` for everything else, and once the target is
-   * gone.
+   * A group's name (secret groups' included: owners and admins see every group), a person's name,
+   * an invite's email address or an announcement's title; `null` for everything else, and once the
+   * target is gone.
    */
   targetLabel: string | null;
   /**

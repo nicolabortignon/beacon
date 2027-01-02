@@ -451,8 +451,8 @@ async fn has_words(conn: &mut PgConnection, text: &str) -> Result<bool, sqlx::Er
 /// Search
 ///
 /// Searches people, groups, posts and comments for `q`, finding only what the caller may see:
-/// active people; open and closed groups, and secret groups they're in; posts and comments they
-/// may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in
+/// active people; open and closed groups, and secret groups they're in (every group, for the
+/// organisation's owners and admins); posts and comments they may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in
 /// UTF-16 code units, never HTML. `#hashtags` in `q` find posts with every one of them, newest
 /// first. 60 searches a minute per person.
 #[utoipa::path(

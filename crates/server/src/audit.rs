@@ -53,9 +53,9 @@ pub enum Action {
     /// An admin or moderator added someone (joining by oneself isn't logged), or Beacon added
     /// someone who became active to a group required for them (`via: "requirement"`).
     GroupMemberAdded,
-    /// An organisation owner or admin joined a closed group without asking, the one way of
-    /// joining by oneself that is logged (with their organisation role, and the pending request
-    /// it closed, if any).
+    /// An organisation owner or admin joined a closed or secret group without asking, the one
+    /// way of joining by oneself that is logged (with their organisation role, the group's
+    /// privacy, and the pending request it closed, if any: secret groups take none).
     GroupJoinedAsOrgAdmin,
     /// An admin or moderator removed someone (leaving isn't logged).
     GroupMemberRemoved,

@@ -143,7 +143,8 @@ export type NotificationKind =
   | 'group_admin_appointed'
   | 'required_group_added'
   | 'report_resolved'
-  | 'content_removed';
+  | 'content_removed'
+  | 'org_admin_joined';
 
 /**
  * `notification.created`: you have a new notification. It carries nothing of its content:

@@ -2,10 +2,9 @@
 //! for everyone or for chosen people; the people it covers are members and stay members until
 //! it's no longer required. See `docs/plans/2027-01-02-gacrux-required-groups.md`.
 //!
-//! - **Who.** Organisation owners and admins (`policy::require_group`, `policy::stop_requiring`).
-//!   A secret group they aren't in can't be made required (`404`, refused before its lock, as the
-//!   console refuses hidden rows), but its requirement can be stopped: that reveals nothing and
-//!   only relaxes a rule.
+//! - **Who.** Organisation owners and admins (`policy::require_group`, `policy::stop_requiring`),
+//!   on any group, secret ones included: they see every group (Peacock, the plan's open question
+//!   7). A deleted group answers `404`, refused before its lock.
 //! - **Who it covers** is `policy::required_for`, with its SQL twin `sql_required_for!`: everyone
 //!   active, or the people on the list; never across the sample line (a real group's covers
 //!   only real people, a sample group's only sample people).
@@ -507,7 +506,8 @@ fn entry(
 /// Who a group is required for
 ///
 /// Whether a group is required, for everyone or for a list of people, with the list's people by
-/// name (deactivated people on it included). For owners and admins, on groups they can see.
+/// name (deactivated people on it included). For owners and admins, on any group but a deleted
+/// one.
 #[utoipa::path(
     get,
     path = "/v1/admin/groups/{id}/requirement",
@@ -519,7 +519,7 @@ fn entry(
         (status = 200, description = "The requirement.", body = GroupRequirement),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a deleted group.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn get(
@@ -561,7 +561,7 @@ pub(crate) async fn get(
         (status = 200, description = "What it would do.", body = GroupRequirementPreview),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a deleted group.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`company_group` or `group_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: `userIds` missing, given for everyone, empty, over 500, or naming someone who can't be on the list, each named.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -608,9 +608,8 @@ pub(crate) async fn preview(
 /// had. Everyone it covers who isn't a member is added as a member, now; they can't leave, and
 /// the group's admins can't remove them, until it's no longer required. Memberships are never
 /// taken away: people taken off a list stay in the group. Everyone added is told
-/// (`required_group_added`). Not the company group, an archived group, a secret group the caller
-/// isn't in, or a deleted group. Setting the requirement a group has, with nobody to add, changes
-/// nothing.
+/// (`required_group_added`). Not the company group, an archived group, or a deleted group.
+/// Setting the requirement a group has, with nobody to add, changes nothing.
 #[utoipa::path(
     put,
     path = "/v1/admin/groups/{id}/requirement",
@@ -623,7 +622,7 @@ pub(crate) async fn preview(
         (status = 200, description = "The group, and how many members the requirement added.", body = SetGroupRequirementResponse),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, a secret group the caller isn't in, or a deleted group.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a deleted group.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`company_group` or `group_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: `userIds` missing, given for everyone, empty, over 500, or naming someone who can't be on the list, each named.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
@@ -695,9 +694,8 @@ pub(crate) async fn set(
 
 /// Stop requiring a group
 ///
-/// The group is no longer required. Everyone stays in it, and can leave if they want. Also for a
-/// secret group the caller isn't in, which reveals nothing; not for a deleted group, whose
-/// requirement waits for it to be restored. Stopping the requirement of a group that isn't
+/// The group is no longer required. Everyone stays in it, and can leave if they want. Not for a
+/// deleted group, whose requirement waits for it to be restored. Stopping the requirement of a group that isn't
 /// required changes nothing.
 #[utoipa::path(
     delete,
