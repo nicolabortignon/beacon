@@ -12,6 +12,14 @@ An avatar group arrives in the mobile app's building blocks: overlapping avatars
 ### Added
 - An avatar group among the mobile app's building blocks, as in Spectrum 2: a few people's avatars in an overlapping row, each outlined in the colour behind it, with "+3" after them when there are more people than avatars shown. Screen readers hear the group once, as "Ada, Ben and 3 others", rather than each avatar. It flips for right-to-left languages. Group conversations, and later who has seen a message, will use it. Avatars smaller than 28 points, as in the smallest groups, show one initial so it fits.
 
+## [0.0.33] - 2027-01-02
+
+Chat in the mobile app: your conversations in the Chat tab, live, with unread counts.
+
+### Added
+- Chat in the mobile app: the Chat tab lists your one-to-one and group conversations, latest first, with how many messages are unread in each ("99+" from 100) and a badge on the tab counting the conversations with unread messages. A conversation opens at its first unread message, under an "Unread messages" line; new messages arrive as they're sent (and screen readers hear them), older ones load as you scroll up, and messages render Beacon Markdown, links, mentions and hashtags included. Reading a conversation marks it read, at most once a second. Messages you send show at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" with "Try again", and is never sent twice, even if the first try did arrive. Start a one-to-one with "Message" on a colleague's profile, or a one-to-one or group (with a name, if you like) from "New chat"; see a group's people and leave it. A one-to-one with someone whose account is deactivated says why you can't write to it.
+- The mobile app's building blocks for this: list rows you can select, with a checkbox (Spectrum 2's list view with multiple selection), and removable tags.
+
 ## [0.0.32] - 2027-01-02
 
 Fixes from a visual check of the web app at every screen width, in light and dark: readable post headings and lists, clearer comments and search, nothing pushed off a phone's screen, and the whole width for pages on tablets.
