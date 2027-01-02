@@ -1,4 +1,5 @@
-import {Button} from '@react-spectrum/s2';
+import {ActionButton, Button, ButtonGroup, Tooltip, TooltipTrigger} from '@react-spectrum/s2';
+import CloseIcon from '@react-spectrum/s2/icons/Close';
 import SendIcon from '@react-spectrum/s2/icons/Send';
 import {baseColor, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../meta' with {type: 'macro'};
@@ -7,18 +8,20 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type Ref,
+  useEffect,
   useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState
 } from 'react';
-import {TextArea, TextField} from 'react-aria-components';
+import {TextArea, TextField, VisuallyHidden} from 'react-aria-components';
 import {announce} from '../announce';
 import {
   charactersLeftText,
   composerKeyAction,
   pastedFiles,
+  replyingToText,
   shouldSignalTyping
 } from './chatModel';
 import {useMediaQuery} from '../useMediaQuery';
@@ -50,6 +53,46 @@ export interface ChatComposerProps {
   sendBlockedReason?: string;
   /** Files pasted into the field (a screenshot), when the clipboard has no text with them. */
   onPasteFiles?: (files: File[]) => void;
+  /**
+   * The message being answered: a bar above the field says "Replying to Ada Lovelace" with its
+   * text, and "Cancel reply" (or Escape) calls `onCancelReply`. Focus goes to the field when a
+   * reply starts.
+   */
+  replyingTo?: ChatComposerReply | null;
+  onCancelReply?: () => void;
+  /**
+   * The reader's message being edited: the field holds its text, "Editing message" above it, and
+   * Save and Cancel take Send's place (Enter saves, Escape cancels); attaching is off. What the
+   * reader was writing comes back when the edit is over.
+   */
+  editing?: ChatComposerEdit | null;
+  /** Called with the edited text, trimmed. The edit is over once `editing` goes. */
+  onSaveEdit?: (text: string) => void;
+  onCancelEdit?: () => void;
+  /** The Up arrow in an empty field: edit the reader's last message, if they may. */
+  onEditLast?: () => void;
+}
+
+/** What the composer's reply bar shows. */
+export interface ChatComposerReply {
+  messageId: string;
+  authorName: string;
+  /** The reader's own message: "Replying to yourself". */
+  isOwn: boolean;
+  /** What the message says (its plain text, or what its attachments come to). */
+  text: string;
+}
+
+/** A message being edited in the composer. */
+export interface ChatComposerEdit {
+  /** The message's id: a new one starts editing afresh. */
+  key: string;
+  /** Its text as written (Beacon Markdown). */
+  text: string;
+  /** It has attachments, so its text may go. */
+  allowsEmpty?: boolean;
+  /** The edit is on its way: Save shows progress. */
+  isSaving?: boolean;
 }
 
 const composer = style({display: 'flex', flexDirection: 'column', gap: 4});
@@ -107,6 +150,27 @@ const textArea = style({
   outlineColor: {default: 'focus-ring', forcedColors: 'Highlight'}
 });
 
+// The reply and edit bars above the field: a rule at their start, as the quote in a bubble has.
+const modeBar = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  minWidth: 0,
+  paddingStart: 12,
+  borderWidth: 0,
+  borderStartWidth: 2,
+  borderStyle: 'solid',
+  borderColor: {default: 'gray-500', forcedColors: 'ButtonText'}
+});
+
+const modeText = style({display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0});
+
+const modeTitle = style({font: 'ui', fontWeight: 'bold', color: 'neutral'});
+
+const modeExcerpt = style({font: 'ui', color: 'neutral-subdued', truncate: true});
+
+const editActions = style({display: 'flex', justifyContent: 'end'});
+
 // Helper text: Geist Mono at a fixed 12px.
 const helper = style({
   margin: 0,
@@ -122,7 +186,11 @@ const helper = style({
  *   `TextField`/`TextArea` that stops growing at six lines and then scrolls.
  * - Composes: React Aria `TextField` and `TextArea`; S2 `Button` (accent, size L) with the S2
  *   `Send` icon; the attach button and the tray it's given (in Atria, posts' `AttachButton`, an
- *   S2 `FileTrigger` with a quiet `ActionButton`, and `AttachmentTray`).
+ *   S2 `FileTrigger` with a quiet `ActionButton`, and `AttachmentTray`). Replying: a bar with
+ *   "Replying to Ada Lovelace" and the text, and a quiet `ActionButton` with the S2 `Close` icon
+ *   and a `Tooltip` ("Cancel reply"; S2's `CloseButton` is always named "Dismiss", so it can't
+ *   say what it cancels). Editing: "Editing message", and a `ButtonGroup` of "Cancel"
+ *   (secondary) and "Save" (accent, `isPending` while saving) in Send's place.
  * - Tokens: S2 field colours (`gray-25` fill, `gray-300` border, `gray-900` when focused,
  *   `disabled`), `lg` radius, `body` font, `focus-ring`; helper text in Geist Mono 12/16,
  *   `neutral-subdued`.
@@ -130,7 +198,9 @@ const helper = style({
  *   adds a line on a touch screen); the count in the last tenth, a disabled field's reason and why
  *   a message must wait (files uploading) are tied to the field with aria-describedby, and Enter
  *   says the wait again through the shared announcer; Send keeps focus in the field. Pasting files
- *   with no text attaches them. Keyboard order: the tray, the attach button, the field, Send.
+ *   with no text attaches them. Keyboard order: the tray, the attach button, the field, Send. A
+ *   reply or an edit starting puts focus in the field, which its bar describes; Escape cancels
+ *   it; the Up arrow in an empty field edits the reader's last message (`onEditLast`).
  * - Exit: an S2 `TextArea` with a maximum height (or `maxRows`).
  */
 
@@ -153,9 +223,31 @@ export function ChatComposer({
   tray,
   hasAttachments = false,
   sendBlockedReason,
-  onPasteFiles
+  onPasteFiles,
+  replyingTo,
+  onCancelReply,
+  editing,
+  onSaveEdit,
+  onCancelEdit,
+  onEditLast
 }: ChatComposerProps) {
   const [text, setText] = useState('');
+  // What the reader was writing before an edit, to give back after it; null while not editing.
+  const [draft, setDraft] = useState<string | null>(null);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const isEditing = editing != null;
+  // An edit starting or ending swaps the field's text (while rendering, so it never shows the
+  // wrong text): the message's in, the reader's draft back out.
+  if ((editing?.key ?? null) !== editingKey) {
+    setEditingKey(editing?.key ?? null);
+    if (editing) {
+      if (draft === null) setDraft(text);
+      setText(editing.text);
+    } else {
+      setText(draft ?? '');
+      setDraft(null);
+    }
+  }
   const area = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(ref, () => area.current as HTMLTextAreaElement, []);
   const lastTypingSignal = useRef<number | null>(null);
@@ -164,15 +256,33 @@ export function ChatComposer({
   const countId = useId();
   const reasonId = useId();
   const waitId = useId();
+  const modeId = useId();
 
-  const hasContent = text.trim() !== '' || hasAttachments;
-  const wait = isDisabled ? undefined : sendBlockedReason;
-  const canSend = !isDisabled && !wait && hasContent;
+  const isReplying = !isEditing && replyingTo != null;
+  const hasContent = isEditing
+    ? text.trim() !== '' || Boolean(editing.allowsEmpty)
+    : text.trim() !== '' || hasAttachments;
+  const wait = isDisabled || isEditing ? undefined : sendBlockedReason;
+  const canSend = !isDisabled && !wait && hasContent && !(isEditing && editing.isSaving);
   const charactersLeft = charactersLeftText(text.length, maxLength);
   const reason = isDisabled ? disabledReason : undefined;
-  const describedBy = [charactersLeft && countId, reason && reasonId, wait && waitId]
+  const describedBy = [
+    (isEditing || isReplying) && modeId,
+    charactersLeft && countId,
+    reason && reasonId,
+    wait && waitId
+  ]
     .filter(Boolean)
     .join(' ');
+
+  // A reply or an edit starting takes the reader to the field, with the caret at the end.
+  const modeKey = isEditing ? `edit:${editing.key}` : isReplying ? `reply:${replyingTo.messageId}` : null;
+  useEffect(() => {
+    const element = area.current;
+    if (modeKey === null || !element) return;
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
+  }, [modeKey]);
 
   // Fits the field to its text; its maximum height takes over from six lines.
   useLayoutEffect(() => {
@@ -190,9 +300,18 @@ export function ChatComposer({
       if (wait && hasContent) announce(wait);
       return;
     }
+    if (isEditing) {
+      onSaveEdit?.(text.trim());
+      return;
+    }
     onSend(text.trim());
     setText('');
     area.current?.focus();
+  }
+
+  function cancel() {
+    if (isEditing) onCancelEdit?.();
+    else if (isReplying) onCancelReply?.();
   }
 
   function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -217,18 +336,49 @@ export function ChatComposer({
       key: event.key,
       shiftKey: event.shiftKey,
       // Safari ends a composition with a keydown that no longer says so, but has this code.
-      isComposing: event.nativeEvent.isComposing || event.keyCode === 229
+      isComposing: event.nativeEvent.isComposing || event.keyCode === 229,
+      isEmpty: text === '' && !hasAttachments && !isEditing
     };
-    if (composerKeyAction(press, isCoarsePointer) !== 'send') return;
-    event.preventDefault();
-    send();
+    const action = composerKeyAction(press, isCoarsePointer);
+    if (action === 'send') {
+      event.preventDefault();
+      send();
+    } else if (action === 'cancel' && (isEditing || isReplying)) {
+      event.preventDefault();
+      cancel();
+    } else if (action === 'edit-last' && onEditLast) {
+      event.preventDefault();
+      onEditLast();
+    }
   }
 
   return (
     <div className={composer}>
-      {tray && <div className={trayArea}>{tray}</div>}
+      {isEditing && (
+        <div className={modeBar}>
+          <p id={modeId} className={`${modeText} ${modeTitle}`}>
+            Editing message
+          </p>
+        </div>
+      )}
+      {isReplying && (
+        <div className={modeBar}>
+          <p id={modeId} className={modeText}>
+            <span className={modeTitle}>{replyingToText(replyingTo)}</span>
+            <VisuallyHidden elementType="span">: </VisuallyHidden>
+            <span className={modeExcerpt}>{replyingTo.text}</span>
+          </p>
+          <TooltipTrigger placement="top">
+            <ActionButton isQuiet size="S" aria-label="Cancel reply" onPress={onCancelReply}>
+              <CloseIcon />
+            </ActionButton>
+            <Tooltip>Cancel reply</Tooltip>
+          </TooltipTrigger>
+        </div>
+      )}
+      {tray && !isEditing && <div className={trayArea}>{tray}</div>}
       <div className={row}>
-        {attach && <div className={attachSlot}>{attach}</div>}
+        {attach && !isEditing && <div className={attachSlot}>{attach}</div>}
         <TextField
           aria-label={label}
           aria-describedby={describedBy || undefined}
@@ -246,15 +396,33 @@ export function ChatComposer({
             className={renderProps => textArea(renderProps)}
           />
         </TextField>
-        <Button
-          variant="accent"
-          size="L"
-          aria-label="Send"
-          isDisabled={!canSend}
-          onPress={send}>
-          <SendIcon />
-        </Button>
+        {!isEditing && (
+          <Button
+            variant="accent"
+            size="L"
+            aria-label="Send"
+            isDisabled={!canSend}
+            onPress={send}>
+            <SendIcon />
+          </Button>
+        )}
       </div>
+      {isEditing && (
+        <div className={editActions}>
+          <ButtonGroup>
+            <Button variant="secondary" onPress={onCancelEdit}>
+              Cancel
+            </Button>
+            <Button
+              variant="accent"
+              isPending={editing.isSaving}
+              isDisabled={!hasContent || isDisabled}
+              onPress={send}>
+              Save
+            </Button>
+          </ButtonGroup>
+        </div>
+      )}
       {charactersLeft && (
         <p id={countId} className={helper}>
           {charactersLeft}
