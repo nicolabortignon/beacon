@@ -6,7 +6,7 @@
 //   vi.mock('react-native', async () => (await import('../test/nativeStubs')).reactNative);
 //   vi.mock('@beacon/ui-native', async () => (await import('../test/nativeStubs')).uiNative);
 
-import { createElement, type ReactNode } from 'react';
+import { createElement, type ReactNode, type Ref } from 'react';
 
 interface StubProps {
   readonly children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
@@ -14,14 +14,16 @@ interface StubProps {
   readonly accessibilityLabel?: string;
   readonly accessibilityHint?: string;
   readonly onPress?: () => void;
+  /** Passed on to the DOM element, so a test can see which element a ref was given. */
+  readonly ref?: Ref<HTMLElement>;
 }
 
 /** A view named `name` in the DOM (`data-native`), drawn as `tag`. */
 function stub(name: string, tag: 'div' | 'span' = 'div') {
-  function Stub({ children, accessibilityRole, accessibilityLabel, accessibilityHint, onPress }: StubProps) {
+  function Stub({ children, accessibilityRole, accessibilityLabel, accessibilityHint, onPress, ref }: StubProps) {
     return createElement(
       tag,
-      { 'data-native': name, 'data-role': accessibilityRole, 'aria-label': accessibilityLabel, 'data-hint': accessibilityHint, onClick: onPress },
+      { 'data-native': name, 'data-role': accessibilityRole, 'aria-label': accessibilityLabel, 'data-hint': accessibilityHint, onClick: onPress, ref },
       typeof children === 'function' ? children({ pressed: false }) : children,
     );
   }

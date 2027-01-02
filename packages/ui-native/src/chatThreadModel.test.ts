@@ -17,6 +17,9 @@ import {
   messageLabel,
   newMessageAnnouncement,
   openingStep,
+  QUOTE_FOCUS_SETTLE_MS,
+  QUOTE_FOCUS_TIMEOUT_MS,
+  quoteFocusStep,
   receiptText,
   shouldLoadOlder,
   showsNewMessages,
@@ -1017,5 +1020,31 @@ describe('quoteColors', () => {
         expect(contrast(quote.rule, background), `${scheme} ${isOwn}`).toBeGreaterThanOrEqual(3);
       }
     }
+  });
+});
+
+describe('quoteFocusStep', () => {
+  const requestedAt = 10_000;
+  const ready = { requestedAt, lastScrollAt: null, viewable: true, mounted: true };
+
+  it('moves focus once the quoted message is drawn and on screen, and the scroll has settled', () => {
+    expect(quoteFocusStep({ ...ready, now: requestedAt + QUOTE_FOCUS_SETTLE_MS })).toBe('focus');
+    expect(quoteFocusStep({ ...ready, lastScrollAt: requestedAt + 400, now: requestedAt + 400 + QUOTE_FOCUS_SETTLE_MS })).toBe('focus');
+  });
+
+  it('waits while the list is still scrolling there, even with the message on screen', () => {
+    // Not a fixed delay: a scroll that's still moving holds focus back.
+    expect(quoteFocusStep({ ...ready, now: requestedAt + 100 })).toBe('wait');
+    expect(quoteFocusStep({ ...ready, lastScrollAt: requestedAt + 900, now: requestedAt + 1_000 })).toBe('wait');
+  });
+
+  it('waits for a message that isn’t drawn yet, or not on screen yet (the fallback scroll goes near it first)', () => {
+    expect(quoteFocusStep({ ...ready, mounted: false, now: requestedAt + 1_000 })).toBe('wait');
+    expect(quoteFocusStep({ ...ready, viewable: false, now: requestedAt + 1_000 })).toBe('wait');
+  });
+
+  it('gives up once it has waited too long, rather than move focus later out of the blue', () => {
+    expect(quoteFocusStep({ ...ready, viewable: false, now: requestedAt + QUOTE_FOCUS_TIMEOUT_MS })).toBe('give-up');
+    expect(quoteFocusStep({ ...ready, mounted: false, now: requestedAt + QUOTE_FOCUS_TIMEOUT_MS + 1 })).toBe('give-up');
   });
 });

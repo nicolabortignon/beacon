@@ -4,7 +4,7 @@
 
 import type { Attachment } from '@beacon/core';
 import { ProgressCircle, Text, useTheme } from '@beacon/ui-native';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Alert, Pressable, View, type AccessibilityActionEvent, type AccessibilityActionInfo } from 'react-native';
 import { fileTypeFor, formatFileSize, spokenFileSize } from '@/lib/attachments/files';
 import { prefixedLabel } from '@/lib/media/grid';
@@ -22,9 +22,11 @@ export interface FileAttachmentRowProps {
   /** A chat message's actions, offered by the row when it stands for the message (with `labelPrefix`). */
   accessibilityActions?: readonly AccessibilityActionInfo[];
   onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
+  /** The row's element: a chat message's, when it stands for the message, for moving screen-reader focus to it. */
+  focusRef?: (node: ComponentRef<typeof View> | null) => void;
 }
 
-export function FileAttachmentRow({ file, labelPrefix = null, onLongPress, accessibilityActions, onAccessibilityAction }: FileAttachmentRowProps) {
+export function FileAttachmentRow({ file, labelPrefix = null, onLongPress, accessibilityActions, onAccessibilityAction, focusRef }: FileAttachmentRowProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const api = useApi();
@@ -72,6 +74,7 @@ export function FileAttachmentRow({ file, labelPrefix = null, onLongPress, acces
 
   return (
     <Pressable
+      ref={focusRef}
       accessibilityRole="button"
       accessibilityLabel={prefixedLabel(labelPrefix, `${type.label}, ${file.name}, ${spokenFileSize(file.size)}`)}
       accessibilityHint="Downloads the file and opens the share sheet"

@@ -24,6 +24,7 @@ import {
   type FlatListProps,
   type LayoutChangeEvent,
   type ListRenderItemInfo,
+  type ListViewToken,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type StyleProp,
@@ -58,6 +59,8 @@ import {
   messageParts,
   newMessageAnnouncement,
   openingStep,
+  QUOTE_FOCUS_RETRY_MS,
+  quoteFocusStep,
   shouldLoadOlder,
   showsNewMessages,
   threadColors,
@@ -173,7 +176,16 @@ export interface ChatAttachmentsContext {
    */
   readonly accessibilityActions?: readonly AccessibilityActionInfo[];
   readonly onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
+  /**
+   * With `label`: give it as the first attachment's `ref`. That element then stands for the message
+   * when the thread moves screen-reader focus to it (after going to a quote, or closing its actions
+   * sheet). Undefined otherwise.
+   */
+  readonly focusRef?: (node: ComponentRef<typeof View> | null) => void;
 }
+
+/** What counts as a message's row being on screen, for moving focus to a quoted message. */
+const VIEWABILITY = { itemVisiblePercentThreshold: 10 } as const;
 
 /** The accessibility action for going to a reply's quoted message. */
 const OPEN_QUOTE_ACTION = { name: 'openQuote', label: 'Go to the quoted message' } as const;
@@ -375,6 +387,7 @@ export function ChatThread({
   };
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    lastScrollAt.current = Date.now();
     following.current = isNearEnd(event.nativeEvent);
     if (following.current) setNewMessages(false);
     if (opened.current) hasScrolled.current = true;
@@ -415,12 +428,60 @@ export function ChatThread({
     if (node === null) nodes.current.delete(messageId);
     else nodes.current.set(messageId, node);
   }, []);
-  const focusMessage = useCallback((messageId: string, delayMs = 0) => {
+  const focusMessage = useCallback((messageId: string) => {
     setTimeout(() => {
       const node = nodes.current.get(messageId);
       if (node !== undefined) AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
-    }, delayMs);
+    }, 0);
   }, []);
+
+  // Going to a quoted message, screen-reader focus follows once it's drawn, on screen and the scroll
+  // has settled (`quoteFocusStep`), checked as rows come into view and every 100 ms meanwhile, not
+  // after a fixed delay that a slow or fallback scroll could outlast.
+  const lastScrollAt = useRef<number | null>(null);
+  const viewableIds = useRef(new Set<string>());
+  const quoteFocus = useRef<{ readonly messageId: string; readonly requestedAt: number } | null>(null);
+  const quoteFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const checkQuoteFocus = useRef(() => {});
+  checkQuoteFocus.current = () => {
+    const pending = quoteFocus.current;
+    if (pending === null) return;
+    const node = nodes.current.get(pending.messageId);
+    const step = quoteFocusStep({
+      requestedAt: pending.requestedAt,
+      now: Date.now(),
+      lastScrollAt: lastScrollAt.current,
+      viewable: viewableIds.current.has(pending.messageId),
+      mounted: node !== undefined,
+    });
+    if (step === 'wait') {
+      if (quoteFocusTimer.current === null) {
+        quoteFocusTimer.current = setTimeout(() => {
+          quoteFocusTimer.current = null;
+          checkQuoteFocus.current();
+        }, QUOTE_FOCUS_RETRY_MS);
+      }
+      return;
+    }
+    quoteFocus.current = null;
+    if (step === 'focus' && node !== undefined) AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
+  };
+  const focusQuoted = useCallback((messageId: string) => {
+    quoteFocus.current = { messageId, requestedAt: Date.now() };
+    lastScrollAt.current = null;
+    checkQuoteFocus.current();
+  }, []);
+  // Stable, as FlatList requires.
+  const handleViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
+    viewableIds.current = new Set(viewableItems.map((token) => token.key));
+    checkQuoteFocus.current();
+  }).current;
+  useEffect(
+    () => () => {
+      if (quoteFocusTimer.current !== null) clearTimeout(quoteFocusTimer.current);
+    },
+    [],
+  );
 
   const [sheet, setSheet] = useState<{ readonly message: ChatMessage; readonly items: readonly ChatMessageActionItem[] } | null>(null);
   const [sheetVisible, setSheetVisible] = useState(false);
@@ -452,11 +513,11 @@ export function ChatThread({
       if (index === -1) return false;
       following.current = false;
       list.current?.scrollToIndex({ index, viewPosition: 0.3, animated: true });
-      // Once the scroll has settled, screen readers land on the original.
-      focusMessage(messageId, 500);
+      // Once it's there, screen readers land on the original.
+      focusQuoted(messageId);
       return true;
     },
-    [focusMessage],
+    [focusQuoted],
   );
   const openQuote = useCallback(
     (targetId: string) => {
@@ -539,6 +600,8 @@ export function ChatThread({
           onContentSizeChange={handleContentSizeChange}
           onScroll={handleScroll}
           onScrollToIndexFailed={handleScrollToIndexFailed}
+          onViewableItemsChanged={handleViewableItemsChanged}
+          viewabilityConfig={VIEWABILITY}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         />
@@ -718,15 +781,17 @@ const MessageRow = memo(function MessageRow({
   const a11y =
     accessibilityActions.length > 0 ? { accessibilityActions, onAccessibilityAction: handleAccessibilityAction } : { accessibilityActions: undefined, onAccessibilityAction: undefined };
 
+  const register = actions.register;
+  const setNode = useCallback((node: MessageNode | null) => register(id, node), [register, id]);
   const attachments = parts.attachments
     ? renderAttachments?.(message, {
         label: parts.labelOnAttachments ? label : null,
         onLongPress: openSheet,
         ...(parts.labelOnAttachments && accessibilityActions.length > 0 ? a11y : {}),
+        // Nothing else of the message is drawn: its first attachment is its element for focus.
+        ...(parts.labelOnAttachments ? { focusRef: setNode } : {}),
       })
     : null;
-  const register = actions.register;
-  const setNode = useCallback((node: MessageNode | null) => register(id, node), [register, id]);
   const chipsOn = actions.react !== undefined && actions.canReact(message);
 
   return (

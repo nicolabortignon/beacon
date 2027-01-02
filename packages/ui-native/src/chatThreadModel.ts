@@ -875,3 +875,36 @@ export function initialRowsToRender(rowCount: number, lineIndex: number, openedW
   if (openedWith !== null) return openedWith;
   return Math.min(Math.max(rowCount, MIN_INITIAL_ROWS), Math.max(INITIAL_ROWS, lineIndex + 1));
 }
+
+// Going to a quoted message: screen-reader focus follows once it's there
+
+/** The quiet after the last scroll before focus moves to the quoted message: the scroll has settled. */
+export const QUOTE_FOCUS_SETTLE_MS = 250;
+/** How often the thread checks meanwhile. */
+export const QUOTE_FOCUS_RETRY_MS = 100;
+/** How long after going to it the thread stops trying, so focus never jumps there much later. */
+export const QUOTE_FOCUS_TIMEOUT_MS = 3000;
+
+export interface QuoteFocusState {
+  /** When the thread started going to the message (ms). */
+  readonly requestedAt: number;
+  readonly now: number;
+  /** When the list last scrolled (ms); null when it hasn't since. */
+  readonly lastScrollAt: number | null;
+  /** The message's row is on screen (the list's viewable items). */
+  readonly viewable: boolean;
+  /** The message has an element to focus: it's drawn (its bubble, or its first attachment). */
+  readonly mounted: boolean;
+}
+
+/**
+ * Whether to move screen-reader focus to the quoted message the thread is going to: `focus` once it's
+ * drawn, on screen and the scroll has been still for `QUOTE_FOCUS_SETTLE_MS` (a scroll that fails
+ * over to a jump near it, then scrolls again, keeps it waiting); `give-up` after
+ * `QUOTE_FOCUS_TIMEOUT_MS`; `wait` otherwise, to check again.
+ */
+export function quoteFocusStep({ requestedAt, now, lastScrollAt, viewable, mounted }: QuoteFocusState): 'focus' | 'wait' | 'give-up' {
+  const stillSince = Math.max(requestedAt, lastScrollAt ?? requestedAt);
+  if (viewable && mounted && now - stillSince >= QUOTE_FOCUS_SETTLE_MS) return 'focus';
+  return now - requestedAt >= QUOTE_FOCUS_TIMEOUT_MS ? 'give-up' : 'wait';
+}

@@ -16,7 +16,13 @@ vi.mock('expo-image', () => ({
 }));
 vi.mock('@/components/media/hooks', () => ({ useMediaSource: (path: string | null) => (path === null ? null : { uri: path, headers: {} }), useReduceMotion: () => false }));
 vi.mock('@/components/media/MediaIcon', () => ({ MediaIcon: () => null }));
-vi.mock('@/components/media/FileAttachmentRow', () => ({ FileAttachmentRow: ({ file }: { file: Attachment }) => <div data-native="FileAttachmentRow">{file.name}</div> }));
+vi.mock('@/components/media/FileAttachmentRow', () => ({
+  FileAttachmentRow: ({ file, focusRef }: { file: Attachment; focusRef?: (node: HTMLElement | null) => void }) => (
+    <div data-native="FileAttachmentRow" ref={focusRef}>
+      {file.name}
+    </div>
+  ),
+}));
 // The viewer: which images it pages through, which one it opened on, and whether it's memory-only.
 vi.mock('@/components/media/MediaViewer', () => ({
   MediaViewer: ({ images, initialIndex, memoryOnly, onClose }: { images: readonly Attachment[]; initialIndex: number; memoryOnly?: boolean; onClose: () => void }) => (
@@ -46,6 +52,20 @@ describe('ChatAttachments', () => {
     expect(pictures).toHaveLength(2);
     expect(pictures.every((picture) => picture.dataset['cache'] === 'memory')).toBe(true);
     expect(screen.getByText('notes.pdf')).toBeTruthy();
+  });
+
+  it('gives the thread the first image as the message’s element for focus, when it stands for the message', () => {
+    const focusRef = vi.fn();
+    render(<ChatAttachments attachments={[attachmentFixture(A), notes, attachmentFixture(B)]} label="Ada Lovelace, 09:00" isOwn={false} focusRef={focusRef} />);
+    const focused = focusRef.mock.calls.map(([node]) => (node as HTMLElement).getAttribute('aria-label') ?? (node as HTMLElement).textContent);
+    expect(focused).toEqual(['Ada Lovelace, 09:00. Image 1 of 2']);
+  });
+
+  it('gives the first file when there are no images', () => {
+    const focusRef = vi.fn();
+    const more = attachmentFixture(B, { kind: 'file', name: 'more.pdf', contentType: 'application/pdf', width: null, height: null, urls: { full: `/api/v1/media/${B}/full`, large: null, thumb: null } });
+    render(<ChatAttachments attachments={[notes, more]} label="Ada Lovelace, 09:00" isOwn={false} focusRef={focusRef} />);
+    expect(focusRef.mock.calls.map(([node]) => (node as HTMLElement).textContent)).toEqual(['notes.pdf']);
   });
 
   it('opens its own memory-only viewer on the image pressed, and closes it', () => {

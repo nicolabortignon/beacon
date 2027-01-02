@@ -11,13 +11,15 @@
 // - Behaviour: each image and file is its own element for screen readers, after the message's,
 //   labelled with its description (or "Image 1 of 2"), or its type, name and size; `label`, the
 //   message's own, is said before the first when nothing else of the message shows, and then the
-//   first offers the message's actions too. A long press on any of them opens the message's actions.
+//   first offers the message's actions too, and is the message's element when the thread moves
+//   screen-reader focus to it (`focusRef`). A long press on any of them opens the message's actions.
 // - Exit: the same pieces as posts, so it follows them wherever they go.
 
 import type { Attachment } from '@beacon/core';
 import { BUBBLE_MAX_WIDTH_RATIO, useTheme } from '@beacon/ui-native';
 import { memo, useMemo, useState } from 'react';
 import { useWindowDimensions, View, type AccessibilityActionEvent, type AccessibilityActionInfo } from 'react-native';
+import type { ChatAttachmentsContext } from '@beacon/ui-native';
 import { AttachmentGrid } from '@/components/media/AttachmentGrid';
 import { FileAttachmentRow } from '@/components/media/FileAttachmentRow';
 import { MediaViewer } from '@/components/media/MediaViewer';
@@ -34,9 +36,19 @@ export interface ChatAttachmentsProps {
   /** The message's actions, for the first attachment to offer when it carries `label`. */
   accessibilityActions?: readonly AccessibilityActionInfo[];
   onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
+  /** The first attachment's element, when it stands for the message (with `label`): where the thread moves focus to it. */
+  focusRef?: ChatAttachmentsContext['focusRef'];
 }
 
-export const ChatAttachments = memo(function ChatAttachments({ attachments, label, isOwn, onLongPress, accessibilityActions, onAccessibilityAction }: ChatAttachmentsProps) {
+export const ChatAttachments = memo(function ChatAttachments({
+  attachments,
+  label,
+  isOwn,
+  onLongPress,
+  accessibilityActions,
+  onAccessibilityAction,
+  focusRef,
+}: ChatAttachmentsProps) {
   const { spacing } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   // The thread's rows are padded by spacing-300 on each side.
@@ -56,6 +68,7 @@ export const ChatAttachments = memo(function ChatAttachments({ attachments, labe
           onLongPress={onLongPress}
           accessibilityActions={accessibilityActions}
           onAccessibilityAction={onAccessibilityAction}
+          firstImageRef={focusRef}
         />
       ) : null}
       {files.map((file, index) => {
@@ -69,6 +82,7 @@ export const ChatAttachments = memo(function ChatAttachments({ attachments, labe
               onLongPress={onLongPress}
               accessibilityActions={first ? accessibilityActions : undefined}
               onAccessibilityAction={first ? onAccessibilityAction : undefined}
+              focusRef={first ? focusRef : undefined}
             />
           </View>
         );

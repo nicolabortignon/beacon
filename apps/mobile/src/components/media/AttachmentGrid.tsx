@@ -9,7 +9,7 @@
 
 import type { Attachment } from '@beacon/core';
 import { MAX_CONTENT_WIDTH, Text, useTheme } from '@beacon/ui-native';
-import { useState } from 'react';
+import { useState, type ComponentRef } from 'react';
 import {
   PixelRatio,
   Pressable,
@@ -40,6 +40,8 @@ export interface AttachmentGridProps {
   /** A chat message's actions, offered by the first image when it stands for the message (with `labelPrefix`). */
   accessibilityActions?: readonly AccessibilityActionInfo[];
   onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
+  /** The first image's element: a chat message's, when it stands for the message, for moving screen-reader focus to it. */
+  firstImageRef?: (node: ComponentRef<typeof View> | null) => void;
 }
 
 export function AttachmentGrid({
@@ -51,6 +53,7 @@ export function AttachmentGrid({
   onLongPress,
   accessibilityActions,
   onAccessibilityAction,
+  firstImageRef,
 }: AttachmentGridProps) {
   const theme = useTheme();
   const { width: windowWidth } = useWindowDimensions();
@@ -91,6 +94,7 @@ export function AttachmentGrid({
             onLongPress={onLongPress}
             accessibilityActions={cell.index === 0 ? accessibilityActions : undefined}
             onAccessibilityAction={cell.index === 0 ? onAccessibilityAction : undefined}
+            pressableRef={cell.index === 0 ? firstImageRef : undefined}
           />
         ))}
       </View>
@@ -108,9 +112,10 @@ interface GridImageProps {
   onLongPress?: () => void;
   accessibilityActions?: readonly AccessibilityActionInfo[];
   onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
+  pressableRef?: (node: ComponentRef<typeof View> | null) => void;
 }
 
-function GridImage({ image, cell, count, cachePolicy, labelPrefix, onPress, onLongPress, accessibilityActions, onAccessibilityAction }: GridImageProps) {
+function GridImage({ image, cell, count, cachePolicy, labelPrefix, onPress, onLongPress, accessibilityActions, onAccessibilityAction, pressableRef }: GridImageProps) {
   const label = imageLabel(image, cell.index, count);
   const spoken = prefixedLabel(
     labelPrefix,
@@ -121,6 +126,7 @@ function GridImage({ image, cell, count, cachePolicy, labelPrefix, onPress, onLo
 
   return (
     <Pressable
+      ref={pressableRef}
       accessibilityRole="imagebutton"
       accessibilityLabel={spoken}
       accessibilityHint={openImagesHint(count)}

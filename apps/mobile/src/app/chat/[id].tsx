@@ -154,7 +154,19 @@ export default function ConversationScreen() {
   attachmentsById.current = thread.attachments;
   const renderAttachments = useCallback((message: ChatMessage, context: ChatAttachmentsContext) => {
     const attachments = attachmentsById.current.get(message.id);
-    return attachments === undefined ? null : <ChatAttachments attachments={attachments} label={context.label} isOwn={message.isOwn} />;
+    if (attachments === undefined) return null;
+    // A long press on any of them opens the message's actions; the first stands for the message when nothing else of it shows.
+    return (
+      <ChatAttachments
+        attachments={attachments}
+        label={context.label}
+        isOwn={message.isOwn}
+        onLongPress={context.onLongPress}
+        accessibilityActions={context.accessibilityActions}
+        onAccessibilityAction={context.onAccessibilityAction}
+        focusRef={context.focusRef}
+      />
+    );
   }, []);
   // Chat images are in memory only: emptied when the screen closes, or once the reader is removed.
   useChatImageMemory(showsImages(thread.attachments), removed);
