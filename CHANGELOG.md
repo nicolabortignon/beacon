@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.80] - 2027-01-02
+
 Chat on the server can show who is typing and who is active right now (Betelgeuse, part 2 of 6: typing and presence (server)); nothing shows until the apps are updated.
 
 ### Added
