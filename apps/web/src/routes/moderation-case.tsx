@@ -1,12 +1,12 @@
-import type {
-  CaseReport,
-  CaseResolution,
-  LiveState,
-  ModerationCase,
-  ModerationPlace,
-  ReportedContentKind
+import {
+  type CaseReport,
+  type CaseResolution,
+  type LiveState,
+  type ModerationCase,
+  type ModerationPlace,
+  REPORT_REASON_LABELS,
+  type ReportedContentKind
 } from '@beacon/core';
-import {REPORT_REASON_LABELS} from '@beacon/core';
 import {
   Breadcrumb,
   Breadcrumbs,
@@ -24,9 +24,9 @@ import {
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useParams} from '@tanstack/react-router';
-import {type ReactNode, useEffect, useRef} from 'react';
+import {type ReactNode, type RefObject, useEffect, useId, useRef} from 'react';
 import {PageHeading} from '../app/PageHeading';
-import {PageLayout, PageSection} from '../app/PageLayout';
+import {PageLayout} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
 import {formatDateTime, plural} from '../lib/format';
 import {problemOf} from '../lib/http';
@@ -116,6 +116,12 @@ const reportItem = style({
 const reportHead = style({display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 8});
 
 const reportMeta = style({...metaFont(), color: 'gray-700'});
+
+const section = style({display: 'flex', flexDirection: 'column', gap: 16});
+
+const sectionHeading = style({font: 'title-lg', color: 'heading', margin: 0});
+
+const sectionDescription = style({font: 'body', color: 'body', margin: 0, marginTop: 8});
 
 const earlier = style({display: 'flex', flexDirection: 'column', gap: 24});
 
@@ -227,11 +233,11 @@ function CaseView({moderationCase}: {moderationCase: ModerationCase}) {
         {status === 'open' && <CaseDecision moderationCase={moderationCase} />}
       </div>
       {resolution && (
-        <PageSection heading="Decision" headingRef={decisionHeading}>
+        <Section heading="Decision" headingRef={decisionHeading}>
           <Decision resolution={resolution} />
-        </PageSection>
+        </Section>
       )}
-      <PageSection heading="What was reported">
+      <Section heading="What was reported">
         <dl className={facts}>
           <dt className={factName}>Author</dt>
           <dd className={factValue}>
@@ -281,25 +287,61 @@ function CaseView({moderationCase}: {moderationCase: ModerationCase}) {
             </DisclosurePanel>
           </Disclosure>
         )}
-      </PageSection>
-      <PageSection heading="Reasons">
+      </Section>
+      <Section heading="Reasons">
         <ReasonBadges reasons={moderationCase.reasons} />
-      </PageSection>
-      <PageSection
+      </Section>
+      <Section
         heading="Who reported it"
-        description={
-          moderationCase.reportCount > moderationCase.reports.length
-            ? `The newest ${moderationCase.reports.length} of ${moderationCase.reportCount} reports.`
-            : undefined
-        }>
+        description={shownReports(moderationCase)}>
         <ul className={reportList}>
           {moderationCase.reports.map(report => (
             <ReportItem key={report.id} report={report} latestSnapshotId={latest?.id} />
           ))}
         </ul>
-      </PageSection>
+      </Section>
     </div>
   );
+}
+
+/**
+ * A part of the case with a level-2 heading, as PageLayout's `PageSection`, named by its heading
+ * so screen readers can move between the parts as regions. With `headingRef`, the heading can take
+ * focus (outside the tab order).
+ */
+function Section({
+  heading: headingText,
+  description,
+  headingRef,
+  children
+}: {
+  heading: string;
+  description?: string;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className={section}>
+      <div>
+        <h2
+          id={id}
+          ref={headingRef}
+          tabIndex={headingRef ? -1 : undefined}
+          className={sectionHeading}>
+          {headingText}
+        </h2>
+        {description && <p className={sectionDescription}>{description}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** When a case has more reports than it lists (the newest 200), how many it shows. */
+function shownReports({reports, reportCount}: ModerationCase): string | undefined {
+  if (reportCount <= reports.length) return undefined;
+  return `The newest ${reports.length} of ${reportCount} reports.`;
 }
 
 function versionLabel(takenAt: string): string {
