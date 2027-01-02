@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+See who is typing and who is active in chat on the web (Betelgeuse, part 5 of 6).
+
+### Added
+- While someone writes to you, "Ada Lovelace is typing…" shows under the conversation's messages ("Ada Lovelace and Ben Carter are typing…", or "Several people are typing…") and in place of the last message in the chat list, until they send, clear the box, move away from it or leave. Only the other people in the conversation see that you're typing, only while you write there, and nothing of what you write goes with it.
+- A dot on a colleague's avatar shows they're active in Beacon right now: on one-to-ones in the chat list, in a one-to-one's header, which also says "Active now", and in a group's People, where "Active now" comes first in their details. You count as active while Beacon is open in front of you and you've used it in the last 5 minutes. Beacon never shows or keeps when anyone was last active.
+- For screen readers: chat list rows say "active now" and who is typing in their names, and the typing line under the messages and "Active now" in the header are read out when they change, without interrupting.
+
 React to chat messages, reply to them, and edit or delete your own, on the web (Bellatrix, part 5 of 9).
 
 ### Added
