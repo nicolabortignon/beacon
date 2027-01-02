@@ -372,9 +372,13 @@ export function messagesWithEdit(messages: readonly ConversationMessage[], edit:
   });
 }
 
-/** The server's copy of a message (the answer to an edit) in its place; the same list when it isn't loaded. */
+/**
+ * The server's copy of a message (the answer to an edit) in its place; the same list when it isn't
+ * loaded, or is a tombstone by now (deleted, or removed by a moderator, while the edit was on its
+ * way): a deletion is final, so an earlier answer can't bring the message back.
+ */
 export function messagesWithMessage(messages: readonly ConversationMessage[], message: ConversationMessage): readonly ConversationMessage[] {
-  return mapChanged(messages, (shown) => (shown.id === message.id ? message : shown));
+  return mapChanged(messages, (shown) => (shown.id === message.id && shown.deletedAt === null && !shown.removedByModerator ? message : shown));
 }
 
 /**

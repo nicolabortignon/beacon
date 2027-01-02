@@ -411,6 +411,14 @@ describe('edited messages', () => {
     expect(messagesWithMessage(messages, answer)).toEqual([message(1), answer]);
     expect(messagesWithMessage(messages, message(9))).toBe(messages);
   });
+
+  it('keep a tombstone when an edit’s answer comes after the deletion', () => {
+    const answer = message(2, ada, { body: 'Fixed', editedAt: '2027-01-01T10:30:00Z' });
+    const deleted = [message(1), message(2, ada, { body: '', deletedAt: removal.deletedAt })];
+    expect(messagesWithMessage(deleted, answer)).toBe(deleted);
+    const removed = [message(2, ada, { body: '', deletedAt: null, removedByModerator: true })];
+    expect(messagesWithMessage(removed, answer)).toBe(removed);
+  });
 });
 
 describe('deleted messages and their quotes', () => {

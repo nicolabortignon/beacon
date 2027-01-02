@@ -517,6 +517,21 @@ describe('message actions', () => {
       expect(server.hook.result.current.messages[0]!.text).toBe('Message 1');
     });
 
+    it('keeps a message deleted while its edit was on its way deleted when the edit’s answer comes', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1, me)], olderCursor: null });
+      let result: Promise<unknown> | undefined;
+      act(() => {
+        result = server.hook.result.current.edit(messageId(1), 'Lunch at two?');
+      });
+      // Deleted on another of the reader's devices before the edit's answer.
+      act(() => server.signals.emit({ type: 'removal', conversationId: 'k-1', messageId: messageId(1), removal: { deletedAt: removal.deletedAt, removedByModerator: false } }));
+      await edits(server)[0]!.answer(200, message(1, me, { body: 'Lunch at two?', editedAt: '2027-01-01T10:20:00Z' }));
+      await result;
+      expect(server.hook.result.current.messages[0]).toMatchObject({ text: '', deletedAt: removal.deletedAt });
+      expect(server.hook.result.current.bodies.get(messageId(1))).toBe('');
+    });
+
     it('takes others’ edits live, in the message and quotes of it', async () => {
       const server = setup();
       await server.answer(directConversation(), { items: [message(1), message(2, bo, { replyTo: quoteOf(1) })], olderCursor: null });
