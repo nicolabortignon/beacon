@@ -100,6 +100,18 @@ describe('password reset page', () => {
     expect(queryClient.getQueryData(['me', 'sessions'])).toBeUndefined();
   });
 
+  it('forgets the used link’s preview once the password is reset', async () => {
+    const rendered: Rendered = renderReset(signsIn(() => rendered.api));
+    const {user, queryClient} = rendered;
+    await screen.findByRole('heading', {name: 'Reset your password'});
+    expect(queryClient.getQueryData(['reset', TOKEN])).toBeDefined();
+
+    await resetPassword(user);
+
+    await screen.findByRole('heading', {level: 1, name: 'Home'});
+    expect(queryClient.getQueryData(['reset', TOKEN])).toBeUndefined();
+  });
+
   it('catches a confirmation that doesn’t match without asking the server', async () => {
     const {user, api} = renderReset();
 

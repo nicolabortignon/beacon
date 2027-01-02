@@ -212,6 +212,9 @@ function ResetForm({
         return;
       }
       await router.navigate({to: '/', replace: true});
+      // The spent link's preview (whose account it was) goes too, once this page, which would
+      // load it again, is gone.
+      queryClient.removeQueries({queryKey: ['reset', token], exact: true});
       toast('positive', 'Your password was reset.');
     },
     onError: error => {

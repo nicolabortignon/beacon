@@ -1,7 +1,7 @@
 import type {Session} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {currentSession, otherSessions} from '../test/fixtures';
+import {currentSession, otherSessions, owner} from '../test/fixtures';
 import {json, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
@@ -230,6 +230,11 @@ describe('security settings: password', () => {
     const devices = screen.getByRole('heading', {level: 2, name: 'Signed-in devices'});
     const order = heading.compareDocumentPosition(devices);
     expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Filed by password managers under the right account.
+    const email = screen.getByRole<HTMLInputElement>('textbox', {name: 'Email'});
+    expect(email.value).toBe(owner.email);
+    expect(email.readOnly).toBe(true);
+    expect(email.getAttribute('autocomplete')).toBe('username');
     expect(currentField().getAttribute('type')).toBe('password');
     expect(currentField().getAttribute('autocomplete')).toBe('current-password');
     expect(newField().getAttribute('type')).toBe('password');

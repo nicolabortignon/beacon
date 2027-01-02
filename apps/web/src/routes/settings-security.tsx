@@ -184,6 +184,16 @@ function PasswordForm() {
         </InlineAlert>
       )}
       <Form onSubmit={submit} validationErrors={fieldErrors}>
+        {/* Read-only, and marked as the username so password managers update the password saved
+            for this account. */}
+        <TextField
+          label="Email"
+          name="email"
+          type="email"
+          autoComplete="username"
+          isReadOnly
+          value={email ?? ''}
+        />
         <TextField
           label="Current password"
           name="currentPassword"
