@@ -49,6 +49,7 @@ import {errorMessage} from '../lib/errors';
 import {formatDateTime} from '../lib/format';
 import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {tableHeight} from '../ui/table';
 import {useMediaQuery} from '../ui/useMediaQuery';
 
 /** Where the five ranges fit side by side; narrower screens choose from a picker. */
@@ -433,6 +434,7 @@ function SeriesTable({stats}: {stats: DeploymentStats}) {
   return (
     <TableView
       aria-label={`Measurements over the last ${span}`}
+      styles={tableHeight(rows.length)}
       density="compact"
       overflowMode="wrap">
       <TableHeader columns={COLUMNS}>

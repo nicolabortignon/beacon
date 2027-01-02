@@ -8,6 +8,7 @@ import {type MockRoutes, problem} from '../test/mockApi';
 import {INVITE_URL, invitedPerson, listed, peopleRoutes} from '../test/peopleAdminFixtures';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
+import {hasEmptyTableHeight} from '../test/tables';
 
 const otherOwner: User = {
   ...owner,
@@ -202,6 +203,7 @@ describe('admin: people', () => {
         name: 'No one matches these filters'
       })
     ).toBeDefined();
+    expect(hasEmptyTableHeight(screen.getByRole('grid', {name: 'People'}))).toBe(true);
   });
 
   it('offers to try again when the list can’t be loaded', async () => {

@@ -14,6 +14,7 @@ import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 import {giveElementsASize, removeElementSizes} from '../test/elementSize';
 import {setScreenWidth} from '../test/screenWidth';
+import {hasEmptyTableHeight} from '../test/tables';
 import {besideFields, filterBar} from '../ui/filterBar';
 
 const company = adminGroup(1, {
@@ -217,6 +218,7 @@ describe('admin: groups', () => {
     renderGroups({path: '/admin/groups?q=zzz'});
 
     expect(await screen.findByText('No groups match these filters')).toBeDefined();
+    expect(hasEmptyTableHeight(screen.getByRole('grid', {name: 'Groups'}))).toBe(true);
   });
 
   it('has a Groups tab in Admin, for owners and admins', async () => {

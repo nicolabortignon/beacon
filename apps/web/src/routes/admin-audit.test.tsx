@@ -18,6 +18,7 @@ import {json, type MockRequest, type MockRoutes, problem} from '../test/mockApi'
 import {renderApp} from '../test/renderApp';
 import {giveElementsASize, removeElementSizes} from '../test/elementSize';
 import {setScreenWidth} from '../test/screenWidth';
+import {hasEmptyTableHeight} from '../test/tables';
 
 const AUDIT = 'GET /api/v1/admin/audit';
 
@@ -323,6 +324,7 @@ describe('admin: audit log', () => {
     expect(
       await screen.findByRole('heading', {name: 'No entries match these filters'})
     ).toBeDefined();
+    expect(hasEmptyTableHeight(screen.getByRole('grid', {name: 'Audit log'}))).toBe(true);
     unmount();
 
     renderAudit('/admin/audit', {[AUDIT]: () => page([])});

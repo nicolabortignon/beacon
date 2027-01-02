@@ -43,6 +43,7 @@ import {PersonActions} from '../people-admin/PersonActions';
 import {besideFields, filterBar} from '../ui/filterBar';
 import {measure, pageInset} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {tableHeight} from '../ui/table';
 
 /** Typing pauses this long before the list is searched. */
 export const PEOPLE_SEARCH_DELAY_MS = 300;
@@ -306,7 +307,8 @@ export function AdminPeoplePage() {
         </IllustratedMessage>
       ) : (
         <div ref={area} className={tableRegion}>
-          {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore).
+          {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore);
+              without rows it has one, for its empty state (ui/table.ts).
               One line per row (S2's `truncate`, its default): long names, addresses, job titles
               and departments end in an ellipsis rather than breaking mid-word, and every row is
               S2's fixed 40px (50px on touch screens), so the table is exactly as tall as its rows.
@@ -315,6 +317,7 @@ export function AdminPeoplePage() {
               under the last row. */}
           <TableView
             aria-label="People"
+            styles={tableHeight(items.length)}
             overflowMode="truncate"
             loadingState={people.isPending ? 'loading' : 'idle'}>
             {/* The extra width goes to names and addresses (twice the share of job titles and

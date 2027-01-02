@@ -43,6 +43,7 @@ import {useShowMore} from '../lib/useShowMore';
 import {besideFields, filterBar} from '../ui/filterBar';
 import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {tableHeight} from '../ui/table';
 import {SearchFilter} from './admin-people';
 
 // Metadata: Geist Mono at a fixed 12px. `color` comes after `font` wherever both are set, since
@@ -205,9 +206,11 @@ export function AdminGroupsPage() {
         </IllustratedMessage>
       ) : (
         <div ref={area} className={tableRegion}>
-          {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore). */}
+          {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore).
+              Without rows it has one, for its empty state (ui/table.ts). */}
           <TableView
             aria-label="Groups"
+            styles={tableHeight(items.length)}
             overflowMode="wrap"
             loadingState={groups.isPending ? 'loading' : 'idle'}>
             {/* Weighted, so the page's extra width goes to the names, with their badges: three
