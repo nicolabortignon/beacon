@@ -57,8 +57,8 @@ use crate::realtime::RealtimeMessage;
 )]
 struct ApiDoc;
 
-/// How clients authenticate: the web app with the `beacon_session` cookie (and
-/// `X-Beacon-Client: web` on unsafe requests), the mobile apps with a bearer token.
+/// How clients authenticate: the web app with the session cookie (and `X-Beacon-Client: web`
+/// on unsafe requests), the mobile apps with a bearer token.
 struct SecuritySchemes;
 
 impl Modify for SecuritySchemes {
@@ -68,8 +68,9 @@ impl Modify for SecuritySchemes {
             "session",
             SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
                 "beacon_session",
-                "The web app's HttpOnly session cookie. Unsafe requests (POST, PUT, PATCH, \
-                 DELETE) must also send `X-Beacon-Client: web`.",
+                "The web app's HttpOnly session cookie: `beacon_session` over plain HTTP, \
+                 `__Host-beacon_session` over HTTPS (only that name counts there). Unsafe \
+                 requests (POST, PUT, PATCH, DELETE) must also send `X-Beacon-Client: web`.",
             ))),
         );
         components.add_security_scheme(

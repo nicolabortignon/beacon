@@ -2691,7 +2691,7 @@
           "auth"
         ],
         "summary": "Sign in",
-        "description": "Signs in with an email address and password. Web clients get the `beacon_session` cookie,\nmobile clients a bearer token. A wrong email and a wrong password get the same answer.\nFailed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email\nfrom addresses that have failed on it, so others can't lock someone out.",
+        "description": "Signs in with an email address and password. Web clients get the session cookie\n(`__Host-beacon_session` over HTTPS, `beacon_session` otherwise), mobile clients a bearer\ntoken. A wrong email and a wrong password get the same answer.\nFailed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email\nfrom addresses that have failed on it, so others can't lock someone out.",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -12382,7 +12382,7 @@
       },
       "AuthResponse": {
         "type": "object",
-        "description": "Signed in: the account and, for mobile clients, the session token. Web clients get an\nHttpOnly `beacon_session` cookie instead.",
+        "description": "Signed in: the account and, for mobile clients, the session token. Web clients get the\nHttpOnly session cookie instead.",
         "required": [
           "user"
         ],
@@ -17741,7 +17741,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "beacon_session",
-        "description": "The web app's HttpOnly session cookie. Unsafe requests (POST, PUT, PATCH, DELETE) must also send `X-Beacon-Client: web`."
+        "description": "The web app's HttpOnly session cookie: `beacon_session` over plain HTTP, `__Host-beacon_session` over HTTPS (only that name counts there). Unsafe requests (POST, PUT, PATCH, DELETE) must also send `X-Beacon-Client: web`."
       }
     }
   },

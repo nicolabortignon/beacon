@@ -616,8 +616,9 @@ export interface paths {
         put?: never;
         /**
          * Sign in
-         * @description Signs in with an email address and password. Web clients get the `beacon_session` cookie,
-         *     mobile clients a bearer token. A wrong email and a wrong password get the same answer.
+         * @description Signs in with an email address and password. Web clients get the session cookie
+         *     (`__Host-beacon_session` over HTTPS, `beacon_session` otherwise), mobile clients a bearer
+         *     token. A wrong email and a wrong password get the same answer.
          *     Failed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email
          *     from addresses that have failed on it, so others can't lock someone out.
          */
@@ -2946,8 +2947,8 @@ export interface components {
          */
         AuditTargetType: "instance" | "invite" | "session" | "user" | "group" | "post" | "comment" | "announcement" | "moderation_case";
         /**
-         * @description Signed in: the account and, for mobile clients, the session token. Web clients get an
-         *     HttpOnly `beacon_session` cookie instead.
+         * @description Signed in: the account and, for mobile clients, the session token. Web clients get the
+         *     HttpOnly session cookie instead.
          */
         AuthResponse: {
             /** @description The bearer token, for mobile clients only. */

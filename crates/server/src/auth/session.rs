@@ -1,5 +1,10 @@
-//! Sessions: issuing them at sign-in, recognising them on each request (the `beacon_session`
-//! cookie for web, a bearer token for mobile), sliding expiry and the signed-in response.
+//! Sessions: issuing them at sign-in, recognising them on each request (the session cookie for
+//! web, a bearer token for mobile), sliding expiry and the signed-in response.
+//!
+//! Over HTTPS the cookie is `__Host-beacon_session`: browsers accept a cookie with that prefix
+//! only from a secure page of this very host, for the whole site, so no other host of the domain
+//! and no plain-HTTP page can plant or overwrite it, and only that name is read. Over plain HTTP
+//! (development, a LAN-only staging server) it's `beacon_session`.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,7 +14,7 @@ use axum::extract::{FromRequestParts, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::{AppendHeaders, IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -22,8 +27,10 @@ use crate::AppState;
 use crate::http::{ApiError, RequestMeta};
 use crate::users::{User, user_columns};
 
-/// Name of the web session cookie.
+/// Name of the web session cookie over plain HTTP.
 pub const COOKIE_NAME: &str = "beacon_session";
+/// Name of the web session cookie over HTTPS.
+pub const SECURE_COOKIE_NAME: &str = "__Host-beacon_session";
 /// Web sessions end after 30 days without use.
 pub const WEB_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Mobile sessions end after 90 days without use.
@@ -110,8 +117,8 @@ macro_rules! session_columns {
 }
 pub(crate) use session_columns;
 
-/// Signed in: the account and, for mobile clients, the session token. Web clients get an
-/// HttpOnly `beacon_session` cookie instead.
+/// Signed in: the account and, for mobile clients, the session token. Web clients get the
+/// HttpOnly session cookie instead.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AuthResponse {
     pub user: User,
@@ -170,7 +177,8 @@ impl FromRequestParts<AppState> for AuthSession {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        let (presented, credential) = presented_token(&parts.headers)?;
+        let meta = RequestMeta::from_parts(parts, state);
+        let (presented, credential) = presented_token(&parts.headers, meta.https)?;
         let rejected = ApiError::Unauthorized {
             clear_cookie: credential == Credential::Cookie,
         };
@@ -204,7 +212,6 @@ impl FromRequestParts<AppState> for AuthSession {
             return Err(rejected);
         }
 
-        let meta = RequestMeta::from_parts(parts, state);
         let mut session = Session {
             id: found.session_id,
             client,
@@ -252,8 +259,8 @@ impl FromRequestParts<AppState> for AuthSession {
 
 /// The token a request presents: a bearer token if there's an `Authorization` header (a
 /// malformed one is rejected, never ignored in favour of the cookie), otherwise the session
-/// cookie.
-fn presented_token(headers: &HeaderMap) -> Result<(&str, Credential), ApiError> {
+/// cookie for the scheme the client used (see [`cookie_name`]).
+fn presented_token(headers: &HeaderMap, https: bool) -> Result<(&str, Credential), ApiError> {
     if let Some(authorization) = headers.get(header::AUTHORIZATION) {
         let token = authorization
             .to_str()
@@ -266,38 +273,61 @@ fn presented_token(headers: &HeaderMap) -> Result<(&str, Credential), ApiError> 
             })?;
         return Ok((token, Credential::Bearer));
     }
-    session_cookie_value(headers)
+    session_cookie_value(headers, cookie_name(https))
         .map(|token| (token, Credential::Cookie))
         .ok_or(ApiError::Unauthorized {
             clear_cookie: false,
         })
 }
 
-/// The value of the `beacon_session` cookie, if the request has one.
-fn session_cookie_value(headers: &HeaderMap) -> Option<&str> {
+/// The session cookie's name: `__Host-` prefixed over HTTPS, plain otherwise.
+fn cookie_name(https: bool) -> &'static str {
+    if https {
+        SECURE_COOKIE_NAME
+    } else {
+        COOKIE_NAME
+    }
+}
+
+/// The value of the cookie called `name`, if the request has one.
+fn session_cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|cookies| cookies.split(';'))
         .filter_map(|cookie| cookie.trim().split_once('='))
-        .find(|(name, _)| *name == COOKIE_NAME)
+        .find(|(cookie, _)| *cookie == name)
         .map(|(_, value)| value.trim_matches('"'))
 }
 
-/// `Set-Cookie` for a session token.
-pub(crate) fn session_cookie(token: &str, lifetime: Duration, secure: bool) -> HeaderValue {
-    let secure = if secure { "; Secure" } else { "" };
+/// `Set-Cookie` for a session token: `Secure` and `__Host-` prefixed over HTTPS.
+pub(crate) fn session_cookie(token: &str, lifetime: Duration, https: bool) -> HeaderValue {
+    let secure = if https { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{COOKIE_NAME}={token}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{secure}",
+        "{}={token}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{secure}",
+        cookie_name(https),
         lifetime.as_secs()
     ))
     .expect("tokens are base64url")
 }
 
-/// `Set-Cookie` that removes the session cookie.
-pub(crate) fn clear_cookie_header() -> HeaderValue {
-    HeaderValue::from_static("beacon_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+/// `Set-Cookie` headers that remove the session cookie under both its names: over HTTPS one
+/// may be left from before Beacon was reached that way. Browsers ignore the `__Host-` one over
+/// plain HTTP.
+pub(crate) fn clear_cookie_headers() -> [HeaderValue; 2] {
+    [
+        HeaderValue::from_static("beacon_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"),
+        HeaderValue::from_static(
+            "__Host-beacon_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure",
+        ),
+    ]
+}
+
+/// The headers that remove the session cookie, for a response.
+pub(crate) fn clear_cookies() -> AppendHeaders<[(header::HeaderName, HeaderValue); 2]> {
+    let [plain, secure] = clear_cookie_headers();
+    AppendHeaders([(header::SET_COOKIE, plain), (header::SET_COOKIE, secure)])
 }
 
 /// Somewhere for the session extractor to leave a refreshed cookie for the response.
@@ -429,9 +459,12 @@ mod tests {
             (header::COOKIE, "lang=en; beacon_session=abc_123-x; other=1"),
         ]);
 
-        assert_eq!(session_cookie_value(&headers), Some("abc_123-x"));
         assert_eq!(
-            presented_token(&headers).unwrap(),
+            session_cookie_value(&headers, COOKIE_NAME),
+            Some("abc_123-x")
+        );
+        assert_eq!(
+            presented_token(&headers, false).unwrap(),
             ("abc_123-x", Credential::Cookie)
         );
     }
@@ -440,7 +473,27 @@ mod tests {
     fn similarly_named_cookies_are_not_the_session() {
         let headers = headers(&[(header::COOKIE, "xbeacon_session=a; beacon_session_old=b")]);
 
-        assert_eq!(session_cookie_value(&headers), None);
+        assert_eq!(session_cookie_value(&headers, COOKIE_NAME), None);
+    }
+
+    #[test]
+    fn over_https_only_the_host_prefixed_cookie_counts() {
+        let plain = headers(&[(header::COOKIE, "beacon_session=planted")]);
+        let both = headers(&[(
+            header::COOKIE,
+            "beacon_session=planted; __Host-beacon_session=real",
+        )]);
+
+        assert!(presented_token(&plain, true).is_err());
+        assert_eq!(
+            presented_token(&both, true).unwrap(),
+            ("real", Credential::Cookie)
+        );
+        assert_eq!(
+            presented_token(&both, false).unwrap(),
+            ("planted", Credential::Cookie),
+            "over plain HTTP there is no prefix"
+        );
     }
 
     #[test]
@@ -451,7 +504,7 @@ mod tests {
         ]);
 
         assert_eq!(
-            presented_token(&headers).unwrap(),
+            presented_token(&headers, false).unwrap(),
             ("tok3n", Credential::Bearer)
         );
     }
@@ -466,7 +519,7 @@ mod tests {
 
             assert!(
                 matches!(
-                    presented_token(&headers),
+                    presented_token(&headers, false),
                     Err(ApiError::Unauthorized {
                         clear_cookie: false
                     })
@@ -485,6 +538,9 @@ mod tests {
             cookie,
             "beacon_session=tok3n; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax"
         );
-        assert!(secure.to_str().unwrap().ends_with("; Secure"));
+        assert_eq!(
+            secure,
+            "__Host-beacon_session=tok3n; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure"
+        );
     }
 }

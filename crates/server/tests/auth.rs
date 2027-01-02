@@ -432,6 +432,84 @@ async fn cookies_are_secure_behind_https(db: PgPool) {
     );
 }
 
+/// The `Set-Cookie` headers of a response.
+fn set_cookies(response: &axum::response::Response) -> Vec<String> {
+    response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap().to_owned())
+        .collect()
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn over_https_the_session_cookie_is_host_prefixed(db: PgPool) {
+    let app = TestApp::with_state(
+        AppState::for_tests().with_public_url(Some("https://beacon.example.com".parse().unwrap())),
+        db,
+    );
+    app.set_up().await;
+    let host_cookie = |token: &str| {
+        Call::get("/api/v1/auth/session")
+            .header(header::COOKIE, &format!("__Host-beacon_session={token}"))
+    };
+
+    let signed_in = app.send(login("owner@example.com", PASSWORD, "web")).await;
+
+    let cookies = set_cookies(&signed_in);
+    assert_eq!(cookies.len(), 1, "{cookies:?}");
+    let cookie = &cookies[0];
+    let token = cookie
+        .strip_prefix("__Host-beacon_session=")
+        .and_then(|rest| rest.split(';').next())
+        .unwrap_or_else(|| panic!("{cookie}"));
+    for part in ["; Path=/;", "; HttpOnly;", "; SameSite=Lax", "; Secure"] {
+        assert!(cookie.contains(part), "{part}: {cookie}");
+    }
+    assert!(!cookie.contains("Domain"), "{cookie}");
+    assert_eq!(app.send(host_cookie(token)).await.status(), StatusCode::OK);
+    // A cookie without the prefix could have been planted by another page of the domain, or over
+    // plain HTTP: over HTTPS it doesn't count.
+    let (status, problem) = problem_code(
+        app.send(Call::get("/api/v1/auth/session").raw_cookie(token))
+            .await,
+    )
+    .await;
+    assert_eq!(
+        (status, problem),
+        (StatusCode::UNAUTHORIZED, json!("unauthorized"))
+    );
+
+    let signed_out = app
+        .send(
+            Call::post("/api/v1/auth/logout")
+                .header(header::COOKIE, &format!("__Host-beacon_session={token}"))
+                .header(header::HeaderName::from_static("x-beacon-client"), "web"),
+        )
+        .await;
+    assert_eq!(signed_out.status(), StatusCode::NO_CONTENT);
+    let cleared = set_cookies(&signed_out);
+    assert!(
+        cleared
+            .iter()
+            .any(|cookie| cookie.starts_with("__Host-beacon_session=;")
+                && cookie.contains("Max-Age=0")
+                && cookie.contains("; Secure")),
+        "{cleared:?}"
+    );
+    assert!(
+        cleared
+            .iter()
+            .any(|cookie| cookie.starts_with("beacon_session=;") && cookie.contains("Max-Age=0")),
+        "a cookie left from before HTTPS goes too: {cleared:?}"
+    );
+    assert_eq!(
+        app.send(host_cookie(token)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_trusted_proxy_reports_the_client_address(db: PgPool) {
