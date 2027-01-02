@@ -19,6 +19,9 @@ import {useModerationCases} from '../lib/moderation';
 import {useAnnounceResults} from '../lib/useAnnounceResults';
 import {CaseTable} from '../moderation/CaseTable';
 
+// The tabs, and the wide table in them, never widen the page: the table scrolls inside itself.
+const tabs = style({width: 'full', minWidth: 0});
+
 const panel = style({paddingTop: 16, display: 'flex', flexDirection: 'column', gap: 16});
 
 /**
@@ -48,6 +51,7 @@ export function ModerationPage() {
       description="Posts, comments and messages people reported to the moderators. The oldest open reports come first.">
       <Tabs
         aria-label="Reports"
+        styles={tabs}
         selectedKey={status}
         onSelectionChange={key =>
           void navigate({search: {tab: key === 'resolved' ? 'resolved' : undefined}})
