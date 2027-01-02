@@ -4,6 +4,8 @@
 
 **Goal** (the owner, relayed by Martin, 2027-01-02 08:27 UTC): "The content portion of the UI should take advantage of the full width on web", fixed across the board. From 1024px (the wide frame), every page uses the space beside the navigation. **Text is not just stretched:** long text keeps a readable line length, and the extra width goes to layout: side columns, card grids, full-width tables, chat's list beside its thread, and two columns on profiles and group pages.
 
+> **Superseded in part (2027-01-02, after 0.0.68):** the feeds lost their side column, posts are one centred column of up to 800px, the measure is 72ch, and a side column is one narrow stack of panels. See "The feed column (the owner's decision, 2027-01-02)" at the end; where it and the sections above disagree, it wins.
+
 **Not in scope:**
 - The narrow frame (below 1024px). It keeps today's layouts. Shared structure may move underneath, with no visible change.
 - The mobile app.
@@ -500,3 +502,23 @@ Then four in parallel, each from `feature/hadar-full-width` after the base merge
 5. **Groups and people become card grids from 1024px**, and stay lists on phones and upright tablets. *Default:* yes, with S2 `CardView` and `UserCard` for people.
 6. **Chat shows the list beside the conversation from 1280px**, and `/chat` then fills the window with a "Choose a conversation" pane. *Default:* yes, extending layout rule 1's chat exception.
 7. **Forms stay 560px wide** (settings, Admin › Organisation, Sample data), start-aligned, leaving space at wide sizes. *Default:* yes. Stretching fields or moving labels beside them reads worse.
+
+---
+
+## The feed column (the owner's decision, 2027-01-02)
+
+After 0.0.67 shipped the owner said (15:01 UTC): "I really don't like having my groups list and my chat displayed in that way to maximize the width. I want the posts to be occupying the full width." Offered four layouts, they chose one centred column: "let's go with 4 [one centred column], but growth to a 72 characters per line, and maybe if you can even 800px width. the rest is empty space". For pages with a side column: "I want 1 [feeds only lose the side column] but on groups, never get about and members in two different columns, they stay on a smaller % of the total width. and the rest behaves like the feed". Built on `feature/hadar-feed-column`.
+
+**The rules now** (superseding decisions 2 to 5, the Home, Saved and Hashtag rows and `FeedAside`, and questions 1, 3 and 4):
+1. **Feeds have no side column.** Home, Saved and hashtags use `width="reading"`: the whole page, heading included, is one column of up to 800px, centred in the width beside the navigation, the rest left empty. Home keeps its pinned announcements at the top of the feed. `home/FeedAside.tsx` is gone, with `latestAnnouncementsQuery`; the reader's groups and chats are in the Groups and Chat tabs, announcements in the pinned strip.
+2. **`'reading'` is that centred 800px column** everywhere it's used: the feeds and release notes (What's new, which was 640 and start-aligned). Start-aligned still holds for `'full'` pages (tables, grids, lists, chat) and `'form'` pages (560).
+3. **The measure is 72ch**, one for all running text (`measure()`): about 80 characters of Switzer. A post's text inside the 800 column (768px inside the card's padding) stops there, at about 640px.
+4. **A side column is one column of panels, one above the other, at every width**: no more grid of panel columns at 1920. From `xl` it takes a quarter of the page's width, at least 320 (an S2 `Card` at size L): 320 up to a 1600px window, 400 at 1920. A quarter is the smaller share the owner asked for, and leaves the main column room for its 800 from a 1472px window.
+5. **The main column beside it behaves like the feed:** up to 800, centred in the width the side column leaves (its auto margins share the rest), and it gives way first. Stacked below `xl`, the side column lines up with it: up to 800, centred.
+6. While a side column's content loads (`aside={null}`), its place is kept from `xl`, empty and hidden, so the main column doesn't move across when it arrives.
+7. Unchanged: the side column still starts at `xl`, is a labelled region after the main column, is a second place (`hide`) or stacks (`stack`) as before; the heading block of a page with a side column (a group's or a profile's header, a post's heading, a case's breadcrumbs) still spans the page.
+
+| Window (content) | 1024 (704) | 1280 (960) | 1440 (1120) | 1920 (1600) |
+|---|---|---|---|---|
+| Home, Saved, Hashtag, What's new | column 704 | 800, 80 empty either side | 800, 160 either side | 800, 400 either side |
+| Group Posts tab, post, profile, case | main 704 (side stacked or hidden) | main 608 · side 320 | main 768 · side 320 | main 800 (184 either side) · side 400 |
