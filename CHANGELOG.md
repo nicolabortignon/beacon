@@ -13,6 +13,15 @@ Directory filters on the server: the People directory can be filtered by departm
 - The People directory filters by one department and one location, alone or together and with a search, matching whatever their case; deactivated people are never listed. The API: `GET /api/v1/users?department=&location=` (with `q`, `cursor` and `limit` as before; a cursor works only with the filters it came from).
 - The choices for those filters: the departments of people in the location chosen and the locations of people in the department chosen, each with how many people it has, spellings that differ only in case counted as one, in name order (at most 500 each). The API: `GET /api/v1/users/facets?department=&location=`. Filtered lists and the choices count against the same limit as directory searches (300 a minute). Nothing in the web or mobile app uses them yet.
 
+## [0.0.61] - 2027-01-02
+
+Chat messages on the server can carry images and files, which only the people in the conversation who can see the message can open (Bellatrix, part 1 of 9: chat attachments (server)).
+
+### Added
+- Chat attachments on the server (not yet in the apps): a message can carry up to 10 images and files, uploaded as for posts (images are cleaned in the sandboxed image worker, with their location removed), with a description on each image, and no text at all if you like. They can't be changed once sent. Only the people in the conversation whose history includes the message can open them: not someone added afterwards, not the organisation's owners and admins, not moderators, and not even the person who sent them once they've left. They stop loading the moment their message is removed or you leave the conversation, even from the browser's cache, and the files of messages that go (a conversation everyone has left, say) are deleted within the hour.
+- A reported chat message's snapshot lists what its attachments were (names, types, sizes and descriptions), never the files, as for posts.
+- The API: `SendMessageRequest.attachments`, `ConversationMessage.attachments` (in `message.created` too) and `ConversationMessagePreview.attachmentCount`; `GET /media/{id}/{variant}` serves chat attachments `Cache-Control: private, no-cache`, so every display checks they may still be read, and uploads not attached yet too, since an attachment keeps its upload's address. Retrying a send with the same `Idempotency-Key` compares the attachments' descriptions as well.
+
 ## [0.0.60] - 2027-01-02
 
 Posts show the faces of the last people to react, and of the last people to see them for those who may see who (Canopus, part 5).
