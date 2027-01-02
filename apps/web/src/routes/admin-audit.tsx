@@ -180,9 +180,12 @@ export function AdminAuditPage() {
             overflowMode="wrap"
             loadingState={log.isPending ? 'loading' : 'idle'}
             onAction={key => setOpen(entries.find(entry => entry.id === key) ?? null)}>
-            {/* Weighted, so the page's extra width goes to what happened: the action takes twice
-                the share of who did it and what it was about; the time keeps its 150 to 170px,
-                and a name stops at 280px. */}
+            {/* Weighted, so the page's extra width goes to what each change was about, the
+                longest values ("Invite for mia.moderator@northwind.…", a group's or an
+                announcement's name): the target takes twice the share of who did it and what they
+                did. Those are short phrases: a name stops at 280px, and an action at 320px, which
+                holds the longest ("Joined a group as an organisation admin") on one line. The
+                time keeps its 150 to 170px. */}
             <TableHeader>
               <Column minWidth={150} defaultWidth={170} maxWidth={170}>
                 Time
@@ -190,10 +193,10 @@ export function AdminAuditPage() {
               <Column minWidth={140} defaultWidth="1fr" maxWidth={280}>
                 Person
               </Column>
-              <Column isRowHeader minWidth={180} defaultWidth="2fr">
+              <Column isRowHeader minWidth={180} defaultWidth="1fr" maxWidth={320}>
                 Action
               </Column>
-              <Column minWidth={160} defaultWidth="1fr">
+              <Column minWidth={160} defaultWidth="2fr">
                 Target
               </Column>
             </TableHeader>

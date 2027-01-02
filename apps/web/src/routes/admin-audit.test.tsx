@@ -394,7 +394,7 @@ describe('admin: audit log, across the page', () => {
     );
   }
 
-  it('spans the page, giving the extra width to what happened', async () => {
+  it('spans the page, giving the extra width to what each change was about', async () => {
     setScreenWidth(1440);
     // S2's table shares its width among its columns, and jsdom has none to share; it draws only
     // the columns inside the window.
@@ -408,12 +408,29 @@ describe('admin: audit log, across the page', () => {
       'full'
     );
     const widths = columnWidths(table);
-    // When keeps a time's width; the action takes twice the share of who and what it was about.
+    // When keeps a time's width. What it was about ("Invite for mia.moderator@northwind.…") takes
+    // twice the share of who did it and what they did, short phrases that stop at 280 and 320px.
     expect(widths.Time).toBeGreaterThanOrEqual(150);
     expect(widths.Time).toBeLessThanOrEqual(170);
-    expect(widths.Action).toBeGreaterThan(1.5 * widths.Target!);
+    expect(widths.Target).toBeGreaterThan(1.5 * widths.Action!);
     expect(widths.Person).toBeLessThanOrEqual(280);
+    expect(widths.Action).toBeLessThanOrEqual(320);
     expect(Object.values(widths).reduce((sum, width) => sum + width, 0)).toBe(1120);
+  });
+
+  it('gives the rest to what it was about on the widest screens', async () => {
+    setScreenWidth(1920);
+    giveElementsASize({width: 1600});
+    vi.stubGlobal('innerWidth', 1920);
+    renderAudit();
+    const table = await auditTable();
+    await rowOf(table, someEntries[0]!);
+
+    const widths = columnWidths(table);
+    expect(widths.Time).toBe(170);
+    expect(widths.Person).toBe(280);
+    expect(widths.Action).toBe(320);
+    expect(widths.Target).toBe(1600 - 170 - 280 - 320);
   });
 
   it('fits every column at 1024px, beside a classic scrollbar too', async () => {

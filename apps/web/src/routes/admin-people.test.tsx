@@ -760,14 +760,16 @@ describe('admin: people, across the page', () => {
   it('gives the extra width to names and email addresses, not to the short columns', async () => {
     const wide = columnWidths(await tableAt(1440, 1120));
 
-    // Name and Email take twice the share of Job title and Department (to the pixel S2 rounds).
-    expect(Math.abs(wide.Email! - wide.Name!)).toBeLessThanOrEqual(1);
-    expect(wide.Name).toBeGreaterThan(1.5 * wide['Job title']!);
+    // A name keeps room beside its Sample badge, and an address room to be read.
+    expect(wide.Name).toBeGreaterThanOrEqual(220);
+    expect(wide.Email).toBeGreaterThanOrEqual(200);
+    // Job title and Department share what's left, alike.
+    expect(wide['Job title']).toBeGreaterThanOrEqual(120);
     expect(Math.abs(wide['Job title']! - wide.Department!)).toBeLessThanOrEqual(1);
-    // Role, Status and Last active hold their words, and no more.
+    // Role, Status and Last active hold their words, and no more; Actions its menu.
     expect(wide.Role).toBeLessThanOrEqual(112);
-    expect(wide.Status).toBeLessThanOrEqual(160);
-    expect(wide['Last active']).toBeLessThanOrEqual(160);
+    expect(wide.Status).toBeLessThanOrEqual(136);
+    expect(wide['Last active']).toBe(136);
     expect(wide.Actions).toBe(84);
     expect(total(wide)).toBe(1120);
   });
@@ -776,27 +778,40 @@ describe('admin: people, across the page', () => {
     const widest = columnWidths(await tableAt(1920, 1600));
 
     expect(widest.Role).toBe(112);
-    expect(widest.Status).toBe(160);
-    expect(widest['Last active']).toBe(160);
-    expect(widest.Email).toBeGreaterThan(300);
+    expect(widest.Status).toBe(136);
+    expect(widest['Last active']).toBe(136);
+    expect(widest.Actions).toBe(84);
+    // Names and addresses take twice the share of job titles and departments.
+    expect(Math.abs(widest.Email! - widest.Name!)).toBeLessThanOrEqual(1);
+    expect(widest.Name).toBeGreaterThan(1.5 * widest['Job title']!);
+    expect(widest['Job title']).toBeGreaterThan(160);
     expect(total(widest)).toBe(1600);
   });
 
-  it('fits every column from 1280px, and scrolls inside itself at 1024px', async () => {
-    // 960px of content at 1280: every column shows, nothing scrolls.
-    const fits = await tableAt(1280, 960);
-    expect(total(columnWidths(fits))).toBe(960);
-    expect(parseFloat((fits.firstElementChild as HTMLElement).style.width)).toBe(960);
+  it('fits every column from 1440px', async () => {
+    // 1120px of content at 1440: every column shows, nothing scrolls.
+    const fits = await tableAt(1440, 1120);
+    expect(total(columnWidths(fits))).toBe(1120);
+    expect(parseFloat((fits.firstElementChild as HTMLElement).style.width)).toBe(1120);
   });
 
-  it('scrolls inside itself at 1024px, where its columns need more than the page has', async () => {
-    const table = await tableAt(1024, 704);
+  it.each([
+    [1024, 704],
+    [1280, 960]
+  ])('scrolls inside itself at %ipx, rather than cutting names short', async (width, content) => {
+    const table = await tableAt(width, content);
 
-    // Each column at its least width, wider than the table's 704px: the table scrolls sideways
-    // by itself (its region has no minimum width), never the page.
+    // Each column at its least width, wider than the table's region: the table scrolls sideways
+    // by itself (its region has no minimum width), never the page. A name with its Sample badge
+    // once read "A…" at 1024px.
     const widths = columnWidths(table);
-    expect(total(widths)).toBeGreaterThan(704);
-    expect(parseFloat((table.firstElementChild as HTMLElement).style.width)).toBe(total(widths));
+    expect(widths.Name).toBe(220);
+    expect(widths.Email).toBe(200);
+    // S2 draws only the columns inside the window, so the table's own width is the measure: at
+    // least every column's least width, 1,096px.
+    const tableWidth = parseFloat((table.firstElementChild as HTMLElement).style.width);
+    expect(tableWidth).toBeGreaterThanOrEqual(1096);
+    expect(tableWidth).toBeGreaterThan(content);
   });
 
   it('is exactly as tall as its rows: every row one line high, truncated rather than wrapped', async () => {

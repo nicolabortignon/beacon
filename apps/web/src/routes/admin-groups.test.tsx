@@ -818,22 +818,42 @@ describe('admin: groups, across the page', () => {
   const total = (widths: Record<string, number>) =>
     Object.values(widths).reduce((sum, width) => sum + width, 0);
 
-  it('spans the page, giving the extra width to names and admins, not the short columns', async () => {
+  it('spans the page, giving the extra width to names, not the short columns', async () => {
     const widths = columnWidths(await tableAt(1440, 1120));
 
     expect(document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth).toBe(
       'full'
     );
-    expect(widths.Name).toBeGreaterThan(1.5 * widths.Admins!);
-    expect(widths.Privacy).toBeLessThanOrEqual(140);
-    expect(widths.Members).toBeLessThanOrEqual(120);
-    expect(widths['Last post']).toBeLessThanOrEqual(160);
-    expect(widths.Created).toBeLessThanOrEqual(160);
+    // A name takes three shares to each short column's one, and the short columns stop at a
+    // width that holds their values: an admin count or "No admin" once took a share of its own,
+    // up to 320px.
+    expect(widths.Name).toBeGreaterThan(2.5 * widths.Privacy!);
+    expect(widths.Privacy).toBeLessThanOrEqual(128);
+    expect(widths.Members).toBeLessThanOrEqual(112);
+    expect(widths.Admins).toBeLessThanOrEqual(128);
+    expect(widths['Last post']).toBeLessThanOrEqual(144);
+    expect(widths.Created).toBeLessThanOrEqual(132);
     expect(widths.Actions).toBe(84);
     expect(total(widths)).toBe(1120);
   });
 
+  it('still keeps the short columns short on the widest screens', async () => {
+    const widths = columnWidths(await tableAt(1920, 1600));
+
+    expect(widths.Privacy).toBe(128);
+    expect(widths.State).toBe(200);
+    expect(widths.Members).toBe(112);
+    expect(widths.Admins).toBe(128);
+    expect(widths['Last post']).toBe(144);
+    expect(widths.Created).toBe(132);
+    expect(widths.Actions).toBe(84);
+    expect(widths.Name).toBe(1600 - 128 - 200 - 112 - 128 - 144 - 132 - 84);
+  });
+
   it('fits every column from 1280px, and scrolls inside itself at 1024px', async () => {
-    expect(total(columnWidths(await tableAt(1280, 960)))).toBe(960);
+    const widths = columnWidths(await tableAt(1280, 960));
+    expect(total(widths)).toBe(960);
+    expect(widths.Name).toBeGreaterThanOrEqual(180);
+    expect(widths['Last post']).toBeGreaterThanOrEqual(136);
   });
 });
