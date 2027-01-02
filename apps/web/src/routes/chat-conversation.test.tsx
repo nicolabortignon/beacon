@@ -790,7 +790,9 @@ describe('a group conversation', () => {
     await user.click(await screen.findByRole('menuitem', {name: 'People'}));
 
     const dialog = await screen.findByRole('dialog', {name: 'People (3)'});
-    const rows = await within(dialog).findAllByRole('row');
+    // Until the people arrive, the list's one row is its loading spinner.
+    await within(dialog).findByRole('row', {name: /^Theo Mensah/});
+    const rows = within(dialog).getAllByRole('row');
     expect(rows.map(row => row.textContent)).toEqual([
       expect.stringContaining('Maya Lindqvist (you)Admin · Chief Operating Officer · Operations'),
       expect.stringContaining('Priya RamanPeople Partner · People'),
@@ -835,7 +837,9 @@ describe('a group conversation', () => {
     await user.click(await screen.findByRole('menuitem', {name: 'People'}));
 
     const dialog = await screen.findByRole('dialog', {name: 'People (3)'});
-    const rows = await within(dialog).findAllByRole('row');
+    // Until the people arrive, the list's one row is its loading spinner.
+    await within(dialog).findByRole('row', {name: /^Colleague 100/});
+    const rows = within(dialog).getAllByRole('row');
     expect(rows.map(row => row.textContent)).toEqual([
       // There from the start: neither.
       expect.stringMatching(/Admin · Chief Operating Officer · Operations$/),
