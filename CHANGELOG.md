@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Groups say who can see them: secret and closed groups' descriptions now include the organisation's owners and admins (Peacock, part 1 of 4).
+
+### Changed
+- Group privacy descriptions say that your organisation's owners and admins, as well as a group's members, can read a closed group's posts, and find a secret group, see who's in it and read its posts. They show when creating a group, changing its privacy, on its About tab and in the composer's "who can see this post" line, on the web and in the mobile app. Where a group's posts are refused, the heading now says "You need to be a member to see posts in Board" (mobile: "…to read these posts", and "…to read this post" on a single post) instead of "Only members can…". Owners and admins start seeing these groups in a later release; until then nothing else changes.
+
 ## [0.0.72] - 2027-01-02
 
 Add people to a group chat in the mobile app, and choose whether they can read its history (Bellatrix, part 9 of 9).

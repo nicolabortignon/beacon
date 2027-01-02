@@ -238,7 +238,7 @@ describe('group page', () => {
     });
 
     expect(
-      await screen.findByRole('heading', {name: 'Only members can see posts in Leadership'})
+      await screen.findByRole('heading', {name: 'You need to be a member to see posts in Leadership'})
     ).toBeDefined();
     await user.click(screen.getByRole('button', {name: 'Ask to join'}));
 
@@ -449,7 +449,7 @@ describe('group page', () => {
       );
 
       expect(
-        await screen.findByRole('heading', {name: 'Only members can see posts in Board'})
+        await screen.findByRole('heading', {name: 'You need to be a member to see posts in Board'})
       ).toBeDefined();
       expect(screen.queryByRole('feed', {name: 'Posts in Board'})).toBeNull();
       expect(cachedIds(queryClient)).toEqual({
@@ -528,7 +528,7 @@ describe('group page', () => {
       );
 
       expect(
-        await screen.findByRole('heading', {name: 'Only members can see posts in Board'})
+        await screen.findByRole('heading', {name: 'You need to be a member to see posts in Board'})
       ).toBeDefined();
       expect(screen.queryByRole('feed', {name: 'Posts in Board'})).toBeNull();
       await waitFor(() =>
@@ -650,6 +650,18 @@ describe('group page', () => {
     expect(await screen.findByText('Critiques, research and the design system.')).toBeDefined();
     expect(screen.getByText('All members')).toBeDefined();
     expect(router.state.location.search).toEqual({tab: 'about'});
+  });
+
+  it('says on its About tab who can find a secret group and read it', async () => {
+    const {user} = renderGroup(groupFixture(12, {name: 'Board', privacy: 'secret'}));
+
+    await user.click(await screen.findByRole('tab', {name: 'About'}));
+
+    expect(
+      await screen.findByText(
+        'Secret. Only members and the organisation’s owners and admins can find the group, see who’s in it and read its posts.'
+      )
+    ).toBeDefined();
   });
 });
 
