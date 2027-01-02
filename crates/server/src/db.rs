@@ -18,6 +18,13 @@ const READY_TIMEOUT: Duration = Duration::from_secs(2);
 const FIRST_RETRY_DELAY: Duration = Duration::from_millis(500);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
+/// Begins a transaction that reads the database as it was at one moment, for an answer made of
+/// several queries that must agree (a post's reaction count and its faces, say), as
+/// `conn.begin_with(READ_SNAPSHOT)`. Repeatable read, so every statement sees the snapshot the
+/// first one took; read only, so it takes no locks writers wait for and, in Postgres, can't fail
+/// to serialise. It costs its `BEGIN` and `COMMIT`, and the snapshot held no longer than that.
+pub const READ_SNAPSHOT: &str = "begin isolation level repeatable read, read only";
+
 /// Why the database couldn't be used. Messages name the server and database, never the password.
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {

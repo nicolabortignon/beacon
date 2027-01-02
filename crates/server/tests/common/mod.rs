@@ -78,7 +78,13 @@ impl LogLevels {
 /// Records the text of everything logged on the current thread from now on: each event's and
 /// each new span's fields, one line per event or span.
 pub fn record_logs() -> LogText {
-    install_recorder("info");
+    record_logs_with("info")
+}
+
+/// Like [`record_logs`], with another filter: as with [`record_log_levels_with`], every test in
+/// one binary must use the same one.
+pub fn record_logs_with(filter: &'static str) -> LogText {
+    install_recorder(filter);
     LINES.with_borrow_mut(Vec::clear);
     LogText
 }

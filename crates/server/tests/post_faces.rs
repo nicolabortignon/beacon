@@ -13,7 +13,9 @@ use axum::http::StatusCode;
 use beacon_server::{reactions, views};
 use common::accounts::{Call, TestApp};
 use common::engagement::comment_uri;
-use common::groups::{Person, answer, group_uri, id_of, post_uri};
+use common::groups::{
+    Person, answer, group_uri, id_of, post_uri, send_in_background, until_waiting_for_locks,
+};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
@@ -294,6 +296,19 @@ async fn the_last_three_to_see_a_post_show_only_to_those_who_may_see_who(db: PgP
         ids_of(&[&vera, &vic, &val]),
         "a moderator's feed"
     );
+
+    app.deactivate(&vic).await;
+    let read = app.read(&ada, &uri).await;
+    assert_eq!(read["seenCount"], 4);
+    assert_eq!(
+        face_ids(&read["recentlySeenBy"]),
+        ids_of(&[&vera, &vic, &val]),
+        "people deactivated since stay, as in the list"
+    );
+    assert_eq!(
+        read["recentlySeenBy"],
+        first_viewers(&app, &ada, &post).await
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -355,6 +370,58 @@ async fn every_post_answer_carries_its_faces(db: PgPool) {
     let as_member = app.read(&member, &uri).await;
     assert_eq!(face_ids(&as_member["reactions"]["recent"]), faces);
     assert_eq!(as_member["recentlySeenBy"], json!([]));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_posts_counts_and_faces_come_from_one_moment(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bea = app.person("Bea", "member").await;
+    let company = app.company_group(&owner).await;
+    // The owner wrote it, so they see who has seen it.
+    let post = app.write(&owner, &company, "Hello").await;
+    let uri = post_uri(&post, "");
+    react(&app, &ada, &uri, "like").await;
+    saw(&app, &ada, &post, 1).await;
+
+    // Polls are read after the counts and before the faces: holding their table stops the
+    // answer between the two while Bea reacts and sees the post.
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query("lock table polls in access exclusive mode")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let reading = send_in_background(&app, owner.get(&uri));
+    until_waiting_for_locks(&app, 1).await;
+    sqlx::query("insert into post_reactions (post_id, user_id, reaction) values ($1, $2, 'love')")
+        .bind(id_of(&post))
+        .bind(bea.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    saw(&app, &bea, &post, 2).await;
+    held.rollback().await.unwrap();
+    let (status, read) = reading.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{read}");
+
+    assert_eq!(read["reactions"]["total"], 1, "{read}");
+    assert_eq!(
+        face_ids(&read["reactions"]["recent"]),
+        ids_of(&[&ada]),
+        "the faces agree with the count: Bea came after both were read"
+    );
+    assert_eq!(read["seenCount"], 1, "{read}");
+    assert_eq!(face_ids(&read["recentlySeenBy"]), ids_of(&[&ada]));
+    let after = app.read(&owner, &uri).await;
+    assert_eq!(after["reactions"]["total"], 2);
+    assert_eq!(
+        face_ids(&after["reactions"]["recent"]),
+        ids_of(&[&bea, &ada])
+    );
+    assert_eq!(after["seenCount"], 2);
+    assert_eq!(face_ids(&after["recentlySeenBy"]), ids_of(&[&bea, &ada]));
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
