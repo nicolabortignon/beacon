@@ -80,14 +80,29 @@ export const postsApi = {
         params: {path: {tag}, query: {cursor: cursor || undefined, limit}},
         signal
       })
+    ),
+  /** The reader's saved posts, most recently saved first (Alpheratz). */
+  saved: (
+    {cursor, limit = FEED_PAGE_SIZE}: {cursor?: string | null; limit?: number},
+    signal?: AbortSignal
+  ) =>
+    contractData(
+      api.GET('/api/v1/me/saved-posts', {
+        params: {query: {cursor: cursor || undefined, limit}},
+        signal
+      })
     )
 };
 
-/** Which feed: the home feed, a group's posts or a hashtag's. */
+/**
+ * Which feed: the home feed, a group's posts, a hashtag's, or the reader's saved posts (in the
+ * order they were saved, not the order they were written).
+ */
 export type FeedSource =
   | {kind: 'home'}
   | {kind: 'group'; groupId: string}
-  | {kind: 'hashtag'; tag: string};
+  | {kind: 'hashtag'; tag: string}
+  | {kind: 'saved'};
 
 /** A page of any feed. Group feeds carry `pinned` (first page only); the home feed `seenPostId`. */
 export interface FeedPageData {
@@ -113,6 +128,8 @@ export function feedKey(source: FeedSource): QueryKey {
       return ['feed', 'group', source.groupId];
     case 'hashtag':
       return ['feed', 'hashtag', source.tag];
+    case 'saved':
+      return ['feed', 'saved'];
   }
 }
 
@@ -122,6 +139,7 @@ export function feedSourceOf(key: QueryKey): FeedSource | null {
   if (key[1] === 'home' && key.length === 2) return {kind: 'home'};
   if (key[1] === 'group' && typeof key[2] === 'string') return {kind: 'group', groupId: key[2]};
   if (key[1] === 'hashtag' && typeof key[2] === 'string') return {kind: 'hashtag', tag: key[2]};
+  if (key[1] === 'saved' && key.length === 2) return {kind: 'saved'};
   return null;
 }
 
@@ -137,6 +155,8 @@ function fetchFeedPage(
       return postsApi.groupPosts(source.groupId, {cursor}, signal);
     case 'hashtag':
       return postsApi.hashtagPosts(source.tag, {cursor}, signal);
+    case 'saved':
+      return postsApi.saved({cursor}, signal);
   }
 }
 
@@ -154,6 +174,13 @@ export function feedQuery(source: FeedSource) {
     refetchOnWindowFocus: false
   });
 }
+
+/**
+ * The reader's saved posts (Alpheratz), a page at a time, as a feed: edits, deletions and live
+ * updates reach them like any feed's. Asked for again each time the page opens, since they may
+ * have saved posts elsewhere, but not while it's open, so nothing moves under the reader.
+ */
+export const savedPostsQuery = {...feedQuery({kind: 'saved'}), staleTime: 0};
 
 /**
  * The newest page of a feed, checked every minute and whenever the window regains focus, to tell
@@ -372,7 +399,8 @@ export function forgetGroupPosts(
   {stillReadable = false}: {stillReadable?: boolean} = {}
 ): void {
   const notInGroup = (posts: Post[]) => posts.filter(post => post.group.id !== groupId);
-  const applies = (key: QueryKey) => key[1] === 'home' || (!stillReadable && key[1] === 'hashtag');
+  const applies = (key: QueryKey) =>
+    key[1] === 'home' || (!stillReadable && (key[1] === 'hashtag' || key[1] === 'saved'));
   updateFeeds(queryClient, (data, key) =>
     applies(key) ? mapPages(data, page => mapPosts(page, notInGroup)) : data
   );

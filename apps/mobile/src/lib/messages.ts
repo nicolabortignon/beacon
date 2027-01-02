@@ -94,6 +94,9 @@ function httpErrorMessage(error: Extract<ApiError, { kind: 'http' }>): ErrorMess
       };
     case 'pin_limit':
       return { title: 'This group already has 3 pinned posts', detail: 'Unpin one first, then try again.' };
+    // Alpheratz: saved posts
+    case 'saved_limit':
+      return { title: 'You’ve saved 5,000 posts', detail: 'That’s the most Beacon keeps. Remove some from Saved first.' };
     default:
       break;
   }

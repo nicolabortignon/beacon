@@ -86,6 +86,12 @@ export interface PostViewer {
   canReact: boolean;
   /** The post's author and the group's admins and moderators. */
   canSeeSeenBy: boolean;
+  /** In the reader's Saved list. Private to them, like `following` and `muted` (see PostSettings). */
+  saved: boolean;
+  /** The reader is told about new comments. Never true while muted. */
+  following: boolean;
+  /** The post tells the reader nothing, even mentions. */
+  muted: boolean;
 }
 
 export interface Post {

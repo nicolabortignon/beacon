@@ -6,6 +6,7 @@ import {
   SideNavItemLink,
   Text
 } from '@react-spectrum/s2';
+import BookmarkIcon from '@react-spectrum/s2/icons/Bookmark';
 import ContrastIcon from '@react-spectrum/s2/icons/Contrast';
 import DeviceDesktopMobileIcon from '@react-spectrum/s2/icons/DeviceDesktopMobile';
 import PeopleIcon from '@react-spectrum/s2/icons/People';
@@ -45,7 +46,8 @@ interface MeLink {
 
 /**
  * The Me tab on narrow screens, like the mobile app's Me screen: who is signed in, links to what
- * the side navigation and the account menu offer on wide screens, and signing out.
+ * the side navigation and the account menu offer on wide screens (and their saved posts), and
+ * signing out.
  */
 export function MePage() {
   const user = useCurrentUser();
@@ -56,6 +58,7 @@ export function MePage() {
   const links: MeLink[] = [];
   if (user) links.push({href: personHref(user.id), label: 'Profile', Icon: UserIcon});
   links.push(
+    {href: '/saved', label: 'Saved', Icon: BookmarkIcon},
     {href: '/settings/profile', label: 'Edit profile', Icon: UserEditIcon},
     {href: '/people', label: 'People', Icon: PeopleIcon},
     {href: '/settings/security', label: 'Signed-in devices', Icon: DeviceDesktopMobileIcon},

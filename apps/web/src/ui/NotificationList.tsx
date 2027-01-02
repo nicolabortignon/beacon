@@ -18,6 +18,8 @@ export interface NotificationItem {
   id: string;
   /** Who did it, shown in bold: "Ada Lovelace". */
   actorName: string;
+  /** Their account ID, which gives their initials their own colour, as everywhere else. Grey without. */
+  actorId?: string;
   /** What they did, after the name: "mentioned you in", "replied to your post in". */
   action: string;
   /** Where, shown in bold: a group name or a post title. */
@@ -113,17 +115,17 @@ export type NotificationListItemProps = NotificationItem & {
 };
 
 /**
- * One notification: the actor's initials, "**Ada Lovelace** mentioned you in **Design**", the
- * excerpt, the time, and a dot while it's unread. The whole row is a link. It renders a
- * ListViewItem, so it goes inside a NotificationList (or another S2 ListView).
+ * One notification: the actor's initials in their own colour, "**Ada Lovelace** mentioned you in
+ * **Design**", the excerpt, the time, and a dot while it's unread. The whole row is a link. It
+ * renders a ListViewItem, so it goes inside a NotificationList (or another S2 ListView).
  */
 export function NotificationListItem(props: NotificationListItemProps) {
-  const {id, actorName, action, target, excerpt, createdAt, isUnread, href} = props;
+  const {id, actorName, actorId, action, target, excerpt, createdAt, isUnread, href} = props;
   const when = formatRelativeTime(createdAt, props.now);
   return (
     <ListViewItem id={id} href={href} textValue={labelOf(props, when)}>
       <span className={avatarCell}>
-        <Initials name={actorName} />
+        <Initials name={actorName} id={actorId} />
       </span>
       <span className={body}>
         <span className={sentence}>

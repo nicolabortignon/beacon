@@ -28,6 +28,7 @@ import {
   Outlet,
   type ToOptions,
   useLocation,
+  useMatches,
   useNavigate,
   useRouter
 } from '@tanstack/react-router';
@@ -35,6 +36,7 @@ import {useEffect, useState} from 'react';
 import {Button as AriaButton, RouterProvider} from 'react-aria-components';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {
+  type ChatHref,
   type ExternalHref,
   type GroupHref,
   type HashtagHref,
@@ -76,10 +78,22 @@ declare module 'react-aria-components' {
       // People with search parameters, such as the org chart: `?tab=org-chart&focus=…` (Markab).
       | `/people?${string}`
       | HashtagHref
+      // A chat conversation (Atria).
+      | ChatHref
       | ExternalHref
       | MediaHref
       | `mailto:${string}`;
     routerOptions: Omit<NavigateOptions, keyof ToOptions | 'href'>;
+  }
+}
+
+declare module '@tanstack/react-router' {
+  interface StaticDataRouteOption {
+    /**
+     * The page fills the window below the header (and above the tab bar), and scrolls inside
+     * itself: a chat conversation. Every other page grows with its content.
+     */
+    fillsWindow?: boolean;
   }
 }
 
@@ -174,7 +188,11 @@ export function AppRoot() {
   );
 }
 
-const shell = style({
+// Pages grow with their content and the window scrolls (docs/ui/layout-rules.md, rule 1). The one
+// exception, a page that fills the window (a chat conversation, whose messages scroll inside it),
+// gets a grid exactly the window's height, with the page's row taking what the header, footer and
+// tab bar leave.
+const shell = style<{isWindowHigh: boolean}>({
   display: 'grid',
   gridTemplateAreas: {
     default: ['header', 'main', 'footer', 'tabs'],
@@ -186,9 +204,14 @@ const shell = style({
   },
   gridTemplateRows: {
     default: ['auto', '1fr', 'auto', 'auto'],
-    md: ['auto', '1fr', 'auto']
+    md: ['auto', '1fr', 'auto'],
+    isWindowHigh: {
+      default: ['auto', 'minmax(0, 1fr)', 'auto', 'auto'],
+      md: ['auto', 'minmax(0, 1fr)', 'auto']
+    }
   },
-  minHeight: 'screen'
+  minHeight: {default: 'screen', isWindowHigh: 0},
+  height: {default: 'auto', isWindowHigh: '[100dvh]'}
 });
 
 const skipLink = style({
@@ -281,11 +304,12 @@ const accountButton = style({
   opacity: {default: 1, isPressed: 0.8}
 });
 
-const mainPanel = style({
+const mainPanel = style<{isWindowHigh: boolean}>({
   gridArea: 'main',
   display: 'flex',
   flexDirection: 'column',
   minWidth: 0,
+  minHeight: {default: 'auto', isWindowHigh: 0},
   borderRadius: {default: 'none', md: 'lg'},
   marginEnd: {default: 0, md: 16}
 });
@@ -329,9 +353,14 @@ export function AppShell() {
   const ownId = useCurrentUser()?.id;
   const unread = useUnreadCounts();
   const tabs = TABS.map(tab => ({...tab, badge: unreadIn(tab.id, unread)}));
+  const fillsWindow = useMatches({
+    select: matches => matches.some(match => match.staticData.fillsWindow === true)
+  });
   useThemeFromAccount();
   return (
-    <div className={shell}>
+    <div
+      className={shell({isWindowHigh: fillsWindow})}
+      data-fills-window={fillsWindow || undefined}>
       <a href={`#${PAGE_HEADING_ID}`} className={skipLink}>
         Skip to content
       </a>
@@ -355,7 +384,10 @@ export function AppShell() {
           <MainNav selectedRoute={section} unread={unread} />
         </nav>
       )}
-      <Provider background="layer-2" elementType="main" styles={mainPanel}>
+      <Provider
+        background="layer-2"
+        elementType="main"
+        styles={mainPanel({isWindowHigh: fillsWindow})}>
         <Outlet />
       </Provider>
       <div className={style({gridArea: 'footer'})}>
@@ -395,7 +427,7 @@ function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: Unread
   );
 }
 
-/** The signed-in person's menu: their profile, their settings and signing out. */
+/** The signed-in person's menu: their profile, saved posts and settings, and signing out. */
 function AccountMenu() {
   const user = useCurrentUser();
   const signOut = useSignOut();
@@ -422,6 +454,9 @@ function AccountMenu() {
               Profile
             </MenuItem>
           )}
+          <MenuItem id="saved" href="/saved">
+            Saved
+          </MenuItem>
           <MenuItem id="settings" href="/settings/profile">
             Settings
           </MenuItem>

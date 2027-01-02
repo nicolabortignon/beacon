@@ -1,6 +1,7 @@
 import { Children, Fragment, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { combinedLabel, listItemAccessibility } from './componentModel';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { Glyph } from './Glyph';
 import { CheckboxBox } from './SelectionControls';
 import { Text } from './Text';
@@ -39,7 +40,10 @@ export interface ListItemProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/** A list row at least as tall as the platform's touch target; pressed rows turn grey. */
+/**
+ * A list row at least as tall as the platform's touch target; pressed rows turn grey. A pressable row
+ * draws S2's focus ring just inside its edges with keyboard focus, as S2's list rows do.
+ */
 export function ListItem({
   title,
   strong = false,
@@ -58,6 +62,7 @@ export function ListItem({
   const theme = useTheme();
   const { colors, spacing } = theme;
   const accessibility = listItemAccessibility({ selected, disabled, pressable: onPress !== undefined });
+  const { focusVisible, focusProps } = useFocusRing();
   const metaLines = meta.filter((line): line is string => line !== null && line !== undefined && line !== '');
   const label = accessibilityLabel ?? combinedLabel([title, description, ...metaLines]);
   const rowStyle: ViewStyle = {
@@ -109,7 +114,8 @@ export function ListItem({
       accessibilityState={accessibility.state}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [rowStyle, { backgroundColor: pressed ? colors.gray[200] : 'transparent' }, style]}
+      {...focusProps}
+      style={({ pressed }) => [rowStyle, { backgroundColor: pressed ? colors.gray[200] : 'transparent' }, focusRingStyle(colors, focusVisible, 'inside'), style]}
     >
       {body}
       {trailing}
