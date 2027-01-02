@@ -102,6 +102,9 @@ pub enum ErrorCode {
     LastOwner,
     /// The person has saved the most posts Beacon keeps: remove some from Saved first.
     SavedLimit,
+    /// The organisation requires this group: the people it's required for can't leave it or be
+    /// removed, and it can't be archived, until an owner or admin stops requiring it.
+    RequiredGroup,
 }
 
 /// One rejected field of a request.
@@ -260,6 +263,8 @@ pub enum ApiError {
     LastOwner,
     #[error("saved limit")]
     SavedLimit,
+    #[error("required group")]
+    RequiredGroup(&'static str),
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
@@ -387,6 +392,9 @@ impl ApiError {
             Self::LastOwner => problem(StatusCode::CONFLICT, C::LastOwner).with_detail(
                 "The organisation needs at least one owner. Make someone else an owner first.",
             ),
+            Self::RequiredGroup(detail) => {
+                problem(StatusCode::CONFLICT, C::RequiredGroup).with_detail(*detail)
+            }
             Self::SavedLimit => problem(StatusCode::CONFLICT, C::SavedLimit).with_detail(
                 "You've saved 5,000 posts, the most Beacon keeps. Remove some from Saved first.",
             ),

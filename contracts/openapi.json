@@ -210,7 +210,7 @@
           "admin"
         ],
         "summary": "Groups",
-        "description": "Every group in the organisation, for owners and admins: by name, a page at a time, filtered\nby privacy, state, whether it has an active admin and a search of names. Secret groups the\ncaller isn't in are listed without their name or last post, after the others, and never match\na search.",
+        "description": "Every group in the organisation, for owners and admins: by name, a page at a time, filtered\nby privacy, state, whether it has an active admin, whether it's required and a search of\nnames. Secret groups the caller isn't in are listed without their name or last post, after the\nothers, and never match a search.",
         "operationId": "listAdminGroups",
         "parameters": [
           {
@@ -245,6 +245,15 @@
             "name": "needsAdmin",
             "in": "query",
             "description": "`true`: only groups without an active admin; `false`: only groups with one.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "required",
+            "in": "query",
+            "description": "`true`: only required groups; `false`: only groups that aren't.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -304,7 +313,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: a bad `q`, `privacy`, `state`, `needsAdmin`, `cursor` or `limit`, each named.",
+            "description": "`validation_failed`: a bad `q`, `privacy`, `state`, `needsAdmin`, `required`, `cursor` or `limit`, each named.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -529,6 +538,370 @@
           },
           "429": {
             "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{id}/requirement": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Who a group is required for",
+        "description": "Whether a group is required, for everyone or for a list of people, with the list's people by\nname (deactivated people on it included). For owners and admins, on groups they can see.",
+        "operationId": "getGroupRequirement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The requirement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupRequirement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Require a group",
+        "description": "Makes a group required, for everyone (every active person, and whoever becomes active later;\nin a real group never sample people) or for a list of people, replacing the requirement it\nhad. Everyone it covers who isn't a member is added as a member, now; they can't leave, and\nthe group's admins can't remove them, until it's no longer required. Memberships are never\ntaken away: people taken off a list stay in the group. Not the company group, an archived\ngroup, or a secret group the caller isn't in. Setting the requirement a group has, with\nnobody to add, changes nothing.",
+        "operationId": "setGroupRequirement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetGroupRequirementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The group, and how many members the requirement added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetGroupRequirementResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`company_group` or `group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `userIds` missing, given for everyone, empty, over 500, or naming someone who can't be on the list, each named.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Stop requiring a group",
+        "description": "The group is no longer required. Everyone stays in it, and can leave if they want. Also for a\nsecret group the caller isn't in, which reveals nothing. Stopping the requirement of a group\nthat isn't required changes nothing.",
+        "operationId": "stopRequiringGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group, as the caller sees it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGroup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{id}/requirement/preview": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Preview a requirement",
+        "description": "How many people a requirement would cover, and how many of them it would add as members,\nwith the same checks as setting it. Changes nothing.",
+        "operationId": "previewGroupRequirement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetGroupRequirementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What it would do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupRequirementPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`company_group` or `group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `userIds` missing, given for everyone, empty, over 500, or naming someone who can't be on the list, each named.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1082,7 +1455,7 @@
           "admin"
         ],
         "summary": "Reactivate someone",
-        "description": "Lets a deactivated person sign in again, with their existing password; their old sessions\nstay ended. Only owners reactivate owners. Reactivating someone active changes nothing.",
+        "description": "Lets a deactivated person sign in again, with their existing password; their old sessions\nstay ended. They join the groups required of them they aren't in. Only owners reactivate\nowners. Reactivating someone active changes nothing.",
         "operationId": "reactivatePerson",
         "parameters": [
           {
@@ -4361,7 +4734,7 @@
           "groups"
         ],
         "summary": "Archive a group",
-        "description": "Archives a group: everyone who could read it still can, but nobody can post in it, edit its\nposts, join it or ask to join until it's unarchived. For the group's admins, and the\norganisation's owners and admins as oversight. The company group can't be archived.\nArchiving an archived group changes nothing.",
+        "description": "Archives a group: everyone who could read it still can, but nobody can post in it, edit its\nposts, join it or ask to join until it's unarchived. For the group's admins, and the\norganisation's owners and admins as oversight. The company group can't be archived, nor a\nrequired group until an owner or admin stops requiring it (`required_group`). Archiving an\narchived group changes nothing.",
         "operationId": "archiveGroup",
         "parameters": [
           {
@@ -4417,7 +4790,7 @@
             }
           },
           "409": {
-            "description": "`company_group`.",
+            "description": "`company_group`, or `required_group`: the group is required.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4802,7 +5175,7 @@
           "groups"
         ],
         "summary": "A group's members",
-        "description": "Active members of a group the caller can see: admins, then moderators, then members, each\nby name. Paginated with `cursor` and `limit`.",
+        "description": "Active members of a group the caller can see: admins, then moderators, then members, each\nby name. Paginated with `cursor` and `limit`. Whether each is required (`isRequired`) shows\nto those who may manage the group's members.",
         "operationId": "listGroupMembers",
         "parameters": [
           {
@@ -4995,7 +5368,7 @@
           "groups"
         ],
         "summary": "Leave a group, or remove someone",
-        "description": "With the caller's own ID: leaves the group, which any member can do (not audited). With\nsomeone else's: removes them; group admins remove anyone, moderators remove members only\n(audited). The last admin can't leave or be removed (`last_admin`), and nobody leaves the\ncompany group (`company_group`).",
+        "description": "With the caller's own ID: leaves the group, which any member can do (not audited). With\nsomeone else's: removes them; group admins remove anyone, moderators remove members only\n(audited). The last admin can't leave or be removed (`last_admin`), nobody leaves the\ncompany group (`company_group`), and nobody a group is required for leaves it or is removed\n(`required_group`) until an owner or admin stops requiring it.",
         "operationId": "removeGroupMember",
         "parameters": [
           {
@@ -5054,7 +5427,7 @@
             }
           },
           "409": {
-            "description": "`last_admin` or `company_group`.",
+            "description": "`last_admin`, `company_group` or `required_group`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5876,7 +6249,7 @@
           "invites"
         ],
         "summary": "Accept an invite",
-        "description": "Makes the invited person an active account with the invite's role and the name they enter,\nkeeping what was set for them, puts them in the company group, and signs them in: web clients\nget the session cookie, mobile clients a token.\nLimited to 10 attempts a minute per IP address and per invite.",
+        "description": "Makes the invited person an active account with the invite's role and the name they enter,\nkeeping what was set for them, puts them in the company group and the groups required of them,\nand signs them in: web clients get the session cookie, mobile clients a token.\nLimited to 10 attempts a minute per IP address and per invite.",
         "operationId": "acceptInvite",
         "parameters": [
           {
@@ -9911,6 +10284,8 @@
           "adminCount",
           "lastPostAt",
           "viewerRole",
+          "isRequired",
+          "requirement",
           "viewer"
         ],
         "properties": {
@@ -9940,6 +10315,10 @@
           "isHidden": {
             "type": "boolean",
             "description": "A secret group the caller isn't in: no name, member count or last post, and the only thing\nto do is have an admin appointed while it has none."
+          },
+          "isRequired": {
+            "type": "boolean",
+            "description": "The group is required (Gacrux), hidden groups included."
           },
           "isSample": {
             "type": "boolean",
@@ -9972,6 +10351,17 @@
           "privacy": {
             "$ref": "#/components/schemas/GroupPrivacy"
           },
+          "requirement": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AdminGroupRequirement",
+                "description": "Who it's required for; `null` when it isn't required, and for hidden groups (who it's\nrequired for is the group's own business, and a count would bound its member count)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "viewer": {
             "$ref": "#/components/schemas/AdminGroupViewer"
           },
@@ -9988,13 +10378,36 @@
           }
         }
       },
+      "AdminGroupRequirement": {
+        "type": "object",
+        "description": "Who a group is required for, as the console lists it.",
+        "required": [
+          "scope",
+          "peopleCount"
+        ],
+        "properties": {
+          "peopleCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many people are on the list (deactivated people on it included); `null` for\neveryone."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/RequiredScope"
+          }
+        }
+      },
       "AdminGroupViewer": {
         "type": "object",
         "description": "What the caller may do to a group from the console. The server decides; the console offers\nonly these, and the server still has the final say.",
         "required": [
           "canAppointAdmin",
           "canArchive",
-          "privacyOptions"
+          "privacyOptions",
+          "canRequire",
+          "canStopRequiring"
         ],
         "properties": {
           "canAppointAdmin": {
@@ -10003,6 +10416,14 @@
           "canArchive": {
             "type": "boolean",
             "description": "Archive it, or unarchive it when it's archived (`POST /groups/{id}/archive`, `/unarchive`)."
+          },
+          "canRequire": {
+            "type": "boolean",
+            "description": "Make it required, or change who it's required for\n(`PUT /admin/groups/{id}/requirement`)."
+          },
+          "canStopRequiring": {
+            "type": "boolean",
+            "description": "Stop requiring it (`DELETE /admin/groups/{id}/requirement`): while it's required, hidden\ngroups included."
           },
           "privacyOptions": {
             "type": "array",
@@ -10428,7 +10849,8 @@
           "announcement_limit",
           "announcement_ended",
           "last_owner",
-          "saved_limit"
+          "saved_limit",
+          "required_group"
         ]
       },
       "ApiProblem": {
@@ -10608,6 +11030,9 @@
           "group.request_approved",
           "group.request_declined",
           "group.admin_appointed",
+          "group.required_set",
+          "group.required_changed",
+          "group.required_cleared",
           "post.removed",
           "post.pinned",
           "post.unpinned",
@@ -11628,9 +12053,17 @@
         "required": [
           "user",
           "role",
-          "joinedAt"
+          "joinedAt",
+          "isRequired"
         ],
         "properties": {
+          "isRequired": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The organisation requires them to be in the group (Gacrux), so they can't be removed;\n`null` unless the caller may manage the group's members (who else needs to know?)."
+          },
           "joinedAt": {
             "type": "string",
             "format": "date-time"
@@ -11757,6 +12190,54 @@
           },
           "privacy": {
             "$ref": "#/components/schemas/GroupPrivacy"
+          }
+        }
+      },
+      "GroupRequirement": {
+        "type": "object",
+        "description": "Who a group is required for, with its list's people.",
+        "required": [
+          "scope",
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            },
+            "description": "The list, by name, deactivated people on it included; empty for everyone."
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequiredScope",
+                "description": "`null` when the group isn't required."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "GroupRequirementPreview": {
+        "type": "object",
+        "description": "What a requirement would do, before it's set.",
+        "required": [
+          "inScope",
+          "toAdd"
+        ],
+        "properties": {
+          "inScope": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People it would cover now: active, and in a real group not sample people."
+          },
+          "toAdd": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of them, people who aren't members yet: the ones it would add."
           }
         }
       },
@@ -11922,7 +12403,8 @@
           "canChangeRoles",
           "canJoin",
           "canRequest",
-          "canLeave"
+          "canLeave",
+          "isRequired"
         ],
         "properties": {
           "canArchive": {
@@ -11942,7 +12424,7 @@
           },
           "canLeave": {
             "type": "boolean",
-            "description": "Leaving can still fail with `last_admin` when they're the group's only admin."
+            "description": "Leaving can still fail with `last_admin` when they're the group's only admin. `false`\nwhile the group is required for them (`isRequired`)."
           },
           "canManageMembers": {
             "type": "boolean",
@@ -11954,6 +12436,10 @@
           "canRequest": {
             "type": "boolean",
             "description": "Ask to join: closed groups, for everyone but organisation owners and admins."
+          },
+          "isRequired": {
+            "type": "boolean",
+            "description": "The organisation requires the caller to be in this group (Gacrux), so they can't leave it\nuntil an owner or admin stops requiring it."
           },
           "pendingRequest": {
             "type": "boolean",
@@ -14162,6 +14648,14 @@
           }
         }
       },
+      "RequiredScope": {
+        "type": "string",
+        "description": "Who a group is required for.",
+        "enum": [
+          "everyone",
+          "people"
+        ]
+      },
       "RevokeOthersResponse": {
         "type": "object",
         "description": "How many sessions were signed out.",
@@ -14752,6 +15246,47 @@
           },
           "user": {
             "$ref": "#/components/schemas/User"
+          }
+        }
+      },
+      "SetGroupRequirementRequest": {
+        "type": "object",
+        "description": "Who a group should be required for.",
+        "required": [
+          "scope"
+        ],
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/RequiredScope"
+          },
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "With `people`: 1 to 500 people (repeats count once), each active or on the list already;\nin a real group, no sample people. Left out with `everyone`.",
+            "maxItems": 500,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetGroupRequirementResponse": {
+        "type": "object",
+        "description": "The group as the console shows it now, and how many members the requirement added.",
+        "required": [
+          "group",
+          "added"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People it added as members (those it covers who weren't in the group)."
+          },
+          "group": {
+            "$ref": "#/components/schemas/AdminGroup"
           }
         }
       },
@@ -15347,7 +15882,7 @@
     },
     {
       "name": "admin",
-      "description": "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy) and the audit log, for owners and admins, and sample data, for owners."
+      "description": "Running the organisation: people (their roles, deactivating and reactivating them, invited people's invites, and importing people from a CSV file), groups (every group, appointing admins, privacy, and required groups) and the audit log, for owners and admins, and sample data, for owners."
     }
   ]
 }

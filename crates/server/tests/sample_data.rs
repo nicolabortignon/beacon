@@ -1764,6 +1764,11 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "deleted",
     ),
     (
+        "group_required_people (user_id) -> users, on delete cascade",
+        "only on sample groups' lists (real groups never require sample people), deleted with \
+         the people",
+    ),
+    (
         "groups (created_by) -> users, on delete no action",
         "only sample groups, deleted first",
     ),
@@ -1856,6 +1861,14 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "group_members (group_id) -> groups, on delete cascade",
         "deleted with the group",
+    ),
+    (
+        "group_requirements (group_id) -> groups, on delete cascade",
+        "deleted with the group",
+    ),
+    (
+        "group_required_people (group_id) -> group_requirements, on delete cascade",
+        "deleted with the requirement, which goes with the group",
     ),
     ("posts (group_id) -> groups, on delete no action", "deleted"),
     // Into the posts that go.

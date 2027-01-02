@@ -35,7 +35,8 @@ pub enum Action {
     GroupUpdated,
     GroupArchived,
     GroupUnarchived,
-    /// An admin or moderator added someone (joining by oneself isn't logged).
+    /// An admin or moderator added someone (joining by oneself isn't logged), or Beacon added
+    /// someone who became active to a group required for them (`via: "requirement"`).
     GroupMemberAdded,
     /// An organisation owner or admin joined a closed group without asking, the one way of
     /// joining by oneself that is logged (with their organisation role, and the pending request
@@ -49,6 +50,14 @@ pub enum Action {
     /// An organisation owner or admin appointed a group admin from the admin console: a member
     /// they named, or the member there longest (`automatic`), in a group nobody ran.
     GroupAdminAppointed,
+    /// An organisation owner or admin made a group required (Gacrux): for everyone, or for a list
+    /// of people, with how many members that added.
+    GroupRequiredSet,
+    /// An organisation owner or admin changed who a group is required for, with who was put on
+    /// or taken off its list and how many members that added.
+    GroupRequiredChanged,
+    /// An organisation owner or admin stopped requiring a group.
+    GroupRequiredCleared,
     /// Someone other than its author deleted a post.
     PostRemoved,
     PostPinned,
@@ -75,7 +84,7 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 34] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -96,6 +105,9 @@ impl Action {
         Self::GroupRequestApproved,
         Self::GroupRequestDeclined,
         Self::GroupAdminAppointed,
+        Self::GroupRequiredSet,
+        Self::GroupRequiredChanged,
+        Self::GroupRequiredCleared,
         Self::PostRemoved,
         Self::PostPinned,
         Self::PostUnpinned,
@@ -139,7 +151,10 @@ impl Action {
             | Self::GroupRoleChanged
             | Self::GroupRequestApproved
             | Self::GroupRequestDeclined
-            | Self::GroupAdminAppointed => "group",
+            | Self::GroupAdminAppointed
+            | Self::GroupRequiredSet
+            | Self::GroupRequiredChanged
+            | Self::GroupRequiredCleared => "group",
             Self::PostRemoved | Self::PostPinned | Self::PostUnpinned | Self::PollClosed => "post",
             Self::CommentRemoved => "comment",
             Self::AnnouncementPublished
@@ -170,6 +185,9 @@ impl Action {
             Self::GroupRequestApproved => "group.request_approved",
             Self::GroupRequestDeclined => "group.request_declined",
             Self::GroupAdminAppointed => "group.admin_appointed",
+            Self::GroupRequiredSet => "group.required_set",
+            Self::GroupRequiredChanged => "group.required_changed",
+            Self::GroupRequiredCleared => "group.required_cleared",
             Self::PostRemoved => "post.removed",
             Self::PostPinned => "post.pinned",
             Self::PostUnpinned => "post.unpinned",

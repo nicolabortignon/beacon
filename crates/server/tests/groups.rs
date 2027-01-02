@@ -58,7 +58,7 @@ async fn creating_a_group_makes_the_creator_its_admin(db: PgPool) {
         json!({
             "pendingRequest": false, "canPost": true, "canEdit": true, "canArchive": true,
             "canManageMembers": true, "canChangeRoles": true, "canJoin": false,
-            "canRequest": false, "canLeave": true,
+            "canRequest": false, "canLeave": true, "isRequired": false,
         })
     );
     let (status, seen_by_owner) = answer(app.send(owner.get(&group_uri(&group, ""))).await).await;
