@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.45] - 2027-01-02
+
 Admin › Groups: owners and admins delete groups nobody needs, after typing the group's name, and restore them if they change their mind; and someone made a group's admin is now told (Fomalhaut, part 2 of 3).
 
 ### Added
