@@ -47,6 +47,7 @@ import {
 } from '../lib/deployment';
 import {errorMessage} from '../lib/errors';
 import {formatDateTime} from '../lib/format';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {useMediaQuery} from '../ui/useMediaQuery';
 
@@ -56,7 +57,7 @@ const RANGES_FIT = '(min-width: 640px)';
 // Values: Geist Mono at a fixed 12px, Beacon's type for values.
 const value = style({...metaFont(), color: 'body'});
 const meta = style({...metaFont(), color: 'gray-700', margin: 0});
-const note = style({font: 'body-sm', color: 'body', margin: 0, maxWidth: 640});
+const note = style({font: 'body-sm', color: 'body', margin: 0, ...measure()});
 
 const details = style({
   display: 'grid',
@@ -306,7 +307,7 @@ function Storage({stats}: {stats: DeploymentStats}) {
           maxValue={total}
           variant={meterVariant((total - free) / total)}
           valueLabel={`${formatBytes(free)} free of ${formatBytes(total)}`}
-          styles={style({width: 'full', maxWidth: 640})}
+          styles={style({width: 'full', maxWidth: 480})}
         />
       )}
       <div className={details}>
