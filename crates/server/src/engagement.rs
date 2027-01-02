@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgExecutor};
+use sqlx::{Connection, PgConnection, PgExecutor};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -462,6 +462,13 @@ pub(crate) struct PostEngagement {
 /// fixed number of queries however many posts there are: one each for reactions, comments and
 /// views, two for polls, one for the last people to react (when anyone has), and one for the
 /// last people to see the posts whose viewers `viewer` may see (when anyone has).
+///
+/// The counts and the faces must agree (`recent` holds `min(total, 3)` people), so they're read
+/// at one moment: in the caller's transaction if `conn` is in one (which the caller makes
+/// consistent, or not), otherwise in a read-only snapshot of their own ([`READ_SNAPSHOT`]),
+/// whose `BEGIN` and `COMMIT` are the only statements it adds.
+///
+/// [`READ_SNAPSHOT`]: crate::db::READ_SNAPSHOT
 pub(crate) async fn for_posts(
     conn: &mut PgConnection,
     posts: &[PostTarget],
@@ -470,6 +477,21 @@ pub(crate) async fn for_posts(
     if posts.is_empty() {
         return Ok(HashMap::new());
     }
+    if conn.is_in_transaction() {
+        return read_for_posts(conn, posts, viewer).await;
+    }
+    let mut snapshot = conn.begin_with(crate::db::READ_SNAPSHOT).await?;
+    let engagement = read_for_posts(&mut snapshot, posts, viewer).await?;
+    snapshot.commit().await?;
+    Ok(engagement)
+}
+
+/// [`for_posts`]'s reads, on `conn` as it is.
+async fn read_for_posts(
+    conn: &mut PgConnection,
+    posts: &[PostTarget],
+    viewer: &User,
+) -> Result<HashMap<Uuid, PostEngagement>, ApiError> {
     let ids: Vec<Uuid> = posts.iter().map(|post| post.id).collect();
     let mut reactions = crate::reactions::for_posts(&mut *conn, &ids, viewer.id).await?;
     let comments = crate::comments::counts(&mut *conn, &ids).await?;
