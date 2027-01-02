@@ -1,4 +1,4 @@
-import { CHAT_LIMITS, cannotSendReason, conversationTitle, type Conversation } from '@beacon/core';
+import { CHAT_LIMITS, cannotSendReason, conversationTitle, threadStartNote, type Conversation } from '@beacon/core';
 import { ActionButton, Button, ChatComposer, ChatThread, InlineAlert, ProgressCircle, Text, useTheme, type ChatMessage } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
@@ -15,7 +15,7 @@ import { usePhotoSource } from '@/components/PersonAvatar';
 import { endsSession, isProblem } from '@/lib/api';
 import { leaveConversation } from '@/lib/chat/chatApi';
 import { conversationsStore } from '@/lib/chat/conversations';
-import { conversationAvatar } from '@/lib/chat/model';
+import { conversationAvatar, emptyThreadText } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
 import { useConversation } from '@/lib/chat/useConversation';
 import { announce, showFailure } from '@/lib/feedback';
@@ -225,7 +225,7 @@ export default function ConversationScreen() {
       ) : null}
       {thread.messages.length === 0 ? (
         <View style={{ flex: 1 }}>
-          <EmptyState icon="chat" title="No messages yet" description="Write the first one below." />
+          <EmptyState icon="chat" {...emptyThreadText(conversation)} />
         </View>
       ) : (
         <ChatThread
@@ -237,6 +237,7 @@ export default function ConversationScreen() {
           isLoadingOlder={thread.isLoadingOlder}
           renderBody={renderBody}
           lastReadMessageId={thread.lastReadMessageId}
+          startNote={threadStartNote(conversation) ?? undefined}
         />
       )}
       <ToastsAbove>
