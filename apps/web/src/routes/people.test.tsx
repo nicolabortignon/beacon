@@ -793,8 +793,10 @@ describe('directory filters', () => {
     expect(
       within(alert).getByRole('heading', {name: 'Filters couldn’t be loaded'})
     ).toBeDefined();
-    expect((picker('Department') as HTMLButtonElement).disabled).toBe(true);
-    expect((picker('Location') as HTMLButtonElement).disabled).toBe(true);
+    // The pickers still work, offering everyone and the filter in use.
+    expect((picker('Department') as HTMLButtonElement).disabled).toBe(false);
+    expect((picker('Location') as HTMLButtonElement).disabled).toBe(false);
+    expect(picker('Department').textContent).toContain('Engines');
     // The people stay, and the filter in use can still be removed.
     expect(within(grid).getByRole('row', {name: /Theo Mensah/})).toBeDefined();
     expect(tags()).toEqual(['Department: Engines']);
@@ -810,10 +812,45 @@ describe('directory filters', () => {
 
     answerAgain();
 
-    await waitFor(() => expect((picker('Department') as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     // The alert took the button that had focus: focus moves to the first filter.
     await waitFor(() => expect(document.activeElement).toBe(picker('Department')));
+  });
+
+  it('keeps a filter usable, and focused, when its choices fail after picking it with the keyboard', async () => {
+    const {user} = renderFiltered('/people', {
+      'GET /api/v1/users/facets': ({url}) =>
+        url.searchParams.has('department')
+          ? new Response('Bad gateway', {status: 502})
+          : json(FACETS)
+    });
+    await screen.findByRole('row', {name: /Maya Lindqvist/});
+    await waitFor(() =>
+      expect(within(picker('Department')).queryByRole('progressbar')).toBeNull()
+    );
+
+    act(() => picker('Department').focus());
+    await user.keyboard('{Enter}');
+    await screen.findByRole('option', {name: 'Engines'});
+    await user.keyboard('{ArrowDown}{Enter}');
+
+    const alert = await screen.findByRole('alert');
+    expect(
+      within(alert).getByRole('heading', {name: 'Filters couldn’t be loaded'})
+    ).toBeDefined();
+    await settle();
+    // Focus stays where it was, on a picker that still works, offering the value in use.
+    const department = picker('Department') as HTMLButtonElement;
+    expect(department.disabled).toBe(false);
+    expect((picker('Location') as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(department);
+    expect(department.textContent).toContain('Engines');
+
+    await user.keyboard('{Enter}');
+    expect((await screen.findAllByRole('option')).map(option => option.textContent)).toEqual([
+      'All departments',
+      'Engines'
+    ]);
   });
 
   it('moves focus to the filters only when Try again brings them, not after it fails', async () => {
@@ -837,7 +874,7 @@ describe('directory filters', () => {
         'Filters couldn’t be loaded. Beacon ran into a problem. Try again in a moment.'
       )
     );
-    expect((picker('Department') as HTMLButtonElement).disabled).toBe(true);
+    expect((picker('Department') as HTMLButtonElement).disabled).toBe(false);
 
     // Clearing the filters asks for everyone's choices, which load: focus stays on the search.
     await user.click(screen.getByRole('button', {name: 'Clear filters'}));

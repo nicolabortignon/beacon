@@ -169,7 +169,8 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
   const area = useRef<HTMLDivElement>(null);
   const {showMore, controls} = useShowMore(directory, people, area);
   // The choices load beside the people, never before them: while they load, or if they fail, the
-  // pickers say so and the list stays as it is.
+  // pickers say so and the list stays as it is. A failure never disables the pickers, whose trigger
+  // may have focus: they still offer everyone and the value in use.
   const choices = facetsQuery(filters);
   const choicesKey = JSON.stringify(choices.queryKey);
   const facets = useQuery(choices);
@@ -188,8 +189,8 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
         : null;
   const facetsFailed = facetsError !== null;
   // Once it's answered: with the choices, the alert goes with the button that had focus, so focus
-  // moves to the first picker, enabled again; with another failure, focus stays on the button and
-  // screen readers hear it again. Nothing else moves focus here.
+  // moves to the first picker; with another failure, focus stays on the button and screen readers
+  // hear it again. Nothing else moves focus here.
   useEffect(() => {
     if (retrying === null || facets.isFetching) return;
     setRetry(null);
@@ -230,7 +231,6 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
             facets={facets.data?.departments}
             value={filters.department}
             isLoading={facets.isPending}
-            isDisabled={facetsFailed}
             onChange={department => filter({department})}
           />
           <FilterPicker
@@ -239,7 +239,6 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
             facets={facets.data?.locations}
             value={filters.location}
             isLoading={facets.isPending}
-            isDisabled={facetsFailed}
             onChange={location => filter({location})}
           />
         </div>
@@ -348,7 +347,6 @@ interface FilterPickerProps {
   /** The value in use, if any. */
   value: string | undefined;
   isLoading: boolean;
-  isDisabled: boolean;
   /** Called with the value chosen, or undefined for everyone. */
   onChange: (value: string | undefined) => void;
 }
@@ -364,7 +362,6 @@ function FilterPicker({
   facets,
   value,
   isLoading,
-  isDisabled,
   onChange
 }: FilterPickerProps) {
   const {choices, selectedKey} = filterChoices(facets, value);
@@ -375,7 +372,6 @@ function FilterPicker({
       items={items}
       selectedKey={selectedKey}
       loadingState={isLoading ? 'loading' : 'idle'}
-      isDisabled={isDisabled}
       onSelectionChange={key => {
         if (key === null || key === selectedKey) return;
         onChange(choices.find(choice => choice.key === key)?.value);
