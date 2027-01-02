@@ -1,0 +1,208 @@
+import {
+  CHAT_LIMITS,
+  type Conversation,
+  cannotSendReason,
+  conversationTitle
+} from '@beacon/core';
+import {
+  Button,
+  ButtonGroup,
+  Content,
+  Heading,
+  IllustratedMessage,
+  InlineAlert,
+  LinkButton,
+  ProgressCircle
+} from '@react-spectrum/s2';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useParams} from '@tanstack/react-router';
+import {useMemo, useState} from 'react';
+import {PageHeading} from '../app/PageHeading';
+import {PageLayout} from '../app/PageLayout';
+import {ConversationHeader} from '../chat/ConversationHeader';
+import {outboxQuery, retryMessage, sendMessage} from '../chat/outbox';
+import {threadContent} from '../chat/threadMessages';
+import {useMarkRead} from '../chat/useMarkRead';
+import {
+  CHAT_REFRESH_MS,
+  conversationQuery,
+  messagesQuery,
+  newestMessage
+} from '../lib/chat';
+import {errorMessage} from '../lib/errors';
+import {problemOf} from '../lib/http';
+import {useCurrentUser} from '../lib/session';
+import {useLivePollInterval} from '../live';
+import {BeaconMarkdown} from '../posts/BeaconMarkdown';
+import {ChatComposer, ChatThread} from '../ui/chat';
+
+const centred = style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32});
+
+/*
+ * The conversation page's column.
+ * - S2 gap (S2 1.9.0): S2 has no layout for a page that fills the window (its guidance, and
+ *   Beacon's layout rule 1, have pages scroll as one unit; a chat is the one exception).
+ * - Composes: `ConversationHeader`, Aston's `ChatThread` and `ChatComposer` blocks, S2
+ *   `InlineAlert`, `ProgressCircle`, `IllustratedMessage`.
+ * - Tokens: gap 12, padding 16 (32 from md), a 720px reading column.
+ * - Behaviour: the route asks the app frame for the window's height (`staticData.fillsWindow`,
+ *   see AppShell); the header and composer take what they need and the thread, which scrolls
+ *   inside itself, the rest. Keyboard order: breadcrumbs, menu, thread, composer.
+ * - Exit: an S2 full-height page layout.
+ */
+const page = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12,
+  flexGrow: 1,
+  minHeight: 0,
+  width: 'full',
+  maxWidth: 720,
+  boxSizing: 'border-box',
+  paddingX: {default: 16, md: 32},
+  paddingTop: {default: 12, md: 16},
+  paddingBottom: 12
+});
+
+const threadArea = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 8,
+  flexGrow: 1,
+  minHeight: 0
+});
+
+/**
+ * One conversation: its messages, live, and the composer. It fills the window below the header,
+ * the thread scrolling inside it. Only members can open it: anyone else, and anyone who has left
+ * or been removed, is told it isn't available.
+ */
+export function ConversationPage() {
+  const {id} = useParams({from: '/shell/chat/$id'});
+  const conversation = useQuery(conversationQuery(id));
+
+  if (conversation.isPending) {
+    return (
+      <PageLayout title="Chat" heading="Loading conversation…" isNarrow>
+        <ProgressCircle isIndeterminate aria-label="Loading conversation" />
+      </PageLayout>
+    );
+  }
+  if (conversation.isError) {
+    // Not a member (never, or no longer) and no such conversation both answer 404.
+    const notFound = problemOf(conversation.error)?.status === 404;
+    return (
+      <div className={centred}>
+        <title>{`${notFound ? 'Conversation not found' : 'Conversation unavailable'} · Beacon`}</title>
+        <IllustratedMessage>
+          <PageHeading>
+            {notFound
+              ? 'This conversation isn’t available'
+              : 'This conversation couldn’t be loaded'}
+          </PageHeading>
+          <Content>
+            {notFound
+              ? 'You may have left it or been removed, or the link is wrong.'
+              : errorMessage(conversation.error)}
+          </Content>
+          <ButtonGroup>
+            {notFound ? (
+              <LinkButton href="/chat" variant="secondary">
+                Go to Chat
+              </LinkButton>
+            ) : (
+              <Button variant="secondary" onPress={() => void conversation.refetch()}>
+                Try again
+              </Button>
+            )}
+          </ButtonGroup>
+        </IllustratedMessage>
+      </div>
+    );
+  }
+  return <OpenConversation key={id} conversation={conversation.data} />;
+}
+
+function OpenConversation({conversation}: {conversation: Conversation}) {
+  const {id} = conversation;
+  const queryClient = useQueryClient();
+  const user = useCurrentUser();
+  const reader = useMemo(
+    () => ({id: user?.id ?? '', displayName: user?.displayName ?? ''}),
+    [user?.id, user?.displayName]
+  );
+  const title = conversationTitle(conversation);
+  const refetchInterval = useLivePollInterval(CHAT_REFRESH_MS);
+  const messages = useInfiniteQuery({...messagesQuery(id), refetchInterval});
+  const outbox = useQuery(outboxQuery(queryClient, id)).data;
+  const content = useMemo(
+    () => threadContent(messages.data, outbox, reader),
+    [messages.data, outbox, reader]
+  );
+  // Where the unread line goes, as it was when the conversation opened; it stays put while the
+  // page is open, as messages are marked read. Nothing when nothing was unread then.
+  const [lastReadAtOpen] = useState(() =>
+    conversation.unreadCount > 0 ? (conversation.lastReadMessageId ?? undefined) : undefined
+  );
+  const newest = newestMessage(messages.data);
+  useMarkRead(id, {
+    newest: newest && {id: newest.id, isOwn: newest.author.id === reader.id},
+    lastReadMessageId: conversation.lastReadMessageId
+  });
+
+  return (
+    <div className={page}>
+      <title>{`${title} · Beacon`}</title>
+      <ConversationHeader conversation={conversation} />
+      <div className={threadArea}>
+        {messages.isFetchNextPageError && (
+          <InlineAlert variant="negative">
+            <Heading>Older messages couldn’t be loaded</Heading>
+            <Content>
+              {errorMessage(messages.error)}{' '}
+              <Button variant="secondary" onPress={() => void messages.fetchNextPage()}>
+                Try again
+              </Button>
+            </Content>
+          </InlineAlert>
+        )}
+        {messages.data ? (
+          // Drawn once the newest messages are here, so it opens at the unread line (or the
+          // latest message) and doesn't announce what was already there. It stays when older
+          // messages fail to load.
+          <ChatThread
+            messages={content.messages}
+            aria-label={`Messages in ${title}`}
+            lastReadMessageId={lastReadAtOpen}
+            onLoadOlder={messages.hasNextPage ? () => void messages.fetchNextPage() : undefined}
+            isLoadingOlder={messages.isFetchingNextPage}
+            onRetry={messageId => void retryMessage(queryClient, id, messageId)}
+            renderBody={message => <BeaconMarkdown blocks={content.blocks.get(message.id) ?? []} />}
+          />
+        ) : messages.isError ? (
+          <InlineAlert variant="negative">
+            <Heading>Messages couldn’t be loaded</Heading>
+            <Content>
+              {errorMessage(messages.error)}{' '}
+              <Button variant="secondary" onPress={() => void messages.refetch()}>
+                Try again
+              </Button>
+            </Content>
+          </InlineAlert>
+        ) : (
+          <div className={centred}>
+            <ProgressCircle isIndeterminate aria-label="Loading messages" />
+          </div>
+        )}
+      </div>
+      <ChatComposer
+        aria-label={`Message ${title}`}
+        onSend={text => void sendMessage(queryClient, id, text)}
+        maxLength={CHAT_LIMITS.messageMaxLength}
+        isDisabled={!conversation.viewer.canSend}
+        disabledReason={cannotSendReason(conversation) ?? undefined}
+      />
+    </div>
+  );
+}
