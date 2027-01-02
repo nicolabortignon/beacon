@@ -1,4 +1,4 @@
-import { ThemeProvider, ToastProvider, useTheme, type FontFamilies } from '@beacon/ui-native';
+import { ThemeProvider, ToastProvider, useClearToasts, useTheme, type FontFamilies } from '@beacon/ui-native';
 import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -54,7 +54,25 @@ function ThemedRoot({ fonts, fontsSettled }: { fonts: FontFamilies; fontsSettled
 /** Toasts for every screen (`useShowToast`), clear of the safe areas; the tabs keep them above the tab bar. */
 function Toasts({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
-  return <ToastProvider insets={insets}>{children}</ToastProvider>;
+  return (
+    <ToastProvider insets={insets}>
+      <ClearToastsOnSignOut />
+      {children}
+    </ToastProvider>
+  );
+}
+
+/**
+ * Signing out closes every toast, and so does the session ending any other way (the server rejected
+ * it): nothing said to one person stays for the next.
+ */
+function ClearToastsOnSignOut() {
+  const { signedIn } = useSession();
+  const clearToasts = useClearToasts();
+  useEffect(() => {
+    if (!signedIn) clearToasts();
+  }, [signedIn, clearToasts]);
+  return null;
 }
 
 function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
