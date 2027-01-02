@@ -9,8 +9,16 @@ export interface ChatMessage {
   id: string;
   authorId: string;
   authorName: string;
-  /** Plain text of the message: for accessible names, announcements and previews. */
+  /**
+   * Plain text of the message: for accessible names, announcements and previews. `''` for a
+   * message that has only attachments.
+   */
   text: string;
+  /**
+   * How many images and files it carries (the thread shows them through `renderAttachments`).
+   * Left out, or 0, when it has none.
+   */
+  attachmentCount?: number;
   /** When it was sent (ISO 8601). */
   sentAt: string;
   /** Sent by the signed-in person. */

@@ -1,19 +1,29 @@
-import type {Block, ConversationMessage, UserSummary} from '@beacon/core';
+import type {Attachment, Block, ConversationMessage, UserSummary} from '@beacon/core';
 import {type MessagesData, messagesInOrder} from '../lib/chat';
 import type {ChatMessage} from '../ui/chat';
 import {parsedBody} from './body';
 import type {OutboxEntry} from './outbox';
 
-/** What ChatThread shows: its messages, and their bodies parsed, for `renderBody`. */
+/**
+ * What ChatThread shows: its messages, their bodies parsed, for `renderBody`, and their images and
+ * files, for `renderAttachments`.
+ */
 export interface ThreadContent {
   messages: ChatMessage[];
   /** Each message's Beacon Markdown, parsed, by the thread's message id. */
   blocks: ReadonlyMap<string, Block[]>;
+  /** Each message's attachments, in display order, by the thread's message id. */
+  attachments: ReadonlyMap<string, readonly Attachment[]>;
+}
+
+/** `{attachmentCount}` for a message that has attachments, nothing for one that hasn't. */
+function counted(attachments: readonly Attachment[]): Pick<ChatMessage, 'attachmentCount'> {
+  return attachments.length > 0 ? {attachmentCount: attachments.length} : {};
 }
 
 /**
  * A message from the server, as ChatThread shows it. The reader's own count as sent. A deleted one
- * says how, for its tombstone, and has no text.
+ * says how, for its tombstone, and has no text (and, as the server sends it, no attachments).
  */
 export function chatMessageOf(message: ConversationMessage, readerId: string): ChatMessage {
   const isOwn = message.author.id === readerId;
@@ -24,6 +34,7 @@ export function chatMessageOf(message: ConversationMessage, readerId: string): C
     authorId: message.author.id,
     authorName: message.author.displayName,
     text: isDeleted ? '' : parsedBody(message).text,
+    ...(isDeleted ? {} : counted(message.attachments)),
     sentAt: message.createdAt,
     isOwn,
     ...(isOwn ? {status: 'sent' as const} : {}),
@@ -41,6 +52,7 @@ export function outboxMessageOf(
     authorId: reader.id,
     authorName: reader.displayName,
     text: parsedBody(entry).text,
+    ...counted(entry.attachments),
     sentAt: entry.createdAt,
     isOwn: true,
     status: entry.status
@@ -49,7 +61,7 @@ export function outboxMessageOf(
 
 /**
  * The thread: the cached messages, oldest first, then the reader's messages on their way or not
- * sent, in the order written.
+ * sent, in the order written, with their attachments (the outbox's as uploaded).
  */
 export function threadContent(
   data: MessagesData | undefined,
@@ -58,13 +70,16 @@ export function threadContent(
 ): ThreadContent {
   const messages: ChatMessage[] = [];
   const blocks = new Map<string, Block[]>();
+  const attachments = new Map<string, readonly Attachment[]>();
   for (const message of messagesInOrder(data)) {
     messages.push(chatMessageOf(message, reader.id));
     blocks.set(message.id, parsedBody(message).blocks);
+    attachments.set(message.id, message.attachments);
   }
   for (const entry of outbox) {
     messages.push(outboxMessageOf(entry, reader));
     blocks.set(entry.id, parsedBody(entry).blocks);
+    attachments.set(entry.id, entry.attachments);
   }
-  return {messages, blocks};
+  return {messages, blocks, attachments};
 }

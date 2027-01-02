@@ -22,6 +22,7 @@ import {
   owner
 } from '../test/chatFixtures';
 import {summaryOf} from '../test/fixtures';
+import {fileFixture, imageFixture, mediaId} from '../test/mediaFixtures';
 import {json, mockApi, type MockRequest, problem} from '../test/mockApi';
 import {addMessage} from './chatCache';
 import {type OutboxEntry, retryMessage, sendMessage} from './outbox';
@@ -185,6 +186,59 @@ describe('sendMessage', () => {
       'negative',
       'Your message wasn’t sent. You’re sending messages quickly. Try again in 30 seconds.'
     );
+  });
+
+  it('sends its attachments with it, in order, with descriptions for images only', async () => {
+    const answer = held();
+    const api = mockApi({
+      routes: {
+        [SEND]: async request => {
+          await answer.until;
+          return sent(2)(request);
+        }
+      }
+    });
+    const photo = imageFixture(1, {altText: 'The new office'});
+    const agenda = fileFixture(2);
+
+    const sending = sendMessage(queryClient, id, '', [photo, agenda]);
+    // On its way, it shows them.
+    expect(outbox()).toEqual([
+      expect.objectContaining({body: '', attachments: [photo, agenda], status: 'sending'})
+    ]);
+    answer.release();
+    await sending;
+
+    expect(api.calls(SEND)[0]?.body).toEqual({
+      body: '',
+      attachments: [{id: mediaId(1), altText: 'The new office'}, {id: mediaId(2)}]
+    });
+    expect(outbox()).toEqual([]);
+  });
+
+  it('says why the server refused an attachment, in its words, and keeps them to try again', async () => {
+    const api = mockApi({
+      routes: {
+        [SEND]: () =>
+          problem(422, 'validation_failed', {
+            errors: [{field: 'attachments[0].id', message: 'This upload isn’t available.'}]
+          })
+      }
+    });
+
+    await sendMessage(queryClient, id, 'Look', [imageFixture(1)]);
+
+    expect(toast).toHaveBeenCalledWith(
+      'negative',
+      'Your message wasn’t sent. This upload isn’t available.'
+    );
+    const [failed] = outbox();
+    api.on(SEND, sent(2));
+    await retryMessage(queryClient, id, failed?.id ?? '');
+    expect(api.calls(SEND)[1]?.body).toEqual({
+      body: 'Look',
+      attachments: [{id: mediaId(1), altText: ''}]
+    });
   });
 
   it('explains other refusals', async () => {

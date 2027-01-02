@@ -7,6 +7,7 @@ import {
   owner
 } from '../test/chatFixtures';
 import {summaryOf} from '../test/fixtures';
+import {fileFixture, imageFixture} from '../test/mediaFixtures';
 import type {MessagesData} from '../lib/chat';
 import type {OutboxEntry} from './outbox';
 import {chatMessageOf, threadContent} from './threadMessages';
@@ -18,6 +19,7 @@ function entry(n: number, fields: Partial<OutboxEntry> = {}): OutboxEntry {
     id: `outbox:k${n}`,
     key: `k${n}`,
     body: `Draft **${n}**`,
+    attachments: [],
     createdAt: messageTime(100 + n),
     status: 'sending',
     ...fields
@@ -44,6 +46,18 @@ describe('chatMessageOf', () => {
       isOwn: true,
       status: 'sent'
     });
+  });
+});
+
+describe('chatMessageOf for a message with attachments', () => {
+  it('counts them, for the thread to show and say', () => {
+    const photos = messageFixture(1, {body: '', attachments: [imageFixture(1), fileFixture(2)]});
+
+    expect(chatMessageOf(photos, owner.id)).toMatchObject({text: '', attachmentCount: 2});
+  });
+
+  it('counts none on a message without any', () => {
+    expect(chatMessageOf(messageFixture(1), owner.id)).not.toHaveProperty('attachmentCount');
   });
 });
 
@@ -120,6 +134,26 @@ describe('threadContent', () => {
     expect(blocks.get(messageId(1))).toEqual([
       {type: 'paragraph', children: [{type: 'text', text: 'Message number 1'}]}
     ]);
+  });
+
+  it('gives each message’s attachments, the outbox’s too, for the thread to show', () => {
+    const photo = imageFixture(1);
+    const agenda = fileFixture(2);
+    const data: MessagesData = {
+      pages: [messagesPageFixture([messageFixture(1, {attachments: [photo]}), messageFixture(2)])],
+      pageParams: [null]
+    };
+
+    const {messages, attachments} = threadContent(
+      data,
+      [entry(1, {body: '', attachments: [agenda]})],
+      reader
+    );
+
+    expect(attachments.get(messageId(1))).toEqual([photo]);
+    expect(attachments.get(messageId(2))).toEqual([]);
+    expect(attachments.get('outbox:k1')).toEqual([agenda]);
+    expect(messages.map(message => message.attachmentCount)).toEqual([1, undefined, 1]);
   });
 
   it('is empty before anything has loaded', () => {
