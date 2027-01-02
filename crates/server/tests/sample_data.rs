@@ -1645,8 +1645,10 @@ async fn deleting_people_finds_what_points_at_them_through_indexes(db: PgPool) {
     .await
     .unwrap();
 
-    // A row per announcement, invite, group, join request, requirement, poll or edit; votes
-    // are found through `poll_votes_voter_idx` (post, person), which Postgres can skip through.
+    // A row per announcement, invite, group, join request, requirement, poll or edit, or per
+    // password reset link (pruned a week after it ends; their indexes cover open links only);
+    // votes are found through `poll_votes_voter_idx` (post, person), which Postgres can skip
+    // through.
     let small = [
         "announcements.ended_by",
         "announcements.unpublished_by",
@@ -1657,6 +1659,8 @@ async fn deleting_people_finds_what_points_at_them_through_indexes(db: PgPool) {
         "groups.created_by",
         "groups.deleted_by",
         "invites.invited_by",
+        "password_resets.issued_by",
+        "password_resets.user_id",
         "poll_votes.user_id",
         "polls.closed_by",
         "post_revisions.edited_by",
