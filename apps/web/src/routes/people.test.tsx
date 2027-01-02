@@ -729,6 +729,8 @@ describe('directory filters', () => {
 
     await waitFor(() => expect((picker('Department') as HTMLButtonElement).disabled).toBe(false));
     expect(screen.queryByRole('alert')).toBeNull();
+    // The alert took the button that had focus: focus moves to the first filter.
+    await waitFor(() => expect(document.activeElement).toBe(picker('Department')));
   });
 
   it('filters the cards from 1024px too', async () => {

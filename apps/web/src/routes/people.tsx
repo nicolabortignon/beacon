@@ -171,6 +171,19 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
   // pickers say so and the list stays as it is.
   const facets = useQuery(facetsQuery(filters));
   const facetsFailed = facets.isError && facets.data === undefined;
+  const pickersRef = useRef<HTMLDivElement>(null);
+  // After "Try again", once the choices arrive, the alert goes with the button that had focus:
+  // focus moves to the first picker, enabled again.
+  const [isRetrying, setIsRetrying] = useState(false);
+  useEffect(() => {
+    if (!isRetrying || facetsFailed) return;
+    setIsRetrying(false);
+    pickersRef.current?.querySelector<HTMLElement>('button')?.focus();
+  }, [isRetrying, facetsFailed]);
+  function retryFacets() {
+    setIsRetrying(true);
+    void facets.refetch();
+  }
 
   // Screen readers hear how many people a new search or filter found, once they arrive.
   useAnnounceResults(
@@ -193,7 +206,7 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
           onClear={() => search('')}
           styles={style({width: 'full', maxWidth: 480})}
         />
-        <div className={pickers}>
+        <div className={pickers} ref={pickersRef}>
           <FilterPicker
             label="Department"
             allLabel="All departments"
@@ -222,7 +235,7 @@ function Directory({q, filters}: {q: string; filters: DirectoryFilters}) {
                 <Button
                   variant="secondary"
                   isPending={facets.isFetching}
-                  onPress={() => void facets.refetch()}>
+                  onPress={retryFacets}>
                   Try again
                 </Button>
               </Content>
