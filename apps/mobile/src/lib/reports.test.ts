@@ -1,17 +1,32 @@
 // @vitest-environment jsdom
 // Reporting a post or a comment: the request against a stand-in server (its path per target, a new
-// report against one already made, errors passed through), the hook the sheet sends it with, and the
-// sheet's rules and words.
+// report against one already made, errors passed through), the hook the sheet sends it with, the
+// sheet's rules and words, and what its host tells once a report has finished, with the kit's
+// toasts as a stand-in.
 
 import type { Report } from '@beacon/core';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeServer } from '../test/fakeServer';
 import type { ApiClient, ApiError } from './api';
-import { REPORT_COPY, checkReport, mayReport, noteDescription, reportFailure, reportSentToast, reportSheetTitle, sendReport, useReport } from './reports';
+import {
+  REPORT_COPY,
+  checkReport,
+  mayReport,
+  noteDescription,
+  reportFailure,
+  reportSentToast,
+  reportSheetTitle,
+  reportToast,
+  sendReport,
+  useReport,
+  useReportOutcomes,
+} from './reports';
 
 const session = vi.hoisted(() => ({ api: null as ApiClient | null }));
 vi.mock('./session', () => ({ useApi: () => session.api }));
+const kit = vi.hoisted(() => ({ showToast: vi.fn() }));
+vi.mock('@beacon/ui-native', () => ({ useShowToast: () => kit.showToast }));
 
 const report = (overrides: Partial<Report> = {}): Report => ({
   id: 'r-1',
@@ -37,6 +52,7 @@ const httpError = (status: number, code: Extract<ApiError, { kind: 'http' }>['co
 afterEach(() => {
   cleanup();
   session.api = null;
+  vi.clearAllMocks();
 });
 
 describe('sendReport', () => {
@@ -107,7 +123,7 @@ describe('useReport', () => {
     expect(await second).toEqual(await first);
   });
 
-  it('calls off a report still on its way when the sheet goes', async () => {
+  it('lets a report on its way finish when the sheet goes, as the server may have it already', async () => {
     const server = fakeServer();
     session.api = server.api;
     const hook = renderHook(() => useReport({ kind: 'post', id: 'p-1' }));
@@ -116,8 +132,108 @@ describe('useReport', () => {
       sent = hook.result.current.send({ reason: 'spam' });
     });
     hook.unmount();
+    expect(server.requests[0]!.signal.aborted).toBe(false);
+    await server.requests[0]!.answer(201, report());
+    expect(await sent).toEqual({ ok: true, data: { report: report(), alreadyReported: false } });
+  });
+
+  it('calls off a report on its way when the session ends', async () => {
+    const server = fakeServer();
+    session.api = server.api;
+    const sessionEnds = new AbortController();
+    const hook = renderHook(() => useReport({ kind: 'post', id: 'p-1' }, sessionEnds.signal));
+    let sent: ReturnType<typeof hook.result.current.send> | undefined;
+    act(() => {
+      sent = hook.result.current.send({ reason: 'spam' });
+    });
+    hook.unmount();
+    sessionEnds.abort();
     expect(server.requests[0]!.signal.aborted).toBe(true);
     expect(await sent).toEqual({ ok: false, error: { kind: 'aborted' } });
+  });
+});
+
+describe('reportToast', () => {
+  it('confirms a report that went through, as once the sheet has gone', () => {
+    expect(reportToast({ ok: true, data: { report: report(), alreadyReported: false } })).toEqual({ variant: 'positive', message: 'Report sent' });
+    expect(reportToast({ ok: true, data: { report: report(), alreadyReported: true } })).toEqual({ variant: 'neutral', message: 'You’ve already reported this' });
+  });
+
+  it('says a report wasn’t sent, and why, in the app’s words for a failed action', () => {
+    const failed = (error: ApiError) => reportToast({ ok: false, error });
+    expect(failed(httpError(404, 'not_found'))).toEqual({ variant: 'negative', message: 'The report wasn’t sent. This is no longer available.' });
+    expect(failed(httpError(429, 'rate_limited', { retryAfterSeconds: 90 }))).toEqual({
+      variant: 'negative',
+      message: 'The report wasn’t sent. Too many attempts. Try again in 2 minutes.',
+    });
+    expect(failed({ kind: 'network' })).toEqual({ variant: 'negative', message: "The report wasn’t sent. Can't reach the server. Check your connection, then try again." });
+    // With the sheet gone, a field's problem is the reason.
+    const refused = httpError(422, 'validation_failed', { fieldErrors: [{ field: 'note', message: 'Use at most 500 characters.' }] });
+    expect(failed(refused)).toEqual({ variant: 'negative', message: 'The report wasn’t sent. Use at most 500 characters.' });
+  });
+
+  it('says nothing when the report was called off or the session ended', () => {
+    expect(reportToast({ ok: false, error: { kind: 'aborted' } })).toBeNull();
+    expect(reportToast({ ok: false, error: httpError(401, 'unauthorized') })).toBeNull();
+  });
+});
+
+describe('useReportOutcomes', () => {
+  const sent = { ok: true, data: { report: report(), alreadyReported: false } } as const;
+  const gone = { ok: false, error: httpError(404, 'not_found') } as const;
+
+  const renderOutcomes = (initial: { signedIn: boolean; trayUp: boolean }) =>
+    renderHook((props: { signedIn: boolean; trayUp: boolean }) => useReportOutcomes(props), { initialProps: initial });
+
+  it('tells how a report went at once when no tray is up', () => {
+    const hook = renderOutcomes({ signedIn: true, trayUp: false });
+    act(() => hook.result.current.finished(gone));
+    expect(kit.showToast).toHaveBeenCalledWith('negative', 'The report wasn’t sent. This is no longer available.');
+  });
+
+  it('waits until the tray has gone, as a toast can’t show over it, then tells each in turn', () => {
+    const hook = renderOutcomes({ signedIn: true, trayUp: true });
+    act(() => {
+      hook.result.current.finished(gone);
+      hook.result.current.finished(sent);
+    });
+    expect(kit.showToast).not.toHaveBeenCalled();
+    hook.rerender({ signedIn: true, trayUp: false });
+    expect(kit.showToast.mock.calls).toEqual([
+      ['negative', 'The report wasn’t sent. This is no longer available.'],
+      ['positive', 'Report sent'],
+    ]);
+  });
+
+  it('tells an answer once, though two presses of Report waited for it', () => {
+    const hook = renderOutcomes({ signedIn: true, trayUp: false });
+    act(() => {
+      hook.result.current.finished(gone);
+      hook.result.current.finished(gone);
+      // As the host passes on a report sent from the sheet: the same answer, wrapped afresh.
+      hook.result.current.finished({ ok: true, data: sent.data });
+      hook.result.current.finished({ ok: true, data: sent.data });
+    });
+    expect(kit.showToast.mock.calls).toEqual([
+      ['negative', 'The report wasn’t sent. This is no longer available.'],
+      ['positive', 'Report sent'],
+    ]);
+  });
+
+  it('calls off reports on their way when the session ends, and tells nothing after', () => {
+    const hook = renderOutcomes({ signedIn: true, trayUp: true });
+    const { signal } = hook.result.current;
+    expect(signal?.aborted).toBe(false);
+    act(() => hook.result.current.finished(sent));
+    hook.rerender({ signedIn: false, trayUp: true });
+    expect(signal?.aborted).toBe(true);
+    act(() => hook.result.current.finished(gone));
+    hook.rerender({ signedIn: false, trayUp: false });
+    expect(kit.showToast).not.toHaveBeenCalled();
+    // The next session's reports start afresh.
+    hook.rerender({ signedIn: true, trayUp: false });
+    expect(hook.result.current.signal?.aborted).toBe(false);
+    expect(hook.result.current.signal).not.toBe(signal);
   });
 });
 

@@ -12,6 +12,10 @@
 // so errors stay in the sheet, in an InlineAlert, and the toast waits until the tray has gone (its
 // onDismiss), as the Tray asks.
 //
+// Closing the sheet while a report is on its way doesn't call it off (the server may have it
+// already): it finishes, and the host tells how it went in a toast once no tray is up, as the web
+// does. Only signing out calls it off, and then nothing is told.
+//
 // The keyboard: Cancel and Report stay docked under the fields, and on iOS the sheet rises by the
 // keyboard's height (Android resizes the window for it); the fields scroll so the note, the last of
 // them, stays in view while it's being written.
@@ -20,18 +24,19 @@
 // radio group; errors are read out as they appear (the kit's fields and InlineAlert do it).
 
 import { REPORT_REASON_OPTIONS, type ReportReason, type ReportTarget } from '@beacon/core';
-import { Button, InlineAlert, RadioGroup, Text, TextField, Tray, useShowToast, useTheme } from '@beacon/ui-native';
+import { Button, InlineAlert, RadioGroup, Text, TextField, Tray, useTheme } from '@beacon/ui-native';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AccessibilityInfo, Keyboard, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { ApiResult } from '@/lib/api';
 import {
   REPORT_COPY,
   checkReport,
   noteDescription,
   reportFailure,
-  reportSentToast,
   reportSheetTitle,
   useReport,
+  useReportOutcomes,
   type ReportProblems,
   type ReportSent,
 } from '@/lib/reports';
@@ -48,33 +53,27 @@ export function useReportSheet(): (target: ReportTarget) => void {
 /** Hosts the app's report sheet, under the toasts (the outcome is one) and over every screen. */
 export function ReportSheetHost({ children }: { children: ReactNode }) {
   const { signedIn } = useSession();
-  const showToast = useShowToast();
   // Each opening mounts a fresh sheet; it stays while the tray slides away.
   const [opened, setOpened] = useState<{ readonly target: ReportTarget; readonly key: number } | null>(null);
   const [visible, setVisible] = useState(false);
-  // A report that went through, waiting for the tray to go before its toast shows.
-  const sent = useRef<ReportSent | null>(null);
+  // How each report went, told once no tray is up; reports are called off when the session ends.
+  const { signal, finished } = useReportOutcomes({ signedIn, trayUp: opened !== null });
 
   const open = useCallback((target: ReportTarget) => {
     // A keyboard left up by the screen below would cover the tray: it only makes room for one it saw open.
     Keyboard.dismiss();
-    sent.current = null;
     setOpened((current) => ({ target, key: (current?.key ?? 0) + 1 }));
     setVisible(true);
   }, []);
   const close = useCallback(() => setVisible(false), []);
-  const onSent = useCallback((outcome: ReportSent) => {
-    sent.current = outcome;
-    setVisible(false);
-  }, []);
-  const dismissed = useCallback(() => {
-    const outcome = sent.current;
-    sent.current = null;
-    setOpened(null);
-    if (outcome === null) return;
-    const toast = reportSentToast(outcome);
-    showToast(toast.variant, toast.message);
-  }, [showToast]);
+  const onSent = useCallback(
+    (outcome: ReportSent) => {
+      finished({ ok: true, data: outcome });
+      setVisible(false);
+    },
+    [finished],
+  );
+  const dismissed = useCallback(() => setOpened(null), []);
 
   // Signing out, or the session ending any other way, closes it: nothing stays open for the next person.
   useEffect(() => {
@@ -84,7 +83,18 @@ export function ReportSheetHost({ children }: { children: ReactNode }) {
   return (
     <OpenReportSheet.Provider value={open}>
       {children}
-      {opened !== null ? <ReportSheet key={opened.key} target={opened.target} visible={visible} onClose={close} onSent={onSent} onDismiss={dismissed} /> : null}
+      {opened !== null ? (
+        <ReportSheet
+          key={opened.key}
+          target={opened.target}
+          signal={signal}
+          visible={visible}
+          onClose={close}
+          onSent={onSent}
+          onFinishedClosed={finished}
+          onDismiss={dismissed}
+        />
+      ) : null}
     </OpenReportSheet.Provider>
   );
 }
@@ -94,21 +104,30 @@ const FOCUS_AFTER_OPEN_MS = 400;
 
 interface ReportSheetProps {
   target: ReportTarget;
+  /** The session's: a report on its way is called off when it ends, not when the sheet closes. */
+  signal: AbortSignal | undefined;
   visible: boolean;
   /** Cancel, the scrim, Back or the escape gesture: set `visible` to false. */
   onClose: () => void;
   /** The report went through (new, or already made): close, and say so once the tray has gone. */
   onSent: (sent: ReportSent) => void;
+  /** A report finished after the sheet was closed: say how it went, once no tray is up. */
+  onFinishedClosed: (result: ApiResult<ReportSent>) => void;
   /** The tray has gone. */
   onDismiss: () => void;
 }
 
-function ReportSheet({ target, visible, onClose, onSent, onDismiss }: ReportSheetProps) {
+function ReportSheet({ target, signal, visible, onClose, onSent, onFinishedClosed, onDismiss }: ReportSheetProps) {
   const { spacing } = useTheme();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
-  const { send, sending } = useReport(target);
+  const { send, sending } = useReport(target, signal);
   const title = reportSheetTitle(target.kind);
+  // Whether the sheet is still up when a report's answer comes, even once it has unmounted.
+  const showing = useRef(visible);
+  useEffect(() => {
+    showing.current = visible;
+  }, [visible]);
 
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [note, setNote] = useState('');
@@ -154,11 +173,16 @@ function ReportSheet({ target, visible, onClose, onSent, onDismiss }: ReportShee
     }
     Keyboard.dismiss();
     const result = await send(check.request);
+    // Closed meanwhile (Cancel, the scrim, Back): the host tells how it went, once no tray is up.
+    if (!showing.current) {
+      onFinishedClosed(result);
+      return;
+    }
     if (result.ok) {
       onSent(result.data);
       return;
     }
-    // Nothing to say when the sheet was closed meanwhile, or the session ended (sign-in is showing).
+    // Nothing to say when the session ended (sign-in is showing).
     const failure = reportFailure(result.error);
     if (failure === null) return;
     setRefused(failure.alert === null ? failure : null);
