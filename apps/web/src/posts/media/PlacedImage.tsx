@@ -21,11 +21,12 @@ export interface PlacedImageProps {
 
 /**
  * An image a post's body places (Mirfak): where the writer put it, at its large size and its own
- * shape, no taller than 480 pixels. A button named by its alt text ("Image" without one), which
+ * shape, no taller than 480 pixels. A button named by its alt text, or the attachment's description
+ * when the block has none, as the grid and the viewer name it ("Image" without either), which
  * opens the viewer. Animated GIFs show as a still, marked "GIF", as in the grid.
  */
 export function PlacedImage({image, alt, onOpen, onReach}: PlacedImageProps) {
-  const description = alt.trim();
+  const description = alt.trim() || image.altText.trim();
   let name = description === '' ? 'Image' : description;
   if (image.animated) name += ', GIF';
   return (

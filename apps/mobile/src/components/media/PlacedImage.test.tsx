@@ -41,6 +41,11 @@ describe('PlacedImage', () => {
     expect(button.textContent).toBe('GIF');
   });
 
+  it('is named by the attachment’s description when the post gives no alt text', () => {
+    render(<PlacedImage image={attachmentFixture(OFFICE, { altText: 'The lobby' })} alt="" viewerCount={1} onPress={() => undefined} />);
+    expect(screen.getByLabelText('The lobby')).toBeDefined();
+  });
+
   it('loads the large variant from the server with its ThumbHash placeholder', () => {
     const { container } = render(<PlacedImage image={attachmentFixture(OFFICE, { placeholder: 'YJqGPQw7sFlslqhFafSE+Q6oJ1h2iHB2Rw' })} alt="The new office" viewerCount={1} onPress={() => undefined} />);
     const image = container.querySelector('img')!;

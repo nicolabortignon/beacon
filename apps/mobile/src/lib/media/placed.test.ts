@@ -21,13 +21,19 @@ describe('placedImageSize', () => {
 
 describe('placedImageLabel', () => {
   it('reads the image’s alt text from the post, or “Image” when it has none', () => {
-    expect(placedImageLabel('The new office', false)).toBe('The new office');
-    expect(placedImageLabel('', false)).toBe('Image');
+    expect(placedImageLabel('The new office', '', false)).toBe('The new office');
+    expect(placedImageLabel('', '', false)).toBe('Image');
+  });
+
+  it('falls back to the attachment’s description, as the grid and the viewer do', () => {
+    expect(placedImageLabel('', 'The lobby', false)).toBe('The lobby');
+    expect(placedImageLabel(' ', ' The lobby ', false)).toBe('The lobby');
+    expect(placedImageLabel('The new office', 'The lobby', false)).toBe('The new office');
   });
 
   it('says when it’s an animated GIF, which plays in the viewer', () => {
-    expect(placedImageLabel('Confetti', true)).toBe('Confetti, animated GIF');
-    expect(placedImageLabel('', true)).toBe('Image, animated GIF');
+    expect(placedImageLabel('Confetti', '', true)).toBe('Confetti, animated GIF');
+    expect(placedImageLabel('', '', true)).toBe('Image, animated GIF');
   });
 });
 

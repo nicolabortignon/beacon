@@ -13,7 +13,7 @@ import { MediaImage } from './MediaImage';
 
 export interface PlacedImageProps {
   image: Attachment;
-  /** The image block's alt text, which names it ("Image" when it's empty). */
+  /** The image block's alt text, which names it (the attachment's description, or "Image", when it's empty). */
   alt: string;
   /** How many images the viewer pages through: the hint says "images" when there are several. */
   viewerCount: number;
@@ -36,7 +36,7 @@ export function PlacedImage({ image, alt, viewerCount, onPress }: PlacedImagePro
     <View onLayout={onLayout} style={{ alignSelf: 'stretch' }}>
       <Pressable
         accessibilityRole="imagebutton"
-        accessibilityLabel={placedImageLabel(alt, image.animated)}
+        accessibilityLabel={placedImageLabel(alt, image.altText, image.animated)}
         accessibilityHint={openImagesHint(viewerCount)}
         onPress={onPress}
         style={({ pressed }) => ({

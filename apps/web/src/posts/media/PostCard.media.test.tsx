@@ -103,6 +103,14 @@ describe('PostCard: media', () => {
       expect(within(article).getByRole('link', {name: /^Download agenda\.pdf/})).toBeDefined();
     });
 
+    it('names a placed image without alt text by its attachment’s description, as the grid does', () => {
+      const described = [imageFixture(1, {altText: 'The lobby'}), imageFixture(3)];
+      renderComponent(<PostCard post={postFixture(1, {body, attachments: described})} />);
+
+      expect(screen.getByRole('button', {name: 'The lobby'})).toBeDefined();
+      expect(screen.getByRole('button', {name: 'The new office'})).toBeDefined();
+    });
+
     it('opens the viewer on the placed images in body order, then the grid’s', async () => {
       renderComponent(<PostCard post={postFixture(1, {body, attachments})} />);
 

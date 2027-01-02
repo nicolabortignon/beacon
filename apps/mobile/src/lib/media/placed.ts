@@ -17,9 +17,12 @@ export function placedImageSize(image: Size, width: number, minSide: number): { 
   return { width: Math.max(layout.width, minSide), height: Math.max(layout.height, minSide) };
 }
 
-/** What a screen reader says for a placed image: its alt text from the post, or "Image" without one. */
-export function placedImageLabel(alt: string, animated: boolean): string {
-  const name = alt.trim() === '' ? 'Image' : alt.trim();
+/**
+ * What a screen reader says for a placed image: its alt text from the post, or else the
+ * attachment's description, as the grid and the viewer name it, or "Image" without either.
+ */
+export function placedImageLabel(alt: string, description: string, animated: boolean): string {
+  const name = alt.trim() || description.trim() || 'Image';
   return animated ? `${name}, animated GIF` : name;
 }
 
