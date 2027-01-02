@@ -27,7 +27,7 @@ use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::link_previews;
 use crate::media::attach::{self, Wanted};
-use crate::media::{Attachment, AttachmentInput, LinkPreview};
+use crate::media::{Attachment, AttachmentInput, AttachmentKind, LinkPreview};
 use crate::notifications;
 use crate::policy::{self, Actor, GroupFacts};
 use crate::polls;
@@ -515,6 +515,69 @@ fn check_placed_images(images: &[PlacedImage]) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Refuses a body that places an image that isn't one of `attachments`, the post's attachments
+/// as they will be.
+fn check_placed_attached(images: &[PlacedImage], attachments: &[Uuid]) -> Result<(), ApiError> {
+    if images
+        .iter()
+        .all(|image| attachments.contains(&image.attachment))
+    {
+        Ok(())
+    } else {
+        Err(ApiError::invalid(
+            "body",
+            "An image in the text isn't attached to this post. Attach it, or take it out of the \
+             text.",
+        ))
+    }
+}
+
+/// Refuses a body that places a file, one of `attachments`, the post's attachments as they will
+/// be.
+fn check_placed_images_only(
+    images: &[PlacedImage],
+    attachments: &[attach::Listed],
+) -> Result<(), ApiError> {
+    let is_file = |id: Uuid| {
+        attachments
+            .iter()
+            .any(|attachment| attachment.id == id && attachment.kind == AttachmentKind::File)
+    };
+    if images.iter().any(|image| is_file(image.attachment)) {
+        Err(ApiError::invalid(
+            "body",
+            "Only images can go in the text. Files stay in the list below the post.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// For an edit that changes the attachments but not the body: refuses dropping an image the
+/// body places, one of the images `before` (the attachments before the edit) that isn't in
+/// `after`. A placement that showed no image before (only in a post written before placements
+/// were checked) is left alone: it isn't the edit's doing.
+fn check_placed_kept(
+    images: &[PlacedImage],
+    before: &[attach::Listed],
+    after: &[Uuid],
+) -> Result<(), ApiError> {
+    let dropped = images.iter().any(|image| {
+        !after.contains(&image.attachment)
+            && before.iter().any(|attachment| {
+                attachment.id == image.attachment && attachment.kind == AttachmentKind::Image
+            })
+    });
+    if dropped {
+        Err(ApiError::invalid(
+            "attachments",
+            "An image you removed is still in the text. Take it out of the text too.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 /// Checks a Beacon Markdown body of at most `max` characters, the body of one `noun` (a comment
 /// or a chat message), returning it as stored (trimmed, with Windows line endings normalised)
 /// and what it contains. Posts and comments follow the same rules but for their length, and
@@ -922,18 +985,27 @@ pub(crate) async fn create(
     if matches!(earlier, Earlier::Different) {
         return Err(reused_key());
     }
-    // What's wrong with the body, the attachments and the poll, in one answer.
-    let ((body, extracted), wanted, poll) =
-        match (checked, wanted, polls::validate(request.poll.as_ref())) {
-            (Ok(checked), Ok(wanted), Ok(poll)) => (checked, wanted, poll),
-            (checked, wanted, poll) => {
-                return Err(one_answer(
-                    [checked.err(), wanted.err(), poll.err()]
-                        .into_iter()
-                        .flatten(),
-                ));
-            }
-        };
+    // What's wrong with the body, the attachments and the poll, in one answer. Whether each
+    // image the body places is attached needs no database; whether it's an image does.
+    let placed = match &checked {
+        Ok((_, extracted)) => check_placed_attached(&extracted.images, &attachment_ids),
+        Err(_) => Ok(()),
+    };
+    let ((body, extracted), wanted, poll) = match (
+        checked,
+        placed,
+        wanted,
+        polls::validate(request.poll.as_ref()),
+    ) {
+        (Ok(checked), Ok(()), Ok(wanted), Ok(poll)) => (checked, wanted, poll),
+        (checked, placed, wanted, poll) => {
+            return Err(one_answer(
+                [checked.err(), placed.err(), wanted.err(), poll.err()]
+                    .into_iter()
+                    .flatten(),
+            ));
+        }
+    };
     state
         .rate_limiter()
         .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
@@ -950,7 +1022,8 @@ pub(crate) async fn create(
             Earlier::Nothing => {}
         }
     }
-    attach::check_uploads(&mut tx, auth.user.id, None, &wanted).await?;
+    let listed = attach::check_uploads(&mut tx, auth.user.id, None, &wanted).await?;
+    check_placed_images_only(&extracted.images, &listed)?;
     let preview_off = request.link_preview == Some(false);
     let preview_url = link_previews::preview_url(
         &extracted.links,
@@ -1129,24 +1202,35 @@ pub(crate) async fn update(
         .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
     let mut tx = auth.db.begin().await?;
     let current = lock_post(&mut tx, &auth, &id, false, may_edit).await?;
-    if let Some(wanted) = &wanted {
-        check_new_attachments(&mut tx, &auth, current.id, wanted).await?;
-    }
-    let body = checked
-        .as_ref()
-        .map_or(current.body.as_str(), |(body, _)| body.as_str());
-    let has_attachments = match &wanted {
-        Some(wanted) => !wanted.is_empty(),
-        None => !attach::ids_of(&mut *tx, current.id).await?.is_empty(),
+    // The post as it will be: its attachments, with their kinds and descriptions, and its body
+    // with what it contains. A body the edit keeps is parsed again, once.
+    let attachments = match &wanted {
+        Some(wanted) => check_new_attachments(&mut tx, &auth, current.id, wanted).await?,
+        None => attach::listed(&mut *tx, current.id).await?,
     };
+    let body_sent = checked.is_some();
+    let (body, extracted) = match checked {
+        Some(checked) => checked,
+        None => (
+            current.body.clone(),
+            extract_in_background(current.body.clone()).await?,
+        ),
+    };
+    let has_attachments = !attachments.is_empty();
     if body.is_empty() && !has_attachments {
         return Err(write_something());
     }
+    let attachment_ids: Vec<Uuid> = attachments.iter().map(|attachment| attachment.id).collect();
+    if body_sent {
+        check_placed_attached(&extracted.images, &attachment_ids)?;
+        check_placed_images_only(&extracted.images, &attachments)?;
+    } else if wanted.is_some() {
+        let before = attach::listed(&mut *tx, current.id).await?;
+        check_placed_kept(&extracted.images, &before, &attachment_ids)?;
+    }
 
     let mut edited = false;
-    if let Some((body, extracted)) = &checked
-        && *body != current.body
-    {
+    if body_sent && body != current.body {
         sqlx::query(
             "insert into post_revisions (id, post_id, body, edited_by) values ($1, $2, $3, $4)",
         )
@@ -1158,7 +1242,7 @@ pub(crate) async fn update(
         .await?;
         sqlx::query("update posts set body = $2, plain_text = $3 where id = $1")
             .bind(current.id)
-            .bind(body)
+            .bind(&body)
             .bind(search::stored_text(&extracted.plain_text))
             .execute(&mut *tx)
             .await?;
@@ -1167,7 +1251,7 @@ pub(crate) async fn update(
             current.id,
             current.group_id,
             auth.user.id,
-            extracted,
+            &extracted,
         )
         .await?;
         edited = true;
@@ -1185,12 +1269,8 @@ pub(crate) async fn update(
     let preview_off = request
         .link_preview
         .map_or(current.link_preview_off, |on| !on);
-    let links = match checked {
-        Some((_, extracted)) => extracted.links,
-        None => current_links(&current.body).await?,
-    };
     let preview_url = link_previews::preview_url(
-        &links,
+        &extracted.links,
         has_attachments,
         polls::exists(&mut *tx, current.id).await?,
         preview_off,
@@ -1229,23 +1309,22 @@ pub(crate) async fn update(
     Ok(Json(post))
 }
 
-/// The links of a stored body, for an edit that keeps it. Parsing is CPU work, so it's done on a
-/// blocking thread.
-async fn current_links(body: &str) -> Result<Vec<String>, ApiError> {
-    let body = body.to_owned();
-    tokio::task::spawn_blocking(move || content::extract(&body).links)
+/// What a stored body contains, for an edit that keeps it. Parsing is CPU work, so it's done on
+/// a blocking thread.
+async fn extract_in_background(body: String) -> Result<Extracted, ApiError> {
+    tokio::task::spawn_blocking(move || content::extract(&body))
         .await
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))
 }
 
 /// Checks the attachments an edit asks `post` to have: a poll post takes none, and each must be
-/// one of the post's own or an unattached upload of the author's.
+/// one of the post's own or an unattached upload of the author's. Returns them with their kinds.
 async fn check_new_attachments(
     conn: &mut PgConnection,
     auth: &AuthSession,
     post: Uuid,
     wanted: &[Wanted],
-) -> Result<(), ApiError> {
+) -> Result<Vec<attach::Listed>, ApiError> {
     if !wanted.is_empty() && polls::exists(&mut *conn, post).await? {
         return Err(ApiError::invalid(
             "attachments",
@@ -1729,6 +1808,94 @@ mod tests {
         );
     }
 
+    fn placing(ids: &[Uuid]) -> Vec<PlacedImage> {
+        ids.iter()
+            .map(|id| PlacedImage {
+                attachment: *id,
+                alt: String::new(),
+            })
+            .collect()
+    }
+
+    fn refusal(result: Result<(), ApiError>) -> (String, String) {
+        match result {
+            Err(ApiError::Validation(errors)) if errors.len() == 1 => {
+                (errors[0].field.clone(), errors[0].message.clone())
+            }
+            other => panic!("expected one validation error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn placed_images_are_the_posts_own_images() {
+        let (photo, chart, report) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let attachments = [
+            attach::Listed {
+                id: photo,
+                kind: AttachmentKind::Image,
+                alt_text: String::new(),
+            },
+            attach::Listed {
+                id: report,
+                kind: AttachmentKind::File,
+                alt_text: String::new(),
+            },
+        ];
+
+        assert!(check_placed_attached(&placing(&[photo]), &[report, photo]).is_ok());
+        assert!(check_placed_attached(&[], &[]).is_ok());
+        assert_eq!(
+            refusal(check_placed_attached(&placing(&[photo, chart]), &[photo])),
+            (
+                "body".to_owned(),
+                "An image in the text isn't attached to this post. Attach it, or take it out of \
+                 the text."
+                    .to_owned()
+            )
+        );
+        assert!(check_placed_images_only(&placing(&[photo]), &attachments).is_ok());
+        assert_eq!(
+            refusal(check_placed_images_only(
+                &placing(&[photo, report]),
+                &attachments
+            )),
+            (
+                "body".to_owned(),
+                "Only images can go in the text. Files stay in the list below the post.".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn an_edit_of_the_list_alone_keeps_the_images_the_text_places() {
+        let (photo, chart, report) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let before = [
+            attach::Listed {
+                id: photo,
+                kind: AttachmentKind::Image,
+                alt_text: String::new(),
+            },
+            attach::Listed {
+                id: report,
+                kind: AttachmentKind::File,
+                alt_text: String::new(),
+            },
+        ];
+
+        assert!(check_placed_kept(&placing(&[photo]), &before, &[photo]).is_ok());
+        assert_eq!(
+            refusal(check_placed_kept(&placing(&[photo]), &before, &[report])),
+            (
+                "attachments".to_owned(),
+                "An image you removed is still in the text. Take it out of the text too."
+                    .to_owned()
+            )
+        );
+        // Placements that never showed an image (in a post written before the checks) don't
+        // hold the list back.
+        assert!(check_placed_kept(&placing(&[chart, report]), &before, &[]).is_ok());
+    }
+
     #[test]
     fn comments_and_messages_place_no_images() {
         for noun in ["comment", "message"] {
@@ -1742,9 +1909,7 @@ mod tests {
                 "{noun}"
             );
             // An image beside text is its alt text there too.
-            assert!(
-                check_markdown(&format!("Look ![x](attachment:{PHOTO})"), 8_000, noun).is_ok()
-            );
+            assert!(check_markdown(&format!("Look ![x](attachment:{PHOTO})"), 8_000, noun).is_ok());
         }
     }
 
