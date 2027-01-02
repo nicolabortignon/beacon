@@ -45,7 +45,7 @@ pub struct ReactionCounts {
     pub sad: i64,
 }
 
-/// Reactions on a post or comment.
+/// Reactions on a post, a comment or a chat message.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReactionSummary {

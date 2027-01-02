@@ -1,6 +1,7 @@
-//! Reactions to posts and comments: Beacon's seven, at most one per person on each, and who
-//! reacted. Reacting follows the post: members who can read it react, everyone who can read it
-//! sees the reactions (see [`crate::policy::react`]).
+//! Reactions to posts, comments and chat messages: Beacon's seven, at most one per person on each,
+//! and who reacted. Reacting follows the post: members who can read it react, everyone who can
+//! read it sees the reactions (see [`crate::policy::react`]). Chat messages' endpoints are in
+//! [`crate::chat::actions`], which uses the storage here.
 
 use std::collections::HashMap;
 
@@ -165,9 +166,11 @@ struct ReactorRow {
 
 /// What reactions are on: each has its own table, and so its own static SQL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum On {
+pub(crate) enum On {
     Post,
     Comment,
+    /// A chat message (Bellatrix).
+    Message,
 }
 
 impl On {
@@ -186,6 +189,12 @@ impl On {
                  set reaction = excluded.reaction, created_at = excluded.created_at \
                  where comment_reactions.reaction <> excluded.reaction"
             }
+            Self::Message => {
+                "insert into chat_reactions (message_id, user_id, reaction) values ($1, $2, $3) \
+                 on conflict (message_id, user_id) do update \
+                 set reaction = excluded.reaction, created_at = excluded.created_at \
+                 where chat_reactions.reaction <> excluded.reaction"
+            }
         }
     }
 
@@ -194,6 +203,7 @@ impl On {
         match self {
             Self::Post => "delete from post_reactions where post_id = $1 and user_id = $2",
             Self::Comment => "delete from comment_reactions where comment_id = $1 and user_id = $2",
+            Self::Message => "delete from chat_reactions where message_id = $1 and user_id = $2",
         }
     }
 
@@ -208,13 +218,18 @@ impl On {
                 "select comment_id, reaction, count(*), bool_or(user_id = $2) \
                  from comment_reactions where comment_id = any($1) group by comment_id, reaction"
             }
+            Self::Message => {
+                "select message_id, reaction, count(*), bool_or(user_id = $2) \
+                 from chat_reactions where message_id = any($1) group by message_id, reaction"
+            }
         }
     }
 
     /// Who reacted to `$1`, newest first, after the cursor (`$2`, `$3`), `$4` of them; only
     /// those who reacted with `$5` when `typed`. Typed lists have statements of their own, so
     /// even a prepared statement's generic plan reads them from the `(target, reaction,
-    /// created_at desc, user_id desc)` index.
+    /// created_at desc, user_id desc)` index. (A chat message's, at most 250 people, come from
+    /// its primary key.)
     fn reactors(self, typed: bool) -> &'static str {
         macro_rules! reactors {
             ($table:literal, $target:literal, $only:literal) => {
@@ -239,6 +254,10 @@ impl On {
             (Self::Comment, false) => reactors!("comment_reactions", "comment_id", ""),
             (Self::Comment, true) => {
                 reactors!("comment_reactions", "comment_id", "and r.reaction = $5")
+            }
+            (Self::Message, false) => reactors!("chat_reactions", "message_id", ""),
+            (Self::Message, true) => {
+                reactors!("chat_reactions", "message_id", "and r.reaction = $5")
             }
         }
     }
@@ -313,6 +332,72 @@ pub(crate) async fn for_comments<'e>(
     summaries(db, On::Comment, comments, viewer).await
 }
 
+/// The reactions to each of `messages`, as `viewer` sees them, in one query (by the primary key).
+/// Pass the nil ID for nobody's own, as realtime events carry them.
+pub(crate) async fn for_messages<'e>(
+    db: impl PgExecutor<'e>,
+    messages: &[Uuid],
+    viewer: Uuid,
+) -> Result<HashMap<Uuid, ReactionSummary>, ApiError> {
+    summaries(db, On::Message, messages, viewer).await
+}
+
+/// The reactions people have on messages, for each `(message, person)` pair asked about that
+/// has one, in one query by the primary key: what `message.own_reaction.changed` carries.
+pub(crate) async fn own_on_messages<'e>(
+    db: impl PgExecutor<'e>,
+    pairs: &[(Uuid, Uuid)],
+) -> Result<HashMap<(Uuid, Uuid), ReactionType>, ApiError> {
+    if pairs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (messages, people): (Vec<Uuid>, Vec<Uuid>) = pairs.iter().copied().unzip();
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "select r.message_id, r.user_id, r.reaction \
+         from unnest($1::uuid[], $2::uuid[]) as p (message_id, user_id) \
+         join chat_reactions r on r.message_id = p.message_id and r.user_id = p.user_id",
+    )
+    .bind(&messages)
+    .bind(&people)
+    .fetch_all(db)
+    .await?;
+    let mut own = HashMap::with_capacity(rows.len());
+    for (message, person, reaction) in rows {
+        let reaction = ReactionType::try_from(reaction).map_err(anyhow::Error::msg)?;
+        own.insert((message, person), reaction);
+    }
+    Ok(own)
+}
+
+/// Sets (`Some`) or takes back (`None`) `user`'s reaction on `target`: whether anything changed
+/// (setting the reaction they have, or taking back none, changes nothing).
+pub(crate) async fn write(
+    conn: &mut sqlx::PgConnection,
+    on: On,
+    target: Uuid,
+    user: Uuid,
+    reaction: Option<ReactionType>,
+) -> Result<bool, sqlx::Error> {
+    let result = match reaction {
+        Some(reaction) => {
+            sqlx::query(on.upsert())
+                .bind(target)
+                .bind(user)
+                .bind(reaction.as_str())
+                .execute(&mut *conn)
+                .await?
+        }
+        None => {
+            sqlx::query(on.delete())
+                .bind(target)
+                .bind(user)
+                .execute(&mut *conn)
+                .await?
+        }
+    };
+    Ok(result.rows_affected() > 0)
+}
+
 /// Sets (`Some`) or takes back (`None`) the caller's reaction on `target`, in the caller's
 /// transaction, returning the target's reactions afterwards. Counts against the caller's limit
 /// of 120 reactions and votes a minute. When a reaction changed, the post's group hears of it
@@ -329,25 +414,7 @@ async fn change(
     state
         .rate_limiter()
         .check(&[(Limit::React, rate_limit::user_key(auth.user.id))])?;
-    let changed = match reaction {
-        Some(reaction) => {
-            sqlx::query(on.upsert())
-                .bind(target)
-                .bind(auth.user.id)
-                .bind(reaction.as_str())
-                .execute(&mut *conn)
-                .await?
-        }
-        None => {
-            sqlx::query(on.delete())
-                .bind(target)
-                .bind(auth.user.id)
-                .execute(&mut *conn)
-                .await?
-        }
-    }
-    .rows_affected()
-        > 0;
+    let changed = write(&mut *conn, on, target, auth.user.id, reaction).await?;
     if changed {
         let changed = Change::ReactionsChanged {
             post_id: post.id,
@@ -362,7 +429,7 @@ async fn change(
 }
 
 /// Who reacted to `target`, which the caller may read, a page as `query` asks.
-async fn reactors<'e>(
+pub(crate) async fn reactors<'e>(
     db: impl PgExecutor<'e>,
     on: On,
     target: Uuid,
@@ -394,6 +461,18 @@ async fn reactors<'e>(
             })
             .collect(),
         next_cursor,
+    })
+}
+
+/// No page of who reacted, for a target that shows no reactions (a deleted chat message), once
+/// `query` is checked as [`reactors`] checks it.
+pub(crate) fn nobody(query: &ReactorsQuery) -> Result<ReactorsPage, ApiError> {
+    query.kind()?;
+    page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
+    ReactorCursor::decode(query.cursor.as_deref())?;
+    Ok(ReactorsPage {
+        items: Vec::new(),
+        next_cursor: None,
     })
 }
 
