@@ -4,6 +4,7 @@ import { useBottomTabBarHeight } from 'expo-router/js-tabs';
 import type { ReactNode } from 'react';
 import { Platform } from 'react-native';
 import { Icon, type IconName } from '@/components/Icon';
+import { useChatSession } from '@/lib/chat/useConversations';
 import { useApi } from '@/lib/session';
 import { useUnreadCounts, useUnreadCountsUpdates } from '@/lib/useUnreadCounts';
 
@@ -20,8 +21,11 @@ export default function TabsLayout() {
   const api = useApi();
   // The tabs are there while signed in, so the unread counts are kept up to date here.
   useUnreadCountsUpdates(api);
+  // Chat is kept up to date from here too, whether the Chat tab has been opened or not.
+  useChatSession(api);
   const counts = useUnreadCounts();
-  const unread: Readonly<Record<string, number>> = { notifications: counts?.notifications ?? 0 };
+  // The Chat tab counts conversations with unread messages.
+  const unread: Readonly<Record<string, number>> = { notifications: counts?.notifications ?? 0, chat: counts?.chat ?? 0 };
   const { colors } = theme;
   // Labels under 14px are Geist Mono; labels next to icons use Medium (500).
   const { fontFamily, fontWeight, fontSize } = theme.textStyle('metaStrong');

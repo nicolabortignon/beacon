@@ -26,6 +26,7 @@ import {
   useRef,
   useState
 } from 'react';
+import {VisuallyHidden} from 'react-aria-components';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
 import {
@@ -70,15 +71,6 @@ const skeletonCard = style({
   borderWidth: 1,
   borderStyle: 'solid',
   borderColor: 'gray-200'
-});
-
-const visuallyHidden = style({
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap'
 });
 
 /** How close to the end of the feed (in posts) the next page starts loading. */
@@ -450,9 +442,7 @@ export function unreadDividerIndex(
 function FeedSkeleton({label}: {label: string}) {
   return (
     <div className={feedList}>
-      <div role="status" className={visuallyHidden}>
-        {`Loading ${label.toLowerCase()}…`}
-      </div>
+      <VisuallyHidden role="status">{`Loading ${label.toLowerCase()}…`}</VisuallyHidden>
       <div aria-hidden="true" className={feedList}>
         <Skeleton isLoading>
           {[0, 1, 2].map(index => (
