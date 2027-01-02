@@ -326,6 +326,20 @@ describe('notificationRow', () => {
     expect(notificationRoute(added)).toEqual({ pathname: '/groups/[id]', params: { id: 'g-1' } });
   });
 
+  it('says which owner or admin used their admin rights to join a secret group, and opens the group (Peacock)', () => {
+    const joined = notification(1, { kind: 'org_admin_joined', group: { id: 'g-9', name: 'Board', privacy: 'secret' }, postId: null, excerpt: null });
+    expect(notificationRow(joined, now)).toMatchObject({
+      actorName: 'Ana Silva',
+      actorId: 'u-1',
+      action: 'used their admin rights to join',
+      target: 'Board',
+      excerpt: null,
+      isUnread: true,
+      accessibilityHint: 'Opens the group',
+    });
+    expect(notificationRoute(joined)).toEqual({ pathname: '/groups/[id]', params: { id: 'g-9' } });
+  });
+
   it('leaves the time out when the server sent none it can read', () => {
     expect(notificationRow(notification(1, { createdAt: 'soon' }), now).time).toBe('');
   });

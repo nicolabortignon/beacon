@@ -145,6 +145,14 @@ describe('parseNotification', () => {
     expect(parseNotification(appointed)).toEqual(appointed);
   });
 
+  it('reads an owner or admin joining a secret group the reader is in, about the group itself (Peacock)', () => {
+    const joined = { ...ana, kind: 'org_admin_joined', group: { id: 'g-9', name: 'Board', privacy: 'secret' }, postId: null, commentId: null, excerpt: null };
+    expect(parseNotification(joined)).toEqual(joined);
+    // Like every kind but moderation's, it names who joined and where.
+    expect(parseNotification({ ...joined, actor: null })).toBeUndefined();
+    expect(parseNotification({ ...joined, group: null })).toBeUndefined();
+  });
+
   it('refuses one without an ID, a group or an actor, or with a post that isn’t an ID', () => {
     expect(parseNotification({ ...ana, id: 7 })).toBeUndefined();
     expect(parseNotification({ ...ana, postId: 7 })).toBeUndefined();
