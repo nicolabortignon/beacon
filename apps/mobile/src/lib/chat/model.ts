@@ -4,6 +4,8 @@
 // same rules.
 
 import {
+  REACTION_EMOJI,
+  REACTION_TYPES,
   attachmentSummary,
   beaconMarkdownPlainText,
   conversationTitle,
@@ -12,10 +14,22 @@ import {
   type Conversation,
   type ConversationMessage,
   type ConversationMessagePreview,
+  type ConversationMessageQuote,
   type ConversationMessagesPage,
+  type ReactionSummary,
+  type ReactionType,
   type UserSummary,
 } from '@beacon/core';
-import type { AvatarGroupPerson, AvatarPhoto, ChatMessage, ChatMessageDeletion, ChatMessageStatus } from '@beacon/ui-native';
+import type {
+  AvatarGroupPerson,
+  AvatarPhoto,
+  ChatMessage,
+  ChatMessageDeletion,
+  ChatMessageQuote,
+  ChatMessageStatus,
+  ChatReaction,
+} from '@beacon/ui-native';
+import { REACTION_LABELS, withReaction } from '../engagement/reactions';
 import type { PhotoSource } from '../media/urls';
 import { messageAttachmentSummary } from './attachments';
 
@@ -142,9 +156,43 @@ function once(source: object, myId: string | null, photoSource: PhotoSource | un
 }
 
 /**
+ * A reply's quote as the thread shows it (Bellatrix): the quoted message's ID, author and excerpt with
+ * what its attachments are ("Lunch? Photo"), as plain text; its ID and author when it was deleted
+ * ("Message deleted"); nothing at all when it's from before the reader's history began ("Earlier
+ * message").
+ */
+export function chatQuote(quote: ConversationMessageQuote): ChatMessageQuote {
+  if (quote.state === 'unavailable' || quote.id === null || quote.author === null) return { state: 'unavailable' };
+  if (quote.state === 'deleted') return { state: 'deleted', targetId: quote.id, authorName: quote.author.displayName };
+  const excerpt = quote.excerpt?.trim() ?? '';
+  const attachments = attachmentSummary(quote.attachmentCount);
+  return {
+    state: 'visible',
+    targetId: quote.id,
+    authorName: quote.author.displayName,
+    ...(excerpt !== '' ? { text: excerpt } : {}),
+    ...(attachments !== null ? { attachmentSummary: attachments } : {}),
+  };
+}
+
+/**
+ * A message's reactions as the thread's chips: those people used, in the seven's order, with their
+ * emoji, name and count, the reader's own on. The reader's own shows (as at least one) even before
+ * the counts have caught up with it.
+ */
+export function chatReactions(summary: ReactionSummary): ChatReaction[] {
+  return REACTION_TYPES.flatMap((type) => {
+    const isMine = summary.viewerReaction === type;
+    const count = Math.max(summary.counts[type], isMine ? 1 : 0);
+    return count > 0 ? [{ type, emoji: REACTION_EMOJI[type], label: REACTION_LABELS[type], count, isMine }] : [];
+  });
+}
+
+/**
  * A server message as the thread takes it. The reader's own are `sent`. One with attachments says
- * what they are ("Photo"). A deleted one says how, for its tombstone, and has no text or attachments.
- * Someone else's carries their photo, for the avatar beside it, when `photoSource` can load it.
+ * what they are ("Photo"). A reply has its quote, an edited one when it was edited, and one with
+ * reactions its chips. A deleted one says how, for its tombstone, and has none of that. Someone
+ * else's carries their photo, for the avatar beside it, when `photoSource` can load it.
  */
 export function toChatMessage(message: ConversationMessage, myId: string | null, photoSource?: PhotoSource): ChatMessage {
   return once(message, myId, photoSource, () => {
@@ -153,6 +201,7 @@ export function toChatMessage(message: ConversationMessage, myId: string | null,
     const isDeleted = deletedAt !== null || removedByModerator;
     const summary = isDeleted ? undefined : messageAttachmentSummary(message.attachments);
     const authorPhoto = isOwn ? null : (photoSource?.(message.author.photo, CHAT_AVATAR_PT) ?? null);
+    const reactions = isDeleted ? [] : chatReactions(message.reactions);
     return {
       id: message.id,
       authorId: message.author.id,
@@ -164,6 +213,9 @@ export function toChatMessage(message: ConversationMessage, myId: string | null,
       ...(isOwn ? { status: 'sent' as const } : {}),
       ...(isDeleted ? { deletedAt, removedByModerator } : {}),
       ...(summary !== undefined ? { attachmentSummary: summary } : {}),
+      ...(!isDeleted && message.editedAt !== null ? { editedAt: message.editedAt } : {}),
+      ...(!isDeleted && message.replyTo !== null ? { quote: chatQuote(message.replyTo) } : {}),
+      ...(reactions.length > 0 ? { reactions } : {}),
     };
   });
 }
@@ -178,6 +230,8 @@ export interface PendingChatMessage {
   /** When it was written (ISO 8601). */
   readonly createdAt: string;
   readonly status: Extract<ChatMessageStatus, 'sending' | 'failed'>;
+  /** The message it replies to, with its quote as the reader saw it when replying. */
+  readonly replyTo?: { readonly quote: ConversationMessageQuote };
 }
 
 export interface Reader {
@@ -211,6 +265,7 @@ export function threadMessages(
           isOwn: true,
           status: entry.status,
           ...(summary !== undefined ? { attachmentSummary: summary } : {}),
+          ...(entry.replyTo !== undefined ? { quote: chatQuote(entry.replyTo.quote) } : {}),
         };
       }),
     );
@@ -238,23 +293,141 @@ export interface MessageRemoval {
   readonly removedByModerator: boolean;
 }
 
-/** `message` deleted: a tombstone in its place, its author and time kept and its body and attachments gone. */
-export function tombstoneOf(message: ConversationMessage, removal: MessageRemoval): ConversationMessage {
-  return { ...message, body: '', attachments: [], deletedAt: removal.deletedAt, removedByModerator: removal.removedByModerator };
+/** Reactions when there are none. */
+function noReactions(): ReactionSummary {
+  return { counts: { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 }, total: 0, viewerReaction: null };
 }
 
 /**
- * The thread's messages with `messageId` as a tombstone, in its place (so far only a moderator's
- * removal, Eltanin); the same list when it isn't there, or was deleted already.
+ * `message` deleted: a tombstone in its place, its author and time kept, and its body, attachments,
+ * quote and reactions gone (as the server's tombstone).
+ */
+export function tombstoneOf(message: ConversationMessage, removal: MessageRemoval): ConversationMessage {
+  return {
+    ...message,
+    body: '',
+    attachments: [],
+    replyTo: null,
+    reactions: noReactions(),
+    deletedAt: removal.deletedAt,
+    removedByModerator: removal.removedByModerator,
+  };
+}
+
+/** Each message changed by `change`, which returns it as it is when nothing changes; the same list when none does. */
+function mapChanged(messages: readonly ConversationMessage[], change: (message: ConversationMessage) => ConversationMessage): readonly ConversationMessage[] {
+  let changed = false;
+  const next = messages.map((message) => {
+    const updated = change(message);
+    if (updated !== message) changed = true;
+    return updated;
+  });
+  return changed ? next : messages;
+}
+
+/** Whether a reply quotes `messageId` and shows what it said. */
+function quotesVisibly(message: ConversationMessage, messageId: string): boolean {
+  return message.replyTo?.state === 'visible' && message.replyTo.id === messageId;
+}
+
+/**
+ * The thread's messages with `messageId` as a tombstone, in its place (its author's deletion, or a
+ * moderator's removal), and replies quoting it saying it was deleted, whether or not it's loaded;
+ * the same list when nothing changes (it was deleted already, and nothing quotes it).
  */
 export function messagesWithRemoval(
   messages: readonly ConversationMessage[],
   messageId: string,
   removal: MessageRemoval,
 ): readonly ConversationMessage[] {
-  const isLive = (message: ConversationMessage) => message.id === messageId && message.deletedAt === null;
-  if (!messages.some(isLive)) return messages;
-  return messages.map((message) => (isLive(message) ? tombstoneOf(message, removal) : message));
+  return mapChanged(messages, (message) => {
+    if (message.id === messageId) return message.deletedAt === null ? tombstoneOf(message, removal) : message;
+    if (!quotesVisibly(message, messageId) || message.replyTo === null) return message;
+    return { ...message, replyTo: { ...message.replyTo, state: 'deleted', excerpt: null, attachmentCount: 0 } };
+  });
+}
+
+/** An edit as `message.updated` tells it: the body now, its plain-text excerpt, and when. */
+export interface MessageEdit {
+  readonly messageId: string;
+  readonly body: string;
+  /** For quotes of it; null when it has no text. */
+  readonly excerpt: string | null;
+  readonly editedAt: string;
+}
+
+/**
+ * The thread's messages with an edit: the message takes its new body and `editedAt` (not once it's
+ * deleted), and replies quoting it show the new excerpt, whether or not it's loaded. The same list
+ * when nothing changes.
+ */
+export function messagesWithEdit(messages: readonly ConversationMessage[], edit: MessageEdit): readonly ConversationMessage[] {
+  return mapChanged(messages, (message) => {
+    if (message.id === edit.messageId) {
+      if (message.deletedAt !== null || message.removedByModerator) return message;
+      return message.body === edit.body && message.editedAt === edit.editedAt ? message : { ...message, body: edit.body, editedAt: edit.editedAt };
+    }
+    if (!quotesVisibly(message, edit.messageId) || message.replyTo === null || message.replyTo.excerpt === edit.excerpt) return message;
+    return { ...message, replyTo: { ...message.replyTo, excerpt: edit.excerpt } };
+  });
+}
+
+/** The server's copy of a message (the answer to an edit) in its place; the same list when it isn't loaded. */
+export function messagesWithMessage(messages: readonly ConversationMessage[], message: ConversationMessage): readonly ConversationMessage[] {
+  return mapChanged(messages, (shown) => (shown.id === message.id ? message : shown));
+}
+
+/**
+ * The reactions to `messageId` now, from everyone (`message.reactions.changed`), keeping the reader's
+ * own reaction, which events never carry. Not on a tombstone. The same list when nothing changes.
+ */
+export function messagesWithReactions(
+  messages: readonly ConversationMessage[],
+  messageId: string,
+  counts: ReactionSummary['counts'],
+  total: number,
+): readonly ConversationMessage[] {
+  return mapChanged(messages, (message) =>
+    message.id !== messageId || message.deletedAt !== null ? message : { ...message, reactions: { ...message.reactions, counts: { ...counts }, total } },
+  );
+}
+
+/**
+ * The reader's own reaction to `messageId`, set on another of their devices
+ * (`message.own_reaction.changed`); the counts come with `message.reactions.changed`. The same list
+ * when nothing changes.
+ */
+export function messagesWithOwnReaction(messages: readonly ConversationMessage[], messageId: string, reaction: ReactionType | null): readonly ConversationMessage[] {
+  return mapChanged(messages, (message) =>
+    message.id !== messageId || message.deletedAt !== null || message.reactions.viewerReaction === reaction
+      ? message
+      : { ...message, reactions: { ...message.reactions, viewerReaction: reaction } },
+  );
+}
+
+/** What the reader has asked for that the server hasn't answered yet. */
+export interface PendingChanges {
+  /** Messages being deleted, with when the deletion started. */
+  readonly deleting: ReadonlyMap<string, string>;
+  /** The reader's reaction to each message, as they last chose it (null: none). */
+  readonly reactions: ReadonlyMap<string, ReactionType | null>;
+}
+
+/**
+ * The thread's messages as the reader should see them while their changes are on their way: one
+ * being deleted as its tombstone, and their chosen reaction in place of the one the server has (its
+ * count moved from one to the other). The server's messages stay as they are, so a failure only has
+ * to forget the change. The same list when nothing is on its way.
+ */
+export function locallyChanged(messages: readonly ConversationMessage[], changes: PendingChanges): readonly ConversationMessage[] {
+  if (changes.deleting.size === 0 && changes.reactions.size === 0) return messages;
+  return mapChanged(messages, (message) => {
+    const deletedAt = changes.deleting.get(message.id);
+    if (deletedAt !== undefined && message.deletedAt === null) return tombstoneOf(message, { deletedAt, removedByModerator: false });
+    const reaction = changes.reactions.get(message.id);
+    if (reaction === undefined || message.deletedAt !== null || reaction === message.reactions.viewerReaction) return message;
+    return { ...message, reactions: withReaction(message.reactions, reaction) };
+  });
 }
 
 /** A page of older messages put above those loaded, skipping any already there. */

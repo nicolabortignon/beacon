@@ -20,13 +20,17 @@ import {
   type ConversationMessagesPage,
   type ConversationViewer,
   type ConversationsPage,
+  type Page,
   type QuoteState,
+  type ReactionSummary,
+  type ReactionType,
+  type Reactor,
   type UnreadCounts,
 } from '@beacon/core';
 import { parseUserSummary } from '../accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from '../api';
 import { contractPath, type QueryParams, type RequestJson } from '../contract';
-import { noReactions, parseReactionSummary } from '../engagementApi';
+import { PEOPLE_PAGE_SIZE, noReactions, parseReactionSummary, parseReactorsPage } from '../engagementApi';
 import { parseUnreadCounts } from '../notificationsApi';
 import { parseAttachment } from '../mediaApi';
 import { nullableText, parseEvery, parseList, wholeNumber } from '../parsing';
@@ -39,6 +43,7 @@ export const MESSAGES_PAGE_SIZE = 20;
 
 type ConversationsQuery = QueryParams<'/conversations', 'get'>;
 type MessagesQuery = QueryParams<'/conversations/{id}/messages', 'get'>;
+type MessageReactorsQuery = QueryParams<'/conversations/{id}/messages/{messageId}/reactions', 'get'>;
 
 /** `GET /conversations`: the person's conversations, latest activity first. `cursor` null for the first page. */
 export function listConversations(
@@ -103,10 +108,11 @@ export function listMessages(
 }
 
 /**
- * `POST /conversations/{id}/messages`. Sending the same `Idempotency-Key` again with the same body and
- * attachments (a retry after a lost answer) returns the message already sent, not a second one.
- * `attachments`: up to 10 of the sender's finished uploads, in display order, with descriptions for
- * images; with some, `body` may be `''`. Left out when there are none.
+ * `POST /conversations/{id}/messages`. Sending the same `Idempotency-Key` again with the same body,
+ * attachments and reply (a retry after a lost answer) returns the message already sent, not a second
+ * one. `attachments`: up to 10 of the sender's finished uploads, in display order, with descriptions
+ * for images; with some, `body` may be `''`. Left out when there are none. `replyToId`: the message
+ * this one answers (Bellatrix), left out when it answers none.
  */
 export function sendMessage(
   api: ApiClient,
@@ -114,12 +120,62 @@ export function sendMessage(
   body: string,
   idempotencyKey: string,
   attachments: readonly AttachmentInput[] = [],
+  replyToId: string | null = null,
 ): Promise<ApiResult<ConversationMessage>> {
-  const request: RequestJson<'/conversations/{id}/messages', 'post'> = attachments.length > 0 ? { body, attachments: [...attachments] } : { body };
+  const request: RequestJson<'/conversations/{id}/messages', 'post'> = {
+    body,
+    ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+    ...(replyToId !== null ? { replyToId } : {}),
+  };
   return api.request('POST', contractPath('/conversations/{id}/messages', { id }), {
     body: request,
     headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
     parse: parseConversationMessage,
+  });
+}
+
+/**
+ * `PATCH /conversations/{id}/messages/{messageId}`: a new body for one of the caller's own messages,
+ * within 24 hours of sending (`403` with the reason otherwise). Answers with the message as it is now,
+ * `editedAt` set; the same body again changes nothing.
+ */
+export function editMessage(api: ApiClient, id: string, messageId: string, body: string): Promise<ApiResult<ConversationMessage>> {
+  const request: RequestJson<'/conversations/{id}/messages/{messageId}', 'patch'> = { body };
+  return api.request('PATCH', contractPath('/conversations/{id}/messages/{messageId}', { id, messageId }), { body: request, parse: parseConversationMessage });
+}
+
+/** `DELETE /conversations/{id}/messages/{messageId}`: one of the caller's own, for everyone; again changes nothing. */
+export function deleteMessage(api: ApiClient, id: string, messageId: string): Promise<ApiResult<void>> {
+  return api.request('DELETE', contractPath('/conversations/{id}/messages/{messageId}', { id, messageId }));
+}
+
+/** `PUT /conversations/{id}/messages/{messageId}/reaction`: the caller's reaction, replacing any other. */
+export function setMessageReaction(api: ApiClient, id: string, messageId: string, type: ReactionType): Promise<ApiResult<ReactionSummary>> {
+  const request: RequestJson<'/conversations/{id}/messages/{messageId}/reaction', 'put'> = { type };
+  return api.request('PUT', contractPath('/conversations/{id}/messages/{messageId}/reaction', { id, messageId }), {
+    body: request,
+    parse: parseReactionSummary,
+  });
+}
+
+/** `DELETE /conversations/{id}/messages/{messageId}/reaction`: takes the caller's reaction back. */
+export function removeMessageReaction(api: ApiClient, id: string, messageId: string): Promise<ApiResult<ReactionSummary>> {
+  return api.request('DELETE', contractPath('/conversations/{id}/messages/{messageId}/reaction', { id, messageId }), { parse: parseReactionSummary });
+}
+
+/** `GET /conversations/{id}/messages/{messageId}/reactions`: who reacted, newest first; `type` filters. */
+export function listMessageReactors(
+  api: ApiClient,
+  id: string,
+  messageId: string,
+  query: { readonly type?: MessageReactorsQuery['type'] | null; readonly cursor?: string | null; readonly limit?: number },
+  signal?: AbortSignal,
+): Promise<ApiResult<Page<Reactor>>> {
+  const params: MessageReactorsQuery = { type: query.type ?? undefined, cursor: query.cursor ?? undefined, limit: query.limit ?? PEOPLE_PAGE_SIZE };
+  return api.request('GET', contractPath('/conversations/{id}/messages/{messageId}/reactions', { id, messageId }), {
+    query: params,
+    signal,
+    parse: parseReactorsPage,
   });
 }
 

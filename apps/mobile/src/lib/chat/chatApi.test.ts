@@ -5,7 +5,12 @@ import {
   CONVERSATIONS_PAGE_SIZE,
   MESSAGES_PAGE_SIZE,
   createConversation,
+  deleteMessage,
+  editMessage,
   getConversation,
+  listMessageReactors,
+  removeMessageReaction,
+  setMessageReaction,
   leaveConversation,
   listConversationMembers,
   listConversations,
@@ -181,6 +186,18 @@ describe('messages', () => {
     expect(sent(fetch).body).toEqual({ body: 'Hello' });
   });
 
+  it('sends the message a reply answers, and leaves it out of one that answers nothing', async () => {
+    const { fetch, api } = clientAnswering(201, message(3));
+    await sendMessage(api, 'k-1', 'Yes', 'key-1', [], 'm-1');
+    expect(sent(fetch).body).toEqual({ body: 'Yes', replyToId: 'm-1' });
+    const plain = clientAnswering(201, message(3));
+    await sendMessage(plain.api, 'k-1', 'Yes', 'key-1', [], null);
+    expect(sent(plain.fetch).body).toEqual({ body: 'Yes' });
+    const both = clientAnswering(201, message(3));
+    await sendMessage(both.api, 'k-1', '', 'key-1', [{ id: 'm-2' }], 'm-1');
+    expect(sent(both.fetch).body).toEqual({ body: '', attachments: [{ id: 'm-2' }], replyToId: 'm-1' });
+  });
+
   it('marks read up to a message, answering with the counts', async () => {
     const { fetch, api } = clientAnswering(200, { notifications: 2, chat: 1 });
     expect(await markConversationRead(api, 'k-1', 'm9')).toEqual({ ok: true, data: { notifications: 2, chat: 1 } });
@@ -208,5 +225,46 @@ describe('parseConversation', () => {
     expect(parseConversation({ ...groupConversation(), kind: 'channel' })).toBeUndefined();
     expect(parseConversation({ ...groupConversation(), viewer: null })).toBeUndefined();
     expect(parseConversation({ ...groupConversation(), unreadCount: -1 })).toBeUndefined();
+  });
+});
+
+describe('message actions', () => {
+  it('edits a message’s body, answering with the message as it is now', async () => {
+    const edited = message(3, ada, { body: 'Lunch at two?', editedAt: '2027-01-01T10:10:00Z' });
+    const { fetch, api } = clientAnswering(200, edited);
+    expect(await editMessage(api, 'k-1', 'm-3', 'Lunch at two?')).toEqual({ ok: true, data: edited });
+    expect(sent(fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-1/messages/m-3`, method: 'PATCH', body: { body: 'Lunch at two?' } });
+  });
+
+  it('deletes a message', async () => {
+    const { fetch, api } = clientAnswering(204);
+    expect(await deleteMessage(api, 'k-1', 'm-3')).toEqual({ ok: true, data: undefined });
+    expect(sent(fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-1/messages/m-3`, method: 'DELETE' });
+  });
+
+  it('sets and takes back a reaction, answering with the reactions now', async () => {
+    const summary = { counts: { like: 1, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 }, total: 1, viewerReaction: 'like' };
+    const set = clientAnswering(200, summary);
+    expect(await setMessageReaction(set.api, 'k-1', 'm-3', 'like')).toEqual({ ok: true, data: summary });
+    expect(sent(set.fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-1/messages/m-3/reaction`, method: 'PUT', body: { type: 'like' } });
+    const none = { ...summary, counts: { ...summary.counts, like: 0 }, total: 0, viewerReaction: null };
+    const removed = clientAnswering(200, none);
+    expect(await removeMessageReaction(removed.api, 'k-1', 'm-3')).toEqual({ ok: true, data: none });
+    expect(sent(removed.fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-1/messages/m-3/reaction`, method: 'DELETE' });
+  });
+
+  it('refuses a malformed reactions answer', async () => {
+    const { api } = clientAnswering(200, { counts: {}, total: 'many' });
+    expect(await setMessageReaction(api, 'k-1', 'm-3', 'like')).toMatchObject({ ok: false, error: { kind: 'invalid-response' } });
+  });
+
+  it('lists who reacted, newest first, filtered by type and paged by cursor', async () => {
+    const page = { items: [{ user: ada, type: 'love', reactedAt: '2027-01-01T10:00:00Z' }, { user: 'broken', type: 'like' }], nextCursor: 'r2' };
+    const { fetch, api } = clientAnswering(200, page);
+    expect(await listMessageReactors(api, 'k-1', 'm-3', { type: 'love', cursor: 'r1' })).toEqual({
+      ok: true,
+      data: { items: [{ user: ada, type: 'love', reactedAt: '2027-01-01T10:00:00Z' }], nextCursor: 'r2' },
+    });
+    expect(sent(fetch).url).toBe(`${ORIGIN}/api/v1/conversations/k-1/messages/m-3/reactions?type=love&cursor=r1&limit=30`);
   });
 });

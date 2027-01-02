@@ -1,6 +1,6 @@
 import type { AttachmentInput, ConversationMessage } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
-import { file, me, message, photo } from '../../test/chatFixtures';
+import { ada, file, me, message, messageId, photo } from '../../test/chatFixtures';
 import { createApiClient, type ApiError, type ApiResult } from '../api';
 import { apiErrorMessage } from '../messages';
 import { chatSendFailure, createOutbox, pendingIn, sendFailedAnnouncement, type FailedMessage, type SentMessage } from './outbox';
@@ -12,6 +12,7 @@ interface Call {
   readonly body: string;
   readonly key: string;
   readonly attachments: readonly AttachmentInput[];
+  readonly replyToId: string | null;
   answer(result: ApiResult<ConversationMessage>): Promise<void>;
 }
 
@@ -21,13 +22,14 @@ function setup() {
   const calls: Call[] = [];
   let keys = 0;
   const outbox = createOutbox({
-    send: (_api, conversationId, body, key, attachments) =>
+    send: (_api, conversationId, body, key, attachments, replyToId) =>
       new Promise((resolve) => {
         calls.push({
           conversationId,
           body,
           key,
           attachments,
+          replyToId,
           answer: async (result) => {
             resolve(result);
             await flush();
@@ -128,6 +130,29 @@ describe('the chat outbox', () => {
     expect(sent).toEqual([{ localId, conversationId: 'k-1', message: delivered }]);
   });
 
+  it('carries the message a reply answers, shows its quote while it goes, and sends it again with its key', async () => {
+    const { outbox, calls, sent } = setup();
+    const replyTo = { id: messageId(2), quote: { state: 'visible', id: messageId(2), author: ada, excerpt: 'Lunch?', attachmentCount: 0 } as const };
+    const localId = outbox.send(api, 'k-1', 'Yes', [], replyTo);
+    expect(outbox.snapshot()[0]).toMatchObject({ localId, body: 'Yes', replyTo, status: 'sending' });
+    expect(calls[0]).toMatchObject({ body: 'Yes', key: 'key-1', replyToId: messageId(2) });
+    await calls[0]!.answer(fail({ kind: 'timeout' }));
+    outbox.retry(api, localId);
+    expect(calls[1]).toMatchObject({ body: 'Yes', key: 'key-1', replyToId: messageId(2) });
+    await calls[1]!.answer(fail(http(422, 'validation_failed', [{ field: 'Idempotency-Key', message: 'Used for another message.' }])));
+    // A new key for the same message: the reply goes with it.
+    expect(calls[2]).toMatchObject({ body: 'Yes', key: 'key-2', replyToId: messageId(2) });
+    await calls[2]!.answer(ok(message(8, me, { body: 'Yes' })));
+    expect(sent.map((entry) => entry.localId)).toEqual([localId]);
+  });
+
+  it('sends no reply with a message that answers nothing', () => {
+    const { outbox, calls } = setup();
+    outbox.send(api, 'k-1', 'Hello');
+    expect(calls[0]!.replyToId).toBeNull();
+    expect(outbox.snapshot()[0]).not.toHaveProperty('replyTo');
+  });
+
   it('sends the same attachments with a new key when the server turns the key down', async () => {
     const { outbox, calls } = setup();
     outbox.send(api, 'k-1', 'Look', [photo('m-1')]);
@@ -196,6 +221,11 @@ describe('chatSendFailure', () => {
     expect(
       chatSendFailure(http(422, 'validation_failed', [{ field: 'attachments[0].altText', message: 'Too long.' }, { field: 'body', message: 'Too many mentions.' }])).reason,
     ).toBe('Too many mentions.');
+  });
+
+  it('gives the server’s reason when the message a reply answers has gone', () => {
+    const gone = 'The message you’re replying to isn’t available.';
+    expect(chatSendFailure(http(422, 'validation_failed', [{ field: 'replyToId', message: gone }]))).toMatchObject({ retryable: false, reason: gone });
   });
 
   it('says when the reader may no longer send, or isn’t in the conversation', () => {

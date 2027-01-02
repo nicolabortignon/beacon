@@ -1,14 +1,15 @@
 // The chat outbox, without React: messages the reader sends, shown at once as "Sending…", sent one at
 // a time per conversation in the order written, each exactly once. Every message has its own
-// Idempotency-Key, which "Try again" sends again (with the same attachments), so a send whose answer
-// was lost comes back as the message it created instead of a second one. A message's attachments are
+// Idempotency-Key, which "Try again" sends again (with the same attachments and the same message it
+// replies to), so a send whose answer was lost comes back as the message it created instead of a
+// second one. A message's attachments are
 // uploads the composer finished; the outbox keeps them with it, to send and to show. One store for
 // the whole app, so a message keeps going (or stays "Not sent") when the reader leaves the
 // conversation. Signing out clears it. It isn't kept when the app is closed (see
 // docs/plans/2027-01-01-avior-chat-mobile.md). Pure apart from the injected send, so it can be
 // unit-tested in Node.
 
-import type { Attachment, AttachmentInput, ConversationMessage } from '@beacon/core';
+import type { Attachment, AttachmentInput, ConversationMessage, ConversationMessageQuote } from '@beacon/core';
 import type { ApiClient, ApiError, ApiResult } from '../api';
 import { isKeyRejected } from '../composer/submission';
 import { newIdempotencyKey } from '../idempotency';
@@ -27,6 +28,8 @@ export interface OutboxEntry {
    * the server attaches once the message is sent. `[]` for none.
    */
   readonly attachments: readonly Attachment[];
+  /** The message it replies to (Bellatrix): sent as `replyToId` on every try. Left out when it answers none. */
+  readonly replyTo?: PendingReply;
   /** Sent as `Idempotency-Key`, the same on every try. */
   readonly key: string;
   /** When it was written (ISO 8601). */
@@ -35,6 +38,12 @@ export interface OutboxEntry {
   readonly status: 'sending' | 'failed';
   /** Why the last try failed; null while sending. */
   readonly failure: ChatSendFailure | null;
+}
+
+/** The message a pending reply answers: its ID, to send, and its quote as the reader saw it, to show. */
+export interface PendingReply {
+  readonly id: string;
+  readonly quote: ConversationMessageQuote;
 }
 
 export interface ChatSendFailure {
@@ -70,10 +79,12 @@ export function chatSendFailure(error: ApiError): ChatSendFailure {
   if (error.status >= 500) return failure(sentence(apiErrorMessage(error)), true);
   switch (error.code) {
     case 'validation_failed': {
-      // The body's problem first, then its attachments' (`attachments`, or `attachments[1].id`).
+      // The body's problem first, then its attachments' (`attachments`, or `attachments[1].id`), then
+      // the reply's (the message it answers has gone).
       const problem =
         error.fieldErrors.find((entry) => entry.field === 'body') ??
-        error.fieldErrors.find((entry) => entry.field === 'attachments' || entry.field.startsWith('attachments['));
+        error.fieldErrors.find((entry) => entry.field === 'attachments' || entry.field.startsWith('attachments[')) ??
+        error.fieldErrors.find((entry) => entry.field === 'replyToId');
       return failure(problem?.message ?? sentence(apiErrorMessage(error)), false);
     }
     case 'forbidden':
@@ -102,11 +113,11 @@ export interface Outbox {
   /** Called whenever the snapshot changes. Returns the unsubscribe function. */
   readonly subscribe: (listener: () => void) => () => void;
   /**
-   * Adds the message, with its attachments (uploads finished in the composer), and sends it when the
-   * ones before it in its conversation have gone. Returns its local id.
+   * Adds the message, with its attachments (uploads finished in the composer) and the message it
+   * replies to, and sends it when the ones before it in its conversation have gone. Returns its local id.
    */
-  readonly send: (api: ApiClient, conversationId: string, body: string, attachments?: readonly Attachment[]) => string;
-  /** Sends a failed message again, with its key and attachments. */
+  readonly send: (api: ApiClient, conversationId: string, body: string, attachments?: readonly Attachment[], replyTo?: PendingReply | null) => string;
+  /** Sends a failed message again, with its key, attachments and reply. */
   readonly retry: (api: ApiClient, localId: string) => void;
   /** Takes a failed message away, returning it (its uploads are no longer needed); null when it isn't a failed one. */
   readonly discard: (localId: string) => OutboxEntry | null;
@@ -125,6 +136,7 @@ export interface OutboxOptions {
     body: string,
     key: string,
     attachments: readonly AttachmentInput[],
+    replyToId: string | null,
   ) => Promise<ApiResult<ConversationMessage>>;
   readonly newKey?: () => string;
   readonly now?: () => number;
@@ -169,13 +181,14 @@ export function createOutbox(options: OutboxOptions = {}): Outbox {
     const started = generation;
     let key = entry.key;
     const attachments = attachmentInputsOf(entry.attachments);
-    let result = await sendRequest(api, entry.conversationId, entry.body, key, attachments);
+    const replyToId = entry.replyTo?.id ?? null;
+    let result = await sendRequest(api, entry.conversationId, entry.body, key, attachments, replyToId);
     if (started !== generation) return;
     if (!result.ok && isKeyRejected(result.error)) {
-      // Used before for another message (it can't be this one's: the body and attachments are the same): a new key.
+      // Used before for another message (it can't be this one's: the body, attachments and reply are the same): a new key.
       key = newKey();
       update(entry.localId, (current) => ({ ...current, key }));
-      result = await sendRequest(api, entry.conversationId, entry.body, key, attachments);
+      result = await sendRequest(api, entry.conversationId, entry.body, key, attachments, replyToId);
       if (started !== generation) return;
     }
     if (result.ok) {
@@ -198,10 +211,14 @@ export function createOutbox(options: OutboxOptions = {}): Outbox {
         listeners.delete(listener);
       };
     },
-    send: (api, conversationId, body, attachments = []) => {
+    send: (api, conversationId, body, attachments = [], replyTo = null) => {
       const key = newKey();
       const localId = `local-${key}`;
-      write([...entries, { localId, conversationId, body, attachments, key, createdAt: new Date(now()).toISOString(), status: 'sending', failure: null }]);
+      const reply = replyTo === null ? {} : { replyTo };
+      write([
+        ...entries,
+        { localId, conversationId, body, attachments, ...reply, key, createdAt: new Date(now()).toISOString(), status: 'sending', failure: null },
+      ]);
       drain(api, conversationId);
       return localId;
     },

@@ -300,6 +300,11 @@ function count(value: unknown): number {
   return wholeNumber(value) ?? 0;
 }
 
+/** A page of who reacted, as the post, comment and chat message endpoints answer it. */
+export function parseReactorsPage(data: unknown): Page<Reactor> | undefined {
+  return pageOf(parseReactor)(data);
+}
+
 function parseReactor(data: unknown): Reactor | undefined {
   if (!isRecord(data)) return undefined;
   const user = parseUserSummary(data.user);

@@ -1,4 +1,4 @@
-import type { UserSummary } from '@beacon/core';
+import type { ConversationMessageQuote, UserSummary } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import { ada, bo, cy, directConversation, file, groupConversation, me, member, message, messageId, photo, withLastMessage } from '../../test/chatFixtures';
 import { createApiClient } from '../api';
@@ -11,6 +11,13 @@ import {
   isNewerId,
   lastReadAtOpen,
   mergeNewest,
+  chatQuote,
+  chatReactions,
+  locallyChanged,
+  messagesWithEdit,
+  messagesWithMessage,
+  messagesWithOwnReaction,
+  messagesWithReactions,
   messagesWithRemoval,
   messageText,
   prependOlder,
@@ -321,5 +328,140 @@ describe('lastReadAtOpen', () => {
     expect(lastReadAtOpen({ unreadCount: 3, lastReadMessageId: messageId(4) })).toBe(messageId(4));
     expect(lastReadAtOpen({ unreadCount: 0, lastReadMessageId: messageId(4) })).toBeUndefined();
     expect(lastReadAtOpen({ unreadCount: 3, lastReadMessageId: null })).toBeUndefined();
+  });
+});
+
+const summary = (counts: Partial<Record<'like' | 'love' | 'celebrate' | 'thanks' | 'insightful' | 'funny' | 'sad', number>>, viewerReaction: 'like' | 'love' | null = null) => {
+  const all = { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0, ...counts };
+  return { counts: all, total: Object.values(all).reduce((sum, count) => sum + count, 0), viewerReaction };
+};
+const visibleQuote = (n: number, excerpt: string | null = `Message ${n}`, attachmentCount = 0): ConversationMessageQuote => ({
+  state: 'visible',
+  id: messageId(n),
+  author: ada,
+  excerpt,
+  attachmentCount,
+});
+
+describe('replies, reactions and edits for the thread', () => {
+  it('shows a reply’s quote in its three states, counting the quoted message’s attachments', () => {
+    expect(chatQuote(visibleQuote(1, 'Lunch?'))).toEqual({ state: 'visible', targetId: messageId(1), authorName: 'Ada Lovelace', text: 'Lunch?' });
+    expect(chatQuote(visibleQuote(1, null, 2))).toEqual({ state: 'visible', targetId: messageId(1), authorName: 'Ada Lovelace', attachmentSummary: '2 attachments' });
+    expect(chatQuote(visibleQuote(1, 'Look', 1))).toEqual({ state: 'visible', targetId: messageId(1), authorName: 'Ada Lovelace', text: 'Look', attachmentSummary: 'Attachment' });
+    expect(chatQuote({ state: 'deleted', id: messageId(1), author: ada, excerpt: null, attachmentCount: 0 })).toEqual({ state: 'deleted', targetId: messageId(1), authorName: 'Ada Lovelace' });
+    expect(chatQuote({ state: 'unavailable', id: null, author: null, excerpt: null, attachmentCount: 0 })).toEqual({ state: 'unavailable' });
+  });
+
+  it('shows the reactions people used as chips, in the seven’s order, the reader’s own on', () => {
+    expect(chatReactions(summary({ love: 1, like: 3 }, 'like'))).toEqual([
+      { type: 'like', emoji: '👍', label: 'Like', count: 3, isMine: true },
+      { type: 'love', emoji: '❤️', label: 'Love', count: 1, isMine: false },
+    ]);
+    expect(chatReactions(summary({}))).toEqual([]);
+    // The reader's own before the counts have caught up: it still shows, as one.
+    expect(chatReactions(summary({}, 'love'))).toEqual([{ type: 'love', emoji: '❤️', label: 'Love', count: 1, isMine: true }]);
+  });
+
+  it('gives the thread a message’s quote, reactions and edit', () => {
+    const reply = message(2, ada, { replyTo: visibleQuote(1), reactions: summary({ like: 2 }, 'like'), editedAt: '2027-01-01T10:09:00Z' });
+    expect(toChatMessage(reply, me.id)).toMatchObject({
+      editedAt: '2027-01-01T10:09:00Z',
+      quote: { state: 'visible', targetId: messageId(1), authorName: 'Ada Lovelace', text: 'Message 1' },
+      reactions: [{ type: 'like', count: 2, isMine: true }],
+    });
+    // None of them on a plain message, nor on a tombstone.
+    expect(toChatMessage(message(3), me.id)).not.toHaveProperty('quote');
+    expect(toChatMessage(message(3), me.id)).not.toHaveProperty('reactions');
+    expect(toChatMessage(message(3), me.id)).not.toHaveProperty('editedAt');
+    const gone = toChatMessage({ ...reply, body: '', deletedAt: removal.deletedAt }, me.id);
+    expect(gone).not.toHaveProperty('quote');
+    expect(gone).not.toHaveProperty('reactions');
+  });
+
+  it('shows the quote of a reply on its way', () => {
+    const entry = { localId: 'local-1', body: 'Yes', createdAt: '2027-01-01T12:00:00Z', status: 'sending' as const, replyTo: { quote: visibleQuote(1, 'Lunch?') } };
+    const [pending] = threadMessages([], [entry], me);
+    expect(pending?.quote).toEqual({ state: 'visible', targetId: messageId(1), authorName: 'Ada Lovelace', text: 'Lunch?' });
+  });
+});
+
+describe('edited messages', () => {
+  const edit = { messageId: messageId(1), body: 'Lunch at **two**?', excerpt: 'Lunch at two?', editedAt: '2027-01-01T10:20:00Z' };
+
+  it('take the new body and say when, and quotes of them show the new text', () => {
+    const messages = [message(1), message(2, bo, { replyTo: visibleQuote(1) }), message(3, cy, { replyTo: visibleQuote(9) })];
+    const edited = messagesWithEdit(messages, edit);
+    expect(edited[0]).toEqual({ ...message(1), body: 'Lunch at **two**?', editedAt: '2027-01-01T10:20:00Z' });
+    expect(edited[1]?.replyTo).toEqual({ ...visibleQuote(1), excerpt: 'Lunch at two?' });
+    expect(edited[2]).toBe(messages[2]);
+  });
+
+  it('update quotes of a message that isn’t loaded, and leave deleted ones and the list alone', () => {
+    const quoting = [message(5, bo, { replyTo: visibleQuote(1) })];
+    expect(messagesWithEdit(quoting, edit)[0]?.replyTo?.excerpt).toBe('Lunch at two?');
+    const gone = [message(1, ada, { body: '', deletedAt: removal.deletedAt })];
+    expect(messagesWithEdit(gone, edit)).toBe(gone);
+    const untouched = [message(7)];
+    expect(messagesWithEdit(untouched, edit)).toBe(untouched);
+  });
+
+  it('take the server’s copy in their place', () => {
+    const messages = [message(1), message(2)];
+    const answer = message(2, ada, { body: 'Fixed', editedAt: '2027-01-01T10:30:00Z' });
+    expect(messagesWithMessage(messages, answer)).toEqual([message(1), answer]);
+    expect(messagesWithMessage(messages, message(9))).toBe(messages);
+  });
+});
+
+describe('deleted messages and their quotes', () => {
+  it('lose their quote and reactions, and replies quoting them say they were deleted', () => {
+    const messages = [message(1, ada, { replyTo: visibleQuote(0), reactions: summary({ like: 2 }, 'like') }), message(2, bo, { replyTo: visibleQuote(1, 'Hi', 1) })];
+    const removed = messagesWithRemoval(messages, messageId(1), { deletedAt: removal.deletedAt, removedByModerator: false });
+    expect(removed[0]).toMatchObject({ body: '', replyTo: null, reactions: summary({}), deletedAt: removal.deletedAt, removedByModerator: false });
+    expect(removed[1]?.replyTo).toEqual({ state: 'deleted', id: messageId(1), author: ada, excerpt: null, attachmentCount: 0 });
+  });
+
+  it('update quotes even when the deleted message isn’t loaded', () => {
+    const messages = [message(5, bo, { replyTo: visibleQuote(1) })];
+    expect(messagesWithRemoval(messages, messageId(1), removal)[0]?.replyTo?.state).toBe('deleted');
+  });
+});
+
+describe('reactions arriving', () => {
+  it('take the counts from everyone, keeping the reader’s own reaction', () => {
+    const messages = [message(1, ada, { reactions: summary({ like: 1 }, 'like') }), message(2)];
+    const next = messagesWithReactions(messages, messageId(1), summary({ like: 1, love: 2 }).counts, 3);
+    expect(next[0]?.reactions).toEqual(summary({ like: 1, love: 2 }, 'like'));
+    expect(next[1]).toBe(messages[1]);
+    expect(messagesWithReactions(messages, messageId(9), summary({}).counts, 0)).toBe(messages);
+  });
+
+  it('take the reader’s own reaction from another device, leaving the counts', () => {
+    const messages = [message(1, ada, { reactions: summary({ love: 1 }, null) })];
+    expect(messagesWithOwnReaction(messages, messageId(1), 'love')[0]?.reactions).toEqual(summary({ love: 1 }, 'love'));
+    expect(messagesWithOwnReaction(messages, messageId(1), null)).toBe(messages);
+  });
+
+  it('leave a tombstone alone', () => {
+    const messages = [message(1, ada, { body: '', deletedAt: removal.deletedAt })];
+    expect(messagesWithReactions(messages, messageId(1), summary({ like: 1 }).counts, 1)).toBe(messages);
+    expect(messagesWithOwnReaction(messages, messageId(1), 'like')).toBe(messages);
+  });
+});
+
+describe('locallyChanged', () => {
+  it('shows a message being deleted as a tombstone, and the reader’s reaction as chosen, until the server answers', () => {
+    const messages = [message(1, me, { reactions: summary({ like: 2 }, 'like') }), message(2, ada, { reactions: summary({ like: 2 }, 'like') })];
+    const shown = locallyChanged(messages, { deleting: new Map([[messageId(1), removal.deletedAt]]), reactions: new Map([[messageId(2), 'love' as const]]) });
+    expect(shown[0]).toMatchObject({ body: '', deletedAt: removal.deletedAt, removedByModerator: false, reactions: summary({}) });
+    expect(shown[1]?.reactions).toEqual(summary({ like: 1, love: 1 }, 'love'));
+  });
+
+  it('is the same list while nothing is on its way', () => {
+    const messages = [message(1)];
+    expect(locallyChanged(messages, { deleting: new Map(), reactions: new Map() })).toBe(messages);
+    // A reaction that's already the server's changes nothing.
+    const reacted = [message(1, ada, { reactions: summary({ like: 1 }, 'like') })];
+    expect(locallyChanged(reacted, { deleting: new Map(), reactions: new Map([[messageId(1), 'like' as const]]) })[0]).toBe(reacted[0]);
   });
 });
