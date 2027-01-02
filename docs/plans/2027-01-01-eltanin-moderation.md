@@ -203,7 +203,7 @@ Also:
 ### Locks
 
 Every writer takes rows in the same order (groups, posts, comments, conversations, messages, then cases):
-- **Reporting** holds the item shared (the group and post shared, and a comment or message `for share`), so it can't be edited or deleted mid-report and the snapshot matches it, then joins the open case `for share` or inserts one (`on conflict do nothing` on the open-case index, and looks again), so a decision can't commit between finding the case and adding to it.
+- **Reporting** holds the item shared (the group and post shared, and a comment or message `for share`), so it can't be edited or deleted mid-report and the snapshot matches it, then joins the open case `for no key update` or inserts one (`on conflict do nothing` on the open-case index, and looks again), so a decision can't commit between finding the case and adding to it. Reporters of one item queue on the case: each report also moves the case's `last_reported_at`, and two reporters holding it `for share` and then both updating it would deadlock (the review reproduced it: 500s that still used up a report from the hour's 20). `tests/moderation.rs` sends 11 reports about one item at once, five times over, and all of them go through.
 - **Removing** locks the item as deleting it does, then the case `for update`; **dismissing** locks only the case. A decision that finds the case resolved answers `409 case_resolved`.
 
 ### Policy (`policy.rs`)

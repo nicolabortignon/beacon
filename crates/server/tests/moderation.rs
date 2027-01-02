@@ -376,6 +376,40 @@ async fn members_report_messages_in_their_history(db: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// Reporters of one item queue on its case rather than deadlock: each report joins the case and
+/// moves its `lastReportedAt`, so two holding the case shared and both updating it would wait for
+/// each other forever (a 500, and a report gone from the hour's 20).
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn many_people_reporting_one_item_at_once_all_get_through(db: PgPool) {
+    let (app, owner) = org(db).await;
+    let company = app.company_group(&owner).await;
+    let mut people = Vec::new();
+    for n in 0..12 {
+        people.push(app.person(&format!("Reporter {n}"), "member").await);
+    }
+    for round in 0..5 {
+        let post = app.write(&owner, &company, &format!("Round {round}")).await;
+        // The first report opens the case; the others all join it at once.
+        reported(&app, report_post(&people[0], &post, spam())).await;
+        let calls: Vec<_> = people[1..]
+            .iter()
+            .map(|person| {
+                common::groups::send_in_background(&app, report_post(person, &post, spam()))
+            })
+            .collect();
+        for call in calls {
+            let (status, body) = call.await.unwrap();
+            assert_eq!(status, StatusCode::CREATED, "round {round}: {body}");
+        }
+        assert_eq!(
+            cases_about(&app, id_of(&post)).await,
+            [("open".into(), 12)],
+            "round {round}"
+        );
+    }
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn people_make_at_most_20_new_reports_an_hour(db: PgPool) {

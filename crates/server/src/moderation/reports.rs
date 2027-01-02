@@ -4,8 +4,11 @@
 //! Each report joins the item's open case, or opens one, and refers to a snapshot of the item as
 //! it was (see [`super::snapshot`]). While someone's report is open, reporting the item again
 //! answers with that report. The item is held shared while it's reported, so it can't be edited
-//! or deleted mid-report and the snapshot matches what the reporter saw; the case is joined
-//! `for share`, so a decision can't slip in between finding the case and adding to it.
+//! or deleted mid-report and the snapshot matches what the reporter saw. The case is then joined
+//! `for no key update`: reporters of one item queue on it (each moves its `last_reported_at`, so
+//! holding it shared and then updating it would deadlock two of them), and a decision can't slip
+//! in between finding the case and adding to it. The order is always the item, then the case, as
+//! removing and dismissing take them.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -395,8 +398,9 @@ async fn open_report(
     Ok(row.map(Report::from))
 }
 
-/// The open case about `item`, held `for share`, opening one if there's none. A case being
-/// decided meanwhile is waited for: once it's resolved, the next report opens a new one.
+/// The open case about `item`, held `for no key update` until the transaction ends, opening one
+/// if there's none. A case being decided, or joined by another reporter, meanwhile is waited for:
+/// once it's resolved, the next round opens a new one.
 async fn open_case(conn: &mut PgConnection, item: &Item) -> Result<Uuid, ApiError> {
     // Two rounds are enough: a case found resolved (or inserted by someone else) is seen as it is
     // after waiting, and the next round finds or opens the one to use. A third means something
@@ -404,7 +408,7 @@ async fn open_case(conn: &mut PgConnection, item: &Item) -> Result<Uuid, ApiErro
     for _ in 0..3 {
         let open: Option<Uuid> = sqlx::query_scalar(
             "select id from moderation_cases where content_id = $1 and status = 'open' \
-             for share",
+             for no key update",
         )
         .bind(item.content_id)
         .fetch_optional(&mut *conn)
