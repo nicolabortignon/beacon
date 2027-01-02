@@ -68,6 +68,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/deployment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current deployment
+         * @description What's running (version, commit, when it started and was deployed), what the server uses
+         *     (memory, CPU, threads, connections), what's stored (the database, media, the media volume's
+         *     space) and how much is in Beacon, with one series for `range`: `1h` and `24h` from one-minute
+         *     samples (a point a minute, every 10 minutes), `7d`, `30d` and `90d` from hourly ones (a point
+         *     an hour, every 6 hours, a day). Figures that can't be read here are `null`. The current
+         *     numbers are shared between callers for 5 seconds. For owners and admins; 30 a minute.
+         */
+        get: operations["getDeploymentStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/groups": {
         parameters: {
             query?: never;
@@ -3564,6 +3589,225 @@ export interface components {
              */
             confirmName: string;
         };
+        /** @description How much is in Beacon. */
+        DeploymentActivity: {
+            /**
+             * Format: int64
+             * @description Groups, archived ones included, deleted ones not.
+             */
+            groups: number | null;
+            /**
+             * Format: int64
+             * @description Chat messages, approximately (Postgres's estimate).
+             */
+            messages: number | null;
+            /**
+             * Format: int64
+             * @description People whose accounts are active.
+             */
+            peopleActive: number | null;
+            /**
+             * Format: int64
+             * @description People with accounts, active or deactivated (not those only invited).
+             */
+            peopleTotal: number | null;
+            /**
+             * Format: int64
+             * @description Posts, approximately (Postgres's estimate, which includes deleted posts awaiting purge).
+             */
+            posts: number | null;
+        };
+        /** @description What's stored. Figures that can't be read here are `null`. */
+        DeploymentDisk: {
+            /**
+             * Format: int64
+             * @description The database's size on disk.
+             */
+            databaseBytes: number | null;
+            /**
+             * Format: int64
+             * @description The photos and files stored, each at its stored size (without an image's smaller copies).
+             */
+            mediaBytes: number | null;
+            /**
+             * Format: int64
+             * @description How many photos and files are stored.
+             */
+            mediaFiles: number | null;
+            /**
+             * Format: int64
+             * @description Free space on the media volume.
+             */
+            volumeFreeBytes: number | null;
+            /**
+             * Format: int64
+             * @description The media volume's size.
+             */
+            volumeTotalBytes: number | null;
+        };
+        /**
+         * @description One point of a series: the samples of its time averaged (memory, CPU, threads, connections),
+         *     or their last value (sizes, space, counts). `null` where nothing was measured.
+         */
+        DeploymentPoint: {
+            /**
+             * Format: date-time
+             * @description The start of the time the point covers.
+             */
+            at: string;
+            /** Format: double */
+            cpuPercent: number | null;
+            /** Format: int64 */
+            databaseBytes: number | null;
+            /** Format: int32 */
+            databaseConnections: number | null;
+            /** Format: int32 */
+            groups: number | null;
+            /** Format: int64 */
+            mediaBytes: number | null;
+            /** Format: int64 */
+            mediaFiles: number | null;
+            /** Format: int64 */
+            memoryUsedBytes: number | null;
+            /** Format: int64 */
+            messages: number | null;
+            /** Format: int32 */
+            peopleActive: number | null;
+            /** Format: int32 */
+            peopleTotal: number | null;
+            /** Format: int64 */
+            posts: number | null;
+            /** Format: int64 */
+            processMemoryBytes: number | null;
+            /** Format: int32 */
+            realtimeConnections: number | null;
+            /** Format: int32 */
+            threads: number | null;
+            /** Format: int64 */
+            volumeFreeBytes: number | null;
+            /** Format: int64 */
+            volumeTotalBytes: number | null;
+        };
+        /**
+         * @description The span of time a series covers.
+         * @enum {string}
+         */
+        DeploymentRange: "1h" | "24h" | "7d" | "30d" | "90d";
+        /** @description What's running. */
+        DeploymentRelease: {
+            /** @description The Git commit the server was built from. */
+            commit: string;
+            /**
+             * Format: date-time
+             * @description When a server of this version and commit first started here; `null` until it's recorded
+             *     (within a minute of starting).
+             */
+            deployedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When this server process started.
+             */
+            startedAt: string;
+            /**
+             * Format: int64
+             * @description Seconds since it started.
+             */
+            uptimeSeconds: number;
+            /** @example 0.0.51 */
+            version: string;
+        };
+        /**
+         * @description What the memory and CPU figures cover.
+         * @enum {string}
+         */
+        DeploymentScope: "container" | "process";
+        /** @description The numbers over a range. */
+        DeploymentSeries: {
+            /**
+             * Format: date-time
+             * @description Where the range starts.
+             */
+            from: string;
+            /** @description Oldest first; times with no samples have no point. */
+            points: components["schemas"]["DeploymentPoint"][];
+            range: components["schemas"]["DeploymentRange"];
+            /**
+             * Format: int64
+             * @description The time each point covers, in seconds.
+             * @example 600
+             */
+            stepSeconds: number;
+            /**
+             * Format: date-time
+             * @description Where it ends: now.
+             */
+            to: string;
+        };
+        /** @description What the server uses. Figures that can't be read here are `null`. */
+        DeploymentServer: {
+            /**
+             * Format: double
+             * @description The cores available: the container's CPU limit, or the cores the server may use.
+             * @example 4
+             */
+            cpuCores: number | null;
+            /**
+             * Format: double
+             * @description CPU in use, as a percentage of `cpuCores`: since the last reading, at least 5 seconds
+             *     before.
+             * @example 3.5
+             */
+            cpuPercent: number | null;
+            /**
+             * Format: int64
+             * @description Database connections this server holds open.
+             */
+            databaseConnections: number;
+            /**
+             * Format: int64
+             * @description The machine's memory.
+             */
+            machineMemoryBytes: number | null;
+            /**
+             * Format: int64
+             * @description The container's memory limit; `null` without one.
+             */
+            memoryLimitBytes: number | null;
+            /**
+             * Format: int64
+             * @description Memory in use, without page cache the system can drop.
+             */
+            memoryUsedBytes: number | null;
+            /**
+             * Format: int64
+             * @description The server process's resident memory.
+             */
+            processMemoryBytes: number | null;
+            /**
+             * Format: int64
+             * @description Realtime sockets open to this server.
+             */
+            realtimeConnections: number;
+            scope: components["schemas"]["DeploymentScope"];
+            /**
+             * Format: int64
+             * @description The server process's threads.
+             */
+            threads: number | null;
+        };
+        /** @description The Current deployment page. */
+        DeploymentStats: {
+            activity: components["schemas"]["DeploymentActivity"];
+            disk: components["schemas"]["DeploymentDisk"];
+            /**
+             * Format: date-time
+             * @description When the current numbers were read: up to 5 seconds before the answer.
+             */
+            measuredAt: string;
+            release: components["schemas"]["DeploymentRelease"];
+            series: components["schemas"]["DeploymentSeries"];
+            server: components["schemas"]["DeploymentServer"];
+        };
         /** @description `resync` and `heartbeat` carry no data. */
         EmptyData: Record<string, never>;
         /** @description A page of the home feed. */
@@ -5543,6 +5787,65 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad filter, `limit` or `cursor`; every one is named. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getDeploymentStats: {
+        parameters: {
+            query?: {
+                /** @description The series' span: `1h`, `24h` (the default), `7d`, `30d` or `90d`. */
+                range?: components["schemas"]["DeploymentRange"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current deployment's numbers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentStats"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: an unknown `range`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: over 30 a minute. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
