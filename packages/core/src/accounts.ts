@@ -264,6 +264,11 @@ export interface AdminPerson {
   isSample: boolean;
   /** An invited person's latest invite; `null` for everyone else. */
   invite: PersonInvite | null;
+  /**
+   * When their pending password reset link stops working (Hadar); `null` when there's none. Who
+   * may create one may revoke it (`DELETE /admin/people/{id}/password-reset`).
+   */
+  passwordResetExpiresAt: string | null;
 }
 
 /** `GET /admin/people`: by name (people without a name yet by their email address). */

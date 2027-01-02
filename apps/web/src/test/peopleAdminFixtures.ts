@@ -24,6 +24,7 @@ export function listed(user: User, fields: Partial<AdminPerson> = {}): AdminPers
     lastActiveAt: null,
     isSample: false,
     invite: null,
+    passwordResetExpiresAt: null,
     ...fields
   };
 }
@@ -55,6 +56,7 @@ export function invitedPerson(
       expiresAt: '2027-01-06T12:00:00Z',
       usable
     },
+    passwordResetExpiresAt: null,
     ...fields
   };
 }

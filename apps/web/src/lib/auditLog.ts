@@ -20,6 +20,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'user.photo_removed': 'Removed someone’s photo',
   'user.password_changed': 'Changed their password',
   'user.password_reset_link_created': 'Created a password reset link',
+  'user.password_reset_link_revoked': 'Revoked a password reset link',
   'user.password_reset': 'Reset their password with a link',
   'group.created': 'Created a group',
   'group.updated': 'Changed a group’s settings',

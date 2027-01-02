@@ -77,6 +77,12 @@ pub struct AdminPerson {
     /// An invited person's latest invite; `null` for everyone else.
     #[schema(required = true)]
     pub invite: Option<PersonInvite>,
+    /// When their pending password reset link stops working; `null` when there's none (never
+    /// created, used, revoked or expired). Owners and admins who may create one may revoke it
+    /// (`DELETE /admin/people/{id}/password-reset`).
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    pub password_reset_expires_at: Option<OffsetDateTime>,
 }
 
 /// An invited person's latest invite.
@@ -179,6 +185,7 @@ struct PersonRow {
     inviter_job_title: Option<String>,
     inviter_department: Option<String>,
     inviter_photo: Option<PersonPhoto>,
+    password_reset_expires_at: Option<OffsetDateTime>,
 }
 
 impl From<PersonRow> for AdminPerson {
@@ -226,6 +233,7 @@ impl From<PersonRow> for AdminPerson {
             last_active_at: row.last_active_at,
             is_sample: row.is_sample,
             invite,
+            password_reset_expires_at: row.password_reset_expires_at,
         }
     }
 }
@@ -240,7 +248,8 @@ macro_rules! sort_name {
 
 /// Selects [`PersonRow`]s from `users u`, followed by a `where` clause, as a literal for
 /// `concat!`. Last active is the latest use of any of their sessions Beacon still keeps (revoked
-/// and expired ones go a week after they end).
+/// and expired ones go a week after they end). A pending reset link is one that's open and
+/// unexpired.
 macro_rules! select_people {
     () => {
         concat!(
@@ -258,7 +267,10 @@ macro_rules! select_people {
                     inv.org_role as invite_role, b.org_role as inviter_role, \
                     b.id as inviter_id, b.display_name as inviter_display_name, \
                     b.job_title as inviter_job_title, b.department as inviter_department, \
-                    b.photo_media_id as inviter_photo \
+                    b.photo_media_id as inviter_photo, \
+                    (select max(r.expires_at) from password_resets r \
+                     where r.user_id = u.id and r.used_at is null and r.revoked_at is null \
+                       and r.expires_at > now()) as password_reset_expires_at \
              from users u \
              left join lateral ( \
                  select i.id, i.created_at, i.expires_at, i.revoked_at, i.invited_by, i.org_role \

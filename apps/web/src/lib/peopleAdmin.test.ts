@@ -25,6 +25,7 @@ function listed(user: User, fields: Partial<AdminPerson> = {}): AdminPerson {
     lastActiveAt: null,
     isSample: false,
     invite: null,
+    passwordResetExpiresAt: null,
     ...fields
   };
 }

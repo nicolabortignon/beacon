@@ -39,6 +39,8 @@ pub enum Action {
     /// An owner or admin created a password reset link for someone. Names the person only: the
     /// link is never recorded.
     UserPasswordResetLinkCreated,
+    /// An owner or admin revoked the pending password reset link for someone, before it was used.
+    UserPasswordResetLinkRevoked,
     /// A person set a new password with a reset link (with who issued it and how many sessions
     /// ended).
     UserPasswordReset,
@@ -112,7 +114,7 @@ pub enum Action {
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -125,6 +127,7 @@ impl Action {
         Self::UserPhotoRemoved,
         Self::UserPasswordChanged,
         Self::UserPasswordResetLinkCreated,
+        Self::UserPasswordResetLinkRevoked,
         Self::UserPasswordReset,
         Self::GroupCreated,
         Self::GroupUpdated,
@@ -183,6 +186,7 @@ impl Action {
             | Self::UserPhotoRemoved
             | Self::UserPasswordChanged
             | Self::UserPasswordResetLinkCreated
+            | Self::UserPasswordResetLinkRevoked
             | Self::UserPasswordReset => "user",
             Self::GroupCreated
             | Self::GroupUpdated
@@ -225,6 +229,7 @@ impl Action {
             Self::UserPhotoRemoved => "user.photo_removed",
             Self::UserPasswordChanged => "user.password_changed",
             Self::UserPasswordResetLinkCreated => "user.password_reset_link_created",
+            Self::UserPasswordResetLinkRevoked => "user.password_reset_link_revoked",
             Self::UserPasswordReset => "user.password_reset",
             Self::GroupCreated => "group.created",
             Self::GroupUpdated => "group.updated",

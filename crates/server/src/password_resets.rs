@@ -150,6 +150,72 @@ pub(crate) async fn create(
         .into_response())
 }
 
+/// Revoke a password reset link
+///
+/// Stops the pending reset link for someone working, before it's used: for a link shared with
+/// the wrong person, or no longer needed. Who may revoke one is who may create one. Revoking when
+/// there's no pending link changes nothing. Limited, when it revokes one, to 60 changes to people
+/// a minute per person.
+#[utoipa::path(
+    delete,
+    path = "/v1/admin/people/{id}/password-reset",
+    tag = "admin",
+    operation_id = "revokePasswordResetLink",
+    security(("session" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The person's ID.")),
+    responses(
+        (status = 204, description = "No pending link any more."),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: not allowed, yourself, someone who isn't active, or a sample person.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn revoke(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    people_admin::may_manage_people(&auth)?;
+    let id = people_admin::parse_id(&id)?;
+    let mut tx = auth.db.begin().await?;
+    let actor = people_admin::lock_console(&mut tx, &auth).await?;
+    let target = people_admin::lock_target(&mut tx, id).await?;
+    policy::create_password_reset(
+        actor,
+        target.org_role,
+        target.status,
+        target.id == auth.user.id,
+    )?;
+    let pending: bool = sqlx::query_scalar(
+        "select exists (select 1 from password_resets \
+                        where user_id = $1 and used_at is null and revoked_at is null)",
+    )
+    .bind(target.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !pending {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    state
+        .rate_limiter()
+        .check(&[(Limit::ManagePeople, rate_limit::user_key(auth.user.id))])?;
+    revoke_links_for(&mut tx, target.id).await?;
+    audit::record(
+        &mut tx,
+        audit::Entry {
+            actor: Some(auth.user.id),
+            action: Action::UserPasswordResetLinkRevoked,
+            target_id: Some(target.id),
+            details: json!({}),
+            ip: auth.meta.ip,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// The link for a reset token: on `BEACON_PUBLIC_URL`, or the request's own origin.
 fn reset_url(meta: &RequestMeta, token: &Token) -> String {
     let path = format!("/reset/{}", token.as_str());

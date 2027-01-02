@@ -474,7 +474,14 @@ export interface paths {
          *     longer create it (demoted or deactivated). Limited to 60 changes to people a minute per person.
          */
         post: operations["createPasswordResetLink"];
-        delete?: never;
+        /**
+         * Revoke a password reset link
+         * @description Stops the pending reset link for someone working, before it's used: for a link shared with
+         *     the wrong person, or no longer needed. Who may revoke one is who may create one. Revoking when
+         *     there's no pending link changes nothing. Limited, when it revokes one, to 60 changes to people
+         *     a minute per person.
+         */
+        delete: operations["revokePasswordResetLink"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1700,7 +1707,7 @@ export interface paths {
          * Change your password
          * @description Sets a new password, given the current one. Every other session of yours ends (their realtime
          *     sockets close with `4001`, and they're answered `401 password_changed`), and so does any
-         *     password reset link issued for you. This session goes on with a new token: web clients get a
+         *     password reset link issued by or for you. This session goes on with a new token: web clients get a
          *     new session cookie, mobile clients the new token in the answer.
          *
          *     The current password is checked on every attempt: a wrong one is `422 validation_failed` on
@@ -1794,7 +1801,7 @@ export interface paths {
         /**
          * Sign out other devices
          * @description Ends every session of the caller's except the one making the request. Their realtime sockets
-         *     close with `4001`.
+         *     close with `4001`. Password reset links issued by or for the caller stop working too.
          */
         post: operations["revokeMyOtherSessions"];
         delete?: never;
@@ -2968,6 +2975,13 @@ export interface components {
              */
             lastActiveAt: string | null;
             orgRole: components["schemas"]["OrgRole"];
+            /**
+             * Format: date-time
+             * @description When their pending password reset link stops working; `null` when there's none (never
+             *     created, used, revoked or expired). Owners and admins who may create one may revoke it
+             *     (`DELETE /admin/people/{id}/password-reset`).
+             */
+            passwordResetExpiresAt: string | null;
             photo: components["schemas"]["PersonPhoto"] | null;
             status: components["schemas"]["UserStatus"];
         };
@@ -3167,7 +3181,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.photo_removed" | "user.password_changed" | "user.password_reset_link_created" | "user.password_reset" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.photo_removed" | "user.password_changed" | "user.password_reset_link_created" | "user.password_reset_link_revoked" | "user.password_reset" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -7194,6 +7208,63 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PasswordResetLink"];
                 };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not allowed, yourself, someone who isn't active, or a sample person. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    revokePasswordResetLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No pending link any more. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description `unauthorized`. */
             401: {

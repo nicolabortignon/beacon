@@ -502,6 +502,115 @@ async fn changing_your_own_password_ends_links_issued_for_you(db: PgPool) {
     assert!(!works(&app, &token).await);
 }
 
+/// The person `id` as the people console lists them.
+async fn listed(app: &TestApp, by: &Person, id: Uuid) -> Value {
+    let (status, page) = answer(app.send(by.get("/api/v1/admin/people?limit=100")).await).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == id.to_string())
+        .cloned()
+        .expect("listed")
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_console_shows_when_a_link_is_pending(db: PgPool) {
+    let app = TestApp::new(db);
+    let (owner, ada) = owner_and_ada(&app).await;
+    assert_eq!(
+        listed(&app, &owner, ada.id()).await["passwordResetExpiresAt"],
+        Value::Null
+    );
+
+    let (_, link) = answer(app.send(owner.post(&create_uri(ada.id()))).await).await;
+
+    assert_eq!(
+        listed(&app, &owner, ada.id()).await["passwordResetExpiresAt"],
+        link["expiresAt"]
+    );
+    // Used: nothing pending.
+    let (status, _) = answer(
+        app.send(complete(&token_of(&link), NEW_PASSWORD, "web"))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        listed(&app, &owner, ada.id()).await["passwordResetExpiresAt"],
+        Value::Null
+    );
+    // Expired: nothing pending either.
+    link_for(&app, &owner, ada.id()).await;
+    sqlx::query("update password_resets set expires_at = now() - interval '1 minute'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        listed(&app, &owner, ada.id()).await["passwordResetExpiresAt"],
+        Value::Null
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_pending_link_can_be_revoked_once_and_it_is_audited(db: PgPool) {
+    let app = TestApp::new(db);
+    let (owner, ada) = owner_and_ada(&app).await;
+    let token = link_for(&app, &owner, ada.id()).await;
+
+    let (status, body) = answer(app.send(owner.delete(&create_uri(ada.id()))).await).await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(!works(&app, &token).await);
+    assert_eq!(
+        listed(&app, &owner, ada.id()).await["passwordResetExpiresAt"],
+        Value::Null
+    );
+    let revoked = app.audit("user.password_reset_link_revoked").await;
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(revoked[0].actor_user_id, Some(owner.id));
+    assert_eq!(revoked[0].target_type, "user");
+    assert_eq!(revoked[0].target_id, Some(ada.id()));
+    assert_eq!(revoked[0].details, json!({}));
+    // Again: nothing to revoke, and nothing recorded.
+    let (status, _) = answer(app.send(owner.delete(&create_uri(ada.id()))).await).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(app.audit("user.password_reset_link_revoked").await.len(), 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn revoking_a_link_takes_the_power_to_create_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let olive = app.organisation().await;
+    let adam = app.person("Adam Admin", "admin").await;
+    let alma = app.person("Alma Admin", "admin").await;
+    let mia = app.person("Mia Member", "member").await;
+    let max = app.person("Max Member", "member").await;
+    let for_alma = link_for(&app, &olive, alma.id).await;
+    let for_max = link_for(&app, &olive, max.id).await;
+
+    for (by, person, expected) in [
+        (&adam, &alma, StatusCode::FORBIDDEN),
+        (&mia, &max, StatusCode::FORBIDDEN),
+        (&adam, &adam, StatusCode::FORBIDDEN),
+        (&adam, &max, StatusCode::NO_CONTENT),
+    ] {
+        let (status, body) = answer(app.send(by.delete(&create_uri(person.id))).await).await;
+        assert_eq!(status, expected, "{} for {}: {body}", by.id, person.id);
+    }
+    assert!(
+        works(&app, &for_alma).await,
+        "an admin can't revoke an admin's"
+    );
+    assert!(!works(&app, &for_max).await, "but can a member's");
+    let (status, _) = answer(app.send(olive.delete(&create_uri(Uuid::now_v7()))).await).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 // A stolen session could create links for others, then outlive its own end: the links someone
 // issued carry their authority, so they end whenever that person takes their account back.
 
