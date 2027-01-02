@@ -31,6 +31,7 @@ function comment(n: number, fields: Partial<Comment> = {}): Comment {
     replyCount: 0,
     reactions: noReactions(),
     viewer: {canEdit: true, canDelete: true, canReply: true, canReact: true},
+    removedByModerator: false,
     ...fields
   };
 }

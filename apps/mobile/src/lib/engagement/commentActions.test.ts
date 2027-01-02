@@ -27,6 +27,7 @@ const comment = (flags: Partial<CommentViewer> = {}, body = 'Hello'): Comment =>
   editedAt: null,
   replyCount: 0,
   reactions: noReactionsFixture(),
+  removedByModerator: false,
   viewer: viewer(flags),
 });
 

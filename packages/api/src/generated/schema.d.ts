@@ -808,7 +808,8 @@ export interface paths {
         };
         /**
          * A comment's replies
-         * @description The replies to a comment the caller can read, oldest first. Replies have no replies of
+         * @description The replies to a comment the caller can read, oldest first, tombstones included in their
+         *     place. A comment a moderator removed still lists its replies. Replies have no replies of
          *     their own, so for a reply the list is empty.
          */
         get: operations["listReplies"];
@@ -1849,7 +1850,8 @@ export interface paths {
         /**
          * Dismiss a case
          * @description Decides that a case's reports need no action: the content stays, and the case is resolved
-         *     with who decided, when and the note. For the case's moderators; audited (for a chat message,
+         *     with who decided, when and the note. Each reporter is told their report was reviewed
+         *     (`report_resolved`), naming nobody. For the case's moderators; audited (for a chat message,
          *     the answer shows it, so it's audited as a look too). A case decided already is
          *     `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.
          */
@@ -1872,13 +1874,16 @@ export interface paths {
         /**
          * Remove reported content
          * @description Removes a case's post, comment or chat message for everyone and resolves the case. It's a
-         *     soft delete marked as a moderator's: posts and comments leave every feed, list, count and
-         *     search (the post's address answers `410 content_removed`), a live announcement of the post
-         *     ends, and a chat message stays in its place as a tombstone ("Removed by a moderator").
-         *     Realtime: `post.deleted`, `comment.deleted` or `message.deleted`. Content already deleted or
-         *     gone is left as it is, and the case still resolves as removed. For the case's moderators;
-         *     audited (for a chat message, the answer shows it, so it's audited as a look too). A case
-         *     decided already is `case_resolved`.
+         *     soft delete marked as a moderator's: a post leaves every feed, list, count and search (its
+         *     address answers `410 content_removed`) and a live announcement of it ends; a comment stays in
+         *     its thread as a tombstone ("Removed by a moderator", `removedByModerator`) with its replies,
+         *     and leaves counts and search; a chat message stays in its place as a tombstone. Realtime:
+         *     `post.deleted`, `comment.deleted` or `message.deleted`. Each reporter is told their report was
+         *     reviewed (`report_resolved`) and the author that a moderator removed it (`content_removed`),
+         *     naming nobody and without the note. Content already deleted or gone is left as it is, the case
+         *     still resolves as removed, and only the reporters are told, that it's no longer there
+         *     (`moderation.contentGone`). For the case's moderators; audited (for a chat message, the answer
+         *     shows it, so it's audited as a look too). A case decided already is `case_resolved`.
          */
         post: operations["removeModerationCaseContent"];
         delete?: never;
@@ -2067,7 +2072,8 @@ export interface paths {
          * A post's comments
          * @description The top-level comments of a post the caller can read: the newest page first, oldest first
          *     within each page. `olderCursor` loads the page before. Replies are loaded per comment with
-         *     `GET /comments/{id}/replies`.
+         *     `GET /comments/{id}/replies`. A comment a moderator removed is listed in its place as a
+         *     tombstone (`removedByModerator`), with its replies still under it.
          */
         get: operations["listComments"];
         put?: never;
@@ -3125,8 +3131,14 @@ export interface components {
             postId: string;
             reactions: components["schemas"]["ReactionSummary"];
             /**
+             * @description A moderator removed it after reports: it's a tombstone, listed in its place with its
+             *     author and time ("Removed by a moderator"), with `body` empty, `editedAt` null, no
+             *     reactions and every `viewer` action false. Its replies stay listed under it.
+             */
+            removedByModerator: boolean;
+            /**
              * Format: int64
-             * @description Visible replies; 0 for replies.
+             * @description Replies listed under it, tombstones included; 0 for replies.
              */
             replyCount: number;
             viewer: components["schemas"]["CommentViewer"];
@@ -3174,6 +3186,12 @@ export interface components {
             groupId: string;
             /** Format: uuid */
             postId: string;
+            /**
+             * @description A moderator removed it (Eltanin): it stays in its place as a tombstone ("Removed by a
+             *     moderator", as the comment lists now show it) and its replies stay under it. Otherwise it
+             *     was deleted: it goes, and a top-level comment takes its replies with it.
+             */
+            removedByModerator: boolean;
         };
         /** @description A comment search found. */
         CommentResult: {
@@ -3199,7 +3217,7 @@ export interface components {
             olderCursor: string | null;
             /**
              * Format: int64
-             * @description Visible top-level comments on the post.
+             * @description Top-level comments listed on the post, tombstones included.
              */
             total: number;
         };
@@ -4115,17 +4133,17 @@ export interface components {
             /** @enum {string} */
             status: "unavailable";
         };
-        /** @description Something someone did that the caller is told about. */
+        /**
+         * @description Something someone did that the caller is told about, or a moderation decision about their
+         *     report or their content.
+         */
         Notification: {
-            /**
-             * @description Who did it: the author of the post or comment, whoever closed the poll (its author when it
-             *     closed by itself), whoever appointed the recipient, or whoever required the group.
-             */
-            actor: components["schemas"]["UserSummary"];
+            actor: components["schemas"]["UserSummary"] | null;
             /**
              * Format: uuid
              * @description The comment it's about (`comment_mention`, `post_comment`, `comment_reply`,
-             *     `followed_post_comment`); `null` for the others.
+             *     `followed_post_comment`, and a dismissed report of a comment the caller can still read);
+             *     `null` for the others.
              */
             commentId: string | null;
             /**
@@ -4138,23 +4156,23 @@ export interface components {
             createdAt: string;
             /**
              * @description Plain text from the comment (comment kinds) or the post (a poll's is its question), as it
-             *     is now: at most 140 characters, never Markdown or HTML. `null` when there's no text, and
-             *     for a notification about the group itself.
+             *     is now: at most 140 characters, never Markdown or HTML. `null` when there's no text, for
+             *     a notification about the group itself, and for the moderation kinds unless it links to
+             *     the content.
              * @example Thanks @Ada Lovelace for the notes!
              */
             excerpt: string | null;
-            /**
-             * @description The group of the post it's about, or the group it's about (`group_admin_appointed`,
-             *     `required_group_added`).
-             */
-            group: components["schemas"]["GroupRef"];
+            group: components["schemas"]["GroupRef"] | null;
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["NotificationKind"];
+            moderation: components["schemas"]["NotificationModeration"] | null;
             /**
              * Format: uuid
              * @description The post it's about; `null` for a notification about the group itself
-             *     (`group_admin_appointed`, `required_group_added`), which leads to the group.
+             *     (`group_admin_appointed`, `required_group_added`), which leads to the group. For
+             *     `report_resolved`, set only when the report was dismissed and the caller can still read
+             *     what they reported; `null` for `content_removed`, which leads nowhere.
              */
             postId: string | null;
             /**
@@ -4173,7 +4191,20 @@ export interface components {
          * @description What a notification is about.
          * @enum {string}
          */
-        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment" | "group_admin_appointed" | "required_group_added";
+        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed" | "followed_post_comment" | "group_admin_appointed" | "required_group_added" | "report_resolved" | "content_removed";
+        /** @description What a moderation notification (`report_resolved`, `content_removed`) is about. */
+        NotificationModeration: {
+            /**
+             * @description The content was gone already when the moderator decided (its author had deleted it, or it
+             *     went with its post, thread or conversation), so the removal removed nothing. Only ever
+             *     `true` on a `report_resolved` whose outcome is `removed`.
+             */
+            contentGone: boolean;
+            /** @description What was reported: a post, a comment or a chat message. */
+            contentKind: components["schemas"]["ReportedContentKind"];
+            /** @description What the moderator decided; always `removed` for `content_removed`. */
+            outcome: components["schemas"]["CaseOutcome"];
+        };
         /** @description A page of the caller's notifications. */
         NotificationsPage: {
             /** @description Newest first. */

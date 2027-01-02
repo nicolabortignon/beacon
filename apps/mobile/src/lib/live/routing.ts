@@ -247,11 +247,12 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
 
     client.on('comment.updated', ({ commentId, postId }) => commentsChanged(postId, { commentId, parentId: undefined, mine: false })),
 
-    client.on('comment.deleted', ({ commentId, postId, commentCount }) => {
+    client.on('comment.deleted', ({ commentId, postId, commentCount, removedByModerator }) => {
       setCommentCount(postId, commentCount);
       // The reader's own deletion, here: it takes the comment away and counts it itself.
       if (changes.has(localChangeKeys.deletingComment(commentId))) return;
-      signals.emit({ type: 'comment-deleted', postId, commentId });
+      // A moderator's removal leaves the comment's tombstone, with its replies (Eltanin).
+      signals.emit({ type: 'comment-deleted', postId, commentId, removedByModerator: removedByModerator === true });
     }),
 
     client.on('reactions.changed', ({ postId, commentId, counts, total }) => setReactions(postId, commentId, counts, total)),

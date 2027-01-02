@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::ApiError;
-use crate::policy::{self, Actor, GroupFacts};
+use crate::policy::{self, Actor, GroupFacts, sql_comment_listed};
 use crate::users::User;
 
 /// Beacon's reaction set, in display order. Each person has at most one reaction on a post or
@@ -261,11 +261,24 @@ pub(crate) async fn load_posts<'e>(
         .collect()
 }
 
-/// The visible comment `id`, with its post and what the rules need to know about `viewer`.
+/// The visible comment `id`, with its post and what the rules need to know about `viewer`: an
+/// undeleted comment whose thread shows (a reply under a tombstone is as visible as any), on an
+/// undeleted post.
 pub(crate) async fn load_comment<'e>(
     db: impl PgExecutor<'e>,
     id: Uuid,
     viewer: &User,
+) -> Result<Option<CommentTarget>, ApiError> {
+    load_listed(db, id, viewer, false).await
+}
+
+/// The comment `id` as [`load_comment`] finds it, or with `tombstones` also a tombstone (a
+/// comment a moderator removed, which keeps its place and its replies).
+async fn load_listed<'e>(
+    db: impl PgExecutor<'e>,
+    id: Uuid,
+    viewer: &User,
+    tombstones: bool,
 ) -> Result<Option<CommentTarget>, ApiError> {
     let row: Option<CommentTargetRow> = sqlx::query_as(concat!(
         "select c.id, c.author_id, c.body, ",
@@ -273,11 +286,13 @@ pub(crate) async fn load_comment<'e>(
         " from comments c left join comments pc on pc.id = c.parent_id \
          join posts p on p.id = c.post_id ",
         post_target_joins!(),
-        "where c.id = $2 and c.deleted_at is null and pc.deleted_at is null \
-           and p.deleted_at is null"
+        "where c.id = $2 and (c.deleted_at is null or ($3 and c.removed_by_moderator)) and ",
+        sql_comment_listed!("pc"),
+        " and p.deleted_at is null"
     ))
     .bind(viewer.id)
     .bind(id)
+    .bind(tombstones)
     .fetch_optional(db)
     .await?;
     row.map(|row| {
@@ -307,6 +322,21 @@ pub(crate) async fn readable_post<'e>(
         .ok_or(ApiError::NotFound)?;
     post.readable()?;
     Ok(post)
+}
+
+/// The comment at path `id` whose replies the caller may read, a tombstone included (its
+/// replies stay listed under it); otherwise `not_found`. Only for listing replies: nothing else
+/// may be done with a tombstone.
+pub(crate) async fn readable_thread<'e>(
+    db: impl PgExecutor<'e>,
+    id: &str,
+    viewer: &User,
+) -> Result<CommentTarget, ApiError> {
+    let comment = load_listed(db, parse_id(id)?, viewer, true)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    comment.post.readable()?;
+    Ok(comment)
 }
 
 /// The comment at path `id` if the caller may read it; otherwise `not_found`.
