@@ -16,7 +16,6 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams} from '@tanstack/react-router';
 import {DocumentTitle} from '../app/DocumentTitle';
-import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageSection} from '../app/PageLayout';
 import {MessageButton} from '../chat/MessageButton';
@@ -29,6 +28,7 @@ import {PersonLink} from '../people/PersonLink';
 import {ReportingLine} from '../people/ReportingLine';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {ProfilePageSkeleton} from '../ui/PageSkeletons';
+import {PersonAvatar} from '../ui/PersonAvatar';
 
 const ROLE_LABELS = {owner: 'Owner', admin: 'Admin'} as const;
 
@@ -128,7 +128,7 @@ function Profile({person}: {person: UserProfile}) {
     <div className={page}>
       <DocumentTitle page={person.displayName} />
       <div className={profileHeader}>
-        <Initials name={person.displayName} id={person.id} size="L" />
+        <PersonAvatar name={person.displayName} id={person.id} photo={person.photo} size="L" />
         <div className={style({flexGrow: 1, minWidth: 0})}>
           <PageHeading styles={heading}>{person.displayName}</PageHeading>
           {roleLine(person) && <p className={subtitle}>{roleLine(person)}</p>}

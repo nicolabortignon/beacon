@@ -29,6 +29,7 @@ export function notificationItem(notification: ListedNotification): Notification
     id: notification.id,
     ...notificationSummary(notification),
     actorId: notification.actor.id,
+    actorPhoto: notification.actor.photo,
     excerpt: notification.excerpt ?? undefined,
     createdAt: notification.createdAt,
     isUnread: notification.readAt === null,

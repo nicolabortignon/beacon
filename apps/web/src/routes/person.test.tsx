@@ -4,7 +4,7 @@ import type {User} from '@beacon/core';
 import {reportingTrail} from '../people/ReportingLine';
 import {directFixture, messagesPageFixture} from '../test/chatFixtures';
 import {admin, member, owner, profileOf} from '../test/fixtures';
-import {json, type MockHandler, problem} from '../test/mockApi';
+import {json, type MockHandler, personPhoto, problem, withPhoto} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 const profiles = {
@@ -78,6 +78,24 @@ describe('person page', () => {
     expect(bio?.textContent).toBe('Runs operations.\nAsk me about the office move.');
     expect(screen.getByText('Owner')).toBeDefined();
     expect(screen.getByText('she/her')).toBeDefined();
+  });
+
+  it('shows their photo, large, and their manager’s and reports’ photos small', async () => {
+    renderApp(`/people/${owner.id}`, {
+      routes: {
+        'GET /api/v1/users/:id': () =>
+          json(profileOf(withPhoto(owner, 1), {reports: [withPhoto(admin, 2), member]}))
+      }
+    });
+
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Maya Lindqvist'});
+    const header = heading.closest('div')?.parentElement as HTMLElement;
+    expect(header.querySelector('img')?.getAttribute('src')).toBe(personPhoto(1).large);
+    const reports = screen.getByRole('heading', {level: 3, name: 'Direct reports (2)'});
+    const images = reports.parentElement?.querySelectorAll('img') ?? [];
+    expect(Array.from(images).map(image => image.getAttribute('src'))).toEqual([
+      personPhoto(2).thumb
+    ]);
   });
 
   it('links to their manager and their direct reports', async () => {

@@ -23,7 +23,6 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useRef, useState} from 'react';
-import {Initials} from '../app/Initials';
 import {PageSection} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
 import {
@@ -39,6 +38,7 @@ import {roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
 import {metadata} from '../posts/RelativeTime';
+import {PersonAvatar} from '../ui/PersonAvatar';
 import {AddMembersButton} from './AddMembersDialog';
 
 /** Typing pauses this long before members are searched. */
@@ -162,7 +162,7 @@ function RequestRow({
   });
   return (
     <li className={row}>
-      <Initials name={name} id={request.user.id} />
+      <PersonAvatar name={name} id={request.user.id} photo={request.user.photo} />
       <div className={who}>
         <Link href={personHref(request.user.id)} isStandalone isQuiet>
           {name}
@@ -340,7 +340,7 @@ function MemberRow({
 
   return (
     <li className={row}>
-      <Initials name={name} id={member.user.id} />
+      <PersonAvatar name={name} id={member.user.id} photo={member.user.photo} />
       <div className={who}>
         <Link href={personHref(member.user.id)} isStandalone isQuiet>
           {isMe ? `${name} (you)` : name}
