@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.76] - 2027-01-02
+
 Groups say who can see them: secret and closed groups' descriptions now include the organisation's owners and admins (Peacock, part 1 of 4).
 
 ### Changed
