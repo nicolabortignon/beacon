@@ -424,6 +424,100 @@ async fn a_posts_counts_and_faces_come_from_one_moment(db: PgPool) {
     assert_eq!(face_ids(&after["recentlySeenBy"]), ids_of(&[&bea, &ada]));
 }
 
+/// Sends `call` while `comments` is held, so that an answer reading engagement stops after the
+/// reaction counts and before the faces; meanwhile `by` reacts to `post` and sees it, `seconds`
+/// after the others. The answer, which must be 200.
+async fn answered_while_someone_reacts(
+    app: &TestApp,
+    call: Call,
+    post: &Value,
+    by: &Person,
+    seconds: i32,
+) -> Value {
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query("lock table comments in access exclusive mode")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let answering = send_in_background(app, call);
+    until_waiting_for_locks(app, 1).await;
+    sqlx::query("insert into post_reactions (post_id, user_id, reaction) values ($1, $2, 'love')")
+        .bind(id_of(post))
+        .bind(by.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    saw(app, by, post, seconds).await;
+    held.rollback().await.unwrap();
+    let (status, answer) = answering.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    answer
+}
+
+/// Editing, pinning and unpinning answer with the post read once the write has committed, in one
+/// snapshot: read inside the write's own transaction (read committed), each statement saw
+/// whatever had committed by then, so a reaction landing between the counts and the faces showed
+/// up in the faces only.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn edit_and_pin_answers_read_counts_and_faces_at_one_moment(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bea = app.person("Bea", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let dee = app.person("Dee", "member").await;
+    let company = app.company_group(&owner).await;
+    // The owner wrote it, so they see who has seen it, and may pin it.
+    let post = app.write(&owner, &company, "Hello").await;
+    let uri = post_uri(&post, "");
+    react(&app, &ada, &uri, "like").await;
+    saw(&app, &ada, &post, 1).await;
+
+    let edit = owner.patch(&uri, json!({"body": "Hello, edited"}));
+    let edited = answered_while_someone_reacts(&app, edit, &post, &bea, 2).await;
+    assert_eq!(edited["body"], "Hello, edited", "{edited}");
+    let pinned =
+        answered_while_someone_reacts(&app, owner.post(&post_uri(&post, "/pin")), &post, &cy, 3)
+            .await;
+    assert_eq!(pinned["pinned"], true, "{pinned}");
+    let unpinned =
+        answered_while_someone_reacts(&app, owner.delete(&post_uri(&post, "/pin")), &post, &dee, 4)
+            .await;
+    assert_eq!(unpinned["pinned"], false, "{unpinned}");
+
+    // Each answer's faces agree with its counts: whoever reacted meanwhile came after both.
+    let engagement = |answer: &Value| {
+        json!({
+            "total": answer["reactions"]["total"],
+            "recent": face_ids(&answer["reactions"]["recent"]),
+            "seenCount": answer["seenCount"],
+            "recentlySeenBy": face_ids(&answer["recentlySeenBy"]),
+        })
+    };
+    let before = |people: &[&Person]| {
+        json!({
+            "total": people.len(),
+            "recent": ids_of(people),
+            "seenCount": people.len(),
+            "recentlySeenBy": ids_of(people),
+        })
+    };
+    assert_eq!(
+        [
+            engagement(&edited),
+            engagement(&pinned),
+            engagement(&unpinned)
+        ],
+        [
+            before(&[&ada]),
+            before(&[&bea, &ada]),
+            before(&[&cy, &bea, &ada])
+        ],
+        "edited, pinned, unpinned"
+    );
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn comments_and_their_reaction_answers_have_no_faces(db: PgPool) {

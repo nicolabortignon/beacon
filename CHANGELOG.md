@@ -7,6 +7,17 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.73] - 2027-01-02
+
+Removing sample data right after adding it no longer sometimes takes minutes, editing or pinning a post answers with faces that match its counts, and the pages of invite and reset links keep their address out of `Referer`.
+
+### Fixed
+- Removing sample data straight after adding it no longer sometimes takes minutes: adding brings the database's statistics up to date for what it added (under half a second at 3,000 people), and removing no longer depends on them.
+- The post that editing, pinning or unpinning answers with has its reaction and "Seen by" counts and faces read at one moment too, as everywhere else since 0.0.69.
+
+### Security
+- The pages of invite and password reset links send `Referrer-Policy: no-referrer`, so the requests they make (scripts, fonts, API calls) no longer carry the link, token and all, in `Referer`, where a reverse proxy's access log would record it. Every other page keeps `strict-origin-when-cross-origin`.
+
 ## [0.0.72] - 2027-01-02
 
 Add people to a group chat in the mobile app, and choose whether they can read its history (Bellatrix, part 9 of 9).

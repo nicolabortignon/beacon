@@ -116,6 +116,57 @@ async fn the_web_app_and_the_api_have_their_own_content_security_policies() {
     }
 }
 
+/// Invite and password reset links carry their token in the path. Under the global policy every
+/// request their page makes (its scripts and fonts, `/api/v1/auth/session`, the preview) would
+/// send that address as `Referer`, which reverse proxies' usual log formats record, so those
+/// pages send no referrer at all. Everything else keeps the global policy.
+#[tokio::test]
+async fn invite_and_reset_pages_send_no_referrer() {
+    let web_app = built_web_app();
+    let with_web_app = || app(AppState::new("test", web_app.path()));
+
+    for uri in [
+        "/invite/9f8e7d6c",
+        "/reset/4b3a2918",
+        // The web app's routes ignore case.
+        "/Reset/4b3a2918",
+        "/INVITE/9f8e7d6c?from=email",
+    ] {
+        let response = send(with_web_app(), get_from(uri, "192.0.2.7", false)).await;
+        assert_eq!(response.status(), 200, "{uri}");
+        assert_eq!(
+            header(&response, "referrer-policy"),
+            Some("no-referrer"),
+            "{uri}"
+        );
+    }
+    for uri in [
+        "/",
+        "/groups/123",
+        "/invite",
+        "/invites/9f8e7d6c",
+        "/resets/4b3a2918",
+        "/admin/reset/4b3a2918",
+        "/assets/gone.js",
+        "/api/v1/invites/9f8e7d6c/preview",
+        "/api/v1/password-resets/4b3a2918/preview",
+    ] {
+        let response = send(with_web_app(), get_from(uri, "192.0.2.7", false)).await;
+        assert_eq!(
+            header(&response, "referrer-policy"),
+            Some("strict-origin-when-cross-origin"),
+            "{uri}"
+        );
+    }
+    let no_web_app = send(
+        app(AppState::for_tests()),
+        get_from("/reset/4b3a2918", "192.0.2.7", false),
+    )
+    .await;
+    assert_eq!(no_web_app.status(), 503);
+    assert_eq!(header(&no_web_app, "referrer-policy"), Some("no-referrer"));
+}
+
 /// HSTS binds every port of the host name for as long as it says, so Beacon sends it only when
 /// it's been asked to (`BEACON_HSTS_MAX_AGE`), and only on requests it takes to be HTTPS.
 #[tokio::test]
