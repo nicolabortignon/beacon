@@ -155,3 +155,51 @@ describe('editing', () => {
     expect(onEditLast).toHaveBeenCalledOnce();
   });
 });
+
+describe('focus once a reply or an edit is over', () => {
+  // The bars' buttons go with the mode they end: focus goes back to the field, not the page.
+
+  it('goes to the field after "Cancel reply"', async () => {
+    const {user, rerender} = renderComposer({replyingTo, onCancelReply: vi.fn()});
+    await user.click(screen.getByRole('button', {name: 'Cancel reply'}));
+
+    rerender({replyingTo: null, onCancelReply: vi.fn()});
+
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('goes to the field after Cancel', async () => {
+    const editing = {key: 'm2', text: 'Lunch at noon?'};
+    const {user, rerender} = renderComposer({editing, onSaveEdit: vi.fn(), onCancelEdit: vi.fn()});
+    await user.click(screen.getByRole('button', {name: 'Cancel'}));
+
+    rerender({editing: null, onSaveEdit: vi.fn(), onCancelEdit: vi.fn()});
+
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('goes to the field once Save is done', async () => {
+    const editing = {key: 'm2', text: 'Lunch at noon?'};
+    const props = {onSaveEdit: vi.fn(), onCancelEdit: vi.fn()};
+    const {user, rerender} = renderComposer({editing, ...props});
+    await user.type(field(), '!');
+    await user.click(screen.getByRole('button', {name: 'Save'}));
+    rerender({editing: {...editing, isSaving: true}, ...props});
+
+    rerender({editing: null, ...props});
+
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('stays where it is when the reader has gone elsewhere', async () => {
+    const {rerender} = renderComposer({replyingTo, onCancelReply: vi.fn()});
+    const elsewhere = document.createElement('button');
+    document.body.append(elsewhere);
+    elsewhere.focus();
+
+    rerender({replyingTo: null, onCancelReply: vi.fn()});
+
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+  });
+});

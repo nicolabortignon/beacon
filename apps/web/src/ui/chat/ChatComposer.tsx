@@ -200,7 +200,8 @@ const helper = style({
  *   says the wait again through the shared announcer; Send keeps focus in the field. Pasting files
  *   with no text attaches them. Keyboard order: the tray, the attach button, the field, Send. A
  *   reply or an edit starting puts focus in the field, which its bar describes; Escape cancels
- *   it; the Up arrow in an empty field edits the reader's last message (`onEditLast`).
+ *   it; ending it with its bar's buttons ("Cancel reply", Cancel, Save) puts focus back in the
+ *   field; the Up arrow in an empty field edits the reader's last message (`onEditLast`).
  * - Exit: an S2 `TextArea` with a maximum height (or `maxRows`).
  */
 
@@ -275,11 +276,23 @@ export function ChatComposer({
     .filter(Boolean)
     .join(' ');
 
-  // A reply or an edit starting takes the reader to the field, with the caret at the end.
+  // A reply or an edit starting takes the reader to the field, with the caret at the end. One
+  // ending with its bar's own button ("Cancel reply", Cancel, or Save once saved) takes that
+  // button away, so focus goes back to the field too, rather than to the page; a reader who has
+  // gone elsewhere meanwhile stays there.
   const modeKey = isEditing ? `edit:${editing.key}` : isReplying ? `reply:${replyingTo.messageId}` : null;
+  const root = useRef<HTMLDivElement>(null);
+  const hadMode = useRef(false);
   useEffect(() => {
     const element = area.current;
-    if (modeKey === null || !element) return;
+    if (!element) return;
+    if (modeKey === null) {
+      if (!hadMode.current) return;
+      hadMode.current = false;
+      const active = document.activeElement;
+      const isLost = active === null || active === document.body;
+      if (!isLost && !root.current?.contains(active)) return;
+    } else hadMode.current = true;
     element.focus();
     element.setSelectionRange(element.value.length, element.value.length);
   }, [modeKey]);
@@ -353,7 +366,7 @@ export function ChatComposer({
   }
 
   return (
-    <div className={composer}>
+    <div ref={root} className={composer}>
       {isEditing && (
         <div className={modeBar}>
           <p id={modeId} className={`${modeText} ${modeTitle}`}>
