@@ -83,9 +83,11 @@ pub struct Config {
     /// default). Off, the sample-data endpoints answer 404. Meant for staging and demos only.
     pub sample_data: bool,
     /// How long browsers should reach Beacon over HTTPS only, in seconds
-    /// (`BEACON_HSTS_MAX_AGE`): `Strict-Transport-Security` is sent over HTTPS when it's set,
-    /// never otherwise. Off by default, because HSTS binds every port of the host name: set it
-    /// only when Beacon has a host name of its own, start small (300) and raise it later.
+    /// (`BEACON_HSTS_MAX_AGE`): when it's set, `Strict-Transport-Security` is sent on requests
+    /// Beacon takes to be HTTPS (an https `BEACON_PUBLIC_URL`, or a trusted proxy's word), and
+    /// browsers ignore it on any that reach it over plain HTTP. Off by default, because HSTS
+    /// binds every port of the host name: set it only when Beacon has a host name of its own,
+    /// start small (300) and raise it later.
     pub hsts_max_age: Option<u32>,
 }
 

@@ -140,12 +140,15 @@ async fn content_security_policy(request: Request<Body>, next: Next) -> Response
     response
 }
 
-/// Adds `Strict-Transport-Security: max-age=<BEACON_HSTS_MAX_AGE>` when that's set and the
-/// client reached Beacon over HTTPS (`BEACON_PUBLIC_URL` is https, or a trusted reverse proxy
-/// says so). Opt-in, because browsers then upgrade every port of the host name for that long,
-/// other services on the same machine included (RFC 6797 §8.3). Never `includeSubDomains` or
-/// `preload`, which would bind the organisation's other hosts too. Outermost, so every response
-/// gets it, timeouts and panics included.
+/// Adds `Strict-Transport-Security: max-age=<BEACON_HSTS_MAX_AGE>` when that's set and Beacon
+/// takes the request to have come over HTTPS: a trusted reverse proxy says so, or
+/// `BEACON_PUBLIC_URL` is https. An https public URL is trusted without looking at the
+/// connection, so a request straight to the plain-HTTP port (`http://<ip>:8100`) gets the header
+/// too; browsers ignore it over plain HTTP (RFC 6797 §8.1), so that's harmless, and signing in
+/// there fails anyway because the cookie is `Secure`. Opt-in, because browsers upgrade every port
+/// of the host name for that long, other services on the same machine included (RFC 6797 §8.3).
+/// Never `includeSubDomains` or `preload`, which would bind the organisation's other hosts too.
+/// Outermost, so every response gets it, timeouts and panics included.
 pub(super) async fn strict_transport_security(
     State(state): State<AppState>,
     request: Request<Body>,

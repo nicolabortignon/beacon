@@ -117,7 +117,7 @@ async fn the_web_app_and_the_api_have_their_own_content_security_policies() {
 }
 
 /// HSTS binds every port of the host name for as long as it says, so Beacon sends it only when
-/// it's been asked to (`BEACON_HSTS_MAX_AGE`), and only over HTTPS.
+/// it's been asked to (`BEACON_HSTS_MAX_AGE`), and only on requests it takes to be HTTPS.
 #[tokio::test]
 async fn hsts_is_sent_only_when_asked_for_and_reached_over_https() {
     let with = |max_age: Option<u32>, state: AppState| app(state.with_hsts_max_age(max_age));

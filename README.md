@@ -69,7 +69,7 @@ The server won't start without `BEACON_MEDIA_DIR`, where it keeps uploads. The c
 | `BEACON_LOG_FORMAT` | `json` | `json`, or `pretty` for development |
 | `BEACON_GIT_SHA` | `dev` | The commit `/api/health` reports (set when the image is built) |
 | `BEACON_SAMPLE_DATA` | `off` | `on` lets owners add sample data (see below). For staging and demos only; the NAS staging stack turns it on. |
-| `BEACON_HSTS_MAX_AGE` | none | HSTS: seconds (0 to 63072000) browsers should reach Beacon over HTTPS only. `Strict-Transport-Security` is sent only over HTTPS, and only when this is set. HSTS covers every port of the host name, so set it only when Beacon has a host name of its own. Start with `300`, then raise it (a year is `31536000`); `0` tells browsers to forget it. |
+| `BEACON_HSTS_MAX_AGE` | none | HSTS: seconds (0 to 63072000) browsers should reach Beacon over HTTPS only. `Strict-Transport-Security` is sent only when this is set, on requests Beacon takes to be HTTPS (an `https` `BEACON_PUBLIC_URL`, or a trusted proxy's `X-Forwarded-Proto`); a browser reaching the plain-HTTP port directly ignores it there. HSTS covers every port of the host name, so set it only when Beacon has a host name of its own. Start with `300`, then raise it (a year is `31536000`); `0` tells browsers to forget it. |
 
 Blank values count as unset. The server refuses to start with a value it can't use, and says which.
 
