@@ -1,3 +1,4 @@
+import {orgLogo} from '@beacon/core';
 import {initialsHueFor} from '@beacon/tokens';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import type {ReactNode} from 'react';
@@ -36,6 +37,33 @@ describe('AppShell', () => {
     const nav = await screen.findByRole('navigation', {name: 'Main'});
     expect(within(nav).getByRole('link', {name: 'Chat'}).getAttribute('aria-current')).toBe('page');
     expect(within(nav).getByRole('link', {name: 'Home'}).getAttribute('aria-current')).toBeNull();
+  });
+
+  it("shows Beacon's wordmark without a logo, and the organisation's name in titles", async () => {
+    renderApp('/');
+
+    const header = await screen.findByRole('banner');
+    expect(within(header).getByText('Beacon')).toBeDefined();
+    expect(header.querySelector('img')).toBeNull();
+    await waitFor(() => expect(document.title).toBe('Home · Northwind'));
+  });
+
+  it("shows the organisation's logo and name in the header once it has a logo", async () => {
+    const logo = orgLogo('0190a5d2-0000-7000-8000-00000000a001');
+    renderApp('/', {orgName: 'Northwind Trading Company of Leeds', orgLogo: logo});
+
+    const header = await screen.findByRole('banner');
+    // Cut short with an ellipsis when it's long, with the full name still there to read.
+    const name = within(header).getByText('Northwind Trading Company of Leeds');
+    expect(name.getAttribute('title')).toBe('Northwind Trading Company of Leeds');
+    const mark = header.querySelector('img');
+    expect(mark?.getAttribute('src')).toBe(logo.small);
+    expect(mark?.getAttribute('alt')).toBe('');
+    expect(within(header).queryByText('Beacon')).toBeNull();
+    // Search and the account menu are still there.
+    expect(within(header).getByRole('searchbox', {name: 'Search Beacon'})).toBeDefined();
+    expect(within(header).getByRole('button', {name: 'Account'})).toBeDefined();
+    expect(document.title).toBe('Home · Northwind Trading Company of Leeds');
   });
 
   it('has a search field labelled "Search Beacon" in a search landmark', async () => {
