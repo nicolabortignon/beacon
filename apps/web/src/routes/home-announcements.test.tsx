@@ -9,6 +9,7 @@ import {everyone, member, postFixture, postId} from '../test/fixtures';
 import {announcementKeys} from '../lib/announcements';
 import {json, type MockApi, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const PENDING = 'GET /api/v1/announcements/pending';
 const ACKNOWLEDGE = 'POST /api/v1/announcements/:id/acknowledge';
@@ -354,6 +355,36 @@ describe('announcements on the home feed', () => {
 
     const region = await strip();
     expect(within(region).queryByRole('button')).toBeNull();
+  });
+});
+
+describe('announcements beside the home feed', () => {
+  const SIDE = 'Announcements, groups and chats';
+
+  it('keeps pinned ones in the strip only, and moves one beside the feed once acknowledged', async () => {
+    setScreenWidth(1280);
+    const {user} = renderHome([announcementFixture(3)], {
+      routes: {
+        'GET /api/v1/announcements': () =>
+          json({
+            items: [announcementFixture(3), announcementFixture(2)],
+            nextCursor: null,
+            viewerCanPublish: false
+          })
+      }
+    });
+
+    const side = await screen.findByRole('region', {name: SIDE});
+    expect(await within(side).findByRole('row', {name: /^Announcement number 2 /})).toBeDefined();
+    expect(within(side).queryByRole('row', {name: /^Announcement number 3 /})).toBeNull();
+    // The strip is the one region named Announcements; the side column adds none.
+    expect(screen.getAllByRole('region', {name: 'Announcements'})).toHaveLength(1);
+    const region = await strip();
+
+    await user.click(acknowledgeButton(within(region).getByRole('article')));
+
+    expect(await within(side).findByRole('row', {name: /^Announcement number 3 /})).toBeDefined();
+    expect(screen.queryByRole('region', {name: 'Announcements'})).toBeNull();
   });
 });
 

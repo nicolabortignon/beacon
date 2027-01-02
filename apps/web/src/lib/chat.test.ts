@@ -112,6 +112,21 @@ describe('chatApi', () => {
     expect(leave?.method).toBe('DELETE');
     expect(pathOf(leave)).toBe('/api/v1/conversations/c1/members/me');
   });
+
+  it('adds people to a group, sharing its history only when asked', async () => {
+    const requests = answerWith(() => json({items: []}));
+
+    await chatApi.addMembers('c1', {userIds: ['u1', 'u2'], shareHistory: true});
+    await chatApi.addMembers('c1', {userIds: ['u3']});
+
+    const [shared, plain] = requests;
+    expect(shared?.method).toBe('POST');
+    expect(pathOf(shared)).toBe('/api/v1/conversations/c1/members');
+    expect(shared?.headers.get(CLIENT_HEADER)).toBe('web');
+    expect(await shared?.json()).toEqual({userIds: ['u1', 'u2'], shareHistory: true});
+    // Left out, the server shares nothing.
+    expect(await plain?.json()).toEqual({userIds: ['u3']});
+  });
 });
 
 describe('chatApi for a message’s actions', () => {

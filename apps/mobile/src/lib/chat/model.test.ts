@@ -1,15 +1,18 @@
 import type { UserSummary } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
-import { ada, bo, cy, directConversation, groupConversation, me, member, message, messageId, withLastMessage } from '../../test/chatFixtures';
+import { ada, bo, cy, directConversation, file, groupConversation, me, member, message, messageId, photo, withLastMessage } from '../../test/chatFixtures';
 import { createApiClient } from '../api';
 import { createPhotoSource } from '../media/urls';
 import {
   appendMessage,
   conversationAvatar,
+  conversationMenuItems,
   conversationRow,
+  emptyThreadText,
   headerTitleMaxWidth,
   isNewerId,
   lastReadAtOpen,
+  memberDescription,
   mergeNewest,
   messagesWithRemoval,
   messageText,
@@ -116,6 +119,16 @@ describe('conversationRow', () => {
     expect(conversationRow(withLastMessage(groupConversation(), message(1, me, { body: 'Yes' })), me.id).excerpt).toBe('You: Yes');
   });
 
+  it('says what a last message of attachments only is, as the list knows only how many', () => {
+    const only = (author = me, attachments = [photo('m-1')]) => message(1, author, { body: '', attachments });
+    expect(conversationRow(withLastMessage(directConversation(), only()), me.id).excerpt).toBe('You: Attachment');
+    expect(conversationRow(withLastMessage(directConversation(), only(ada)), me.id).excerpt).toBe('Attachment');
+    expect(conversationRow(withLastMessage(groupConversation(), only(bo, [photo('m-1'), photo('m-2'), file('m-3')])), me.id).excerpt).toBe('Bo Diddley: 3 attachments');
+    // Its text comes first when it has some.
+    const captioned = withLastMessage(groupConversation(), message(1, bo, { body: 'The plan', attachments: [file('m-1')] }));
+    expect(conversationRow(captioned, me.id).excerpt).toBe('Bo Diddley: The plan');
+  });
+
   it('has no excerpt without a last message or its text', () => {
     expect(conversationRow(groupConversation(), me.id).excerpt).toBeNull();
     const blank = withLastMessage(groupConversation(), message(1));
@@ -155,6 +168,20 @@ describe('messages for the thread', () => {
       isOwn: false,
     });
     expect(toChatMessage(message(2, me), me.id)).toMatchObject({ isOwn: true, status: 'sent' });
+  });
+
+  it('says what a message’s attachments are', () => {
+    expect(toChatMessage(message(1, ada, { body: '', attachments: [photo('m-1')] }), me.id)).toMatchObject({ text: '', attachmentSummary: 'Photo' });
+    expect(toChatMessage(message(2, ada, { body: 'Both', attachments: [photo('m-1'), file('m-2')] }), me.id)).toMatchObject({
+      text: 'Both',
+      attachmentSummary: '2 attachments',
+    });
+    expect(toChatMessage(message(3), me.id)).not.toHaveProperty('attachmentSummary');
+  });
+
+  it('shows the outbox’s attachments with its message while it goes', () => {
+    const [pending] = threadMessages([], [{ localId: 'local-1', body: '', attachments: [file('m-1'), file('m-2')], createdAt: '2027-01-01T11:00:00Z', status: 'sending' }], me);
+    expect(pending).toMatchObject({ id: 'local-1', text: '', attachmentSummary: '2 files', status: 'sending' });
   });
 
   it('gives someone else’s message their photo, for the avatar beside it; the reader’s own have none', () => {
@@ -275,6 +302,15 @@ describe('removed messages', () => {
     expect(removed[2]).toBe(messages[2]);
   });
 
+  it('take their attachments with them', () => {
+    const withPhoto = message(2, ada, { body: 'Look', attachments: [photo('m-1')] });
+    const [removed] = messagesWithRemoval([withPhoto], withPhoto.id, removal);
+    expect(removed).toEqual({ ...withPhoto, body: '', attachments: [], ...removal });
+    expect(toChatMessage(removed!, me.id)).not.toHaveProperty('attachmentSummary');
+    // Even if a tombstone somehow still listed them.
+    expect(toChatMessage({ ...withPhoto, ...removal }, me.id)).not.toHaveProperty('attachmentSummary');
+  });
+
   it('leave the list as it is when the message isn’t there, or was deleted already', () => {
     const messages = [message(1), message(2)];
     expect(messagesWithRemoval(messages, messageId(9), removal)).toBe(messages);
@@ -288,5 +324,56 @@ describe('lastReadAtOpen', () => {
     expect(lastReadAtOpen({ unreadCount: 3, lastReadMessageId: messageId(4) })).toBe(messageId(4));
     expect(lastReadAtOpen({ unreadCount: 0, lastReadMessageId: messageId(4) })).toBeUndefined();
     expect(lastReadAtOpen({ unreadCount: 3, lastReadMessageId: null })).toBeUndefined();
+  });
+});
+
+describe('conversationMenuItems', () => {
+  const admin = { ...groupConversation().viewer, canManageMembers: true };
+
+  it('offers a group’s admins Add people, after People', () => {
+    expect(conversationMenuItems(groupConversation({ viewer: admin }), false)).toEqual(['people', 'add-people', 'leave']);
+  });
+
+  it('doesn’t offer it to members who aren’t admins', () => {
+    expect(conversationMenuItems(groupConversation(), false)).toEqual(['people', 'leave']);
+  });
+
+  it('doesn’t offer it, or leaving, once the reader is no longer in it', () => {
+    expect(conversationMenuItems(groupConversation({ viewer: admin }), true)).toEqual(['people']);
+  });
+
+  it('offers the other person’s profile in a one-to-one, and never Add people', () => {
+    expect(conversationMenuItems(directConversation({ viewer: { ...directConversation().viewer, canManageMembers: true } }), false)).toEqual(['profile']);
+  });
+});
+
+describe('memberDescription', () => {
+  it('says who added someone and what they chose, after the job', () => {
+    expect(memberDescription(member(ada, { history: 'shared', addedBy: bo }), me.id)).toBe('Engineer · R&D · Added by Bo Diddley · Chat history shared');
+    expect(memberDescription(member(bo, { history: 'since_joining', addedBy: me }), me.id)).toBe('Added by you · New messages only');
+  });
+
+  it('says only the choice when who added them isn’t known', () => {
+    expect(memberDescription(member(bo, { history: 'since_joining', addedBy: null }), me.id)).toBe('New messages only');
+  });
+
+  it('is the job alone, or nothing, for people there from the start', () => {
+    expect(memberDescription(member(ada), me.id)).toBe('Engineer · R&D');
+    expect(memberDescription(member(bo), me.id)).toBeNull();
+    expect(memberDescription(member(bo, { history: 'shared', addedBy: ada }), null)).toBe('Added by Ada Lovelace · Chat history shared');
+  });
+});
+
+describe('emptyThreadText', () => {
+  it('asks for the first message', () => {
+    expect(emptyThreadText(groupConversation())).toEqual({ title: 'No messages yet', description: 'Write the first one below.' });
+  });
+
+  it('tells someone added with only new messages what they can read', () => {
+    const joined = groupConversation({ viewer: { ...groupConversation().viewer, history: 'since_joining' } });
+    expect(emptyThreadText(joined)).toEqual({
+      title: 'No messages yet',
+      description: 'You can read messages sent since you joined. Write one below.',
+    });
   });
 });

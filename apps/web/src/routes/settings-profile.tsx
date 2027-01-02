@@ -65,6 +65,7 @@ export function ProfileSettingsPage() {
     <PageLayout
       title="Edit profile"
       description="Colleagues see these details in the directory and on your profile."
+      width="form"
       actions={
         user && (
           <Link href={personHref(user.id)} isStandalone>
@@ -131,7 +132,7 @@ function ProfileForm({user}: {user: User}) {
   return (
     <div
       ref={fields}
-      className={style({display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 560})}>
+      className={style({display: 'flex', flexDirection: 'column', gap: 24})}>
       {failure && (
         <InlineAlert key={failure.id} variant="negative" autoFocus>
           <Content>{`Your profile wasn’t saved. ${failure.message}`}</Content>

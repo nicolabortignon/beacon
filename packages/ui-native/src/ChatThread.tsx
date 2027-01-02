@@ -31,6 +31,7 @@ import { focusRingStyle, useFocusRing } from './focusRing';
 import { ProgressCircle } from './ProgressCircle';
 import { boxShadow } from './shadow';
 import {
+  BUBBLE_MAX_WIDTH_RATIO,
   RETRY_LABEL,
   appendsOwnMessage,
   bubbleColors,
@@ -38,10 +39,12 @@ import {
   initialRowsToRender,
   isNearEnd,
   messageAvatar,
+  messageParts,
   newMessageAnnouncement,
   openingStep,
   shouldLoadOlder,
   showsNewMessages,
+  startLine,
   threadColors,
   threadRows,
   tombstoneColors,
@@ -77,6 +80,15 @@ export interface ChatThreadProps {
    */
   renderBody?: (message: ChatMessage) => ReactNode;
   /**
+   * Draws the attachments of a message that has an `attachmentSummary`, under its bubble (the app's
+   * image grid and file rows). They're their own elements for screen readers, after the message's;
+   * when nothing else of the message shows, `context.label` is its label, for the first of them to
+   * say. Like `renderBody`, keep it the same function: a message's attachments never change. Not
+   * asked for a deleted message. Without it, a message with only attachments says what they are in
+   * its bubble.
+   */
+  renderAttachments?: (message: ChatMessage, context: ChatAttachmentsContext) => ReactNode;
+  /**
    * The reader's last read message, as it was when the conversation opened. The "Unread messages"
    * line goes before the first message after it that someone else sent, and the thread opens with
    * that line near the top. Keep passing this same value while the screen marks messages read, so
@@ -84,10 +96,27 @@ export interface ChatThreadProps {
    * when it's left out, isn't among the loaded messages, or nobody else has written since.
    */
   lastReadMessageId?: string;
+  /**
+   * A first line above the oldest message, once no older ones remain (`hasOlder` false): where the
+   * reader's history starts, as `@beacon/core`'s `threadStartNote` says it. Subdued `meta` text,
+   * centred; it scrolls with the messages but isn't one of them.
+   */
+  startNote?: string;
   style?: StyleProp<ViewStyle>;
 }
 
+/** What `renderAttachments` is told about where a message's attachments go. */
+export interface ChatAttachmentsContext {
+  /**
+   * The message's accessible label ("Ada Lovelace, 14:05: Photo") when nothing else of it shows (it
+   * continues its group and has no text), for the first attachment to say before its own; null
+   * when the message's own element says it.
+   */
+  readonly label: string | null;
+}
+
 const AVATAR_SIZE = 32;
+const BUBBLE_MAX_WIDTH = `${BUBBLE_MAX_WIDTH_RATIO * 100}%` as const;
 /** A tombstone's dashed outline, in points. */
 const TOMBSTONE_BORDER = 1;
 
@@ -113,10 +142,17 @@ const UnreadLineLayout = createContext<((y: number) => void) | null>(null);
  * and "Removed by a moderator" (or "This message was deleted" for its author's own deletion), which
  * is also what screen readers hear after its author and time. It takes no actions.
  *
+ * A message's attachments go under its bubble, drawn by `renderAttachments` (the app's image grid
+ * and file rows), each image and file an element of its own after the message's; a message with
+ * only attachments has no bubble.
+ *
  * With `lastReadMessageId`, an "Unread messages" line (a header for screen readers) marks where the
  * unread messages start, and the thread opens with it 12 points below the top of the view, or at the
  * latest message when everything from the line down fits. After that it follows the latest message
  * as usual.
+ *
+ * With `startNote`, a first line sits above the oldest message once there are no older ones: text
+ * in the list's header rather than a row, so screen readers reach it before the first message.
  */
 export function ChatThread({
   messages,
@@ -127,7 +163,9 @@ export function ChatThread({
   hasOlder = true,
   isLoadingOlder = false,
   renderBody,
+  renderAttachments,
   lastReadMessageId,
+  startNote,
   style,
 }: ChatThreadProps) {
   const theme = useTheme();
@@ -140,6 +178,7 @@ export function ChatThread({
   const rows = useMemo(() => threadRows(messages, today, firstUnreadId), [messages, today, firstUnreadId]);
   const unreadIndex = useMemo(() => rows.findIndex((row) => row.kind === 'unread'), [rows]);
   const typing = typingText(typingNames);
+  const firstLine = startLine(startNote, hasOlder);
 
   const list = useRef<FlatList<ChatThreadRow>>(null);
   // Whether the thread keeps the latest message in view as messages arrive or the keyboard opens.
@@ -269,9 +308,10 @@ export function ChatThread({
           failed={item.receipt?.failed ?? false}
           onRetry={onRetry}
           renderBody={renderBody}
+          renderAttachments={renderAttachments}
         />
       ),
-    [onRetry, renderBody],
+    [onRetry, renderBody, renderAttachments],
   );
 
   return (
@@ -287,6 +327,13 @@ export function ChatThread({
           initialNumToRender={initialRows}
           // A short conversation sits at the bottom, next to the composer.
           contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingBottom: spacing[200] }}
+          ListHeaderComponent={
+            firstLine !== null ? (
+              <Text variant="meta" tone="subdued" style={{ textAlign: 'center', paddingHorizontal: spacing[300], paddingTop: spacing[400] }}>
+                {firstLine}
+              </Text>
+            ) : undefined
+          }
           ListFooterComponent={
             typing !== null ? (
               // Visible, and readable when someone moves to it, but not announced: it changes too often.
@@ -392,6 +439,7 @@ interface MessageRowProps {
   failed: boolean;
   onRetry?: (messageId: string) => void;
   renderBody?: (message: ChatMessage) => ReactNode;
+  renderAttachments?: (message: ChatMessage, context: ChatAttachmentsContext) => ReactNode;
 }
 
 /**
@@ -399,47 +447,87 @@ interface MessageRowProps {
  * receipt follows it; "Try again" is its own button. A deleted message draws its tombstone where the
  * bubble was: the same shape and padding, with a dashed 1pt outline and no fill, and its words in
  * Geist Mono `meta`. It's never pressable: no long-press actions, no body renderer, no receipt.
+ *
+ * Attachments go under the bubble, in line with it, outside the message's element so each image and
+ * file is one of its own; a message with only attachments has no bubble (see `messageParts`), and
+ * when it continues its group the first attachment carries its label.
  */
-const MessageRow = memo(function MessageRow({ message, groupStart, time, label, tombstone, receipt, failed, onRetry, renderBody }: MessageRowProps) {
+const MessageRow = memo(function MessageRow({
+  message,
+  groupStart,
+  time,
+  label,
+  tombstone,
+  receipt,
+  failed,
+  onRetry,
+  renderBody,
+  renderAttachments,
+}: MessageRowProps) {
   const theme = useTheme();
   const { colors, spacing, cornerRadius } = theme;
   const bubble = bubbleColors(colors, message.isOwn);
   const thread = threadColors(colors);
   const { isOwn } = message;
+  const parts = messageParts(message, { groupStart, canDrawAttachments: renderAttachments !== undefined });
+  // With nothing to draw in it, the bubble says what the attachments are (the thread can't draw them).
+  const fallbackText = message.text.trim() === '' && !parts.attachments ? (message.attachmentSummary ?? '') : '';
+  const attachments = parts.attachments ? renderAttachments?.(message, { label: parts.labelOnAttachments ? label : null }) : null;
 
   return (
     // Groups are set apart; bubbles within a group stack tightly.
     <View style={{ paddingHorizontal: spacing[300], paddingTop: groupStart ? spacing[300] : spacing[50] }}>
-      <View accessible accessibilityLabel={label} style={{ flexDirection: 'row', justifyContent: isOwn ? 'flex-end' : 'flex-start', gap: spacing[100] }}>
-        {isOwn ? null : groupStart ? <Avatar {...messageAvatar(message)} size={AVATAR_SIZE} /> : <View style={{ width: AVATAR_SIZE }} />}
-        <View style={{ flexShrink: 1, maxWidth: '80%', alignItems: isOwn ? 'flex-end' : 'flex-start', gap: spacing[50] }}>
-          {groupStart ? (
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing[100] }}>
-              {isOwn ? null : (
-                <Text variant="titleSm" numberOfLines={1} style={{ flexShrink: 1 }}>
-                  {message.authorName}
-                </Text>
-              )}
-              <Text variant="meta">{time}</Text>
-            </View>
-          ) : null}
-          {tombstone !== null ? (
-            <Tombstone text={tombstone} />
-          ) : (
-            <View
-              style={{
-                backgroundColor: bubble.background,
-                borderRadius: cornerRadius.large,
-                borderCurve: 'continuous',
-                paddingHorizontal: spacing[200],
-                paddingVertical: spacing[100],
-              }}
-            >
-              {renderBody !== undefined ? renderBody(message) : <Text style={{ color: bubble.text }}>{message.text}</Text>}
-            </View>
-          )}
+      {groupStart || parts.bubble ? (
+        <View accessible accessibilityLabel={label} style={{ flexDirection: 'row', justifyContent: isOwn ? 'flex-end' : 'flex-start', gap: spacing[100] }}>
+          {isOwn ? null : groupStart ? <Avatar {...messageAvatar(message)} size={AVATAR_SIZE} /> : <View style={{ width: AVATAR_SIZE }} />}
+          <View style={{ flexShrink: 1, maxWidth: BUBBLE_MAX_WIDTH, alignItems: isOwn ? 'flex-end' : 'flex-start', gap: spacing[50] }}>
+            {groupStart ? (
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing[100] }}>
+                {isOwn ? null : (
+                  <Text variant="titleSm" numberOfLines={1} style={{ flexShrink: 1 }}>
+                    {message.authorName}
+                  </Text>
+                )}
+                <Text variant="meta">{time}</Text>
+              </View>
+            ) : null}
+            {tombstone !== null ? (
+              <Tombstone text={tombstone} />
+            ) : parts.bubble ? (
+              <View
+                style={{
+                  backgroundColor: bubble.background,
+                  borderRadius: cornerRadius.large,
+                  borderCurve: 'continuous',
+                  paddingHorizontal: spacing[200],
+                  paddingVertical: spacing[100],
+                }}
+              >
+                {fallbackText !== '' ? (
+                  <Text style={{ color: bubble.text }}>{fallbackText}</Text>
+                ) : renderBody !== undefined ? (
+                  renderBody(message)
+                ) : (
+                  <Text style={{ color: bubble.text }}>{message.text}</Text>
+                )}
+              </View>
+            ) : null}
+          </View>
         </View>
-      </View>
+      ) : null}
+      {attachments !== null && attachments !== undefined ? (
+        // In line with the bubble: past the avatar's column for someone else's, at the end for your own.
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: isOwn ? 'flex-end' : 'flex-start',
+            paddingLeft: isOwn ? 0 : AVATAR_SIZE + spacing[100],
+            paddingTop: groupStart || parts.bubble ? spacing[50] : 0,
+          }}
+        >
+          {attachments}
+        </View>
+      ) : null}
       {receipt !== null ? (
         <View
           style={{

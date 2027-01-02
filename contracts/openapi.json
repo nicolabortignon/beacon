@@ -1952,6 +1952,161 @@
         ]
       }
     },
+    "/api/v1/admin/people/{id}/password-reset": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create a password reset link",
+        "description": "A link for someone to set a new password with, valid for a day and for one use, for the caller\nto share (Beacon doesn't send email yet). Their current password keeps working until they use\nit; using it signs them out everywhere. Any earlier unused link for them stops working.\nOwners create links for anyone, admins for members; nobody for themselves (they change their\npassword instead), and only for active people. The link stops working if its creator could no\nlonger create it (demoted or deactivated). Limited to 60 changes to people a minute per person.",
+        "operationId": "createPasswordResetLink",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The link, shown once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordResetLink"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not allowed, yourself, someone who isn't active, or a sample person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke a password reset link",
+        "description": "Stops the pending reset link for someone working, before it's used: for a link shared with\nthe wrong person, or no longer needed. Who may revoke one is who may create one. Revoking when\nthere's no pending link changes nothing. Limited, when it revokes one, to 60 changes to people\na minute per person.",
+        "operationId": "revokePasswordResetLink",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No pending link any more."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not allowed, yourself, someone who isn't active, or a sample person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/people/{id}/reactivate": {
       "post": {
         "tags": [
@@ -2040,7 +2195,7 @@
           "admin"
         ],
         "summary": "Change someone's role",
-        "description": "Moves an active person between member, admin and owner. Owners and admins move people\nbetween member and admin; only owners make someone an owner or change an owner's role; the\norganisation always keeps an active owner. Their role in the company group follows. Setting\nthe role they have changes nothing.",
+        "description": "Moves an active person between member, admin and owner. Owners and admins move people\nbetween member and admin; only owners make someone an owner or change an owner's role; the\norganisation always keeps an active owner. Their role in the company group follows, and the\ninvites and password reset links the change puts beyond their sender's authority stop working.\nSetting the role they have changes nothing.",
         "operationId": "changeOrgRole",
         "parameters": [
           {
@@ -4302,7 +4457,7 @@
           "chat"
         ],
         "summary": "Add people to a group conversation",
-        "description": "Adds active people to a group conversation, as members. For its admins. Those already in it\nare skipped. Newcomers see the messages sent from now on, not the ones before. Each newcomer\ngets `conversation.membership.changed`, and the members `conversation.updated`. Shares the\nlimit on editing: 30 a minute per person.",
+        "description": "Adds active people to a group conversation, as members. For its admins. Those already in it\nare skipped, and keep what they can read. Newcomers see the messages sent from now on, not the\nones before, unless `shareHistory` is `true`: then they can read the chat's history too, as\nfar back as the caller can, arriving already read. Everyone sees the choice, and who made it,\nin each newcomer's `history` and `addedBy`. Nothing from before is sent to them live: they\nload it in pages. Each newcomer gets `conversation.membership.changed`, and the members\n`conversation.updated`. Shares the limit on editing: 30 a minute per person.",
         "operationId": "addConversationMembers",
         "parameters": [
           {
@@ -4368,7 +4523,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all.",
+            "description": "`validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all; `shareHistory` not a boolean.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4609,7 +4764,7 @@
           "chat"
         ],
         "summary": "A conversation's messages",
-        "description": "The messages of one of the caller's conversations that they can see (those sent since they\njoined): the newest page first, oldest first within each page. `olderCursor` loads the page\nbefore.",
+        "description": "The messages of one of the caller's conversations that they can see (those sent since they\njoined, or since where the history shared with them starts): the newest page first, oldest\nfirst within each page. `olderCursor` loads the page before.",
         "operationId": "listConversationMessages",
         "parameters": [
           {
@@ -4824,7 +4979,7 @@
           "chat"
         ],
         "summary": "Delete a message",
-        "description": "Deletes one of the caller's own messages for everyone, at any time while they can see it.\nIts text, quote, reactions and attachments are erased (the attachments stop loading at once,\nand their files are purged within the hour), and it stays in its place as a tombstone: its\nauthor and time, shown as \"This message was deleted\". Nobody else can delete it: not a group's\nadmins, nor any organisation role. Deleting it again changes nothing. The members whose history\nincludes it get `message.deleted`. Edits and deletions share the limit on editing: 30 a minute\nper person.",
+        "description": "Deletes one of the caller's own messages for everyone, at any time while they can see it.\nIts text, quote, reactions and attachments are erased (the attachments stop loading at once,\nand their files are purged within the hour), and it stays in its place as a tombstone: its\nauthor and time, shown as \"This message was deleted\". One a moderator removed is erased the\nsame way and stays \"Removed by a moderator\" (moderators keep the snapshots reports took).\nNobody else can delete it: not a group's admins, nor any organisation role. Deleting it again\nchanges nothing. The members whose history includes it get `message.deleted`, unless a\nmoderator removed it: they already see it removed. Edits and deletions share the limit on\nediting: 30 a minute per person.",
         "operationId": "deleteMessage",
         "parameters": [
           {
@@ -8090,6 +8245,86 @@
         ]
       }
     },
+    "/api/v1/me/password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change your password",
+        "description": "Sets a new password, given the current one. Every other session of yours ends (their realtime\nsockets close with `4001`, and they're answered `401 password_changed`), and so does any\npassword reset link issued by or for you. This session goes on with a new token: web clients get a\nnew session cookie, mobile clients the new token in the answer.\n\nThe current password is checked on every attempt: a wrong one is `422 validation_failed` on\n`currentPassword`, listed with anything wrong with the new one. Failed attempts (a wrong\ncurrent password) are limited to 10 in 15 minutes per session, 50 per person for sessions that\nhave failed, and 10 a minute per address.",
+        "operationId": "changeMyPassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangePasswordResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` or `password_changed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a cookie request without `X-Beacon-Client: web`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` (the current password is wrong, or the request is malformed) or `weak_password` (only the new password is refused).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/preferences": {
       "get": {
         "tags": [
@@ -8317,7 +8552,7 @@
           "sessions"
         ],
         "summary": "Sign out other devices",
-        "description": "Ends every session of the caller's except the one making the request. Their realtime sockets\nclose with `4001`.",
+        "description": "Ends every session of the caller's except the one making the request. Their realtime sockets\nclose with `4001`. Password reset links issued by or for the caller stop working too.",
         "operationId": "revokeMyOtherSessions",
         "responses": {
           "200": {
@@ -9253,6 +9488,132 @@
           },
           "404": {
             "description": "`not_found`: not the current logo, or no such size.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/password-resets/{token}/complete": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Set a new password with a reset link",
+        "description": "Sets the person's password, signs them out everywhere (their realtime sockets close with\n`4001`, and their devices are answered `401 password_changed`), and signs them in here: web\nclients get the session cookie, mobile clients a token. The link works once. Limited to 10\nattempts a minute per address and per link.",
+        "operationId": "completePasswordReset",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token from the reset link.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletePasswordResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The password was set, and the person is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`reset_link_invalid`: unknown, expired, used, revoked, or its creator could no longer create it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`weak_password` or `validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/password-resets/{token}/preview": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Preview a password reset link",
+        "description": "Whose account a reset link is for (their name and email address, and the organisation), so\nthey can check before setting a new password. Limited to 30 a minute per address.",
+        "operationId": "previewPasswordReset",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token from the reset link.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link can be used.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordResetPreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`reset_link_invalid`: unknown, expired, used, revoked, or its creator could no longer create it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11965,7 +12326,7 @@
           "people"
         ],
         "summary": "People directory",
-        "description": "Active people, by name, or the best matches first when searching with `q`. Paginated with\n`cursor` and `limit`.",
+        "description": "Active people, by name, or the best matches first when searching with `q`; only those in one\n`department` and one `location` when asked (each matched whatever its case, together and with\n`q`). Paginated with `cursor` and `limit`: a cursor works only with the search and filters it\ncame from.",
         "operationId": "listUsers",
         "parameters": [
           {
@@ -11979,9 +12340,31 @@
             "example": "ada"
           },
           {
+            "name": "department",
+            "in": "query",
+            "description": "Only people in this department: one value, trimmed, whatever its case. Empty means\neveryone.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "example": "Engines"
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "description": "Only people in this location: one value, trimmed, whatever its case. Empty means\neveryone.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "example": "London"
+          },
+          {
             "name": "cursor",
             "in": "query",
-            "description": "The `nextCursor` of the previous page.",
+            "description": "The `nextCursor` of the previous page, with the same `q`, `department` and `location`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -12021,8 +12404,112 @@
               }
             }
           },
+          "403": {
+            "description": "`forbidden`: the caller may not see the people directory (no role is refused today).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
           "422": {
-            "description": "`validation_failed`: a bad `limit`, `cursor` or `q`.",
+            "description": "`validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/facets": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Directory filter choices",
+        "description": "The departments and the locations of active people, each with how many people have it, for\nthe directory's filters. Each list is narrowed only by the other's filter, so choosing a\ndepartment offers just the locations of people in it, and the other way round: never a\nchoice that lists nobody. Spellings that differ only in case are one value, shown as most of\nthe people counted spell it; people without a value aren't counted. Each list holds its 500\nlargest values, in name order.",
+        "operationId": "getDirectoryFacets",
+        "parameters": [
+          {
+            "name": "department",
+            "in": "query",
+            "description": "The department chosen: narrows `locations` to where people in it are. One value, trimmed,\nwhatever its case; empty means none.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "example": "Engines"
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "description": "The location chosen: narrows `departments` to those of people in it. One value, trimmed,\nwhatever its case; empty means none.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "example": "London"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The departments and locations to choose from.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryFacets"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller may not see the people directory (no role is refused today).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `department` or `location`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12479,6 +12966,10 @@
           "userIds"
         ],
         "properties": {
+          "shareHistory": {
+            "type": "boolean",
+            "description": "`true` shares the chat's history with everyone this adds: they can read what was said\nbefore, as far back as the caller can. Left out or `false`: only the messages sent from\nnow on. Everyone in the conversation sees which was chosen, and by whom; it can't be\nchanged afterwards."
+          },
           "userIds": {
             "type": "array",
             "items": {
@@ -12811,7 +13302,8 @@
           "deactivatedAt",
           "lastActiveAt",
           "isSample",
-          "invite"
+          "invite",
+          "passwordResetExpiresAt"
         ],
         "properties": {
           "createdAt": {
@@ -12881,6 +13373,14 @@
           },
           "orgRole": {
             "$ref": "#/components/schemas/OrgRole"
+          },
+          "passwordResetExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When their pending password reset link stops working; `null` when there's none (never\ncreated, used, revoked or expired). Owners and admins who may create one may revoke it\n(`DELETE /admin/people/{id}/password-reset`)."
           },
           "photo": {
             "oneOf": [
@@ -13135,12 +13635,14 @@
         "description": "The kinds of problems clients handle, as the `code` member of a problem.",
         "enum": [
           "unauthorized",
+          "password_changed",
           "invalid_credentials",
           "setup_required",
           "setup_completed",
           "invalid_setup_token",
           "invite_invalid",
           "invite_expired",
+          "reset_link_invalid",
           "weak_password",
           "email_taken",
           "forbidden",
@@ -13335,6 +13837,10 @@
           "user.deactivated",
           "user.reactivated",
           "user.photo_removed",
+          "user.password_changed",
+          "user.password_reset_link_created",
+          "user.password_reset_link_revoked",
+          "user.password_reset",
           "group.created",
           "group.updated",
           "group.archived",
@@ -13626,6 +14132,45 @@
         },
         "additionalProperties": false
       },
+      "ChangePasswordRequest": {
+        "type": "object",
+        "description": "Change your password.",
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ],
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "format": "password"
+          },
+          "newPassword": {
+            "type": "string",
+            "format": "password",
+            "description": "At least 12 characters; not your name, your email address or your organisation's name;\nnot a common password; not your current password."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangePasswordResponse": {
+        "type": "object",
+        "description": "The password was changed.",
+        "required": [
+          "sessionsEnded"
+        ],
+        "properties": {
+          "sessionsEnded": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many other sessions (devices) were signed out.",
+            "minimum": 0
+          },
+          "token": {
+            "type": "string",
+            "description": "The session's new bearer token, for mobile clients only: the old one no longer works. Web\nclients get a new session cookie instead."
+          }
+        }
+      },
       "ChangeRoleRequest": {
         "type": "object",
         "description": "Change a member's role.",
@@ -13638,6 +14183,15 @@
           }
         },
         "additionalProperties": false
+      },
+      "ChatHistory": {
+        "type": "string",
+        "description": "What someone in a conversation can read, chosen once, when they're added.",
+        "enum": [
+          "from_start",
+          "shared",
+          "since_joining"
+        ]
       },
       "ChatRole": {
         "type": "string",
@@ -13904,6 +14458,25 @@
           }
         }
       },
+      "CompletePasswordResetRequest": {
+        "type": "object",
+        "description": "Set a new password with a reset link.",
+        "required": [
+          "newPassword",
+          "client"
+        ],
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/ClientKind"
+          },
+          "newPassword": {
+            "type": "string",
+            "format": "password",
+            "description": "At least 12 characters; not your name, your email address or your organisation's name;\nnot a common password."
+          }
+        },
+        "additionalProperties": false
+      },
       "ContentSnapshot": {
         "type": "object",
         "description": "What was reported, as it was when it was reported.",
@@ -13992,7 +14565,7 @@
           "lastActivityAt": {
             "type": "string",
             "format": "date-time",
-            "description": "When the last message the caller can see was sent, or when they joined: the list's order.\n(Nothing from before they joined shows, not even when it was said.)"
+            "description": "The later of when the last message the caller can see was sent and when they joined: the\nlist's order. (Nothing from before their history shows, not even when it was said; and a\nconversation whose history was shared with them comes to the top when they're added.)"
           },
           "lastMessage": {
             "oneOf": [
@@ -14059,12 +14632,29 @@
           "user",
           "role",
           "joinedAt",
-          "active"
+          "active",
+          "history",
+          "addedBy"
         ],
         "properties": {
           "active": {
             "type": "boolean",
             "description": "`false` once their account is deactivated: they receive nothing until it's reactivated."
+          },
+          "addedBy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserSummary",
+                "description": "Who added them, or `null`: for the first members, for people added before this was\nrecorded, and once that person's account is deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "$ref": "#/components/schemas/ChatHistory",
+            "description": "What they can read: everything (`from_start`), the history shared with them when they\nwere added (`shared`), or only what was sent after (`since_joining`). Everyone in the\nconversation sees it; it never changes."
           },
           "joinedAt": {
             "type": "string",
@@ -14348,7 +14938,8 @@
           "canSend",
           "canRename",
           "canManageMembers",
-          "canLeave"
+          "canLeave",
+          "history"
         ],
         "properties": {
           "canLeave": {
@@ -14364,6 +14955,10 @@
           "canSend": {
             "type": "boolean",
             "description": "`false` in a one-to-one with someone whose account is deactivated."
+          },
+          "history": {
+            "$ref": "#/components/schemas/ChatHistory",
+            "description": "What the caller can read, as on their `ConversationMember`: with `since_joining`, the\nthread can say it starts where they joined."
           }
         }
       },
@@ -14659,7 +15254,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The photos and files stored, each at its stored size (without an image's smaller copies)."
+            "description": "The photos and files stored: the sum of their stored sizes (without an image's smaller\ncopies). Not the disk space they take: a file stored once for several media rows (sample\npeople's photos) counts once for each."
           },
           "mediaFiles": {
             "type": [
@@ -15046,6 +15641,52 @@
           },
           "server": {
             "$ref": "#/components/schemas/DeploymentServer"
+          }
+        }
+      },
+      "DirectoryFacet": {
+        "type": "object",
+        "description": "A value of a directory filter, and how many active people have it.",
+        "required": [
+          "value",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many active people have it, in any case.",
+            "example": 42,
+            "minimum": 1
+          },
+          "value": {
+            "type": "string",
+            "description": "The value, as most of the people counted spell it (spellings that differ only in case\nare one value; a tie goes to the first in code-point order, so capitals first).",
+            "example": "Engines"
+          }
+        }
+      },
+      "DirectoryFacets": {
+        "type": "object",
+        "description": "The choices for the directory's filters.",
+        "required": [
+          "departments",
+          "locations"
+        ],
+        "properties": {
+          "departments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryFacet"
+            },
+            "description": "The departments of active people in the location chosen (everyone's without one): the\n500 with the most people, in name order."
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryFacet"
+            },
+            "description": "The locations of active people in the department chosen (everyone's without one): the\n500 with the most people, in name order."
           }
         }
       },
@@ -17071,6 +17712,49 @@
           }
         }
       },
+      "PasswordResetLink": {
+        "type": "object",
+        "description": "A new password reset link, shown once.",
+        "required": [
+          "resetUrl",
+          "expiresAt"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The link stops working after this (a day from now), or once it's used."
+          },
+          "resetUrl": {
+            "type": "string",
+            "description": "The link to share with the person. It's shown only now; Beacon keeps no copy it can show\nagain.",
+            "example": "https://beacon.example.com/reset/q3kX…"
+          }
+        }
+      },
+      "PasswordResetPreview": {
+        "type": "object",
+        "description": "Whose account a reset link is for, shown before setting the new password.",
+        "required": [
+          "orgName",
+          "email",
+          "displayName"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "example": "Ada Lovelace"
+          },
+          "email": {
+            "type": "string",
+            "example": "ada@example.com"
+          },
+          "orgName": {
+            "type": "string",
+            "example": "Example Ltd"
+          }
+        }
+      },
       "PendingAnnouncements": {
         "type": "object",
         "description": "The caller's pending announcements.",
@@ -17461,7 +18145,8 @@
             "items": {
               "$ref": "#/components/schemas/UserSummary"
             },
-            "description": "The last people to see it: at most 3, newest first, as \"Seen by\" lists them. Empty\nunless `viewer.canSeeSeenBy`; never the author."
+            "description": "The last people to see it: at most 3, newest first, as \"Seen by\" lists them. Empty\nunless `viewer.canSeeSeenBy`; never the author.",
+            "maxItems": 3
           },
           "seenCount": {
             "type": "integer",
@@ -17530,7 +18215,8 @@
                 "items": {
                   "$ref": "#/components/schemas/UserSummary"
                 },
-                "description": "The last people to react: at most 3, newest first, whatever their reaction, as \"Who\nreacted\" lists them (changing one's reaction counts as reacting again)."
+                "description": "The last people to react: at most 3, newest first, whatever their reaction, as \"Who\nreacted\" lists them (changing one's reaction counts as reacting again).",
+                "maxItems": 3
               }
             }
           }
@@ -17868,7 +18554,8 @@
             "items": {
               "$ref": "#/components/schemas/UserSummary"
             },
-            "description": "A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);\n`null` for a comment's reactions."
+            "description": "A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);\n`null` for a comment's reactions.",
+            "maxItems": 3
           },
           "total": {
             "type": "integer",
@@ -19879,7 +20566,7 @@
     },
     {
       "name": "auth",
-      "description": "Signing in and out."
+      "description": "Signing in and out, changing your password, and password reset links."
     },
     {
       "name": "sessions",

@@ -5,7 +5,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ada, directConversation, me, message, messageId } from '../../test/chatFixtures';
+import { ada, directConversation, file, me, message, messageId, photo } from '../../test/chatFixtures';
 import { fakeServer } from '../../test/fakeServer';
 import { LiveContext } from '../live/context';
 import { createPhotoSource, type PhotoSource } from '../media/urls';
@@ -203,7 +203,7 @@ describe('useConversation', () => {
     it('takes the conversation as it is now, and says when the reader is no longer in it', async () => {
       const { hook, signals, reads, answer } = setup();
       await answer(directConversation({ lastReadMessageId: messageId(2) }));
-      const disabled = directConversation({ viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false } });
+      const disabled = directConversation({ viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false, history: 'from_start' } });
       act(() => signals.emit({ type: 'conversation', conversation: disabled }));
       expect(hook.result.current.conversation).toEqual(disabled);
       act(() => signals.emit({ type: 'removed', conversationId: 'k-1' }));
@@ -299,6 +299,61 @@ describe('useConversation', () => {
       await sends()[1]!.answer(403, { code: 'forbidden', status: 403, title: 'Forbidden' });
       act(() => hook.result.current.discard('local-key-1'));
       expect(hook.result.current.messages.map((entry) => entry.id)).toEqual([messageId(1), messageId(2)]);
+    });
+
+    it('sends attachments with the message, showing them at once, then the server’s', async () => {
+      const { hook, sends, answer } = setup();
+      await answer(directConversation({ lastReadMessageId: messageId(2) }));
+      const attachments = [photo('m-1', 'A cat'), file('m-2')];
+      act(() => hook.result.current.send('', attachments));
+      expect(hook.result.current.messages.at(-1)).toMatchObject({ id: 'local-key-1', status: 'sending', text: '', attachmentSummary: '2 attachments' });
+      expect(hook.result.current.attachments.get('local-key-1')).toEqual(attachments);
+      expect(sends()[0]!.body).toEqual({ body: '', attachments: [{ id: 'm-1', altText: 'A cat' }, { id: 'm-2' }] });
+
+      const delivered = message(3, me, { body: '', attachments });
+      await sends()[0]!.answer(201, delivered);
+      expect(hook.result.current.messages.at(-1)).toMatchObject({ id: messageId(3), status: 'sent', attachmentSummary: '2 attachments' });
+      expect(hook.result.current.attachments.get(messageId(3))).toEqual(attachments);
+      expect(hook.result.current.attachments.has('local-key-1')).toBe(false);
+    });
+
+    it('has the attachments of the messages loaded, and none for a removed one', async () => {
+      const { hook, signals, answer } = setup();
+      await answer(directConversation(), { items: [message(1, ada, { body: '', attachments: [photo('m-1')] }), message(2)], olderCursor: null });
+      expect(hook.result.current.attachments.get(messageId(1))).toEqual([photo('m-1')]);
+      expect(hook.result.current.attachments.has(messageId(2))).toBe(false);
+      act(() => signals.emit({ type: 'removal', conversationId: 'k-1', messageId: messageId(1), removal }));
+      expect(hook.result.current.attachments.has(messageId(1))).toBe(false);
+    });
+
+    it('shows no attachments once the reader is removed, pending ones included; messages still say what they had', async () => {
+      const { hook, signals, answer } = setup();
+      await answer(directConversation({ lastReadMessageId: messageId(2) }), { items: [message(1, ada, { body: '', attachments: [photo('m-1')] }), message(2)], olderCursor: null });
+      act(() => hook.result.current.send('', [file('m-2')]));
+      expect([...hook.result.current.attachments.keys()]).toEqual([messageId(1), 'local-key-1']);
+
+      act(() => signals.emit({ type: 'removed', conversationId: 'k-1' }));
+      expect(hook.result.current.removed).toBe(true);
+      expect(hook.result.current.attachments.size).toBe(0);
+      expect(hook.result.current.messages.find((entry) => entry.id === messageId(1))).toMatchObject({ attachmentSummary: 'Photo' });
+      // A message that comes after (a replayed event) has none shown either.
+      act(() => signals.emit({ type: 'message', message: message(3, ada, { attachments: [photo('m-3')] }) }));
+      expect(hook.result.current.attachments.size).toBe(0);
+    });
+
+    it('deletes the uploads of a message the reader deletes after it wasn’t sent', async () => {
+      const { hook, sends, requests, answer } = setup();
+      await answer(directConversation({ lastReadMessageId: messageId(2) }));
+      act(() => hook.result.current.send('Look', [photo('m-1'), file('m-2')]));
+      await sends()[0]!.answer(422, {
+        code: 'validation_failed',
+        status: 422,
+        title: 'Validation failed',
+        errors: [{ field: 'attachments[0].id', message: 'This upload isn’t available.' }],
+      });
+      expect(hook.result.current.failureOf('local-key-1')).toMatchObject({ retryable: false, reason: 'This upload isn’t available.' });
+      act(() => hook.result.current.discard('local-key-1'));
+      expect(requests.filter((request) => request.method === 'DELETE').map((request) => request.path)).toEqual(['/api/v1/uploads/m-1', '/api/v1/uploads/m-2']);
     });
   });
 });

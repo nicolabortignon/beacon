@@ -38,7 +38,15 @@ import {
   problem,
   withPhoto
 } from '../test/mockApi';
+import {loadLightbox} from '../posts/media/loadLightbox';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
+
+// The image viewer loads in a chunk of its own the first time an image is opened. On a busy
+// machine that first load can take longer than a test's one-second wait for the viewer (over ten
+// seconds once, in PostMedia's tests), so it loads here, before any test. Lightbox.load.test.tsx
+// tests the loading itself.
+await loadLightbox();
 
 const CONVERSATION = 'GET /api/v1/conversations/:id';
 const MESSAGES = 'GET /api/v1/conversations/:id/messages';
@@ -322,7 +330,13 @@ describe('a conversation', () => {
     renderConversation(
       directFixture(1, {
         members: [memberOf(member, {active: false})],
-        viewer: {canSend: false, canRename: false, canManageMembers: false, canLeave: false}
+        viewer: {
+          canSend: false,
+          canRename: false,
+          canManageMembers: false,
+          canLeave: false,
+          history: 'from_start'
+        }
       }),
       [messageFixture(1)]
     );
@@ -395,6 +409,77 @@ describe('a conversation', () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/chat'));
     expect(document.querySelector('[data-fills-window]')).toBeNull();
+  });
+});
+
+/** Whether `first` comes before `second` in the document, as reading and focus order go. */
+const comesBefore = (first: Node, second: Node) =>
+  Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+describe('a conversation beside the list', () => {
+  const LIST = 'GET /api/v1/conversations';
+
+  it('sits beside the conversations from 1280px, marked in the list, filling the window', async () => {
+    setScreenWidth(1280);
+    const {container} = renderConversation(directFixture(), [messageFixture(1)], {
+      [LIST]: () => json(conversationsPageFixture([groupChatFixture(2), directFixture(1)]))
+    });
+
+    const nav = await screen.findByRole('navigation', {name: 'Conversations'});
+    const grid = await within(nav).findByRole('grid', {name: 'Conversations'});
+    expect(
+      await within(grid).findByRole('row', {name: /^Theo Mensah, current conversation, /})
+    ).toBeDefined();
+    expect(
+      within(grid).getByRole('row', {name: /^Design team, /}).getAttribute('aria-label')
+    ).not.toContain('current conversation');
+    const region = await screen.findByRole('region', {name: 'Messages in Theo Mensah'});
+    // The list, then the thread, then the composer: reading and focus order follow the screen.
+    expect(comesBefore(nav, region)).toBe(true);
+    expect(comesBefore(region, composer())).toBe(true);
+    expect(screen.getAllByRole('heading', {level: 1}).map(heading => heading.textContent)).toEqual(
+      ['Theo Mensah']
+    );
+    expect(within(nav).getByRole('heading', {level: 2, name: 'Chat'})).toBeDefined();
+    // The list beside it is the way back up, so the header has no "Chat ›" breadcrumbs.
+    expect(screen.queryByRole('navigation', {name: 'Breadcrumbs'})).toBeNull();
+    expect(container.querySelector('[data-fills-window]')).not.toBeNull();
+  });
+
+  it('keeps the list in place while moving to another conversation', async () => {
+    setScreenWidth(1280);
+    const group = groupChatFixture(2);
+    const {user, router} = renderConversation(directFixture(), [], {
+      [LIST]: () => json(conversationsPageFixture([group, directFixture(1)])),
+      [CONVERSATION]: ({params}) => json(params.id === group.id ? group : directFixture())
+    });
+    const nav = await screen.findByRole('navigation', {name: 'Conversations'});
+    const grid = await within(nav).findByRole('grid', {name: 'Conversations'});
+
+    await user.click(
+      within(await within(grid).findByRole('row', {name: /^Design team, /})).getByText(
+        'Design team'
+      )
+    );
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/chat/${group.id}`));
+    expect(await screen.findByRole('heading', {level: 1, name: 'Design team'})).toBeDefined();
+    expect(within(nav).getByRole('grid', {name: 'Conversations'})).toBe(grid);
+    await waitFor(() =>
+      expect(
+        within(grid).getByRole('row', {name: /^Design team, 3 people, current conversation, /})
+      ).toBeDefined()
+    );
+  });
+
+  it.each([390, 1024])('is the conversation alone at %ipx, filling the window', async width => {
+    setScreenWidth(width);
+    const {container, api} = renderConversation(directFixture(), [messageFixture(1)]);
+
+    await screen.findByRole('region', {name: 'Messages in Theo Mensah'});
+    expect(screen.queryByRole('navigation', {name: 'Conversations'})).toBeNull();
+    expect(api.calls(LIST)).toHaveLength(0);
+    expect(container.querySelector('[data-fills-window]')).not.toBeNull();
   });
 });
 
@@ -669,7 +754,13 @@ describe('attaching to a message', () => {
     renderConversation(
       directFixture(1, {
         members: [memberOf(member, {active: false})],
-        viewer: {canSend: false, canRename: false, canManageMembers: false, canLeave: false}
+        viewer: {
+          canSend: false,
+          canRename: false,
+          canManageMembers: false,
+          canLeave: false,
+          history: 'from_start'
+        }
       }),
       [messageFixture(1)]
     );
@@ -724,6 +815,57 @@ describe('a group conversation', () => {
       userId: owner.id
     });
     expect(await screen.findByText('You left Design team.')).toBeDefined();
+  });
+
+  it('says who added each person to it, and what they chose', async () => {
+    const [ada] = colleagues(1);
+    const {user} = renderConversation(group, [], {
+      [MEMBERS]: () =>
+        json({
+          items: [
+            memberOf(owner, {role: 'admin'}),
+            memberOf(admin, {history: 'shared', addedBy: summaryOf(owner)}),
+            memberOf(member, {history: 'since_joining', addedBy: summaryOf(admin)}),
+            memberOf(ada!, {history: 'since_joining', addedBy: null})
+          ]
+        })
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'More actions'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'People'}));
+
+    const dialog = await screen.findByRole('dialog', {name: 'People (3)'});
+    const rows = await within(dialog).findAllByRole('row');
+    expect(rows.map(row => row.textContent)).toEqual([
+      // There from the start: neither.
+      expect.stringMatching(/Admin · Chief Operating Officer · Operations$/),
+      expect.stringContaining('People Partner · People · Added by you · Chat history shared'),
+      expect.stringContaining(
+        'Software Engineer · Engineering · Added by Priya Raman · New messages only'
+      ),
+      // Who added them isn't known: the choice alone.
+      expect.stringContaining('Analyst · Finance · New messages only')
+    ]);
+  });
+
+  it('opens where the reader’s history starts, when they were added with only new messages', async () => {
+    renderConversation(
+      groupChatFixture(2, {viewer: {...group.viewer, history: 'since_joining'}}),
+      [messageFixture(1)]
+    );
+
+    const region = await screen.findByRole('region', {name: 'Messages in Design team'});
+    expect(
+      await within(region).findByText('You can read messages sent since you joined')
+    ).toBeDefined();
+  });
+
+  it('opens with no such line for someone who can read it all', async () => {
+    renderConversation(group, [messageFixture(1)]);
+
+    const region = await screen.findByRole('region', {name: 'Messages in Design team'});
+    await within(region).findByText('Message number 1');
+    expect(within(region).queryByText('You can read messages sent since you joined')).toBeNull();
   });
 
   it('says so when its people can’t be loaded', async () => {

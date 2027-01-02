@@ -6,10 +6,11 @@ import {metaFont} from './meta' with {type: 'macro'};
 import {PersonAvatar} from './PersonAvatar';
 
 /*
- * PersonAvatarGroup: a few people overlapping, with "+N" under them for the rest. A group chat
- * shows its first three members with it, in the conversation list and the thread's header
- * (`ConversationAvatar`; Hadar, photos from Canopus). Under a post (Canopus part 5) it shows the
- * last three people to react, inside the reaction pill between the emoji and the count
+ * PersonAvatarGroup: a few people overlapping, with "+N" under them for the rest, or after them
+ * where there's room. A group chat shows its first three members with it, in the conversation list
+ * and the thread's header (`ConversationAvatar`; Hadar, photos from Canopus), and a group's Members
+ * panel its first five, the count after them. Under a post (Canopus part 5) it shows the last three
+ * people to react, inside the reaction pill between the emoji and the count
  * (`ReactionSummaryButton`), and, for those who may see who, the last three to see it, before
  * "Seen by 57" (`SeenBy`). Those have no "+N" (no `total`): the count beside them already says how
  * many, and the pill has no room under it. It was InitialsGroup, drawn with initials alone, until
@@ -18,10 +19,11 @@ import {PersonAvatar} from './PersonAvatar';
  * - The S2 gap: S2 1.9.0's `AvatarGroup` is the overlapping row, but its "+N" `label` goes only
  *   after the avatars, which would push a list row's name out of line with the others (the leading
  *   cell is as wide as three avatars, 50px), and at sizes 16 and 20 it sets the label in Switzer at
- *   11 and 12px, below Beacon's 14px minimum. So the label is Beacon's, under the group.
+ *   11 and 12px, below Beacon's 14px minimum. So the label is Beacon's: under the group, or after
+ *   it, 8px along as S2's, where there's room.
  * - What it composes: S2's `AvatarGroup` at size 20 (the overlap of a quarter and the ring come
  *   with it) of `PersonAvatar`s, each a photo or, without one, their initial in their colour at the
- *   same size; "+N" centred under them.
+ *   same size; "+N" centred under them, or after them on the same line (`countPlacement`).
  * - Tokens: "+N" in Beacon's meta type (Geist Mono 12 on a 16px line, `metaFont()`) in `gray-700`,
  *   or `ButtonText` in forced colours.
  * - Behaviour: decorative. Hidden from screen readers as a whole: every use so far sits next to a
@@ -52,6 +54,12 @@ export interface PersonAvatarGroupProps {
    * it ("+17" for the first 2 of 19). Never fewer than `people`.
    */
   total?: number;
+  /**
+   * Where "+N" goes: under the faces (the default), for a slot as wide as they are, such as a
+   * conversation row's leading cell; or after them on the same line, where there's room beside
+   * them (a group's Members panel).
+   */
+  countPlacement?: 'below' | 'after';
 }
 
 /** Who shows, and how many more there are: the first `max` (at least one), the rest from `total`. */
@@ -77,10 +85,20 @@ export function avatarGroupLabel(shown: readonly string[], overflow: number): st
   return names.format(overflow > 0 ? [...shown, plural(overflow, 'other', 'others')] : shown);
 }
 
-const group = style({
+const below = style({
   display: 'inline-flex',
   flexDirection: 'column',
   alignItems: 'center',
+  flexShrink: 0
+});
+
+// One line: the faces, then "+N" beside them (S2's gap between an avatar group and its label).
+const after = style({
+  display: 'inline-flex',
+  flexDirection: 'row',
+  flexWrap: 'nowrap',
+  alignItems: 'center',
+  gap: 8,
   flexShrink: 0
 });
 
@@ -91,11 +109,16 @@ const count = style({
 });
 
 /** A few people's photos or initials overlapping, with "+N" under them for the rest. Decorative. */
-export function PersonAvatarGroup({people, max, total}: PersonAvatarGroupProps) {
+export function PersonAvatarGroup({
+  people,
+  max,
+  total,
+  countPlacement = 'below'
+}: PersonAvatarGroupProps) {
   const {visible, overflow} = avatarGroupContents(people, max, total);
   if (visible.length === 0) return null;
   return (
-    <span aria-hidden="true" className={group}>
+    <span aria-hidden="true" className={countPlacement === 'after' ? after : below}>
       <AvatarGroup
         size={20}
         aria-label={avatarGroupLabel(

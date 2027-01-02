@@ -42,7 +42,10 @@ export interface ReactionSummary {
   viewerReaction: ReactionType | null;
 }
 
-/** The most people a post's faces list, in `reactions.recent` and `recentlySeenBy`. */
+/**
+ * The most people a post's faces list, in `reactions.recent` and `recentlySeenBy`: the contract's
+ * `maxItems` for both (checked in engagement.test.ts), which the server checks against its own.
+ */
 export const RECENT_PEOPLE = 3;
 
 /**

@@ -557,6 +557,13 @@ async fn a_reply_quotes_only_a_visible_message_of_its_conversation_that_stays(db
     let chat = app.group_chat(&ada, &[&bo], None).await;
     let elsewhere = app.group_chat(&ada, &[&bo, &cy], None).await;
     let before_cy = app.say(&ada, &chat, "Before Cy").await;
+    let deleted_before_cy = app.say(&ada, &chat, "Deleted before Cy").await;
+    assert_eq!(
+        app.send(delete(&ada, &chat, &deleted_before_cy))
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
     add_members(&app, &ada, &chat, &[&cy]).await;
     let other_conversation = app.say(&ada, &elsewhere, "Over here").await;
     let gone = app.say(&ada, &chat, "Soon gone").await;
@@ -585,7 +592,7 @@ async fn a_reply_quotes_only_a_visible_message_of_its_conversation_that_stays(db
         // Nothing about a deleted message outside the sender's history either.
         (
             &cy,
-            json!(before_cy["id"]),
+            json!(deleted_before_cy["id"]),
             "Choose a message of this conversation.",
         ),
     ];
@@ -927,7 +934,8 @@ async fn only_authors_delete_and_only_while_they_see_it(db: PgPool) {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(body["detail"], "Only its author can delete a message.");
     }
-    // A moderator's removal stays a moderator's: the author's deletion changes nothing.
+    // A moderator's removal stays a moderator's, even once its author deletes it too (which
+    // erases what's left of it: see `deleting_a_removed_message_erases_it_and_it_stays_removed`).
     removed_by_a_moderator(&app, &ada, &owner, &chat, &rude).await;
     assert_eq!(
         app.send(delete(&bo, &chat, &rude)).await.status(),
@@ -964,6 +972,116 @@ async fn only_authors_delete_and_only_while_they_see_it(db: PgPool) {
     app.deactivate(&bo).await;
     assert_eq!(
         app.send(delete(&ada, &direct, &said)).await.status(),
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn deleting_a_removed_message_erases_it_and_it_stays_removed(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let chat = app.group_chat(&ada, &[&bo], None).await;
+    let earlier = app.say(&bo, &chat, "Earlier").await;
+    let notes = app.upload(&ada, "notes.pdf", PDF).await;
+    let message = sent(
+        &app,
+        &ada,
+        &chat,
+        json!({"body": "Rude", "replyToId": earlier["id"], "attachments": [{"id": notes["id"]}]}),
+    )
+    .await;
+    let (status, _) = answer(app.send(edit(&ada, &chat, &message, "Ruder")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        app.send(react(&bo, &chat, &message, "sad")).await.status(),
+        StatusCode::OK
+    );
+    removed_by_a_moderator(&app, &bo, &owner, &chat, &message).await;
+    let case: Uuid = sqlx::query_scalar("select id from moderation_cases where content_id = $1")
+        .bind(id_of(&message))
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    let outbox_before: i64 = sqlx::query_scalar("select coalesce(max(id), 0) from realtime_outbox")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        app.send(delete(&ada, &chat, &message)).await.status(),
+        StatusCode::NO_CONTENT
+    );
+
+    // Its content is erased; it stays the moderator's removal.
+    let (body, reply_to, edited, removed, deleted_by): (
+        String,
+        Option<Uuid>,
+        bool,
+        bool,
+        Option<Uuid>,
+    ) = sqlx::query_as(
+        "select body, reply_to_id, edited_at is not null, removed_by_moderator, deleted_by \
+         from chat_messages where id = $1",
+    )
+    .bind(id_of(&message))
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        (body.as_str(), reply_to, edited, removed),
+        ("", None, false, true)
+    );
+    assert_eq!(deleted_by, Some(owner.id));
+    let left: i64 = sqlx::query_scalar(
+        "select (select count(*) from chat_reactions where message_id = $1) \
+              + (select count(*) from chat_message_attachments where message_id = $1)",
+    )
+    .bind(id_of(&message))
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(
+        as_seen_by(&app, &bo, &chat, &message).await["removedByModerator"],
+        true
+    );
+    // Readers had a tombstone already: nobody is told anything.
+    let told: i64 = sqlx::query_scalar("select count(*) from realtime_outbox where id > $1")
+        .bind(outbox_before)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(told, 0);
+    // Its file goes with the clean-up.
+    let media = app.state.media().unwrap().clone();
+    let purged = cleanup::run(&app.db, &media).await.unwrap().unwrap();
+    assert_eq!(purged.purged_chat_attachments, 1);
+    let id = notes["id"].as_str().unwrap();
+    let file = app
+        .media_root()
+        .join("objects")
+        .join(&id[id.len() - 2..])
+        .join(id);
+    assert!(!file.exists(), "the file is purged");
+    // Moderators keep what the report took.
+    let (status, opened) = answer(
+        app.send(owner.get(&format!("/api/v1/moderation/cases/{case}")))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    assert_eq!(opened["snapshots"][0]["body"], "Ruder");
+    assert_eq!(
+        opened["snapshots"][0]["attachments"][0]["name"],
+        "notes.pdf"
+    );
+    assert_eq!(opened["live"]["state"], "removed");
+    // Again: nothing changes.
+    assert_eq!(
+        app.send(delete(&ada, &chat, &message)).await.status(),
         StatusCode::NO_CONTENT
     );
 }
@@ -1225,6 +1343,99 @@ async fn every_action_is_not_found_outside_the_conversation_and_its_history(db: 
     assert_eq!(seen["reactions"]["total"], 0);
 }
 
+// Shared history (part 7).
+
+async fn add_sharing(
+    app: &TestApp,
+    by: &Person,
+    conversation: &Value,
+    person: &Person,
+    share: bool,
+) {
+    let response = app
+        .send(
+            by.post(&conversation_uri(conversation, "/members"))
+                .json(json!({"userIds": [person.id], "shareHistory": share})),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn shared_history_brings_quotes_reactions_and_an_authors_rights_with_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let cy = app.person("Cy Twombly", "member").await;
+    let di = app.person("Di Fosse", "member").await;
+    let chat = app.group_chat(&ada, &[&bo, &cy], None).await;
+    let cys = app.say(&cy, &chat, "Cy's earlier words").await;
+    let before = app.say(&ada, &chat, "Before").await;
+    assert_eq!(
+        app.send(react(&bo, &chat, &before, "like")).await.status(),
+        StatusCode::OK
+    );
+    let answered = reply(&app, &bo, &chat, &cys, "Re Cy").await;
+    assert_eq!(
+        app.send(leave(&cy, &chat)).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    // Cy comes back with the chat's history; Di arrives with only new messages.
+    add_sharing(&app, &ada, &chat, &cy, true).await;
+    add_sharing(&app, &ada, &chat, &di, false).await;
+
+    // Cy sees the shared messages as any member does: quotes, reactions, who reacted.
+    let seen = as_seen_by(&app, &cy, &chat, &before).await;
+    assert_eq!(seen["reactions"], summary(&[("like", 1)], None));
+    let (status, page) = answer(app.send(reactors(&cy, &chat, &before, "")).await).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["items"][0]["user"]["id"], json!(bo.id));
+    assert_eq!(
+        as_seen_by(&app, &cy, &chat, &answered).await["replyTo"]["state"],
+        "visible"
+    );
+    let (status, _) = answer(app.send(react(&cy, &chat, &before, "love")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let quoting = reply(&app, &cy, &chat, &before, "I remember").await;
+    assert_eq!(quoting["replyTo"]["id"], before["id"]);
+    // And has an author's rights over their own earlier message again.
+    assert_eq!(
+        app.send(delete(&cy, &chat, &cys)).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        as_seen_by(&app, &bo, &chat, &answered).await["replyTo"]["state"],
+        "deleted"
+    );
+
+    // Di's history starts on arrival: none of it, not even in quotes.
+    for call in [
+        react(&di, &chat, &before, "like"),
+        reactors(&di, &chat, &before, ""),
+    ] {
+        assert_eq!(
+            code(app.send(call).await).await,
+            (StatusCode::NOT_FOUND, json!("not_found"))
+        );
+    }
+    let (status, body) = answer(
+        app.send(send(
+            &di,
+            &chat,
+            json!({"body": "Re", "replyToId": before["id"]}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        as_seen_by(&app, &di, &chat, &quoting).await["replyTo"]["state"],
+        "unavailable"
+    );
+}
+
 // Moderation.
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -1237,43 +1448,63 @@ async fn reports_keep_what_was_reported_through_edits_and_deletions(db: PgPool) 
     let cy = app.person("Cy Twombly", "member").await;
     let chat = app.group_chat(&ada, &[&bo, &cy], None).await;
     let message = app.say(&ada, &chat, "Something unkind").await;
+    let opened = |case: Uuid| {
+        let app = app.clone();
+        let owner = owner.clone();
+        async move {
+            let (status, opened) = answer(
+                app.send(owner.get(&format!("/api/v1/moderation/cases/{case}")))
+                    .await,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{opened}");
+            opened
+        }
+    };
 
+    // Reported, then edited: the case shows it edited since the report.
     let case = report(&app, &bo, &chat, &message).await;
-    let (status, _) = answer(
+    assert_eq!(opened(case).await["live"]["state"], "visible");
+    let (status, edited) = answer(
         app.send(edit(&ada, &chat, &message, "Something kind"))
             .await,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // A report after the edit takes a snapshot of its own, marked edited.
+    let live = opened(case).await["live"].clone();
+    assert_eq!(live["state"], "edited");
+    assert_eq!(live["editedAt"], edited["editedAt"]);
+    // A report after the edit takes a snapshot of its own, marked edited: it shows as reported.
     assert_eq!(report(&app, &cy, &chat, &message).await, case);
-    let (status, opened) = answer(
-        app.send(owner.get(&format!("/api/v1/moderation/cases/{case}")))
-            .await,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{opened}");
-    let snapshots = opened["snapshots"].as_array().unwrap();
+    let case_now = opened(case).await;
+    assert_eq!(case_now["live"]["state"], "visible");
+    let snapshots = case_now["snapshots"].as_array().unwrap();
     let bodies: Vec<&str> = snapshots
         .iter()
         .map(|snapshot| snapshot["body"].as_str().unwrap())
         .collect();
     assert_eq!(bodies, ["Something unkind", "Something kind"]);
     assert_eq!(snapshots[0]["editedAt"], Value::Null);
-    assert!(snapshots[1]["editedAt"].is_string());
+    assert_eq!(snapshots[1]["editedAt"], edited["editedAt"]);
+
+    // Edited, then reported: it shows as reported, not as edited since.
+    let other = app.say(&ada, &chat, "Draft").await;
+    let (status, other_edited) = answer(app.send(edit(&ada, &chat, &other, "Rude")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let other_case = report(&app, &bo, &chat, &other).await;
+    let live = opened(other_case).await["live"].clone();
+    assert_eq!(live["state"], "visible");
+    assert_eq!(live["editedAt"], other_edited["editedAt"]);
 
     // Deleted by its author: the snapshots stay for the moderators, and nobody can report it.
     assert_eq!(
         app.send(delete(&ada, &chat, &message)).await.status(),
         StatusCode::NO_CONTENT
     );
-    let (status, opened) = answer(
-        app.send(owner.get(&format!("/api/v1/moderation/cases/{case}")))
-            .await,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{opened}");
-    assert_eq!(opened["snapshots"].as_array().unwrap().len(), 2);
+    let case_now = opened(case).await;
+    assert_eq!(case_now["snapshots"].as_array().unwrap().len(), 2);
+    assert_eq!(case_now["live"]["state"], "deleted");
+    assert_eq!(case_now["live"]["editedAt"], Value::Null);
     let another = app.person("Di Fosse", "member").await;
     add_members(&app, &ada, &chat, &[&another]).await;
     let (status, _) = answer(

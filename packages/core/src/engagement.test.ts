@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
+import contract from '../../../contracts/openapi.json?raw';
 import type { UserSummary } from './accounts';
 import type { Post } from './groups';
 import {
@@ -118,6 +119,17 @@ describe('postFaces', () => {
     expect(RECENT_PEOPLE).toBe(3);
     expect(faces.reactors).toEqual(many.slice(0, RECENT_PEOPLE));
     expect(faces.seenBy).toEqual(many.slice(0, RECENT_PEOPLE));
+  });
+
+  it('keeps as many as the contract says the server sends', () => {
+    // A limit changed on the server alone changes the contract's `maxItems`, and fails here.
+    const schemas = JSON.parse(contract).components.schemas;
+    const added = schemas.PostReactionSummary.allOf.find(
+      (part: { properties?: Record<string, unknown> }) => part.properties?.recent,
+    );
+    expect(added.properties.recent.maxItems).toBe(RECENT_PEOPLE);
+    expect(schemas.Post.properties.recentlySeenBy.maxItems).toBe(RECENT_PEOPLE);
+    expect(schemas.ReactionsChangedData.properties.recent.maxItems).toBe(RECENT_PEOPLE);
   });
 
   it('reads a post kept from before faces, or from an older server, as having none', () => {

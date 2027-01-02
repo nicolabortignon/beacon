@@ -426,7 +426,9 @@ describe('the rest of the menu', () => {
     const {user} = renderConversation(
       thread(),
       {},
-      directFixture(1, {viewer: {canSend: false, canRename: false, canManageMembers: false, canLeave: false}})
+      directFixture(1, {
+        viewer: {canSend: false, canRename: false, canManageMembers: false, canLeave: false, history: 'from_start'}
+      })
     );
     const [theirs, own] = await messageItems();
 

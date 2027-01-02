@@ -47,6 +47,7 @@ import {
 } from '../lib/deployment';
 import {errorMessage} from '../lib/errors';
 import {formatDateTime} from '../lib/format';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {useMediaQuery} from '../ui/useMediaQuery';
 
@@ -56,7 +57,7 @@ const RANGES_FIT = '(min-width: 640px)';
 // Values: Geist Mono at a fixed 12px, Beacon's type for values.
 const value = style({...metaFont(), color: 'body'});
 const meta = style({...metaFont(), color: 'gray-700', margin: 0});
-const note = style({font: 'body-sm', color: 'body', margin: 0, maxWidth: 640});
+const note = style({font: 'body-sm', color: 'body', margin: 0, ...measure()});
 
 const details = style({
   display: 'grid',
@@ -306,7 +307,7 @@ function Storage({stats}: {stats: DeploymentStats}) {
           maxValue={total}
           variant={meterVariant((total - free) / total)}
           valueLabel={`${formatBytes(free)} free of ${formatBytes(total)}`}
-          styles={style({width: 'full', maxWidth: 640})}
+          styles={style({width: 'full', maxWidth: 480})}
         />
       )}
       <div className={details}>
@@ -316,8 +317,9 @@ function Storage({stats}: {stats: DeploymentStats}) {
         <LabeledValue label="Media volume size" value={shown(bytesOr(total))} />
       </div>
       <p className={note}>
-        Media stored counts each photo and file once, at its stored size, without the smaller
-        copies made of images.
+        Media stored adds up the sizes of the photos and files stored, without the smaller copies
+        made of images. It isn’t the disk space they take: a file stored once for several people,
+        as sample people’s photos are, counts once for each of them.
       </p>
     </PageSection>
   );

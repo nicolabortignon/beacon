@@ -144,7 +144,7 @@ See `docs/research/spectrum-*.md`.
 
 | Platform | Layout |
 |---|---|
-| Desktop web | S2 SideNav (Home, Groups, Chat, People, Knowledge later, Admin), a top bar with global search and the user menu, and a content column; chat opens in a split view |
+| Desktop web | S2 SideNav (Home, Groups, Chat, People, Knowledge later, Admin) from 1024px, a top bar with global search and the user menu, and content that takes the whole width beside the navigation, with no page-wide cap. Pages are full width, a 640px reading column or a 560px form, text keeps a 66ch measure, and from 1280px pages can add a side column and chat shows the conversation list beside the open one (`docs/ui/layout-rules.md`) |
 | Mobile | Bottom tab bar (Home, Groups, Chat, Notifications, Me), native stack navigation, trays instead of popovers |
 
 **Core surfaces**
@@ -314,16 +314,16 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 11 | **Alnilam** | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 | 0.0.14 |
 | 12 | **Alphard** | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 | 0.0.20 |
 | 13 | **Alphecca** | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 | 0.0.22 |
-| 14 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | 0.0.28 |
+| 14 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | 0.0.28; 0.0.53 (Saved only in the account menu) |
 | 15 | **Altair** | Company announcements: comms admins mark a post; it's pinned on Home until acknowledged; acknowledgements are tracked | server, dark | — | F18 | 0.0.13 |
 | 16 | **Ankaa** | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 | 0.0.23 |
 | 17 | **Antares** | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 | 0.0.25 |
 | 18 | **Arcturus** | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 | 0.0.27 |
 | 19 | **Atria** | Chat on web | web | chat thread, chat composer | F23 | 0.0.31 |
 | 20 | **Avior** | Chat on mobile | mobile | native chat thread and composer | F23 | 0.0.33 |
-| 21 | **Bellatrix** | Chat: attachments, reactions, replies, edit and delete; sharing a group chat's history with people added to it (the owner, 2027-01-02). In 9 parts: 1 attachments (server), 2 (web), 3 (mobile); 4 reactions, replies, edit and delete (server), 5 (web), 6 (mobile); 7 sharing history (server); 8 adding people to a group chat (web), 9 (mobile) | server, web, mobile | — | F23 | |
+| 21 | **Bellatrix** | Chat: attachments, reactions, replies, edit and delete; sharing a group chat's history with people added to it (the owner, 2027-01-02). In 9 parts: 1 attachments (server), 2 (web), 3 (mobile); 4 reactions, replies, edit and delete (server), 5 (web), 6 (mobile); 7 sharing history (server); 8 adding people to a group chat (web), 9 (mobile) | server, web, mobile | — | F23 | 0.0.61 (part 1: attachments, server); 0.0.65 (part 3: attachments on mobile); 0.0.66 (part 2: attachments on web) |
 | 22 | **Betelgeuse** | Chat: typing, read receipts, presence, unread counts across devices | server, web, mobile | — | F24 | |
-| 23 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles; faces on "Seen by" and reactions (slice 5: the owner said yes, 2027-01-02) | server, web, mobile | — | F05, F06 | 0.0.29 (part 1 of 5: the reporting line); 0.0.56 (slice 3: profile photos, server); 0.0.58 (slice 4: profile photos on web and mobile, and group chats' stacked avatars) |
+| 23 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles; faces on "Seen by" and reactions (slice 5: the owner said yes, 2027-01-02) | server, web, mobile | — | F05, F06 | 0.0.29 (part 1 of 5: the reporting line); 0.0.56 (slice 3: profile photos, server); 0.0.58 (slice 4: profile photos on web and mobile, and group chats' stacked avatars); 0.0.60 (slice 5: faces on "Seen by" and reactions); 0.0.63 (slice 2: directory filters, server); 0.0.64 (sample people get placeholder photos) |
 | 24 | **Markab** | Org chart under People: people arranged by reporting line, from the top or from any person, expanding and collapsing, with keyboard and screen reader support | server, web, mobile | — | F38 | 0.0.17 |
 | 25 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | 0.0.18 |
 | 26 | **Elnath** | Audit log viewer | server, web | — | F30 | 0.0.21 |
@@ -332,10 +332,10 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 29 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | 0.0.40 (part 1 of 3: groups oversight, privacy, appointing admins); 0.0.45 (part 2 of 3: deleting and restoring groups); 0.0.48 (part 3 of 3: the organisation's name and logo) |
 | 30 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | 0.0.47 |
 | 31 | **Gienah** | Images decoded in a separate process with memory and time limits, as defence in depth against decoder bugs | server, dark | — | F12, F34 | 0.0.37 |
-| 32 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | 0.0.52 (mobile dependency advisories); 0.0.54 (security baseline) |
+| 32 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | 0.0.52 (mobile dependency advisories); 0.0.54 (security baseline); 0.0.67 (full-width web layout); 0.0.68 (passwords: change your own, admin reset links, a session cap) |
 | 33 | **Miaplacidus** | Headings (Paragraph, Heading 1 to 3) and lists in the post editor's toolbar, on web and mobile (the owner, 2027-01-02) | web, mobile | — | — | 0.0.51 |
-| 34 | **Mirfak** | Images anywhere in a post, between its paragraphs, not only as a gallery at the end (the owner, 2027-01-02) | server, web, mobile | — | F12 | |
-| 35 | **Nunki** | Current deployment: a page for owners and admins, linked from the footer, with disk, memory and CPU use, refreshed regularly and kept over time (the owner, 2027-01-02) | server, web | footer link | — | |
+| 34 | **Mirfak** | Images anywhere in a post, between its paragraphs, not only as a gallery at the end (the owner, 2027-01-02) | server, web, mobile | — | F12 | 0.0.62 |
+| 35 | **Nunki** | Current deployment: a page for owners and admins, linked from the footer, with disk, memory and CPU use, refreshed regularly and kept over time (the owner, 2027-01-02) | server, web | footer link | — | 0.0.59 |
 
 
 When the queue is done, the next release is **0.1.0, the MVP**.

@@ -1,52 +1,27 @@
-import type { ConversationMember } from '@beacon/core';
 import { ListGroup, ListItem, ProgressCircle, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { PersonAvatar } from '@/components/PersonAvatar';
 import { StackScroll } from '@/components/Screen';
-import { isProblem, type ApiError } from '@/lib/api';
-import { listConversationMembers } from '@/lib/chat/chatApi';
-import { jobLine } from '@/lib/profile';
+import { isProblem } from '@/lib/api';
+import { memberDescription } from '@/lib/chat/model';
+import { useConversationPeople } from '@/lib/chat/useConversationPeople';
 import { useApi, useSession } from '@/lib/session';
 
-type PeopleState =
-  | { readonly status: 'loading' }
-  | { readonly status: 'loaded'; readonly members: readonly ConversationMember[] }
-  | { readonly status: 'error'; readonly error: ApiError };
-
-/** Everyone in a group conversation, admins first, then by name; each opens their profile. */
+/**
+ * Everyone in a group conversation, admins first, then by name; each opens their profile. Under each
+ * person's job, who added them and what they chose (Bellatrix), read with their name. It follows
+ * the conversation live: people added, removed or made admin show without pulling to refresh.
+ */
 export default function ConversationPeopleScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
   const { user } = useSession();
   const router = useRouter();
   const { spacing } = useTheme();
-  const [state, setState] = useState<PeopleState>({ status: 'loading' });
-  const [refreshing, setRefreshing] = useState(false);
-
-  const load = useCallback(
-    async (signal?: AbortSignal) => {
-      const result = await listConversationMembers(api, id, signal);
-      if (result.ok) setState({ status: 'loaded', members: result.data.items });
-      else if (result.error.kind !== 'aborted') setState({ status: 'error', error: result.error });
-    },
-    [api, id],
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [load]);
-
-  const refresh = async () => {
-    setRefreshing(true);
-    await load();
-    setRefreshing(false);
-  };
+  const { state, refreshing, refresh, reload } = useConversationPeople(api, id);
 
   if (state.status === 'loading') {
     return (
@@ -66,7 +41,7 @@ export default function ConversationPeopleScreen() {
             <EmptyState icon="chat" title="This conversation isn’t available" description="You may have left it or been removed, or the link is wrong." />
           </View>
         ) : (
-          <ErrorNotice error={state.error} onRetry={() => void load()} />
+          <ErrorNotice error={state.error} onRetry={reload} />
         )}
       </StackScroll>
     );
@@ -81,7 +56,7 @@ export default function ConversationPeopleScreen() {
             key={member.user.id}
             title={member.user.displayName}
             strong
-            description={jobLine(member.user)}
+            description={memberDescription(member, user?.id)}
             meta={[member.user.id === user?.id ? 'You' : null, member.role === 'admin' ? 'Admin' : null, member.active ? null : 'Deactivated']}
             leading={<PersonAvatar person={member.user} size={44} />}
             onPress={() => router.push({ pathname: '/people/[id]', params: { id: member.user.id } })}

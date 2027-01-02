@@ -10,6 +10,8 @@ export interface TagProps {
   children: string;
   /** Pressing the tag removes it. */
   onRemove: () => void;
+  /** Can't be removed for now (e.g. while what was chosen is being sent): S2's disabled colours, no presses. */
+  disabled?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -17,9 +19,9 @@ export interface TagProps {
  * Spectrum 2's removable tag, for things the person has chosen (people in a new chat): the label and
  * a cross, in neutral grey. The whole tag is one button, "Remove Ada Lovelace", whose touch area
  * reaches the platform's target, and keyboard focus draws S2's ring around it. Lay several out in a
- * wrapping row (S2's tag group).
+ * wrapping row (S2's tag group). Disabled, it takes S2's disabled colours and ignores presses.
  */
-export function Tag({ children, onRemove, style }: TagProps) {
+export function Tag({ children, onRemove, disabled = false, style }: TagProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const height = theme.controlHeight.small;
@@ -29,6 +31,8 @@ export function Tag({ children, onRemove, style }: TagProps) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={tagRemoveLabel(children)}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       onPress={onRemove}
       hitSlop={{ top: slop, bottom: slop, left: 0, right: 0 }}
       {...focusProps}
@@ -44,17 +48,17 @@ export function Tag({ children, onRemove, style }: TagProps) {
           paddingEnd: spacing[100],
           borderRadius: theme.cornerRadius.medium,
           borderCurve: 'continuous',
-          backgroundColor: tagColors(colors, { pressed }).background,
+          backgroundColor: tagColors(colors, { pressed, disabled }).background,
         },
         focusRingStyle(colors, focusVisible),
         style,
       ]}
     >
-      <Text variant="ui" numberOfLines={1} style={{ color: tagColors(colors, { pressed: false }).content, flexShrink: 1 }}>
+      <Text variant="ui" numberOfLines={1} style={{ color: tagColors(colors, { pressed: false, disabled }).content, flexShrink: 1 }}>
         {children}
       </Text>
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Glyph name="clear" color={colors.neutralSubduedContent} size={16} />
+        <Glyph name="clear" color={disabled ? colors.disabledContent : colors.neutralSubduedContent} size={16} />
       </View>
     </Pressable>
   );

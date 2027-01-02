@@ -255,7 +255,7 @@ describe('uploadAttachment', () => {
     const client = createApiClient({ baseUrl: BASE, token: 'old', onUnauthorized });
     const transport: UploadTransport = async () => ({ status: 401, headers: {}, body: '{"code":"unauthorized"}' });
     await uploadAttachment(client, transport, source, { signal: new AbortController().signal });
-    expect(onUnauthorized).toHaveBeenCalledWith('old');
+    expect(onUnauthorized).toHaveBeenCalledWith('old', 'unauthorized');
   });
 });
 

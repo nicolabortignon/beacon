@@ -45,6 +45,10 @@ describe('apiErrorMessage', () => {
     expect(apiErrorMessage(http(409, 'pin_limit')).title).toBe('This group already has 3 pinned posts');
   });
 
+  it('says when a password change ended the session', () => {
+    expect(apiErrorMessage(http(401, 'password_changed'))).toEqual({ title: 'Your password was changed', detail: 'Sign in again.' });
+  });
+
   it('explains a required group', () => {
     expect(apiErrorMessage(http(409, 'required_group'))).toEqual({
       title: 'Your organisation requires this group',

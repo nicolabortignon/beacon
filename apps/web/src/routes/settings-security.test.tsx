@@ -1,8 +1,8 @@
 import type {Session} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {currentSession, otherSessions} from '../test/fixtures';
-import {json, noContent} from '../test/mockApi';
+import {currentSession, otherSessions, owner} from '../test/fixtures';
+import {json, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 beforeEach(() => {
@@ -15,11 +15,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** A server holding the signed-in person's sessions, which the test can revoke. */
-function renderSecurity() {
+/**
+ * A server holding the signed-in person's sessions, which the test can revoke. Changing the
+ * password ends the other sessions, as the server does.
+ */
+function renderSecurity(routes: MockRoutes = {}) {
   let sessions: Session[] = [...otherSessions, currentSession];
   const rendered = renderApp('/settings/security', {
     routes: {
+      'POST /api/v1/me/password': () => {
+        const sessionsEnded = sessions.filter(session => !session.current).length;
+        sessions = sessions.filter(session => session.current);
+        return json({sessionsEnded});
+      },
       'GET /api/v1/me/sessions': () => json({items: sessions}),
       'DELETE /api/v1/me/sessions/:id': ({params}) => {
         sessions = sessions.filter(session => session.id !== params.id);
@@ -29,7 +37,8 @@ function renderSecurity() {
         const revoked = sessions.filter(session => !session.current).length;
         sessions = sessions.filter(session => session.current);
         return json({revoked});
-      }
+      },
+      ...routes
     }
   });
   return rendered;
@@ -55,9 +64,21 @@ describe('security settings', () => {
     await waitFor(() => expect(document.title).toBe('Security · Northwind'));
   });
 
+  it('says the page is about your password and your devices', async () => {
+    renderSecurity();
+    await deviceList();
+
+    expect(
+      screen.getByText(
+        'Your password, and the devices signed in to your account. If you don’t recognise a ' +
+          'device, sign it out.'
+      )
+    ).toBeDefined();
+  });
+
   it('says that its own sign-out button is for this device', async () => {
-    // Just under "If you don't recognise one, sign it out", a bare "Sign out" read as signing out
-    // a device you don't recognise.
+    // Just under "If you don't recognise a device, sign it out", a bare "Sign out" read as signing
+    // out a device you don't recognise.
     renderSecurity();
     await deviceList();
 
@@ -176,5 +197,210 @@ describe('security settings', () => {
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
     expect(await screen.findByText('Safari on macOS')).toBeDefined();
+  });
+});
+
+/** What the page element says about its width. */
+const pageWidth = () =>
+  document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+describe('security settings’ width', () => {
+  it('keeps to a form’s width, its sign-out button within it', async () => {
+    renderSecurity();
+
+    await deviceList();
+    expect(pageWidth()).toBe('form');
+    const page = document.querySelector<HTMLElement>('[data-page-width]')!;
+    expect(
+      within(page).getByRole('button', {name: 'Sign out of this device'})
+    ).toBeDefined();
+  });
+});
+
+describe('security settings: password', () => {
+  const OLD = 'old harbour lantern';
+  const NEW = 'quiet harbour lantern';
+
+  const currentField = () => screen.getByLabelText('Current password');
+  const newField = () => screen.getByLabelText('New password');
+  const confirmField = () => screen.getByLabelText('Confirm new password');
+
+  async function changePassword(
+    user: ReturnType<typeof renderApp>['user'],
+    {
+      current = OLD,
+      next = NEW,
+      confirmation = next
+    }: {current?: string; next?: string; confirmation?: string} = {}
+  ) {
+    await screen.findByRole('heading', {level: 2, name: 'Password'});
+    if (current) await user.type(currentField(), current);
+    if (next) await user.type(newField(), next);
+    if (confirmation) await user.type(confirmField(), confirmation);
+    await user.click(screen.getByRole('button', {name: 'Change password'}));
+  }
+
+  it('asks for the current password and the new one twice, above the devices', async () => {
+    renderSecurity();
+
+    const heading = await screen.findByRole('heading', {level: 2, name: 'Password'});
+    const devices = screen.getByRole('heading', {level: 2, name: 'Signed-in devices'});
+    const order = heading.compareDocumentPosition(devices);
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Filed by password managers under the right account.
+    const email = screen.getByRole<HTMLInputElement>('textbox', {name: 'Email'});
+    expect(email.value).toBe(owner.email);
+    expect(email.readOnly).toBe(true);
+    expect(email.getAttribute('autocomplete')).toBe('username');
+    expect(currentField().getAttribute('type')).toBe('password');
+    expect(currentField().getAttribute('autocomplete')).toBe('current-password');
+    expect(newField().getAttribute('type')).toBe('password');
+    expect(newField().getAttribute('autocomplete')).toBe('new-password');
+    expect(confirmField().getAttribute('type')).toBe('password');
+    expect(confirmField().getAttribute('autocomplete')).toBe('new-password');
+    const rules = document.getElementById(
+      newField().getAttribute('aria-describedby')?.split(' ')[0] ?? ''
+    );
+    expect(rules?.textContent).toBe(
+      'Use at least 12 characters. Avoid common passwords, your name, your email address and ' +
+        'your organisation’s name.'
+    );
+    expect(screen.getByRole('button', {name: 'Change password'})).toBeDefined();
+  });
+
+  it('asks for every field before sending anything', async () => {
+    const {user, api} = renderSecurity();
+    await screen.findByRole('heading', {level: 2, name: 'Password'});
+
+    await user.click(screen.getByRole('button', {name: 'Change password'}));
+
+    expect(await screen.findByText('Enter your current password.')).toBeDefined();
+    expect(screen.getByText('Enter a new password.')).toBeDefined();
+    expect(screen.getByText('Enter the new password again.')).toBeDefined();
+    expect(api.calls('POST /api/v1/me/password')).toHaveLength(0);
+  });
+
+  it('catches a confirmation that doesn’t match without asking the server', async () => {
+    const {user, api} = renderSecurity();
+
+    await changePassword(user, {confirmation: 'quiet harbour lanterns'});
+
+    expect(await screen.findByText('The passwords don’t match.')).toBeDefined();
+    expect(api.calls('POST /api/v1/me/password')).toHaveLength(0);
+  });
+
+  it('changes the password, clears the fields and refreshes the devices', async () => {
+    const {user, api, router} = renderSecurity();
+    const list = await deviceList();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+    const loads = api.calls('GET /api/v1/me/sessions').length;
+
+    await changePassword(user);
+
+    expect(
+      await screen.findByText('Password changed. Other devices were signed out.')
+    ).toBeDefined();
+    const [change] = api.calls('POST /api/v1/me/password');
+    expect(change?.body).toEqual({currentPassword: OLD, newPassword: NEW});
+    expect(change?.headers.get('X-Beacon-Client')).toBe('web');
+    expect(currentField()).toHaveProperty('value', '');
+    expect(newField()).toHaveProperty('value', '');
+    expect(confirmField()).toHaveProperty('value', '');
+    // Empty again, but not wrong: nothing to fix until the next try.
+    expect(screen.queryByText('Enter your current password.')).toBeNull();
+    await waitFor(() => expect(api.calls('GET /api/v1/me/sessions').length).toBeGreaterThan(loads));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('list', {name: 'Signed-in devices'})).getAllByRole('listitem')
+      ).toHaveLength(1)
+    );
+    // Still signed in, here.
+    expect(router.state.location.pathname).toBe('/settings/security');
+  });
+
+  it('says only that the password changed when no other device was signed in', async () => {
+    const {user} = renderSecurity({'POST /api/v1/me/password': () => json({sessionsEnded: 0})});
+
+    await changePassword(user);
+
+    expect(await screen.findByText('Password changed.')).toBeDefined();
+    expect(screen.queryByText(/Other devices were signed out/)).toBeNull();
+  });
+
+  it('puts a wrong current password on its field, and focuses it', async () => {
+    const {user, router} = renderSecurity({
+      'POST /api/v1/me/password': () =>
+        problem(422, 'validation_failed', {
+          errors: [{field: 'currentPassword', message: 'Your current password is incorrect.'}]
+        })
+    });
+
+    await changePassword(user);
+
+    expect(await screen.findByText('Your current password is incorrect.')).toBeDefined();
+    await waitFor(() => expect(document.activeElement).toBe(currentField()));
+    expect(currentField().getAttribute('aria-invalid')).toBe('true');
+    expect(router.state.location.pathname).toBe('/settings/security');
+  });
+
+  it('marks each field the server refused, focusing the first', async () => {
+    const {user} = renderSecurity({
+      'POST /api/v1/me/password': () =>
+        problem(422, 'validation_failed', {
+          errors: [
+            {field: 'newPassword', message: 'Choose a password that isn’t your current one.'},
+            {field: 'currentPassword', message: 'Your current password is incorrect.'}
+          ]
+        })
+    });
+
+    await changePassword(user);
+
+    expect(await screen.findByText('Your current password is incorrect.')).toBeDefined();
+    expect(screen.getByText('Choose a password that isn’t your current one.')).toBeDefined();
+    expect(newField().getAttribute('aria-invalid')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(currentField()));
+  });
+
+  it('puts a new password that is too easy to guess on its field', async () => {
+    const reason = 'Choose a password that isn’t based on your name.';
+    const {user} = renderSecurity({
+      'POST /api/v1/me/password': () =>
+        problem(422, 'weak_password', {
+          detail: reason,
+          errors: [{field: 'newPassword', message: reason}]
+        })
+    });
+
+    await changePassword(user);
+
+    expect(await screen.findByText(reason)).toBeDefined();
+    await waitFor(() => expect(document.activeElement).toBe(newField()));
+  });
+
+  it('says when to try again after too many attempts, and focuses the message', async () => {
+    const {user} = renderSecurity({
+      'POST /api/v1/me/password': () => problem(429, 'rate_limited', {}, {'Retry-After': '120'})
+    });
+
+    await changePassword(user);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Too many attempts. Try again in 2 minutes.');
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+  });
+
+  it('says when Beacon couldn’t be reached, keeping what was typed', async () => {
+    const {user, api} = renderSecurity();
+    api.on('POST /api/v1/me/password', () => {
+      throw new TypeError('Failed to fetch');
+    });
+
+    await changePassword(user);
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Beacon couldn’t be reached.'
+    );
+    expect(currentField()).toHaveProperty('value', OLD);
   });
 });

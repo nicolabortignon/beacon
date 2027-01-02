@@ -455,6 +455,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/people/{id}/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a password reset link
+         * @description A link for someone to set a new password with, valid for a day and for one use, for the caller
+         *     to share (Beacon doesn't send email yet). Their current password keeps working until they use
+         *     it; using it signs them out everywhere. Any earlier unused link for them stops working.
+         *     Owners create links for anyone, admins for members; nobody for themselves (they change their
+         *     password instead), and only for active people. The link stops working if its creator could no
+         *     longer create it (demoted or deactivated). Limited to 60 changes to people a minute per person.
+         */
+        post: operations["createPasswordResetLink"];
+        /**
+         * Revoke a password reset link
+         * @description Stops the pending reset link for someone working, before it's used: for a link shared with
+         *     the wrong person, or no longer needed. Who may revoke one is who may create one. Revoking when
+         *     there's no pending link changes nothing. Limited, when it revokes one, to 60 changes to people
+         *     a minute per person.
+         */
+        delete: operations["revokePasswordResetLink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/people/{id}/reactivate": {
         parameters: {
             query?: never;
@@ -489,8 +521,9 @@ export interface paths {
          * Change someone's role
          * @description Moves an active person between member, admin and owner. Owners and admins move people
          *     between member and admin; only owners make someone an owner or change an owner's role; the
-         *     organisation always keeps an active owner. Their role in the company group follows. Setting
-         *     the role they have changes nothing.
+         *     organisation always keeps an active owner. Their role in the company group follows, and the
+         *     invites and password reset links the change puts beyond their sender's authority stop working.
+         *     Setting the role they have changes nothing.
          */
         put: operations["changeOrgRole"];
         post?: never;
@@ -968,9 +1001,12 @@ export interface paths {
         /**
          * Add people to a group conversation
          * @description Adds active people to a group conversation, as members. For its admins. Those already in it
-         *     are skipped. Newcomers see the messages sent from now on, not the ones before. Each newcomer
-         *     gets `conversation.membership.changed`, and the members `conversation.updated`. Shares the
-         *     limit on editing: 30 a minute per person.
+         *     are skipped, and keep what they can read. Newcomers see the messages sent from now on, not the
+         *     ones before, unless `shareHistory` is `true`: then they can read the chat's history too, as
+         *     far back as the caller can, arriving already read. Everyone sees the choice, and who made it,
+         *     in each newcomer's `history` and `addedBy`. Nothing from before is sent to them live: they
+         *     load it in pages. Each newcomer gets `conversation.membership.changed`, and the members
+         *     `conversation.updated`. Shares the limit on editing: 30 a minute per person.
          */
         post: operations["addConversationMembers"];
         delete?: never;
@@ -1021,8 +1057,8 @@ export interface paths {
         /**
          * A conversation's messages
          * @description The messages of one of the caller's conversations that they can see (those sent since they
-         *     joined): the newest page first, oldest first within each page. `olderCursor` loads the page
-         *     before.
+         *     joined, or since where the history shared with them starts): the newest page first, oldest
+         *     first within each page. `olderCursor` loads the page before.
          */
         get: operations["listConversationMessages"];
         put?: never;
@@ -1064,10 +1100,12 @@ export interface paths {
          * @description Deletes one of the caller's own messages for everyone, at any time while they can see it.
          *     Its text, quote, reactions and attachments are erased (the attachments stop loading at once,
          *     and their files are purged within the hour), and it stays in its place as a tombstone: its
-         *     author and time, shown as "This message was deleted". Nobody else can delete it: not a group's
-         *     admins, nor any organisation role. Deleting it again changes nothing. The members whose history
-         *     includes it get `message.deleted`. Edits and deletions share the limit on editing: 30 a minute
-         *     per person.
+         *     author and time, shown as "This message was deleted". One a moderator removed is erased the
+         *     same way and stays "Removed by a moderator" (moderators keep the snapshots reports took).
+         *     Nobody else can delete it: not a group's admins, nor any organisation role. Deleting it again
+         *     changes nothing. The members whose history includes it get `message.deleted`, unless a
+         *     moderator removed it: they already see it removed. Edits and deletions share the limit on
+         *     editing: 30 a minute per person.
          */
         delete: operations["deleteMessage"];
         options?: never;
@@ -1754,6 +1792,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change your password
+         * @description Sets a new password, given the current one. Every other session of yours ends (their realtime
+         *     sockets close with `4001`, and they're answered `401 password_changed`), and so does any
+         *     password reset link issued by or for you. This session goes on with a new token: web clients get a
+         *     new session cookie, mobile clients the new token in the answer.
+         *
+         *     The current password is checked on every attempt: a wrong one is `422 validation_failed` on
+         *     `currentPassword`, listed with anything wrong with the new one. Failed attempts (a wrong
+         *     current password) are limited to 10 in 15 minutes per session, 50 per person for sessions that
+         *     have failed, and 10 a minute per address.
+         */
+        post: operations["changeMyPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/preferences": {
         parameters: {
             query?: never;
@@ -1834,7 +1900,7 @@ export interface paths {
         /**
          * Sign out other devices
          * @description Ends every session of the caller's except the one making the request. Their realtime sockets
-         *     close with `4001`.
+         *     close with `4001`. Password reset links issued by or for the caller stop working too.
          */
         post: operations["revokeMyOtherSessions"];
         delete?: never;
@@ -2117,6 +2183,50 @@ export interface paths {
          *     so a replaced or removed logo stops showing at once. Supports `If-None-Match`.
          */
         get: operations["getOrganisationLogo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/password-resets/{token}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set a new password with a reset link
+         * @description Sets the person's password, signs them out everywhere (their realtime sockets close with
+         *     `4001`, and their devices are answered `401 password_changed`), and signs them in here: web
+         *     clients get the session cookie, mobile clients a token. The link works once. Limited to 10
+         *     attempts a minute per address and per link.
+         */
+        post: operations["completePasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/password-resets/{token}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a password reset link
+         * @description Whose account a reset link is for (their name and email address, and the organisation), so
+         *     they can check before setting a new password. Limited to 30 a minute per address.
+         */
+        get: operations["previewPasswordReset"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2646,10 +2756,37 @@ export interface paths {
         };
         /**
          * People directory
-         * @description Active people, by name, or the best matches first when searching with `q`. Paginated with
-         *     `cursor` and `limit`.
+         * @description Active people, by name, or the best matches first when searching with `q`; only those in one
+         *     `department` and one `location` when asked (each matched whatever its case, together and with
+         *     `q`). Paginated with `cursor` and `limit`: a cursor works only with the search and filters it
+         *     came from.
          */
         get: operations["listUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Directory filter choices
+         * @description The departments and the locations of active people, each with how many people have it, for
+         *     the directory's filters. Each list is narrowed only by the other's filter, so choosing a
+         *     department offers just the locations of people in it, and the other way round: never a
+         *     choice that lists nobody. Spellings that differ only in case are one value, shown as most of
+         *     the people counted spell it; people without a value aren't counted. Each list holds its 500
+         *     largest values, in name order.
+         */
+        get: operations["getDirectoryFacets"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2802,6 +2939,13 @@ export interface components {
         };
         /** @description Add people to a group conversation. */
         AddConversationMembersRequest: {
+            /**
+             * @description `true` shares the chat's history with everyone this adds: they can read what was said
+             *     before, as far back as the caller can. Left out or `false`: only the messages sent from
+             *     now on. Everyone in the conversation sees which was chosen, and by whom; it can't be
+             *     changed afterwards.
+             */
+            shareHistory?: boolean;
             /** @description Active people; those already in it are skipped. At most 250 people in all. */
             userIds: string[];
         };
@@ -2968,6 +3112,13 @@ export interface components {
              */
             lastActiveAt: string | null;
             orgRole: components["schemas"]["OrgRole"];
+            /**
+             * Format: date-time
+             * @description When their pending password reset link stops working; `null` when there's none (never
+             *     created, used, revoked or expired). Owners and admins who may create one may revoke it
+             *     (`DELETE /admin/people/{id}/password-reset`).
+             */
+            passwordResetExpiresAt: string | null;
             photo: components["schemas"]["PersonPhoto"] | null;
             status: components["schemas"]["UserStatus"];
         };
@@ -3085,7 +3236,7 @@ export interface components {
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "last_owner" | "saved_limit" | "content_removed" | "case_resolved" | "required_group";
+        ApiErrorCode: "unauthorized" | "password_changed" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "reset_link_invalid" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "last_owner" | "saved_limit" | "content_removed" | "case_resolved" | "required_group";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */
@@ -3168,7 +3319,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.photo_removed" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "user.role_changed" | "user.deactivated" | "user.reactivated" | "user.photo_removed" | "user.password_changed" | "user.password_reset_link_created" | "user.password_reset_link_revoked" | "user.password_reset" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "group.admin_appointed" | "group.deleted" | "group.restored" | "group.required_set" | "group.required_changed" | "group.required_cleared" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed" | "people.imported" | "instance.updated";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -3277,10 +3428,39 @@ export interface components {
         ChangeOrgRoleRequest: {
             orgRole: components["schemas"]["OrgRole"];
         };
+        /** @description Change your password. */
+        ChangePasswordRequest: {
+            /** Format: password */
+            currentPassword: string;
+            /**
+             * Format: password
+             * @description At least 12 characters; not your name, your email address or your organisation's name;
+             *     not a common password; not your current password.
+             */
+            newPassword: string;
+        };
+        /** @description The password was changed. */
+        ChangePasswordResponse: {
+            /**
+             * Format: int64
+             * @description How many other sessions (devices) were signed out.
+             */
+            sessionsEnded: number;
+            /**
+             * @description The session's new bearer token, for mobile clients only: the old one no longer works. Web
+             *     clients get a new session cookie instead.
+             */
+            token?: string;
+        };
         /** @description Change a member's role. */
         ChangeRoleRequest: {
             role: components["schemas"]["GroupRole"];
         };
+        /**
+         * @description What someone in a conversation can read, chosen once, when they're added.
+         * @enum {string}
+         */
+        ChatHistory: "from_start" | "shared" | "since_joining";
         /**
          * @description Someone's role in a conversation. Both people in a one-to-one are members.
          * @enum {string}
@@ -3408,6 +3588,16 @@ export interface components {
              */
             total: number;
         };
+        /** @description Set a new password with a reset link. */
+        CompletePasswordResetRequest: {
+            client: components["schemas"]["ClientKind"];
+            /**
+             * Format: password
+             * @description At least 12 characters; not your name, your email address or your organisation's name;
+             *     not a common password.
+             */
+            newPassword: string;
+        };
         /** @description What was reported, as it was when it was reported. */
         ContentSnapshot: {
             /** @description Its attachments then, in display order: what they were, never the files. */
@@ -3443,8 +3633,9 @@ export interface components {
             kind: components["schemas"]["ConversationKind"];
             /**
              * Format: date-time
-             * @description When the last message the caller can see was sent, or when they joined: the list's order.
-             *     (Nothing from before they joined shows, not even when it was said.)
+             * @description The later of when the last message the caller can see was sent and when they joined: the
+             *     list's order. (Nothing from before their history shows, not even when it was said; and a
+             *     conversation whose history was shared with them comes to the top when they're added.)
              */
             lastActivityAt: string;
             lastMessage: components["schemas"]["ConversationMessagePreview"] | null;
@@ -3486,6 +3677,13 @@ export interface components {
         ConversationMember: {
             /** @description `false` once their account is deactivated: they receive nothing until it's reactivated. */
             active: boolean;
+            addedBy: components["schemas"]["UserSummary"] | null;
+            /**
+             * @description What they can read: everything (`from_start`), the history shared with them when they
+             *     were added (`shared`), or only what was sent after (`since_joining`). Everyone in the
+             *     conversation sees it; it never changes.
+             */
+            history: components["schemas"]["ChatHistory"];
             /**
              * Format: date-time
              * @description When they joined (for a one-to-one, when it was started).
@@ -3620,6 +3818,11 @@ export interface components {
             canRename: boolean;
             /** @description `false` in a one-to-one with someone whose account is deactivated. */
             canSend: boolean;
+            /**
+             * @description What the caller can read, as on their `ConversationMember`: with `since_joining`, the
+             *     thread can say it starts where they joined.
+             */
+            history: components["schemas"]["ChatHistory"];
         };
         /** @description A page of the caller's conversations. */
         ConversationsPage: {
@@ -3777,7 +3980,9 @@ export interface components {
             databaseBytes: number | null;
             /**
              * Format: int64
-             * @description The photos and files stored, each at its stored size (without an image's smaller copies).
+             * @description The photos and files stored: the sum of their stored sizes (without an image's smaller
+             *     copies). Not the disk space they take: a file stored once for several media rows (sample
+             *     people's photos) counts once for each.
              */
             mediaBytes: number | null;
             /**
@@ -3958,6 +4163,34 @@ export interface components {
             release: components["schemas"]["DeploymentRelease"];
             series: components["schemas"]["DeploymentSeries"];
             server: components["schemas"]["DeploymentServer"];
+        };
+        /** @description A value of a directory filter, and how many active people have it. */
+        DirectoryFacet: {
+            /**
+             * Format: int64
+             * @description How many active people have it, in any case.
+             * @example 42
+             */
+            count: number;
+            /**
+             * @description The value, as most of the people counted spell it (spellings that differ only in case
+             *     are one value; a tie goes to the first in code-point order, so capitals first).
+             * @example Engines
+             */
+            value: string;
+        };
+        /** @description The choices for the directory's filters. */
+        DirectoryFacets: {
+            /**
+             * @description The departments of active people in the location chosen (everyone's without one): the
+             *     500 with the most people, in name order.
+             */
+            departments: components["schemas"]["DirectoryFacet"][];
+            /**
+             * @description The locations of active people in the department chosen (everyone's without one): the
+             *     500 with the most people, in name order.
+             */
+            locations: components["schemas"]["DirectoryFacet"][];
         };
         /** @description Edit a message's body. */
         EditMessageRequest: {
@@ -4777,6 +5010,29 @@ export interface components {
             logo: components["schemas"]["OrgLogo"] | null;
             /** @example Example Ltd */
             name: string;
+        };
+        /** @description A new password reset link, shown once. */
+        PasswordResetLink: {
+            /**
+             * Format: date-time
+             * @description The link stops working after this (a day from now), or once it's used.
+             */
+            expiresAt: string;
+            /**
+             * @description The link to share with the person. It's shown only now; Beacon keeps no copy it can show
+             *     again.
+             * @example https://beacon.example.com/reset/q3kX…
+             */
+            resetUrl: string;
+        };
+        /** @description Whose account a reset link is for, shown before setting the new password. */
+        PasswordResetPreview: {
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** @example ada@example.com */
+            email: string;
+            /** @example Example Ltd */
+            orgName: string;
         };
         /** @description The caller's pending announcements. */
         PendingAnnouncements: {
@@ -7284,6 +7540,122 @@ export interface operations {
             };
         };
     };
+    createPasswordResetLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link, shown once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetLink"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not allowed, yourself, someone who isn't active, or a sample person. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    revokePasswordResetLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No pending link any more. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not allowed, yourself, someone who isn't active, or a sample person. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     reactivatePerson: {
         parameters: {
             query?: never;
@@ -9005,7 +9377,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all. */
+            /** @description `validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all; `shareHistory` not a boolean. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11545,6 +11917,66 @@ export interface operations {
             };
         };
     };
+    changeMyPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangePasswordResponse"];
+                };
+            };
+            /** @description `unauthorized` or `password_changed`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a cookie request without `X-Beacon-Client: web`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` (the current password is wrong, or the request is malformed) or `weak_password` (only the new password is refused). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     getMyPreferences: {
         parameters: {
             query?: never;
@@ -12310,6 +12742,101 @@ export interface operations {
             };
             /** @description `not_found`: not the current logo, or no such size. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    completePasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token from the reset link. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompletePasswordResetRequest"];
+            };
+        };
+        responses: {
+            /** @description The password was set, and the person is signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthResponse"];
+                };
+            };
+            /** @description `reset_link_invalid`: unknown, expired, used, revoked, or its creator could no longer create it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `weak_password` or `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    previewPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token from the reset link. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link can be used. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetPreview"];
+                };
+            };
+            /** @description `reset_link_invalid`: unknown, expired, used, revoked, or its creator could no longer create it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14245,7 +14772,19 @@ export interface operations {
                  * @example ada
                  */
                 q?: string;
-                /** @description The `nextCursor` of the previous page. */
+                /**
+                 * @description Only people in this department: one value, trimmed, whatever its case. Empty means
+                 *     everyone.
+                 * @example Engines
+                 */
+                department?: string;
+                /**
+                 * @description Only people in this location: one value, trimmed, whatever its case. Empty means
+                 *     everyone.
+                 * @example London
+                 */
+                location?: string;
+                /** @description The `nextCursor` of the previous page, with the same `q`, `department` and `location`. */
                 cursor?: string;
                 /** @description Page size, 1 to 100 (default 25). */
                 limit?: number;
@@ -14274,7 +14813,85 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: a bad `limit`, `cursor` or `q`. */
+            /** @description `forbidden`: the caller may not see the people directory (no role is refused today). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getDirectoryFacets: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The department chosen: narrows `locations` to where people in it are. One value, trimmed,
+                 *     whatever its case; empty means none.
+                 * @example Engines
+                 */
+                department?: string;
+                /**
+                 * @description The location chosen: narrows `departments` to those of people in it. One value, trimmed,
+                 *     whatever its case; empty means none.
+                 * @example London
+                 */
+                location?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The departments and locations to choose from. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryFacets"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller may not see the people directory (no role is refused today). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `department` or `location`. */
             422: {
                 headers: {
                     [name: string]: unknown;

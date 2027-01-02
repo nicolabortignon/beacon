@@ -1,10 +1,13 @@
 import type {AdminPerson, User} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {giveElementsASize, removeElementSizes} from '../test/elementSize';
+import {besideFields, filterBar} from '../ui/filterBar';
 import {admin, member, owner} from '../test/fixtures';
 import {type MockRoutes, problem} from '../test/mockApi';
 import {INVITE_URL, invitedPerson, listed, peopleRoutes} from '../test/peopleAdminFixtures';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const otherOwner: User = {
   ...owner,
@@ -141,6 +144,24 @@ describe('admin: people', () => {
     await waitFor(() => expect(router.state.location.search).toEqual({}));
     expect(await rowOf('Theo Mensah')).toBeDefined();
     expect(document.activeElement).toBe(screen.getByRole('searchbox', {name: 'Search people'}));
+  });
+
+  it('lines the filters up by their tops, whatever the search field’s help text does', async () => {
+    const {user} = renderPeople();
+    await rowOf('Theo Mensah');
+    const filters = screen.getByRole('searchbox', {name: 'Search people'}).closest('search');
+    // Labels on one line, fields on the next: lined up by their bottoms, the pickers sat level
+    // with the foot of the search field's help text, 24px below the field (39px where it wraps).
+    expect(filters?.className).toBe(filterBar);
+    expect(screen.getByText('Name, email, job title or department.')).toBeDefined();
+
+    await user.click(screen.getByRole('button', {name: /Role/}));
+    await user.click(await screen.findByRole('option', {name: 'Member'}));
+
+    // Clear filters has no label: it sits a label's height down, level with the fields.
+    const clear = await screen.findByRole('button', {name: 'Clear filters'});
+    expect(clear.parentElement?.className).toBe(besideFields);
+    expect(clear.parentElement?.parentElement).toBe(filters);
   });
 
   it('searches once typing stops', async () => {
@@ -697,5 +718,127 @@ describe('admin: people', () => {
       expect(screen.queryByRole('tablist', {name: 'Admin'})).toBeNull();
       expect(api.calls('GET /api/v1/admin/people')).toHaveLength(0);
     });
+  });
+});
+
+describe('admin: people, across the page', () => {
+  afterEach(removeElementSizes);
+
+  /** The people table on a screen `screen` pixels wide, its content `content` pixels wide. */
+  async function tableAt(screenWidth: number, content: number, people = everyone()) {
+    setScreenWidth(screenWidth);
+    // S2's table shares its width among its columns, and jsdom has none to share. It draws only
+    // the columns inside the window, which jsdom makes 1024px wide.
+    giveElementsASize({width: content});
+    vi.stubGlobal('innerWidth', screenWidth);
+    renderPeople({people});
+    const table = await grid();
+    await within(table).findByRole('row', {name: /Theo Mensah/});
+    return table;
+  }
+
+  /** Each column's width in pixels, by its header. */
+  function columnWidths(table: HTMLElement): Record<string, number> {
+    return Object.fromEntries(
+      within(table)
+        .getAllByRole('columnheader')
+        .map(header => [header.textContent, parseFloat(header.style.width)])
+    );
+  }
+
+  const total = (widths: Record<string, number>) =>
+    Object.values(widths).reduce((sum, width) => sum + width, 0);
+
+  it('spans the page', async () => {
+    await tableAt(1440, 1120);
+
+    expect(document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth).toBe(
+      'full'
+    );
+  });
+
+  it('gives the extra width to names and email addresses, not to the short columns', async () => {
+    const wide = columnWidths(await tableAt(1440, 1120));
+
+    // Names and addresses take the extra width.
+    expect(wide.Name).toBeGreaterThanOrEqual(200);
+    expect(wide.Email).toBeGreaterThanOrEqual(200);
+    // Job title and Department share what's left, alike.
+    expect(wide['Job title']).toBeGreaterThanOrEqual(100);
+    expect(Math.abs(wide['Job title']! - wide.Department!)).toBeLessThanOrEqual(1);
+    // Role, Status and Last active hold their words, and no more; Actions its menu.
+    expect(wide.Role).toBeLessThanOrEqual(112);
+    expect(wide.Status).toBeLessThanOrEqual(136);
+    expect(wide['Last active']).toBeLessThanOrEqual(136);
+    expect(wide.Actions).toBe(84);
+    expect(total(wide)).toBe(1120);
+  });
+
+  it('still keeps the short columns short on the widest screens', async () => {
+    const widest = columnWidths(await tableAt(1920, 1600));
+
+    expect(widest.Role).toBe(112);
+    expect(widest.Status).toBe(136);
+    expect(widest['Last active']).toBe(136);
+    expect(widest.Actions).toBe(84);
+    // Names and addresses take twice the share of job titles and departments.
+    expect(Math.abs(widest.Email! - widest.Name!)).toBeLessThanOrEqual(1);
+    expect(widest.Name).toBeGreaterThan(1.5 * widest['Job title']!);
+    expect(widest['Job title']).toBeGreaterThan(160);
+    expect(total(widest)).toBe(1600);
+  });
+
+  it.each([
+    [1440, 1120],
+    // At 1280 the page's content is 944px beside the frame's end margin, 927px beside a classic
+    // scrollbar: every column still shows, nothing scrolls sideways.
+    [1280, 944],
+    [1280, 926]
+  ])('fits every column at %ipx (%ipx of content)', async (width, content) => {
+    const fits = await tableAt(width, content);
+    expect(total(columnWidths(fits))).toBe(content);
+    expect(parseFloat((fits.firstElementChild as HTMLElement).style.width)).toBe(content);
+  });
+
+  it('scrolls inside itself at 1024px, rather than cutting every column short', async () => {
+    const table = await tableAt(1024, 704);
+
+    // Each column at its least width, wider than the table's region: the table scrolls sideways
+    // by itself (its region has no minimum width), never the page.
+    const widths = columnWidths(table);
+    expect(widths.Name).toBe(160);
+    expect(widths.Email).toBe(168);
+    // S2 draws only the columns inside the window, so the table's own width is the measure: at
+    // least every column's least width, 924px.
+    const tableWidth = parseFloat((table.firstElementChild as HTMLElement).style.width);
+    expect(tableWidth).toBeGreaterThanOrEqual(924);
+    expect(tableWidth).toBeGreaterThan(704);
+  });
+
+  it('shows a cut-short name and address in full on hover, and keeps them whole for screen readers', async () => {
+    const table = await tableAt(1280, 944);
+
+    const link = within(table).getAllByRole('link')[0]!;
+    const name = link.textContent!;
+    expect(link.closest('[title]')?.getAttribute('title')).toBe(name);
+    const email = within(table).getAllByText(/@/)[0]!;
+    expect(email.closest('[title]')?.getAttribute('title')).toBe(email.textContent);
+    // The row's accessible name starts with the whole name (the ellipsis is drawn, not written).
+    expect(within(table).getAllByRole('row')[1]!.textContent).toContain(name);
+  });
+
+  it('is exactly as tall as its rows: every row one line high, truncated rather than wrapped', async () => {
+    const people = everyone([invitedPerson(1)]);
+    const table = await tableAt(1440, 1120, people);
+
+    // S2's header is 32px and its rows 40px. Rows that wrapped would be measured one by one, and
+    // S2's virtualizer guesses the height of rows it hasn't drawn (those below the window), which
+    // once left about 1,150px of empty table under the last row.
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(people.length);
+    for (const row of rows) expect((row.parentElement as HTMLElement).style.height).toBe('40px');
+    expect((table.firstElementChild as HTMLElement).style.height).toBe(
+      `${32 + 40 * people.length}px`
+    );
   });
 });

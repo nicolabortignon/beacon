@@ -9,6 +9,7 @@ import {
 } from '@react-spectrum/s2';
 import ChevronDownIcon from '@react-spectrum/s2/icons/ChevronDown';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {measure} from '../layout' with {type: 'macro'};
 import {metaFont} from '../meta' with {type: 'macro'};
 import {
   Fragment,
@@ -131,6 +132,11 @@ export interface ChatThreadProps {
    * while the field is disabled): no link.
    */
   composerId?: string;
+  /**
+   * A line above the oldest message, once it's loaded (no `onLoadOlder`): where the reader's
+   * history starts, as `@beacon/core`'s `threadStartNote` says it.
+   */
+  startNote?: string;
 }
 
 // Fills the height its parent gives it. Progress loading older messages floats over its top, and
@@ -143,8 +149,12 @@ const frame = style({
   minHeight: 0
 });
 
-// The focus ring is drawn inside, where the scroll area can't clip it.
+// The focus ring is drawn inside, where the scroll area can't clip it. Positioned, so it's the
+// containing block of each message's VisuallyHidden words (absolutely positioned at their place in
+// the thread) and scrolls them with it; unpositioned, they escaped to the frame and a long thread
+// stretched the window's scroll far below the app frame.
 const scrollArea = style({
+  position: 'relative',
   flexGrow: 1,
   minHeight: 0,
   overflowY: 'auto',
@@ -290,8 +300,9 @@ const metadata = style({
 // 10:1, light or dark. Not the accent, which the Send button has to itself. In forced colours,
 // where backgrounds go, a border keeps each bubble's shape. A deleted message keeps the bubble's
 // shape as a quiet dashed gray-400 outline with no fill, so it reads as something that was there.
+// At most 85% of the thread, and the readable measure on a wide one.
 const bubble = style<{isOwn: boolean; isRemoved: boolean}>({
-  maxWidth: '[85%]',
+  ...measure('85%'),
   minWidth: 0,
   boxSizing: 'border-box',
   paddingX: 12,
@@ -352,6 +363,14 @@ const typing = style({
   color: 'neutral-subdued'
 });
 
+// The thread's first line: metadata, so Geist Mono at a fixed 12px, subdued and centred.
+const startLine = style({
+  display: 'block',
+  textAlign: 'center',
+  ...metaFont(),
+  color: 'neutral-subdued'
+});
+
 const jumpPlacement = style({
   position: 'absolute',
   bottom: 16,
@@ -407,15 +426,17 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
  *   `lg` radius, a `ButtonBorder` outline in forced colours; a deleted message's bubble a dashed
  *   1px `gray-400` outline with no fill; names in `ui` bold; times, day separators, receipts, the
- *   unread line and a deleted message's words in Geist Mono 12/16, `neutral-subdued` (negative for
- *   "Not sent"); the unread line's rules in S2's medium Divider tokens.
+ *   unread line, the first line (`startNote`) and a deleted message's words in Geist Mono 12/16,
+ *   `neutral-subdued` (negative for "Not sent"); the unread line's rules in S2's medium Divider
+ *   tokens.
  * - Behaviour: a labelled region that keyboard users can focus and scroll; each message is a list
  *   item that reads "Ada Lovelace, 14:05: Lunch?" (", edited" after the time once edited, then its
  *   quote, its text and its reaction chips); a deleted one keeps its place, group and time and
  *   reads "Ada Lovelace, 14:05: Removed by a moderator" (or "This message was deleted", "You
  *   deleted this message", when its author deleted it), with no receipt, quote, chips or actions;
- *   others' new messages are announced through the shared announcer, once; "New messages" and
- *   "Discard" take focus back to the region. Each message's actions button is in the tab order
+ *   the first line is text before the lists, read before the first message and never one of
+ *   them; others' new messages are announced through the shared announcer, once; "New messages"
+ *   and "Discard" take focus back to the region. Each message's actions button is in the tab order
  *   (shown while the pointer is on the message or focus is in it, and always on touch screens),
  *   and Shift+F10 or the context menu key opens it from anywhere in the message (the browser's
  *   own menu, which the key also asks for, kept away while it's open). A quote goes to
@@ -463,7 +484,8 @@ export function ChatThread({
   onShowReactions,
   onReport,
   onFindMessage,
-  composerId
+  composerId,
+  startNote
 }: ChatThreadProps) {
   const clock = useNow();
   const today = now ?? clock;
@@ -699,6 +721,7 @@ export function ChatThread({
         onScroll={onScroll}
         className={scrollArea}>
         <div ref={inner} className={content}>
+          {startNote && !onLoadOlder && <Text styles={startLine}>{startNote}</Text>}
           {days.map(chatDay => (
             <div key={chatDay.key} className={day}>
               <Heading level={headingLevel} className={separator}>

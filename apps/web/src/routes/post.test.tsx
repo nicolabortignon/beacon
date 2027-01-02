@@ -5,6 +5,7 @@ import {commentFixture, commentId, commentsPageFixture} from '../test/engagement
 import {design, groupRefOf, postFixture, postId, postsFixture} from '../test/fixtures';
 import {json, noContent, problem, removedByModerator} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 describe('a single post', () => {
   it('shows the post, with a way to the rest of its group', async () => {
@@ -121,6 +122,81 @@ describe('a single post', () => {
     );
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`/groups/${design.id}`));
+  });
+});
+
+describe('a single post on wide screens', () => {
+  const GROUP = 'GET /api/v1/groups/:id';
+
+  it('has its group beside it from 1280px, with the way to the group there', async () => {
+    setScreenWidth(1280);
+    const post = postFixture(7, {body: 'Kick-off at ten'});
+    const {api} = renderApp(`/posts/${post.id}`, {
+      routes: {'GET /api/v1/posts/:id': () => json(post), [GROUP]: () => json(design)}
+    });
+
+    const side = await screen.findByRole('region', {name: 'About Design'});
+    expect(
+      await within(side).findByText('Critiques, research and the design system.')
+    ).toBeDefined();
+    expect(within(side).getByRole('link', {name: 'Go to Design'}).getAttribute('href')).toBe(
+      `/groups/${design.id}`
+    );
+    // The side column's link takes the place of the one under the post.
+    expect(screen.queryByRole('link', {name: 'More from Design'})).toBeNull();
+    const article = screen.getByRole('article');
+    expect(article.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(api.calls(GROUP)[0]?.params.id).toBe(design.id);
+    expect(document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth).toBe(
+      'columns'
+    );
+  });
+
+  it('keeps “More from” under the post below 1280px, without loading its group', async () => {
+    setScreenWidth(1024);
+    // A reader who may comment: the comments ask for the group only to say why someone can't.
+    const post = postFixture(7, {body: 'Kick-off at ten', viewer: {canComment: true}});
+    const {api} = renderApp(`/posts/${post.id}`, {
+      routes: {'GET /api/v1/posts/:id': () => json(post), [GROUP]: () => json(design)}
+    });
+
+    expect(await screen.findByRole('link', {name: 'More from Design'})).toBeDefined();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(screen.queryByRole('region', {name: 'About Design'})).toBeNull();
+    expect(api.calls(GROUP)).toHaveLength(0);
+  });
+
+  it('keeps the heading, and focus on it, when the post arrives beside its group', async () => {
+    setScreenWidth(1280);
+    const post = postFixture(7, {body: 'Kick-off at ten'});
+    let arrive = () => {};
+    const arrived = new Promise<void>(resolve => (arrive = resolve));
+    const {router} = renderApp('/', {
+      routes: {
+        'GET /api/v1/posts/:id': async () => {
+          await arrived;
+          return json(post);
+        },
+        [GROUP]: () => json(design)
+      }
+    });
+    await screen.findByRole('heading', {level: 1, name: 'Home'});
+
+    await act(() => router.navigate({to: '/posts/$id', params: {id: post.id}}));
+
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Loading post…'});
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    // A place for the group's panel, for the eye only, until the post says which group.
+    expect(screen.queryByRole('region')).toBeNull();
+    expect(screen.queryByText('More from the group')).toBeNull();
+
+    arrive();
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Post by Theo Mensah'})).toBe(
+      heading
+    );
+    expect(document.activeElement).toBe(heading);
+    expect(await screen.findByRole('region', {name: 'About Design'})).toBeDefined();
   });
 });
 
