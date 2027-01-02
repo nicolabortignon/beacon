@@ -398,6 +398,25 @@ export function composerKeyAction(press: ComposerKey, isCoarsePointer: boolean):
   return 'send';
 }
 
+/** What a paste into the composer carries, as the browser's clipboard data has it. */
+export interface PastedData {
+  files?: ArrayLike<File> | null;
+  types?: ArrayLike<string> | null;
+  getData: (format: string) => string;
+}
+
+/**
+ * The files a paste carries (a screenshot, an image copied from a page), to attach; none when the
+ * clipboard has text too, as posts' composer decides: office apps copy a picture of the text
+ * along with it, and the text is what was meant.
+ */
+export function pastedFiles(data: PastedData | null): File[] {
+  const files = Array.from(data?.files ?? []);
+  if (!data || files.length === 0) return [];
+  const hasText = Array.from(data.types ?? []).includes('text/plain');
+  return hasText && data.getData('text/plain').trim() !== '' ? [] : files;
+}
+
 /** Typing is signalled at most this often. */
 export const TYPING_SIGNAL_MS = 3000;
 

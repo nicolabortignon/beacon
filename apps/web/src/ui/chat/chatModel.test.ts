@@ -15,6 +15,7 @@ import {
   messageLabel,
   messagesChange,
   openingScrollTop,
+  pastedFiles,
   receiptFor,
   scrollDecision,
   shortenForAnnouncement,
@@ -577,5 +578,25 @@ describe('composer', () => {
     expect(charactersLeftText(999, 1000)).toBe('1 character left');
     expect(charactersLeftText(1000, 1000)).toBe('0 characters left');
     expect(charactersLeftText(5000, undefined)).toBeNull();
+  });
+});
+
+describe('pastedFiles', () => {
+  const photo = new File(['png'], 'photo.png', {type: 'image/png'});
+  const data = (types: string[], text = '', files: File[] = [photo]) => ({
+    files,
+    types,
+    getData: (format: string) => (format === 'text/plain' ? text : '')
+  });
+
+  it('takes the files a paste carries', () => {
+    expect(pastedFiles(data(['Files']))).toEqual([photo]);
+    expect(pastedFiles(data(['Files', 'text/plain'], '  \n'))).toEqual([photo]);
+  });
+
+  it('takes none when the paste has text, or no files', () => {
+    expect(pastedFiles(data(['Files', 'text/plain'], 'Q3 numbers'))).toEqual([]);
+    expect(pastedFiles(data(['text/plain'], 'Hello', []))).toEqual([]);
+    expect(pastedFiles(null)).toEqual([]);
   });
 });

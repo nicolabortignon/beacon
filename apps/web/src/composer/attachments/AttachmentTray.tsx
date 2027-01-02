@@ -127,18 +127,21 @@ const MAX_DESCRIPTION = MEDIA_LIMITS.altTextMaxLength.toLocaleString('en-GB');
  * when that could help; and "Add description" for images. With more than one, each control names
  * its file's place ("Remove image.png, 2 of 3"), as files can share a name. When a button goes
  * (Remove, Cancel, Try again), focus moves to the item's own button, or the next one (or
- * `onEmptied` when none is left).
+ * `onEmptied` when none is left). A post's, or a chat message's (`what`).
  */
 export function AttachmentTray({
   attachments,
   limitNoteId,
-  onEmptied
+  onEmptied,
+  what = 'post'
 }: {
   attachments: DraftAttachments;
   /** The ID for what's said when no more files can be added, which the attach button cites. */
   limitNoteId: string;
   /** Where focus goes when the last item has been taken out. */
   onEmptied: () => void;
+  /** What the files go on, for the words once it's full ("the most a message can have"). */
+  what?: 'post' | 'message';
 }) {
   const {items, notice} = attachments;
   const [describing, setDescribing] = useState<string | null>(null);
@@ -164,12 +167,10 @@ export function AttachmentTray({
     setRefocusAt(index);
   };
 
-  const isFull = items.length >= MEDIA_LIMITS.maxAttachments;
+  const isFull = items.length >= attachments.limit;
   const limitNote =
     notice ??
-    (isFull
-      ? `You’ve attached ${MEDIA_LIMITS.maxAttachments} files, the most a post can have.`
-      : null);
+    (isFull ? `You’ve attached ${attachments.limit} files, the most a ${what} can have.` : null);
   const describedItem = items.find(item => item.key === describing) ?? null;
   const tooLong = [...cleanAltText(draft).trim()].length > MEDIA_LIMITS.altTextMaxLength;
 
