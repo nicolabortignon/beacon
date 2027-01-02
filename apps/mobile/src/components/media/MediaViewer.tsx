@@ -27,6 +27,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { imageLabel } from '@/lib/media/grid';
+import { imageCachePolicy, viewerPlaceholder } from '@/lib/media/imageCache';
 import { clampIndex, isDoubleTap, MAX_ZOOM, positionLabel, zoomRectAt, type Tap } from '@/lib/media/viewer';
 import { useMediaSource, useReduceMotion } from './hooks';
 import { MediaIcon, type MediaIconName } from './MediaIcon';
@@ -35,6 +36,8 @@ export interface MediaViewerProps {
   images: readonly Attachment[];
   /** The image it opens on. */
   initialIndex: number;
+  /** Chat images: kept in memory only, never on disk (lib/media/imageCache.ts). */
+  memoryOnly?: boolean;
   onClose: () => void;
 }
 
@@ -42,7 +45,7 @@ export interface MediaViewerProps {
 const ON_BLACK = 'rgb(255, 255, 255)';
 const SCRIM = 'rgba(0, 0, 0, 0.55)';
 
-export function MediaViewer({ images, initialIndex, onClose }: MediaViewerProps) {
+export function MediaViewer({ images, initialIndex, memoryOnly = false, onClose }: MediaViewerProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -152,6 +155,7 @@ export function MediaViewer({ images, initialIndex, onClose }: MediaViewerProps)
               height={height}
               active={itemIndex === index}
               playing={playing}
+              memoryOnly={memoryOnly}
               onZoomChange={itemIndex === index ? setZoomed : undefined}
             />
           )}
@@ -202,13 +206,15 @@ interface ViewerPageProps {
   /** The page on screen: only it animates, and it resets its zoom when it leaves. */
   active: boolean;
   playing: boolean;
+  memoryOnly: boolean;
   onZoomChange?: (zoomed: boolean) => void;
 }
 
-function ViewerPage({ image, label, width, height, active, playing, onZoomChange }: ViewerPageProps) {
+function ViewerPage({ image, label, width, height, active, playing, memoryOnly, onZoomChange }: ViewerPageProps) {
   const full = useMediaSource(image.urls.full);
-  // The `large` variant is usually cached from the post already: it stands in while `full` loads.
-  const large = useMediaSource(image.urls.large);
+  // The `large` variant is usually cached from the post already: it stands in while `full` loads
+  // (not for chat images, whose placeholder would be kept on disk).
+  const large = useMediaSource(memoryOnly ? null : image.urls.large);
   const zoomer = useRef<ComponentRef<typeof ScrollView>>(null);
   const lastTap = useRef<Tap | null>(null);
   const zoomed = useRef(false);
@@ -244,9 +250,10 @@ function ViewerPage({ image, label, width, height, active, playing, onZoomChange
     full === null ? null : (
       <Image
         source={full}
-        placeholder={large ?? (image.placeholder !== null ? { thumbhash: image.placeholder } : undefined)}
+        placeholder={viewerPlaceholder(large, image.placeholder, memoryOnly)}
         placeholderContentFit="contain"
         contentFit="contain"
+        cachePolicy={imageCachePolicy(memoryOnly)}
         autoplay={active && playing}
         // Zooming on iOS scales the view, so the page on screen keeps every pixel to stay sharp.
         allowDownscaling={Platform.OS !== 'ios' || !active}

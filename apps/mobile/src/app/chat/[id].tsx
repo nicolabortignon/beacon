@@ -1,11 +1,23 @@
 import { CHAT_LIMITS, cannotSendReason, conversationTitle, type Conversation } from '@beacon/core';
-import { ActionButton, Button, ChatComposer, ChatThread, InlineAlert, ProgressCircle, Text, useTheme, type ChatMessage } from '@beacon/ui-native';
+import {
+  ActionButton,
+  Button,
+  ChatComposer,
+  ChatThread,
+  InlineAlert,
+  ProgressCircle,
+  Text,
+  useTheme,
+  type ChatAttachmentsContext,
+  type ChatMessage,
+} from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
+import { ChatAttachments } from '@/components/chat/ChatAttachments';
 import { ChatBody } from '@/components/chat/ChatBody';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -28,8 +40,9 @@ const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
 /**
  * A conversation: its messages, oldest at the top and the latest by the composer, opening at the
  * first unread one; new ones arrive live and older ones load as the reader scrolls up. Messages show
- * at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" and "Try again". The
- * header's menu has "View profile" in a one-to-one, and "People" and "Leave conversation…" in a group.
+ * at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" and "Try again". Their
+ * images and files show under them (images kept in memory only). The header's menu has "View
+ * profile" in a one-to-one, and "People" and "Leave conversation…" in a group.
  */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -54,6 +67,13 @@ export default function ConversationScreen() {
   const bodies = useRef(thread.bodies);
   bodies.current = thread.bodies;
   const renderBody = useCallback((message: ChatMessage) => <ChatBody body={bodies.current.get(message.id) ?? message.text} />, []);
+  // Nor do attachments: a message's are the same until it's deleted, and then it isn't asked.
+  const attachmentsById = useRef(thread.attachments);
+  attachmentsById.current = thread.attachments;
+  const renderAttachments = useCallback((message: ChatMessage, context: ChatAttachmentsContext) => {
+    const attachments = attachmentsById.current.get(message.id);
+    return attachments === undefined ? null : <ChatAttachments attachments={attachments} label={context.label} isOwn={message.isOwn} />;
+  }, []);
 
   // A message that wasn't sent is read out, with why; one the server turned down is explained too.
   useEffect(
@@ -229,6 +249,7 @@ export default function ConversationScreen() {
           hasOlder={thread.hasOlder}
           isLoadingOlder={thread.isLoadingOlder}
           renderBody={renderBody}
+          renderAttachments={renderAttachments}
           lastReadMessageId={thread.lastReadMessageId}
         />
       )}
