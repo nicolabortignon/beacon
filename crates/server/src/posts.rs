@@ -2,7 +2,7 @@
 //! deleting and pinning. Mentions and hashtags are extracted on every write and kept in step
 //! with the body.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -21,7 +21,7 @@ use crate::announcements;
 use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
-use crate::content::{self, Extracted};
+use crate::content::{self, Extracted, PlacedImage};
 use crate::engagement::{self, Poll, PollInput, PostTarget, ReactionSummary};
 use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiJson, Problem};
@@ -35,6 +35,7 @@ use crate::post_settings::{self, PostSettings};
 use crate::realtime::{self, Change, Scope};
 use crate::search;
 use crate::users::{User, UserSummary};
+use crate::validate;
 
 /// Longest post body, in characters (code points) after trimming.
 pub const MAX_BODY: usize = 20_000;
@@ -42,6 +43,8 @@ pub const MAX_BODY: usize = 20_000;
 pub const MAX_MENTIONS: usize = 50;
 /// Most distinct hashtags one post may use.
 pub const MAX_HASHTAGS: usize = 30;
+/// Longest description of an image placed in a post's text, in characters after trimming.
+pub const MAX_IMAGE_ALT_TEXT: usize = 300;
 /// The header that makes creating a post safe to retry.
 pub const IDEMPOTENCY_KEY: &str = "idempotency-key";
 
@@ -460,6 +463,8 @@ pub struct UpdatePostRequest {
 
 /// What an edit that changes nothing is told.
 const NOTHING_TO_CHANGE: &str = "Change the body, the attachments or the link preview.";
+/// What a body that places one image twice is told.
+const PLACED_TWICE: &str = "Each image can be in the text only once.";
 
 /// Everything the checks of a request refused, in one answer: each `validation_failed`'s field
 /// errors, in order, or else the first refusal that isn't about fields.
@@ -475,18 +480,60 @@ fn one_answer(refusals: impl IntoIterator<Item = ApiError>) -> ApiError {
 }
 
 /// Checks a post body, returning it as stored (trimmed, with Windows line endings normalised)
-/// and what it contains.
+/// and what it contains. A post may place images in its text (image blocks), each at most once
+/// and described on one line of at most [`MAX_IMAGE_ALT_TEXT`] characters; whether each is one
+/// of the post's own images is for [`create`] and [`update`] to check.
 pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
-    check_markdown(raw, MAX_BODY, "post")
+    let (body, extracted) = check_any_markdown(raw, MAX_BODY, "post", true)?;
+    check_placed_images(&extracted.images)?;
+    Ok((body, extracted))
 }
 
-/// Checks a Beacon Markdown body of at most `max` characters, the body of one `noun` (a post or
-/// a comment), returning it as stored (trimmed, with Windows line endings normalised) and what
-/// it contains. Posts and comments follow the same rules but for their length.
+/// Each placed image's description is one short line, and no image is placed twice.
+fn check_placed_images(images: &[PlacedImage]) -> Result<(), ApiError> {
+    let invalid = |message: &str| Err(ApiError::invalid("body", message));
+    for image in images {
+        match validate::image_description(&image.alt, MAX_IMAGE_ALT_TEXT) {
+            Ok(_) => {}
+            Err(refused) if refused == validate::ONE_LINE_DESCRIPTION => {
+                return invalid(
+                    "Keep each image's description on one line, without invisible formatting \
+                     characters.",
+                );
+            }
+            Err(_) => {
+                return invalid(&format!(
+                    "Describe each image in the text in at most {MAX_IMAGE_ALT_TEXT} characters."
+                ));
+            }
+        }
+    }
+    let mut placed = HashSet::new();
+    if images.iter().any(|image| !placed.insert(image.attachment)) {
+        return invalid(PLACED_TWICE);
+    }
+    Ok(())
+}
+
+/// Checks a Beacon Markdown body of at most `max` characters, the body of one `noun` (a comment
+/// or a chat message), returning it as stored (trimmed, with Windows line endings normalised)
+/// and what it contains. Posts and comments follow the same rules but for their length, and
+/// only posts may place images in their text.
 pub(crate) fn check_markdown(
     raw: &str,
     max: usize,
     noun: &str,
+) -> Result<(String, Extracted), ApiError> {
+    check_any_markdown(raw, max, noun, false)
+}
+
+/// [`check_markdown`] for any `noun`: with `images_allowed` (posts), the body may place images
+/// in its text; without, an image block is refused.
+fn check_any_markdown(
+    raw: &str,
+    max: usize,
+    noun: &str,
+    images_allowed: bool,
 ) -> Result<(String, Extracted), ApiError> {
     let invalid = |message: &str| ApiError::invalid("body", message);
     let body = normalise_body(raw);
@@ -525,6 +572,9 @@ pub(crate) fn check_markdown(
         return Err(invalid(&format!(
             "Use at most {MAX_HASHTAGS} hashtags in one {noun}."
         )));
+    }
+    if !images_allowed && !extracted.images.is_empty() {
+        return Err(invalid("Images can only be placed in posts."));
     }
     Ok((body.to_owned(), extracted))
 }
@@ -1615,6 +1665,87 @@ mod tests {
             message(check_body(&body)),
             "Lists and quotes can nest at most 19 levels deep."
         );
+    }
+
+    const PHOTO: &str = "0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b";
+    const CHART: &str = "0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5c";
+
+    #[test]
+    fn posts_place_images_with_short_one_line_descriptions() {
+        let (body, extracted) = check_body(&format!(
+            "Look:\n![  The new office  ](attachment:{PHOTO})\n![](attachment:{CHART})"
+        ))
+        .unwrap();
+
+        assert!(body.starts_with("Look:\n!["));
+        let alts: Vec<&str> = extracted.images.iter().map(|i| i.alt.as_str()).collect();
+        assert_eq!(alts, ["The new office", ""]);
+        let longest = "é".repeat(MAX_IMAGE_ALT_TEXT);
+        assert!(check_body(&format!("![{longest}](attachment:{PHOTO})")).is_ok());
+    }
+
+    #[test]
+    fn placed_images_descriptions_are_at_most_300_characters() {
+        let long = "é".repeat(MAX_IMAGE_ALT_TEXT + 1);
+
+        assert_eq!(
+            message(check_body(&format!(
+                "Intro\n\n![Fine](attachment:{CHART})\n\n![{long}](attachment:{PHOTO})"
+            ))),
+            "Describe each image in the text in at most 300 characters."
+        );
+    }
+
+    #[test]
+    fn placed_images_descriptions_stay_on_one_line_without_invisible_formatting() {
+        // Character references can put in what the parser would otherwise turn into spaces.
+        for alt in [
+            "A\u{202E}god",
+            "A&#x202E;god",
+            "A\u{200B}dog",
+            "A&#10;dog",
+            "A\u{2028}dog",
+        ] {
+            assert_eq!(
+                message(check_body(&format!("![{alt}](attachment:{PHOTO})"))),
+                "Keep each image's description on one line, without invisible formatting \
+                 characters.",
+                "{alt:?}"
+            );
+        }
+        // An image in a paragraph's text is its alt text, as any image: not checked as one.
+        assert!(check_body(&format!("See ![A\u{202E}god](attachment:{PHOTO}) here")).is_ok());
+    }
+
+    #[test]
+    fn each_image_is_placed_at_most_once() {
+        let upper = PHOTO.to_uppercase();
+
+        assert_eq!(
+            message(check_body(&format!(
+                "![One](attachment:{PHOTO})\n\nText\n\n![Two](ATTACHMENT:{upper})"
+            ))),
+            "Each image can be in the text only once."
+        );
+    }
+
+    #[test]
+    fn comments_and_messages_place_no_images() {
+        for noun in ["comment", "message"] {
+            assert_eq!(
+                message(check_markdown(
+                    &format!("Look\n![The office](attachment:{PHOTO})"),
+                    8_000,
+                    noun
+                )),
+                "Images can only be placed in posts.",
+                "{noun}"
+            );
+            // An image beside text is its alt text there too.
+            assert!(
+                check_markdown(&format!("Look ![x](attachment:{PHOTO})"), 8_000, noun).is_ok()
+            );
+        }
     }
 
     #[test]
