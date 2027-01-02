@@ -178,7 +178,7 @@ function PasswordForm() {
   return (
     <div
       ref={fields}
-      className={style({display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 560})}>
+      className={style({display: 'flex', flexDirection: 'column', gap: 24})}>
       {failure && (
         <InlineAlert key={failure.id} variant="negative" autoFocus>
           <Content>{`Your password wasn’t changed. ${failure.message}`}</Content>
