@@ -3,12 +3,12 @@
 The checklist of Beacon's security baseline: what each item requires, whether Beacon meets it, where it's enforced and which test proves it. It covers the server, the web build and how both are deployed. Written for **Hadar** (design doc §10, row 32) and kept up to date as the code changes.
 
 - **Audited:** `develop` at 0.0.47 (`e810b680`), 2027-01-02, by Martin (agent), on `feature/hadar-security-baseline`.
-- **Status:** **met**; **gap**, with what closes it; **fixed**, a gap closed on the Hadar branch (the commit and its test are named); **follow-up**, a gap left for later, with a recommendation (see [Follow-ups](#follow-ups)); **n/a**, doesn't apply to Beacon yet.
+- **Status:** **met**; **fixed**, a gap closed on the Hadar branch (where and its test are named); **follow-up**, a gap left for later, with a recommendation (see [Follow-ups](#follow-ups)); **n/a**, doesn't apply to Beacon yet.
 - **Paths:** server files are under `crates/server/src/` unless they say otherwise; tests under `crates/server/tests/`. Line numbers are those of 0.0.47 and drift as the files change: search for the function named.
 
 ## Summary
 
-| Area | Met | Gap, fixing on this branch | Follow-up | n/a |
+| Area | Met | Fixed on this branch | Follow-up | n/a |
 |---|---|---|---|---|
 | Authentication | 25 | 2 | 6 | 1 |
 | CSRF | 5 | 0 | 0 | 0 |
@@ -229,6 +229,25 @@ Every limit in `auth/rate_limit.rs` (per server process, sliding windows), with 
 | When `BEACON_PUBLIC_URL` is set, requests for another `Host` are still answered (DNS rebinding can reach the unauthenticated endpoints; cookies don't follow, so no session is exposed) | follow-up | See [F8](#f8-deployment) | — |
 | Postgres runs with the image's defaults (its own user, no read-only filesystem) | follow-up | See [F8](#f8-deployment) | — |
 | Backups and a restore drill | follow-up | Hadar's backups item, not this checklist | — |
+
+## Verified in practice
+
+`beacon-server` built from this branch, run on the Mac against a scratch database on the dev Postgres, the built web app in `apps/web/dist`, checked with `curl` (2027-01-02):
+
+| Request | Status | What it showed |
+|---|---|---|
+| `GET /`, `GET /groups/123` | 200 | The web CSP, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options: DENY`, `Referrer-Policy`, `nosniff`, `Cache-Control: no-cache` |
+| `GET /assets/does-not-exist.js` | 404 | The same headers, and no `Cache-Control` |
+| `GET /api/health`, `GET /api/v1/openapi.json`, `GET /api/v1/auth/session` (401) | 200, 200, 401 | `default-src 'none'; frame-ancestors 'none'` and the cross-origin and permissions headers; `no-store` under `/api/v1` |
+| `GET /api/v1/media/{id}/full` for an uploaded HTML file | 200 | `Content-Type: text/html` with `Content-Disposition: attachment`, `default-src 'none'; sandbox`, `nosniff`, CORP, `private, max-age=31536000, immutable` |
+| Cookie `PATCH /me/preferences` with `Origin: https://evil.example`, then without `X-Beacon-Client` | 403, 403 | The origin check and the web client header |
+| 31 `PATCH /me/preferences` in a minute | 30 × 200, then 429 | The widened `Edit` limit |
+| 31 `GET /invites/{token}/preview` in a minute | 30 × 404, then 429 with `Retry-After: 59` | The new `InvitePreview` limit |
+| No `BEACON_PUBLIC_URL`: setup as a web client | 201 | `Set-Cookie: beacon_session=…; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax`, no HSTS |
+| `BEACON_PUBLIC_URL=https://beacon.example.com`: `GET /`, `GET /api/health`, web sign-in | 200 | `Strict-Transport-Security: max-age=31536000`; `Set-Cookie: __Host-beacon_session=…; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure` |
+| The same server, the old `beacon_session` cookie | 401 | Over HTTPS only the `__Host-` name counts |
+
+Not checked here: the NAS itself (agents don't touch it). After this branch ships, `curl -sI http://<nas>:8100/` should show the same headers, without HSTS until [F3](#f3-tls-for-staging-and-production) is done.
 
 ## Follow-ups
 
