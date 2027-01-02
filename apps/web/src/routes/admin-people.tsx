@@ -41,6 +41,7 @@ import {useAnnounceResults} from '../lib/useAnnounceResults';
 import {useShowMore} from '../lib/useShowMore';
 import {InviteButton} from '../people-admin/InviteDialog';
 import {PersonActions} from '../people-admin/PersonActions';
+import {pageInset} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** Typing pauses this long before the list is searched. */
@@ -57,16 +58,17 @@ const ADMIN_PAGES = [
   {href: '/admin/sample-data', label: 'Sample data', isOwnerOnly: true}
 ] as const;
 
-// The tabs line up with the page below them (see PageLayout), and never widen the page: S2 folds
-// them into a picker when they don't fit.
+// The tabs line up with the page's content edge below them (`pageInset()`, as PageLayout pads the
+// page), and never widen the page: S2 folds them into a picker when they don't fit.
 const adminTabs = style({width: 'full', minWidth: 0});
 const adminTabList = style({
   width: 'full',
-  maxWidth: 960,
   boxSizing: 'border-box',
-  paddingX: {default: 16, md: 32},
+  ...pageInset(),
   paddingTop: 16
 });
+// An Admin page is the tab panel: nothing in it may widen the page (layout rule 5).
+const adminPanel = style({minWidth: 0});
 
 // A page with tabs of its own (Reports' Open and Resolved) sits under Admin's: compact ones, as
 // Spectrum nests tabs only when the two levels look different.
@@ -149,7 +151,7 @@ function AdminTabs({isOwner}: {isOwner: boolean}) {
           ))}
         </TabList>
       </div>
-      <TabPanel id={current}>
+      <TabPanel id={current} styles={adminPanel}>
         <TabsContext value={NESTED_TABS}>
           <Outlet />
         </TabsContext>
@@ -165,13 +167,15 @@ const mono = style({
   color: 'gray-700'
 });
 
-const quiet = style({font: 'body', color: 'gray-700'});
+// The table's own text size, quieter: an invited person's address, in place of a name.
+const quiet = style({color: 'gray-700'});
 
-// Email addresses break anywhere rather than being cut short: they have no spaces to wrap at.
-const email = style({overflowWrap: 'anywhere'});
-
-// The columns' least widths add up to the page's width at 1280px and over (960 less its padding),
-// so every column, actions included, shows without scrolling sideways there.
+// A name with a Sample badge after it: the name is cut short with an ellipsis, so the badge stays
+// in view. S2's cells truncate their text, but not inside a row like this one. The padding, taken
+// back by the margin, keeps room for the link's focus ring, as S2's cells do.
+const nameCell = style({display: 'flex', alignItems: 'center', gap: 8, minWidth: 0});
+const nameText = style({truncate: true, minWidth: 0, padding: 4, margin: -4});
+const badge = style({flexShrink: 0});
 
 // Filters sit side by side while they fit, then wrap.
 const filterBar = style({
@@ -183,8 +187,12 @@ const filterBar = style({
 
 const pageActions = style({display: 'flex', flexWrap: 'wrap', gap: 12});
 
-// The table scrolls sideways inside its own region on narrow screens, never the page.
-const tableRegion = style({minWidth: 0, width: 'full'});
+// The table scrolls sideways inside its own region when its columns need more than the page has
+// (at 1024px, and on phones), never the page. Its columns' least widths (884px before, now 876)
+// are more than the 704px inside the page's padding at 1024px (688px beside a classic scrollbar),
+// and the table pushed into that padding rather than scrolling. Inline-size containment keeps the
+// region's width from depending on the table's, whatever sizes the boxes around it.
+const tableRegion = style({minWidth: 0, width: 'full', contain: 'inline-size'});
 
 /**
  * Admin › People (Enif): everyone in the organisation, whatever their status, filtered by what
@@ -301,21 +309,44 @@ export function AdminPeoplePage() {
         </IllustratedMessage>
       ) : (
         <div ref={area} className={tableRegion}>
-          {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore). */}
+          {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore).
+              One line per row (S2's `truncate`, its default): long names, addresses, job titles
+              and departments end in an ellipsis rather than breaking mid-word, and every row is
+              S2's fixed 40px (50px on touch screens), so the table is exactly as tall as its rows.
+              Wrapping rows are measured one by one, and S2's virtualizer guesses the height of
+              those it hasn't drawn (below the window), which left about 1,150px of empty table
+              under the last row. */}
           <TableView
             aria-label="People"
-            overflowMode="wrap"
+            overflowMode="truncate"
             loadingState={people.isPending ? 'loading' : 'idle'}>
+            {/* The extra width goes to names and addresses (twice the share of job titles and
+                departments); Role, Status and Last active hold their longest words ("Member",
+                "Link expired", "12 minutes ago") and no more. The least widths add up to 876px,
+                so every column shows from 1280px (960px of page); at 1024px (704px) the table
+                scrolls sideways inside its region. */}
             <TableHeader>
-              <Column isRowHeader minWidth={140}>
+              <Column isRowHeader minWidth={120} defaultWidth="2fr">
                 Name
               </Column>
-              <Column minWidth={160}>Email</Column>
-              <Column minWidth={104}>Job title</Column>
-              <Column minWidth={116}>Department</Column>
-              <Column minWidth={76}>Role</Column>
-              <Column minWidth={100}>Status</Column>
-              <Column minWidth={104}>Last active</Column>
+              <Column minWidth={120} defaultWidth="2fr">
+                Email
+              </Column>
+              <Column minWidth={96} defaultWidth="1fr">
+                Job title
+              </Column>
+              <Column minWidth={112} defaultWidth="1fr">
+                Department
+              </Column>
+              <Column minWidth={88} maxWidth={112}>
+                Role
+              </Column>
+              <Column minWidth={128} maxWidth={160}>
+                Status
+              </Column>
+              <Column minWidth={128} maxWidth={160}>
+                Last active
+              </Column>
               <Column width={84} align="end">
                 Actions
               </Column>
@@ -340,9 +371,7 @@ export function AdminPeoplePage() {
                   <Cell>
                     <Name person={person} isYou={person.id === user.id} />
                   </Cell>
-                  <Cell>
-                    <span className={email}>{person.email}</span>
-                  </Cell>
+                  <Cell>{person.email}</Cell>
                   <Cell>{person.jobTitle ?? ''}</Cell>
                   <Cell>{person.department ?? ''}</Cell>
                   <Cell>{ROLE_LABELS[person.orgRole]}</Cell>
@@ -448,18 +477,14 @@ function Name({person, isYou}: {person: AdminPerson; isYou: boolean}): ReactNode
     return person.displayName ? label : <span className={quiet}>{person.email}</span>;
   }
   return (
-    <span
-      className={style({
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        gap: 8
-      })}>
-      <Link href={personHref(person.id)} isQuiet>
-        {label}
-      </Link>
+    <span className={nameCell}>
+      <span className={nameText}>
+        <Link href={personHref(person.id)} isQuiet>
+          {label}
+        </Link>
+      </span>
       {person.isSample && (
-        <Badge variant="neutral" size="S">
+        <Badge variant="neutral" size="S" styles={badge}>
           Sample
         </Badge>
       )}
