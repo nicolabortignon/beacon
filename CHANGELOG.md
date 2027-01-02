@@ -10,7 +10,7 @@ Each release opens with a one-line summary: a sentence under its heading, before
 A post's reaction count and faces always agree, and removing sample data is faster.
 
 ### Fixed
-- A post's reaction and "Seen by" counts and the faces beside them are read at the same moment, in feeds, single posts, Saved and live updates, so a reaction arriving mid-answer can no longer show, say, one reaction with two faces.
+- A post's reaction and "Seen by" counts and the faces beside them are read at the same moment, in feeds, single posts, Saved, live updates and the post that editing, pinning or unpinning answers with, so a reaction arriving mid-answer can no longer show, say, one reaction with two faces.
 - Removing sample data straight after adding it no longer sometimes takes minutes: adding brings the database's statistics up to date for what it added (under half a second at 3,000 people), and removing no longer depends on them.
 
 ### Changed
