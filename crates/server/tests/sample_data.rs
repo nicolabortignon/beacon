@@ -1645,10 +1645,10 @@ async fn deleting_people_finds_what_points_at_them_through_indexes(db: PgPool) {
     .await
     .unwrap();
 
-    // A row per announcement, invite, group, join request, requirement, poll or edit, or per
-    // password reset link (pruned a week after it ends; their indexes cover open links only);
-    // votes are found through `poll_votes_voter_idx` (post, person), which Postgres can skip
-    // through.
+    // A row per announcement, invite, group, join request, requirement, poll or edit; votes
+    // are found through `poll_votes_voter_idx` (post, person), which Postgres can skip through.
+    // Password reset links are indexed only while open, and go a week after they're used,
+    // revoked or expired (`auth::session::prune`), so at most a few per person stay.
     let small = [
         "announcements.ended_by",
         "announcements.unpublished_by",

@@ -7,17 +7,24 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
-A post's reaction count and faces always agree, removing sample data is faster, and the pages of invite and reset links no longer give their address away in `Referer`.
+Removing sample data right after adding it no longer sometimes takes minutes, editing or pinning a post answers with faces that match its counts, and the pages of invite and reset links keep their address out of `Referer`.
 
 ### Fixed
-- A post's reaction and "Seen by" counts and the faces beside them are read at the same moment, in feeds, single posts, Saved, live updates and the post that editing, pinning or unpinning answers with, so a reaction arriving mid-answer can no longer show, say, one reaction with two faces.
 - Removing sample data straight after adding it no longer sometimes takes minutes: adding brings the database's statistics up to date for what it added (under half a second at 3,000 people), and removing no longer depends on them.
-
-### Changed
-- Removing sample data takes about 2 seconds for 3,000 people instead of about 5 (new database indexes, added by an automatic migration on upgrade).
+- The post that editing, pinning or unpinning answers with has its reaction and "Seen by" counts and faces read at one moment too, as everywhere else since 0.0.69.
 
 ### Security
 - The pages of invite and password reset links send `Referrer-Policy: no-referrer`, so the requests they make (scripts, fonts, API calls) no longer carry the link, token and all, in `Referer`, where a reverse proxy's access log would record it. Every other page keeps `strict-origin-when-cross-origin`.
+
+## [0.0.69] - 2027-01-02
+
+A post's reaction count and faces always agree, and removing sample data is faster.
+
+### Fixed
+- A post's reaction and "Seen by" counts and the faces beside them are read at the same moment, in feeds, single posts, Saved and live updates, so a reaction arriving mid-answer can no longer show, say, one reaction with two faces.
+
+### Changed
+- Removing sample data takes about 2 seconds for 3,000 people instead of about 5 (new database indexes, added by an automatic migration on upgrade).
 
 ## [0.0.68] - 2027-01-02
 
