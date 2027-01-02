@@ -7,7 +7,10 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
-Fixes from a visual check of the web app at every screen width, in light and dark: readable post headings and lists, clearer comments and search, and nothing pushed off a phone's screen.
+Fixes from a visual check of the web app at every screen width, in light and dark: readable post headings and lists, clearer comments and search, nothing pushed off a phone's screen, and the whole width for pages on tablets.
+
+### Changed
+- On tablets held upright, and other screens narrower than 1024 pixels, the web app now keeps its navigation in the tab bar along the bottom, as on phones, so pages get the whole width. The side navigation used to take a third of the screen there, which cut off columns of the audit log.
 
 ### Fixed
 - The "Skip to content" link, which appears when you press Tab at the top of any page, can be read again: it showed as an empty dark pill, its text the same colour as its background, in light and dark.
@@ -23,6 +26,7 @@ Fixes from a visual check of the web app at every screen width, in light and dar
 - The sample data page counts chats and chat messages, says chats are included, and says what removing sample data does to them.
 - Why you can't write in a chat uses curly apostrophes, like the rest of Beacon.
 - The preview text in announcement banners is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line. A heading at the top of the post that repeats the announcement's title no longer shows again right under it.
+- The navigation on your settings pages now lines up with the page below it on phones and tablets, where it used to sit further out than the page's own edge.
 
 
 ## [0.0.31] - 2027-01-01
