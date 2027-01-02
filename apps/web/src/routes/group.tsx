@@ -174,7 +174,7 @@ function GroupFeed({group}: {group: Group}) {
           </IllustratedMessage>
         ) : problemOf(error)?.status === 403 ? (
           <IllustratedMessage>
-            <Heading>{`Only members can see posts in ${group.name}`}</Heading>
+            <Heading>{`You need to be a member to see posts in ${group.name}`}</Heading>
             <Content>
               {group.viewer.canJoin
                 ? 'Join the group to see its posts.'
