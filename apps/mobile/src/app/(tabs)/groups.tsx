@@ -10,10 +10,11 @@ import { Screen } from '@/components/Screen';
 import type { ApiError } from '@/lib/api';
 import { SEARCH_DEBOUNCE_MS, normalizeQuery } from '@/lib/directory';
 import { appEvents } from '@/lib/events';
+import { discoverEmptyMessage } from '@/lib/groups';
 import { discoverGroups, listMyGroups } from '@/lib/groupsApi';
 import { useLiveSignal } from '@/lib/live/context';
 import { canLoadMoreItems, createListReducer, initialListState, matchesSearch, searchAnnouncement, type ListRequest } from '@/lib/pagedList';
-import { useApi } from '@/lib/session';
+import { useApi, useSession } from '@/lib/session';
 import { useNow } from '@/lib/useNow';
 
 type Tab = 'yours' | 'discover';
@@ -30,9 +31,13 @@ type MineState =
   | { readonly status: 'loaded'; readonly groups: readonly GroupSummary[] }
   | { readonly status: 'error'; readonly error: ApiError };
 
-/** Groups: the person's own (Yours) and the open and closed groups they could join (Discover). */
+/**
+ * Groups: the person's own (Yours) and the groups they could join (Discover): open and closed ones,
+ * and, for the organisation's owners and admins, secret ones too, marked Secret (Peacock).
+ */
 export default function GroupsScreen() {
   const api = useApi();
+  const { user: me } = useSession();
   const router = useRouter();
   const { colors, spacing } = useTheme();
   const now = useNow();
@@ -163,7 +168,7 @@ export default function GroupsScreen() {
     empty =
       discover.query !== ''
         ? message(`No groups match ‘${discover.query}’`, 'Check the spelling, or create the group yourself.')
-        : message('No more groups to join', 'You’re in every open and closed group. Secret groups only appear once someone adds you.');
+        : message('No more groups to join', discoverEmptyMessage(me?.orgRole));
   }
 
   const footer =

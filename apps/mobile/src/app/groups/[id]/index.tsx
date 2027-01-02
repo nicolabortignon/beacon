@@ -1,5 +1,5 @@
 import type { Group, GroupMember } from '@beacon/core';
-import { ActionButton, Badge, Button, ListGroup, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, SegmentedControl, Text, useShowToast, useTheme } from '@beacon/ui-native';
+import { ActionButton, Badge, Button, InlineAlert, ListGroup, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, SegmentedControl, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactElement } from 'react';
 import { Alert, FlatList, ScrollView, View } from 'react-native';
@@ -20,6 +20,7 @@ import type { FeedRow } from '@/lib/feed';
 import {
   LOCKED_POSTS_TITLE,
   groupMenuActions,
+  joinConfirmation,
   joinFailureTitle,
   leaveGroupMessage,
   lockedPostsMessage,
@@ -27,6 +28,7 @@ import {
   memberActions,
   memberCountLabel,
   membershipAction,
+  outsiderNotice,
   pendingRequestNote,
   postingDescription,
   postsAccess,
@@ -88,7 +90,11 @@ const tabRowPost = (row: TabRow) => (row.kind === 'feed' ? feedRowPost(row.row) 
 /** Beacon's own "not found": the group is gone, or secret to the person. A proxy's 404 isn't. */
 const isNotFound = (error: ApiError) => isProblem(error, 'not_found');
 
-/** A group: header with join, ask or leave; Posts, About and Members. */
+/**
+ * A group: header with join, ask or leave; Posts, About and Members. An organisation owner or admin
+ * reads closed and secret groups they're not in, with a note saying joining is what lets them take
+ * part, and confirms joining a secret group, whose members are told (Peacock).
+ */
 export default function GroupScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
@@ -150,7 +156,8 @@ export default function GroupScreen() {
     appEvents.emit({ type: 'group-changed', group: next });
   };
 
-  // Posts: pinned first. A closed group's posts are for members only; the server says so (403).
+  // Posts: pinned first. A closed group's posts are for its members and the organisation's owners
+  // and admins; the server refuses everyone else (403).
   const loadPosts = useCallback((cursor: string | null, signal: AbortSignal) => listGroupPosts(api, id, { cursor }, signal), [api, id]);
   // A check found the posts can no longer be read (removed, or the group closed): the header too.
   const lostAccess = useCallback(() => {
@@ -272,12 +279,33 @@ export default function GroupScreen() {
     setBusy(false);
     if (!result.ok) {
       showFailure(joinFailureTitle(group), result.error, join);
+      // Gone, or no longer theirs to see (an owner or admin demoted meanwhile, in a secret group).
+      if (isNotFound(result.error)) loadGroup();
       return;
     }
     // The posts load again once the new role shows (postsAccess).
     changed(result.data.group);
     refreshMembers();
     showToast('positive', result.data.group.viewerRole !== null ? `You joined ${group.name}.` : `Request sent. An admin or moderator of ${group.name} will review it.`);
+  };
+
+  // Joining a secret group tells its members and is audited, so it's confirmed first; every other
+  // join goes straight ahead.
+  const confirmation = joinConfirmation(group);
+  const requestJoin = () => {
+    if (confirmation === null) {
+      join();
+      return;
+    }
+    Alert.alert(
+      confirmation.title,
+      confirmation.message,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: confirmation.confirm, onPress: join },
+      ],
+      { cancelable: true },
+    );
   };
 
   const cancelRequest = async () => {
@@ -313,7 +341,8 @@ export default function GroupScreen() {
     showToast('positive', `You left ${group.name}.`);
     refreshMembers();
     const fresh = await loadGroup();
-    // A secret group disappears for people who leave it. Any other failure keeps the screen.
+    // A secret group disappears for people who leave it, unless they're the organisation's owners
+    // and admins, who keep reading it. Any other failure keeps the screen.
     if (!fresh.ok && isNotFound(fresh.error) && navigation.isFocused()) router.back();
   };
 
@@ -447,6 +476,33 @@ export default function GroupScreen() {
 
   const membership = membershipAction(group);
   const requestNote = pendingRequestNote(group);
+  // An owner or admin reading a closed or secret group they're not in. While the server refuses the
+  // posts (one from before Peacock), the refused posts say what to do instead.
+  const postsRefused = feed.state.error !== null && isProblem(feed.state.error, 'forbidden');
+  const notice = outsiderNotice(group, me?.orgRole, postsRefused);
+  // The note offers Join group itself, in place of the header's button.
+  const joinInNotice = notice !== null && notice.join && membership === 'join';
+  const joinHint = confirmation !== null ? 'Asks you to confirm first' : undefined;
+  const primaryAction =
+    membership === 'join' ? (
+      joinInNotice ? null : (
+        <Button variant="accent" isPending={busy} onPress={requestJoin} accessibilityHint={joinHint}>
+          Join group
+        </Button>
+      )
+    ) : membership === 'request' ? (
+      <Button variant="accent" isPending={busy} onPress={requestJoin}>
+        Ask to join
+      </Button>
+    ) : membership === 'cancel-request' ? (
+      <Button variant="secondary" fillStyle="outline" isPending={busy} onPress={cancelRequest}>
+        Cancel request
+      </Button>
+    ) : group.viewer.canPost ? (
+      <Button variant="accent" onPress={() => router.push({ pathname: '/compose', params: { groupId: group.id } })}>
+        Write a post
+      </Button>
+    ) : null;
   const header = (
     <View style={{ gap: spacing[300], paddingTop: spacing[200], paddingBottom: spacing[300] }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[300] }}>
@@ -464,32 +520,33 @@ export default function GroupScreen() {
         </View>
       ) : null}
       {requestNote !== null ? <Text tone="subdued">{requestNote}</Text> : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200] }}>
-        <View style={{ flex: 1 }}>
-          {membership === 'join' ? (
-            <Button variant="accent" isPending={busy} onPress={join}>
-              Join group
-            </Button>
-          ) : membership === 'request' ? (
-            <Button variant="accent" isPending={busy} onPress={join}>
-              Ask to join
-            </Button>
-          ) : membership === 'cancel-request' ? (
-            <Button variant="secondary" fillStyle="outline" isPending={busy} onPress={cancelRequest}>
-              Cancel request
-            </Button>
-          ) : group.viewer.canPost ? (
-            <Button variant="accent" onPress={() => router.push({ pathname: '/compose', params: { groupId: group.id } })}>
-              Write a post
-            </Button>
+      {notice !== null ? (
+        // Part of the page, read in order: not announced when it appears.
+        <InlineAlert
+          variant="neutral"
+          title={notice.title}
+          announce={false}
+          action={
+            joinInNotice ? (
+              <Button variant="accent" isPending={busy} onPress={requestJoin} accessibilityHint={joinHint}>
+                Join group
+              </Button>
+            ) : undefined
+          }
+        >
+          {notice.message}
+        </InlineAlert>
+      ) : null}
+      {primaryAction !== null || menu.length > 0 ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200] }}>
+          <View style={{ flex: 1 }}>{primaryAction}</View>
+          {menu.length > 0 ? (
+            <ActionButton label="More group actions" accessibilityHint="Opens a list of actions" onPress={openMenu}>
+              <Icon name="more" color={colors.neutralContent} />
+            </ActionButton>
           ) : null}
         </View>
-        {menu.length > 0 ? (
-          <ActionButton label="More group actions" accessibilityHint="Opens a list of actions" onPress={openMenu}>
-            <Icon name="more" color={colors.neutralContent} />
-          </ActionButton>
-        ) : null}
-      </View>
+      ) : null}
       <SegmentedControl label="Show" options={TABS} value={tab} onChange={setTab} />
       {tab === 'members' ? (
         <View style={{ gap: spacing[300] }}>

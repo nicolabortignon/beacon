@@ -2,7 +2,8 @@
 // `viewer` flags and are never worked out again here; the one exception is "Remove from group",
 // which the plan has clients decide from roles (its rules table), with the server having the final
 // say. Leaving and removing also need to know which member is the person, and the message before
-// leaving their organisation role. Copy is British English. Pure, so it can be unit-tested in Node.
+// leaving, the note for owners and admins reading a group they're not in, and Discover's last words
+// their organisation role. Copy is British English. Pure, so it can be unit-tested in Node.
 
 import type { Group, GroupMember, GroupPosting, GroupPrivacy, GroupRef, GroupRole, GroupSummary, OrgRole, Post } from '@beacon/core';
 import type { PostSettingsAction } from './postSettings';
@@ -82,6 +83,16 @@ export function audienceLine(group: Pick<GroupRef, 'name' | 'privacy'>): string 
   }
 }
 
+/**
+ * Whether someone with `orgRole` reads every group, closed and secret ones included, without joining
+ * (Peacock): the organisation's owners and admins, as the server's `policy::reads_every_group` says.
+ * Taking part (posting, commenting, reacting, voting) still needs joining. Unknown (before the app
+ * knows who the person is) reads as no.
+ */
+export function readsEveryGroup(orgRole: OrgRole | undefined): boolean {
+  return orgRole === 'owner' || orgRole === 'admin';
+}
+
 // The group header
 
 export type MembershipAction = 'join' | 'request' | 'cancel-request';
@@ -104,6 +115,45 @@ export function pendingRequestNote(group: Pick<Group, 'viewer'>): string | null 
   return group.viewer.canJoin
     ? 'You’ve asked to join, but you needn’t wait: you can join now.'
     : 'You’ve asked to join. A group admin or moderator will answer your request.';
+}
+
+/** The note above a group's posts for an owner or admin reading it without being in it. */
+export interface OutsiderNotice {
+  readonly title: string;
+  readonly message: string;
+  /** Whether the note offers Join group (the server allows it: not in an archived group). */
+  readonly join: boolean;
+}
+
+/**
+ * The note for an organisation owner or admin reading a closed or secret group they're not in
+ * (Peacock): they can read it, and joining is what lets them take part. Known by their organisation
+ * role or, before the app knows who they are, by Join on a closed or secret group, which only owners
+ * and admins are offered. None while the server refuses the group's posts (`postsRefused`, a server
+ * from before Peacock): the refused posts say what to do instead.
+ */
+export function outsiderNotice(group: Pick<Group, 'name' | 'privacy' | 'viewerRole' | 'viewer'>, orgRole: OrgRole | undefined, postsRefused: boolean): OutsiderNotice | null {
+  if (group.viewerRole !== null || group.privacy === 'open' || postsRefused) return null;
+  const join = group.viewer.canJoin;
+  if (!join && !readsEveryGroup(orgRole)) return null;
+  const message = ['As an organisation owner or admin you can read it.'];
+  if (join) message.push('Join to post, comment, react or vote.');
+  if (join && group.privacy === 'secret') message.push('Its members will be told.');
+  return { title: `You’re not in ${group.name}`, message: message.join(' '), join };
+}
+
+/**
+ * Confirming Join group in a secret group, which only owners and admins can join themselves: its
+ * members are told, and the audit log records it. Null for every other join, which goes straight
+ * ahead (a closed group's members aren't told, as Kochab decided).
+ */
+export function joinConfirmation(group: Pick<Group, 'name' | 'privacy' | 'viewer'>): { readonly title: string; readonly message: string; readonly confirm: string } | null {
+  if (group.privacy !== 'secret' || membershipAction(group) !== 'join') return null;
+  return {
+    title: `Join ${group.name}?`,
+    message: `${group.name} is a secret group. Its members will be told you joined, and it’s recorded in the audit log.`,
+    confirm: 'Join',
+  };
 }
 
 /** What didn't happen when the header's Join group or Ask to join fails, starting its toast (as on the web). */
@@ -174,20 +224,23 @@ export function groupMenuActions(group: Pick<Group, 'viewer' | 'archivedAt'>, vi
 
 /**
  * Confirming "Leave group": what coming back takes for someone with `orgRole`. Organisation owners
- * and admins join closed groups without asking; the viewer flags can't say so, since they describe
- * the person as a member.
+ * and admins keep reading closed and secret groups after leaving, and join them without asking
+ * (Peacock); the viewer flags can't say so, since they describe the person as a member.
  */
 export function leaveGroupMessage(privacy: GroupPrivacy, orgRole: OrgRole | undefined): string {
-  switch (privacy) {
-    case 'open':
-      return 'Its posts will leave your feed. You can join again at any time.';
-    case 'closed':
-      return orgRole === 'owner' || orgRole === 'admin'
-        ? 'Its posts will leave your feed. You can join again at any time.'
-        : 'Its posts will leave your feed. To come back, you’ll need to ask to join.';
-    case 'secret':
-      return 'Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.';
-  }
+  if (privacy === 'open') return 'Its posts will leave your feed. You can join again at any time.';
+  if (readsEveryGroup(orgRole)) return 'Its posts will leave your feed. You can still open it and join again at any time.';
+  return privacy === 'closed'
+    ? 'Its posts will leave your feed. To come back, you’ll need to ask to join.'
+    : 'Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.';
+}
+
+/**
+ * Under "No more groups to join", when Discover has nothing left: owners and admins find secret
+ * groups there too (Peacock); everyone else only once someone adds them.
+ */
+export function discoverEmptyMessage(orgRole: OrgRole | undefined): string {
+  return readsEveryGroup(orgRole) ? 'You’re in every group.' : 'You’re in every open and closed group. Secret groups only appear once someone adds you.';
 }
 
 /** Confirming "Remove from group": what coming back takes for them. Nobody asks to join a secret group. */

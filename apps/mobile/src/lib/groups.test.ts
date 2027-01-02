@@ -6,8 +6,10 @@ import {
   LOCKED_POSTS_TITLE,
   audienceLine,
   canRemoveMember,
+  discoverEmptyMessage,
   groupMenuActions,
   groupMeta,
+  joinConfirmation,
   joinFailureTitle,
   leaveGroupMessage,
   lockedPostsMessage,
@@ -15,12 +17,14 @@ import {
   memberActions,
   memberCountLabel,
   membershipAction,
+  outsiderNotice,
   pendingRequestNote,
   postMenuActions,
   postingBlockedReason,
   postsAccess,
   postsNeedReload,
   privacyDescription,
+  readsEveryGroup,
   removeMemberMessage,
 } from './groups';
 
@@ -234,14 +238,84 @@ describe('leaving the group', () => {
     expect(leaveGroupMessage('open', 'member')).toBe('Its posts will leave your feed. You can join again at any time.');
     expect(leaveGroupMessage('closed', 'member')).toBe('Its posts will leave your feed. To come back, you’ll need to ask to join.');
     expect(leaveGroupMessage('closed', undefined)).toBe('Its posts will leave your feed. To come back, you’ll need to ask to join.');
-    for (const orgRole of ['owner', 'admin'] as const) {
-      expect(leaveGroupMessage('closed', orgRole)).toBe('Its posts will leave your feed. You can join again at any time.');
-      expect(leaveGroupMessage('secret', orgRole)).toBe('Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.');
-    }
     expect(leaveGroupMessage('secret', 'member')).toBe('Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.');
+    expect(leaveGroupMessage('secret', undefined)).toBe('Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.');
     expect(removeMemberMessage('open')).toBe('They can join again at any time.');
     expect(removeMemberMessage('closed')).toBe('To come back, they’ll need to ask to join or be added again.');
     expect(removeMemberMessage('secret')).toBe('To come back, someone will need to add them again.');
+  });
+});
+
+describe('owners and admins outside a group (Peacock)', () => {
+  const outside = (privacy: Group['privacy'], viewer: Partial<GroupViewer> = { canJoin: true }, overrides: Partial<Group> = {}) =>
+    group(viewer, { name: 'Board', privacy, ...overrides });
+
+  it('counts the organisation’s owners and admins, not its members, as reading every group', () => {
+    expect(readsEveryGroup('owner')).toBe(true);
+    expect(readsEveryGroup('admin')).toBe(true);
+    expect(readsEveryGroup('member')).toBe(false);
+    expect(readsEveryGroup(undefined)).toBe(false);
+  });
+
+  it('tells them they’re reading a closed or secret group they’re not in, and that joining takes part', () => {
+    expect(outsiderNotice(outside('secret'), 'admin', false)).toEqual({
+      title: 'You’re not in Board',
+      message: 'As an organisation owner or admin you can read it. Join to post, comment, react or vote. Its members will be told.',
+      join: true,
+    });
+    expect(outsiderNotice(outside('closed'), 'owner', false)).toEqual({
+      title: 'You’re not in Board',
+      message: 'As an organisation owner or admin you can read it. Join to post, comment, react or vote.',
+      join: true,
+    });
+  });
+
+  it('knows them by Join on a closed or secret group before the app knows who they are', () => {
+    // Only owners and admins may join a closed or secret group without asking (viewer.canJoin).
+    expect(outsiderNotice(outside('secret'), undefined, false)?.join).toBe(true);
+    expect(outsiderNotice(outside('secret', {}), undefined, false)).toBeNull();
+  });
+
+  it('offers no Join in an archived group, which nobody can join', () => {
+    expect(outsiderNotice(outside('secret', {}, { archivedAt: '2026-12-31T00:00:00Z' }), 'admin', false)).toEqual({
+      title: 'You’re not in Board',
+      message: 'As an organisation owner or admin you can read it.',
+      join: false,
+    });
+  });
+
+  it('isn’t shown to members, in open groups, to people who aren’t owners or admins, or when the server refuses the posts', () => {
+    expect(outsiderNotice(outside('secret', { canLeave: true }, { viewerRole: 'member' }), 'admin', false)).toBeNull();
+    expect(outsiderNotice(outside('open'), 'admin', false)).toBeNull();
+    expect(outsiderNotice(outside('closed', { canRequest: true }), 'member', false)).toBeNull();
+    // A server from before Peacock refuses them a closed group's posts: the locked posts say why.
+    expect(outsiderNotice(outside('closed'), 'admin', true)).toBeNull();
+  });
+
+  it('asks them to confirm joining a secret group, whose members are told, and nothing else', () => {
+    expect(joinConfirmation(outside('secret'))).toEqual({
+      title: 'Join Board?',
+      message: 'Board is a secret group. Its members will be told you joined, and it’s recorded in the audit log.',
+      confirm: 'Join',
+    });
+    expect(joinConfirmation(outside('closed'))).toBeNull();
+    expect(joinConfirmation(outside('open'))).toBeNull();
+    expect(joinConfirmation(outside('closed', { canRequest: true }))).toBeNull();
+  });
+
+  it('tells them, leaving, that they can still open the group and join again', () => {
+    for (const orgRole of ['owner', 'admin'] as const) {
+      expect(leaveGroupMessage('closed', orgRole)).toBe('Its posts will leave your feed. You can still open it and join again at any time.');
+      expect(leaveGroupMessage('secret', orgRole)).toBe('Its posts will leave your feed. You can still open it and join again at any time.');
+      expect(leaveGroupMessage('open', orgRole)).toBe('Its posts will leave your feed. You can join again at any time.');
+    }
+  });
+
+  it('says Discover has run out of groups in words true for each reader', () => {
+    expect(discoverEmptyMessage('owner')).toBe('You’re in every group.');
+    expect(discoverEmptyMessage('admin')).toBe('You’re in every group.');
+    expect(discoverEmptyMessage('member')).toBe('You’re in every open and closed group. Secret groups only appear once someone adds you.');
+    expect(discoverEmptyMessage(undefined)).toBe('You’re in every open and closed group. Secret groups only appear once someone adds you.');
   });
 });
 
