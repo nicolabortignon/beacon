@@ -3,8 +3,8 @@
  * The page takes the whole width beside the navigation; what holds its content to a readable width
  * is one of a few structures, chosen by the page: the whole width (`'full'`), one reading column
  * (`'reading'`, up to 800px, centred: the feeds and release notes), one form column (`'form'`,
- * 560px), or a main column with a side column from 1280px (`aside`). Page widths are written only
- * here (and the measure in `ui/layout.ts`).
+ * 560px), or a main column with a side column from 1280px (`aside`), lined up with the page's
+ * header. Page widths are written only here (and the measure in `ui/layout.ts`).
  *
  * - S2 gap: S2 1.9.0 has no page layout, column or app-frame component. `Provider` is a surface,
  *   not a layout; `SideNav` is navigation only. Spectrum publishes no column grid: its grid pages
@@ -22,11 +22,14 @@
  * - The side column, from `xl`, is a quarter of the page's width and at least 320 (an S2 `Card` at
  *   size L; the chat list pane matches it). A quarter keeps it the smaller share at every width:
  *   320 up to a 1600px window, where a quarter reaches it, then 400 at 1920, while the main column
- *   and its empty margins take the other three quarters. Beside it, the main column behaves like a
- *   feed: up to 800, centred in the width the side column leaves, and it gives way first. At 1280
- *   that's 608 beside 320, at 1440 768 beside 320, and at 1920 800 (184 empty on either side)
- *   beside 400. Its panels sit one above the other at every width, never in two columns. Stacked
- *   below `xl`, it lines up with the main column: up to 800, centred.
+ *   and the empty space take the other three quarters. Beside it, the main column has a feed's
+ *   width, up to 800, and gives way first; it isn't centred but lined up with the page's header:
+ *   the main column at the header's start, the side column at its end (where the header's buttons
+ *   are), the empty space between them. Centring could never line up with a group's header and
+ *   tabs, which also head its full-width About and Members tabs. At 1280 that's 608 beside 320, at
+ *   1440 768 beside 320, and at 1920 800, then 368 empty, then 400. Its panels sit one above the
+ *   other at every width, never in two columns. Stacked below `xl`, it lines up with the main
+ *   column: up to 800, at the start.
  * - Behaviour: no keyboard model of its own. The side column is a `section` named by `asideLabel`
  *   (a region landmark; not an `aside`, which axe flags inside `main`), after the main column in
  *   the DOM, so reading and focus order follow what's on screen. Each page has exactly one
@@ -86,19 +89,21 @@ const heading = style({font: 'heading-xl', color: 'heading', margin: 0});
 
 const description = style({font: 'body', color: 'body', margin: 0, marginTop: 8, ...measure()});
 
-// The main column and the side column: stacked below `xl`, side by side from it. A flex row rather
-// than a grid, so the widths are the style macro's own sizes (which follow S2's touch scale) and
-// the main column's auto margins can centre it in what the side column leaves.
+// The main column and the side column: stacked below `xl`, side by side from it, as wide as the
+// page's header above them. A flex row rather than a grid, so the widths are the style macro's own
+// sizes (which follow S2's touch scale); what the two leave over goes between them, so the main
+// column starts where the header does and the side column ends where it ends.
 const columns = style({
   display: 'flex',
   flexDirection: {default: 'column', xl: 'row'},
   alignItems: {default: 'stretch', xl: 'start'},
+  justifyContent: {xl: 'space-between'},
   columnGap: 32,
   rowGap: 24
 });
 
-// Like a feed: up to 800, centred, its auto margins sharing whatever is left over. Beside the side
-// column it gives way first (it alone shrinks): 608 at 1280, 768 at 1440, 800 from 1472.
+// A feed's width, up to 800, at the start, under the header's start. Beside the side column it
+// gives way first (it alone shrinks): 608 at 1280, 768 at 1440, 800 from 1472.
 const mainColumn = style({
   display: 'flex',
   flexDirection: 'column',
@@ -106,14 +111,15 @@ const mainColumn = style({
   width: 'full',
   minWidth: 0,
   maxWidth: 800,
-  marginX: 'auto',
+  marginX: 0,
   flexGrow: 0,
   flexShrink: 1
 });
 
 // One column of panels, one above the other, at every width: never two side by side. From `xl`, a
 // quarter of the page's width, at least 320, at the end of the row; it doesn't shrink. Stacked
-// below `xl`, it takes the main column's width and place (up to 800, centred), so the two line up.
+// below `xl`, it takes the main column's width and place (up to 800, at the start), so the two
+// line up.
 const sideColumn = style({
   display: 'flex',
   flexDirection: 'column',
@@ -122,7 +128,7 @@ const sideColumn = style({
   width: {default: 'full', xl: 'auto'},
   minWidth: {default: 0, xl: 320},
   maxWidth: {default: 800, xl: 'none'},
-  marginX: {default: 'auto', xl: 0},
+  marginX: 0,
   flexGrow: 0,
   flexShrink: 0,
   flexBasis: {default: 'auto', xl: '25%'}
@@ -152,11 +158,13 @@ function hasContent(node: ReactNode): boolean {
 }
 
 /**
- * A main (reading) column of up to 800px, centred in the width it has, and, from `xl` (1280px), a
- * side column beside it: a quarter of the width, at least 320px, its panels one above the other.
- * While `aside` is empty (its data still loading), the side column's place is kept from `xl`,
- * empty and hidden from screen readers, so the main column doesn't move across when it arrives.
- * `PageLayout` uses it for `aside`; tab panels use it on their own (a group's Posts tab).
+ * A main (reading) column of up to 800px at the start, and, from `xl` (1280px), a side column at
+ * the end: a quarter of the width, at least 320px, its panels one above the other, with what's
+ * left over between the two. They line up with what's above them (the page's header), so they
+ * belong directly under it, as wide as it. While `aside` is empty (its data still loading), the
+ * side column's place is kept from `xl`, empty and hidden from screen readers, so the main column
+ * keeps its width when it arrives. `PageLayout` uses it for `aside`; tab panels use it on their
+ * own (a group's Posts tab).
  */
 export function PageColumns({
   aside,
@@ -220,7 +228,7 @@ interface WithoutAside {
 
 /**
  * A side column from `xl` (1280px): the children become the main (reading) column, up to 800px
- * and centred in the width the side column leaves, and the heading block spans the page. See
+ * and lined up with the heading block, which spans the page, at its start. See
  * `PageColumns`. Pass `aside` in every state of the page, `null` while it loads: the layout (and
  * the heading element, which may have focus) then stays put when it arrives.
  */

@@ -60,9 +60,12 @@ function sideColumn(): HTMLElement | null {
   return column;
 }
 
-/** Whether `text` sits in the reading column: a column of at most 800px, centred. */
-function inReadingColumn(text: string): boolean {
-  const reading = new Set(classesOf(style({maxWidth: 800, marginX: 'auto'})));
+/**
+ * Whether `text` sits in the main column beside a side column: at most 800px, at the start, as on
+ * the real page, where it lines up with the page's header.
+ */
+function inMainColumn(text: string): boolean {
+  const reading = new Set(classesOf(style({maxWidth: 800, marginX: 0})));
   let element: HTMLElement | null = screen.getAllByText(text)[0] ?? null;
   while (element && !element.dataset.pageWidth) {
     if ([...reading].every(name => element!.classList.contains(name))) return true;
@@ -96,7 +99,7 @@ describe('PostPageSkeleton', () => {
     const {container} = renderComponent(<PostPageSkeleton />);
 
     expect(pageWidth(container)).toBe('columns');
-    expect(inReadingColumn('Like')).toBe(true);
+    expect(inMainColumn('Like')).toBe(true);
     expect(sideColumn()).toBeNull();
 
     display.resize(1280);
@@ -159,7 +162,7 @@ describe('ProfilePageSkeleton', () => {
     const {container} = renderComponent(<ProfilePageSkeleton personId={member.id} />);
 
     expect(pageWidth(container)).toBe('columns');
-    expect(inReadingColumn('Contact and details')).toBe(true);
+    expect(inMainColumn('Contact and details')).toBe(true);
     const stacked = sideColumn();
     expect(stacked?.textContent).toContain('Reporting line');
     const details = screen.getByText('Contact and details');
@@ -189,8 +192,8 @@ describe('GroupPageSkeleton', () => {
     const {container} = renderComponent(<GroupPageSkeleton />);
 
     expect(pageWidth(container)).toBe('full');
-    expect(inReadingColumn('Like')).toBe(true);
-    expect(inReadingColumn('Posts')).toBe(false);
+    expect(inMainColumn('Like')).toBe(true);
+    expect(inMainColumn('Posts')).toBe(false);
     expect(sideColumn()).toBeNull();
 
     display.resize(1280);
