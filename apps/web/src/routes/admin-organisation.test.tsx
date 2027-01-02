@@ -111,6 +111,7 @@ describe('admin: organisation', () => {
     const patch = api.requests.find(request => request.method === 'PATCH');
     expect(patch?.body).toEqual({name: 'Northwind Group'});
     expect(queryClient.getQueryData(['setup'])).toMatchObject({orgName: 'Northwind Group'});
+    await waitFor(() => expect(document.title).toBe('Organisation · Northwind Group'));
   });
 
   it('shows the server’s reason on the name field and moves focus there', async () => {
