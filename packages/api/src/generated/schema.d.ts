@@ -2016,8 +2016,10 @@ export interface components {
              */
             endedAt: string | null;
             /**
-             * @description The start of the post as plain text (Markdown left out, whitespace collapsed), at most
-             *     280 characters and cut at a word with "…". Empty when the post has only attachments.
+             * @description The start of the post as plain text on one line, at most 280 characters and cut at a word
+             *     with "…". Markdown is left out, whitespace collapsed, and lines that don't end in
+             *     punctuation are separated by " · ". A first heading that repeats the title is left out.
+             *     Empty when the post has no other text, as when it has only attachments.
              */
             excerpt: string;
             /** @description The post's group: the company group. */

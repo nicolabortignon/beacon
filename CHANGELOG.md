@@ -7,6 +7,9 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+### Fixed
+- The preview text in announcement banners is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line. A heading at the top of the post that repeats the announcement's title no longer shows again right under it.
+
 ## [0.0.31] - 2027-01-01
 
 Chat on the web: your conversations, live, with unread counts on the Chat tab.
