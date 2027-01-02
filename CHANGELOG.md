@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.46] - 2027-01-02
+
 Small things you press are easier to hit, group, post and profile pages jump less as they load, and the mobile app's short messages stay in sight above the chat box and over the new post screen (Hadar, polish).
 
 ### Fixed
