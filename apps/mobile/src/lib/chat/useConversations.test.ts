@@ -66,7 +66,7 @@ function setup({ live = false, store = createConversationsStore() } = {}) {
   return { ...server, store, hook, lists, ids };
 }
 
-const page = (items = [groupConversation(), directConversation({ lastMessage: { id: messageId(1), author: ada, excerpt: 'Hi', createdAt: '2027-01-01T07:00:00Z' } })], nextCursor: string | null = null) => ({ items, nextCursor });
+const page = (items = [groupConversation(), directConversation({ lastMessage: { id: messageId(1), author: ada, excerpt: 'Hi', createdAt: '2027-01-01T07:00:00Z', deletedAt: null, removedByModerator: false } })], nextCursor: string | null = null) => ({ items, nextCursor });
 
 beforeEach(() => {
   app.state = 'active';
@@ -174,7 +174,7 @@ describe('useChatSession', () => {
     outbox.send(api, 'k-5', 'Hi');
     const first = message(9, me, { conversationId: 'k-5', body: 'Hi' });
     await sends()[0]!.answer(201, first);
-    const fetched = directConversation({ id: 'k-5', lastMessage: { id: first.id, author: me, excerpt: 'Hi', createdAt: first.createdAt }, lastActivityAt: first.createdAt });
+    const fetched = directConversation({ id: 'k-5', lastMessage: { id: first.id, author: me, excerpt: 'Hi', createdAt: first.createdAt, deletedAt: null, removedByModerator: false }, lastActivityAt: first.createdAt });
     await to('/conversations/k-5')[0]!.answer(200, fetched);
     expect(store.snapshot().items[0]).toEqual(fetched);
   });

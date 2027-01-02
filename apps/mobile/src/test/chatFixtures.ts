@@ -69,7 +69,7 @@ export function groupConversation(overrides: Partial<Conversation> = {}): Conver
 export function withLastMessage(conversation: Conversation, last: ConversationMessage, unreadCount = 0): Conversation {
   return {
     ...conversation,
-    lastMessage: { id: last.id, author: last.author, excerpt: last.body, createdAt: last.createdAt },
+    lastMessage: { id: last.id, author: last.author, excerpt: last.body, createdAt: last.createdAt, deletedAt: last.deletedAt, removedByModerator: last.removedByModerator },
     lastActivityAt: last.createdAt,
     unreadCount,
   };

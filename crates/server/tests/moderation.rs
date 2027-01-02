@@ -1291,6 +1291,56 @@ async fn removing_a_chat_message_leaves_a_tombstone_in_its_place(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_removed_message_is_not_unread_and_the_list_shows_it_removed(db: PgPool) {
+    let (app, owner) = org(db).await;
+    let ana = app.person("Ana", "member").await;
+    let ben = app.person("Ben", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let chat = app.group_chat(&ben, &[&ana, &cy], None).await;
+    app.say(&ben, &chat, "Hello").await;
+    let rude = app.say(&ben, &chat, "Something rude").await;
+    let direct = app.direct(&ben, &ana).await;
+    let only = app.say(&ben, &direct, "Rude too").await;
+    assert_eq!(app.conversation(&ana, &chat).await["unreadCount"], 2);
+    assert_eq!(app.unread_counts(&ana).await["chat"], 2);
+    for (conversation, message) in [(&chat, &rude), (&direct, &only)] {
+        reported(&app, report_message(&ana, conversation, message, spam())).await;
+        let case = case_about(&app, message).await;
+        decided(&app, remove(&owner, case, json!({}))).await;
+    }
+
+    let seen = app.conversation(&ana, &chat).await;
+    assert_eq!(seen["unreadCount"], 1, "only Hello is left to read");
+    let last = &seen["lastMessage"];
+    assert_eq!(last["id"], rude["id"], "still the last message");
+    assert_eq!(last["author"], rude["author"]);
+    assert_eq!(last["excerpt"], Value::Null);
+    assert!(last["deletedAt"].is_string());
+    assert_eq!(last["removedByModerator"], true);
+    assert_eq!(
+        app.conversation(&ana, &direct).await["unreadCount"],
+        0,
+        "nothing left to read"
+    );
+    assert_eq!(
+        app.unread_counts(&ana).await["chat"],
+        1,
+        "the direct conversation has nothing unread"
+    );
+    let listed = app.conversations(&ana).await;
+    let listed_chat = listed.iter().find(|c| c["id"] == chat["id"]).unwrap();
+    assert_eq!(listed_chat["unreadCount"], 1);
+    assert_eq!(listed_chat["lastMessage"], *last);
+    app.say(&cy, &chat, "Hi all").await;
+    let seen = app.conversation(&ana, &chat).await;
+    assert_eq!(seen["lastMessage"]["excerpt"], "Hi all");
+    assert_eq!(seen["lastMessage"]["deletedAt"], Value::Null);
+    assert_eq!(seen["lastMessage"]["removedByModerator"], false);
+    assert_eq!(seen["unreadCount"], 2, "Hello and Hi all");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn removing_what_is_already_deleted_changes_nothing_on_it(db: PgPool) {
     let (app, owner) = org(db).await;
     let admin = app.person("Ada", "admin").await;

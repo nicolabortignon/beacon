@@ -10633,7 +10633,7 @@
           "unreadCount": {
             "type": "integer",
             "format": "int64",
-            "description": "Messages from others after the caller's last read one, up to 100: 100 stands for \"99+\".",
+            "description": "Messages from others after the caller's last read one, up to 100: 100 stands for \"99+\".\nDeleted messages don't count.",
             "maximum": 100
           },
           "viewer": {
@@ -10771,7 +10771,9 @@
           "id",
           "author",
           "excerpt",
-          "createdAt"
+          "createdAt",
+          "deletedAt",
+          "removedByModerator"
         ],
         "properties": {
           "author": {
@@ -10781,17 +10783,29 @@
             "type": "string",
             "format": "date-time"
           },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was deleted, or `null`: as on [`ConversationMessage`], it's still the last message,\nshown as removed."
+          },
           "excerpt": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Its plain text, at most 140 characters, never Markdown or HTML (the rules of notification\nexcerpts); `null` when there's no text.",
+            "description": "Its plain text, at most 140 characters, never Markdown or HTML (the rules of notification\nexcerpts); `null` when there's no text, or it was deleted.",
             "example": "Lunch at 12:30, @Ada Lovelace?"
           },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "removedByModerator": {
+            "type": "boolean",
+            "description": "A moderator removed it: \"Removed by a moderator\"."
           }
         }
       },

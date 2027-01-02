@@ -84,7 +84,9 @@ export function directFixture(n = 1, fields: Partial<Conversation> = {}): Conver
       id: messageId(1),
       author: summaryOf(member),
       excerpt: 'Message number 1',
-      createdAt: messageTime(1)
+      createdAt: messageTime(1),
+      deletedAt: null,
+      removedByModerator: false
     },
     unreadCount: 0,
     lastReadMessageId: messageId(1),
@@ -107,7 +109,9 @@ export function groupChatFixture(n = 2, fields: Partial<Conversation> = {}): Con
       id: messageId(2),
       author: summaryOf(admin),
       excerpt: 'The new icons are in',
-      createdAt: messageTime(2)
+      createdAt: messageTime(2),
+      deletedAt: null,
+      removedByModerator: false
     },
     unreadCount: 0,
     lastReadMessageId: messageId(2),

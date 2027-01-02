@@ -2649,6 +2649,7 @@ export interface components {
             /**
              * Format: int64
              * @description Messages from others after the caller's last read one, up to 100: 100 stands for "99+".
+             *     Deleted messages don't count.
              */
             unreadCount: number;
             viewer: components["schemas"]["ConversationViewer"];
@@ -2711,13 +2712,21 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             /**
+             * Format: date-time
+             * @description When it was deleted, or `null`: as on [`ConversationMessage`], it's still the last message,
+             *     shown as removed.
+             */
+            deletedAt: string | null;
+            /**
              * @description Its plain text, at most 140 characters, never Markdown or HTML (the rules of notification
-             *     excerpts); `null` when there's no text.
+             *     excerpts); `null` when there's no text, or it was deleted.
              * @example Lunch at 12:30, @Ada Lovelace?
              */
             excerpt: string | null;
             /** Format: uuid */
             id: string;
+            /** @description A moderator removed it: "Removed by a moderator". */
+            removedByModerator: boolean;
         };
         /** @description A page of a conversation's messages. */
         ConversationMessagesPage: {
