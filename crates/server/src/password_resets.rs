@@ -5,7 +5,7 @@
 //! Built like invite links: 256-bit tokens from the OS, stored as SHA-256, single use, valid for a
 //! day, travelling only in the link's path (the server logs route templates, never paths). A link
 //! carries its issuer's authority: it works only while the issuer is active and could still create
-//! it for the person as they are now (`policy::password_reset_carries_authority`). Deactivating
+//! it for the person as they are now (`policy::password_reset_usable`). Deactivating
 //! either revokes it (0032's trigger), a role change revokes the links it puts beyond their
 //! issuer ([`revoke_links_beyond`]), and using one checks again.
 //!
@@ -245,15 +245,19 @@ struct LinkRow {
 }
 
 impl LinkRow {
-    /// Whether the link can still be used: unused, unrevoked and unexpired, for an active person,
-    /// from an active issuer who could still create it for them.
+    /// Whether the link can still be used: unused, unrevoked and unexpired, for a real person (not
+    /// sample data), while its issuer could still create it for them
+    /// (`policy::password_reset_usable`).
     fn usable(&self) -> bool {
         self.open
-            && self.person_status == UserStatus::Active
             && !self.person_is_sample
-            && self.issuer_status == UserStatus::Active
-            && self.issued_by != self.user_id
-            && policy::password_reset_carries_authority(self.issuer_role, self.person_role)
+            && policy::password_reset_usable(
+                self.issuer_role,
+                self.issuer_status,
+                self.person_role,
+                self.person_status,
+                self.issued_by == self.user_id,
+            )
     }
 }
 

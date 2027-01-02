@@ -178,12 +178,33 @@ pub fn create_password_reset(
     }
 }
 
-/// Whether a reset link `issuer` created still works for someone whose role is `target`, with
-/// both roles as they are now: whoever could create it now. A link carries its issuer's authority,
-/// so it stops working when they're demoted below it or the person is promoted beyond it (and
-/// when either is deactivated, which callers check).
+/// Whether a reset link still works, given its issuer and its person as they are now (`is_self`
+/// when they're the same, which no link should be): while the issuer is active and could create
+/// it for the person now. A link carries its issuer's authority, so it stops working when they're
+/// deactivated or demoted below it, or the person is deactivated or promoted beyond it. (Whether
+/// the link itself is still open, unused and unexpired, is the link's own state.)
+pub fn password_reset_usable(
+    issuer: OrgRole,
+    issuer_status: UserStatus,
+    target: OrgRole,
+    target_status: UserStatus,
+    is_self: bool,
+) -> bool {
+    issuer_status == UserStatus::Active
+        && create_password_reset(issuer, target, target_status, is_self).is_ok()
+}
+
+/// Whether a reset link `issuer` created still carries their authority for someone whose role is
+/// `target`, both active: [`password_reset_usable`] for active people, as a role change (which
+/// leaves both active) asks.
 pub fn password_reset_carries_authority(issuer: OrgRole, target: OrgRole) -> bool {
-    create_password_reset(issuer, target, UserStatus::Active, false).is_ok()
+    password_reset_usable(
+        issuer,
+        UserStatus::Active,
+        target,
+        UserStatus::Active,
+        false,
+    )
 }
 
 /// An active person moving from organisation role `from` to `to` (`None`: deactivated), when
@@ -1829,6 +1850,54 @@ mod tests {
                 "Only owners can create reset links for admins and owners."
             ))
         );
+    }
+
+    #[test]
+    fn a_reset_link_works_while_its_issuer_could_still_create_it() {
+        use UserStatus::{Active, Deactivated, Invited};
+        // Active issuer and person, not the same: others, by role (an owner, an admin, a member).
+        let table: Vec<(OrgRole, [bool; 3])> = ROLES
+            .into_iter()
+            .map(|issuer| {
+                (
+                    issuer,
+                    ROLES
+                        .map(|target| password_reset_usable(issuer, Active, target, Active, false)),
+                )
+            })
+            .collect();
+        assert_eq!(
+            table,
+            [
+                (OrgRole::Owner, [true, true, true]),
+                (OrgRole::Admin, [false, false, true]),
+                (OrgRole::Member, [false, false, false]),
+            ]
+        );
+        // Otherwise never: an issuer or person who isn't active, or a link for its own issuer.
+        for issuer in ROLES {
+            for target in ROLES {
+                for (issuer_status, target_status, is_self) in [
+                    (Deactivated, Active, false),
+                    (Invited, Active, false),
+                    (Active, Deactivated, false),
+                    (Active, Invited, false),
+                    (Active, Active, true),
+                ] {
+                    assert!(
+                        !password_reset_usable(
+                            issuer,
+                            issuer_status,
+                            target,
+                            target_status,
+                            is_self
+                        ),
+                        "{issuer:?} ({issuer_status:?}) for {target:?} ({target_status:?}), \
+                         self: {is_self}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
