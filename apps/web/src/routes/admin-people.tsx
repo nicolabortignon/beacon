@@ -19,7 +19,6 @@ import {
   Tab,
   TabList,
   TabPanel,
-  TabsContext,
   TableBody,
   TableHeader,
   TableView,
@@ -68,12 +67,10 @@ const adminTabList = style({
   ...pageInset(),
   paddingTop: 16
 });
-// An Admin page is the tab panel: nothing in it may widen the page (layout rule 5).
+// An Admin page is the tab panel: nothing in it may widen the page (layout rule 5). Nor may it hold
+// S2 Tabs of its own: S2's Tabs don't nest (Admin's would measure the inner Tabs' hidden copy of
+// its tab list, in a <template>, and never fold), so Reports switches Open and Resolved otherwise.
 const adminPanel = style({minWidth: 0});
-
-// A page with tabs of its own (Reports' Open and Resolved) sits under Admin's: compact ones, as
-// Spectrum nests tabs only when the two levels look different.
-const NESTED_TABS = {density: 'compact'} as const;
 
 /**
  * Admin is for owners and admins, who get its tabs; anyone else is told so, rather than shown a
@@ -153,9 +150,7 @@ function AdminTabs({isOwner}: {isOwner: boolean}) {
         </TabList>
       </div>
       <TabPanel id={current} styles={adminPanel}>
-        <TabsContext value={NESTED_TABS}>
-          <Outlet />
-        </TabsContext>
+        <Outlet />
       </TabPanel>
     </Tabs>
   );
