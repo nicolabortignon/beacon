@@ -143,7 +143,7 @@ describe('People tabs', () => {
 
     expect(await chart()).toBeDefined();
     expect(router.state.location.search).toEqual({tab: 'org-chart'});
-    await waitFor(() => expect(document.title).toBe('Org chart · People · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Org chart · People · Northwind'));
     expect(screen.queryByRole('searchbox', {name: 'Search people'})).toBeNull();
 
     await user.click(screen.getByRole('tab', {name: 'Directory'}));

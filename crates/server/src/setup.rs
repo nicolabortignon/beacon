@@ -21,10 +21,12 @@ use crate::auth::session::{self, AuthResponse, ClientKind};
 use crate::auth::token::{self, SetupToken};
 use crate::auth::{Secret, password};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
+use crate::organisation::{self, OrgLogo};
 use crate::users::{self, CreateUserError, NewLocalUser, OrgRole};
 use crate::{AppState, groups, validate};
 
-/// Whether this Beacon still needs first-run setup.
+/// Whether this Beacon still needs first-run setup, and what anyone may see of the organisation
+/// before signing in.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupStatus {
@@ -32,6 +34,10 @@ pub struct SetupStatus {
     /// The organisation's name, once set up.
     #[schema(required = true, example = "Example Ltd")]
     pub org_name: Option<String>,
+    /// The organisation's logo, once set up and given one; `null` otherwise, when clients show
+    /// Beacon's wordmark.
+    #[schema(required = true)]
+    pub org_logo: Option<OrgLogo>,
 }
 
 /// First-run setup: the organisation and its owner.
@@ -69,7 +75,8 @@ struct InstanceRow {
 
 /// Setup status
 ///
-/// Whether the organisation still has to be set up, and its name once it has.
+/// Whether the organisation still has to be set up, and its name and logo once it has. Needs no
+/// session: the sign-in screens show them.
 #[utoipa::path(
     get,
     path = "/v1/setup",
@@ -86,11 +93,15 @@ pub(crate) async fn status(Db(db): Db) -> Result<Json<SetupStatus>, ApiError> {
     )
     .fetch_one(&db)
     .await?;
+    let set_up = instance.setup_completed_at.is_some();
+    let org_logo = match set_up {
+        true => organisation::current_logo(&mut *db.acquire().await?).await?,
+        false => None,
+    };
     Ok(Json(SetupStatus {
-        needs_setup: instance.setup_completed_at.is_none(),
-        org_name: instance
-            .name
-            .filter(|_| instance.setup_completed_at.is_some()),
+        needs_setup: !set_up,
+        org_name: instance.name.filter(|_| set_up),
+        org_logo,
     }))
 }
 

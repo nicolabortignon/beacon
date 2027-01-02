@@ -60,7 +60,7 @@ pub fn process_image(
 
 /// Refuses a file with too little image data for the image its header claims (see
 /// [`Dimensions`]), before a buffer is allocated for it.
-fn check_plausible(dimensions: &Dimensions) -> Result<(), MediaError> {
+pub(crate) fn check_plausible(dimensions: &Dimensions) -> Result<(), MediaError> {
     if dimensions.data_len < dimensions.min_len {
         return Err(MediaError::unreadable(format!(
             "{} bytes of image data can't hold a {}×{} image",

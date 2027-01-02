@@ -1,6 +1,8 @@
 import {Provider} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode} from 'react';
+import {DocumentTitle} from './DocumentTitle';
+import {OrgBrand} from './OrgBrand';
 import {PageHeading} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
@@ -29,8 +31,6 @@ const card = style<{isWide: boolean}>({
   borderRadius: 'lg'
 });
 
-const wordmark = style({font: 'title-lg', color: 'heading'});
-
 const heading = style({font: 'heading', color: 'heading', margin: 0});
 
 const intro = style({font: 'body', color: 'body', margin: 0});
@@ -48,7 +48,8 @@ interface AuthLayoutProps {
 
 /**
  * Pages outside the app frame (sign-in, setup, invites): one card in the main landmark with the
- * wordmark and the page heading, and the server version underneath.
+ * organisation's brand (its 64px logo and name, or Beacon's wordmark) and the page heading, and
+ * the server version underneath.
  */
 export function AuthLayout({
   title,
@@ -59,9 +60,9 @@ export function AuthLayout({
 }: AuthLayoutProps) {
   return (
     <div className={page}>
-      <title>{`${title} · Beacon`}</title>
+      <DocumentTitle page={title} />
       <Provider background="layer-2" elementType="main" styles={card({isWide})}>
-        <span className={wordmark}>Beacon</span>
+        <OrgBrand size="L" />
         <PageHeading styles={heading}>{headingText}</PageHeading>
         {introText && <p className={intro}>{introText}</p>}
         {children}

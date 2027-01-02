@@ -9,8 +9,10 @@
 //!   [`Dimensions::memory_estimate`] before any pixel is decoded.
 //! - [`process_image`] decodes an image and encodes it again as three [`Variant`]s, upright, with
 //!   no metadata left except the ICC colour profile, plus a ThumbHash placeholder.
-//! - [`worker`] runs [`probe`] and [`process_image`] in a process of their own, under limits: the
-//!   server never parses an image's structure itself.
+//! - [`process_logo`] makes an organisation's logo: two transparent squares, the image fitted
+//!   and centred in each.
+//! - [`worker`] runs [`probe`], [`process_image`] and [`process_logo`] in a process of their own,
+//!   under limits: the server never parses an image's structure itself.
 //!
 //! Everything is pure Rust, and this crate has no `unsafe` code. [`process_image`] is CPU-bound
 //! and single-threaded: call it from a blocking thread.
@@ -25,6 +27,7 @@ mod error;
 mod exif;
 mod file_name;
 mod icc;
+mod logo;
 mod pixels;
 mod placeholder;
 mod probe;
@@ -35,6 +38,7 @@ pub mod worker;
 
 pub use error::MediaError;
 pub use file_name::sanitise_file_name;
+pub use logo::{LOGO_SIDES, logo_memory_estimate, process_logo};
 pub use probe::{Dimensions, probe};
 pub use process::process_image;
 pub use sniff::{Sniffed, sniff};

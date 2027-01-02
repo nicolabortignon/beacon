@@ -19,7 +19,7 @@ use crate::http::{ApiError, ApiQuery, Problem};
 use crate::posts;
 
 /// Files never run as pages, even opened directly: no scripts, no plugins, a unique origin.
-const SANDBOX: &str = "default-src 'none'; sandbox";
+pub(crate) const SANDBOX: &str = "default-src 'none'; sandbox";
 /// Media never changes once stored, so browsers may keep it as long as they like, for the
 /// signed-in person only.
 const CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
@@ -205,7 +205,7 @@ fn caching_headers(headers: &mut HeaderMap, etag: HeaderValue) {
 }
 
 /// Whether an `If-None-Match` list names `etag` (or is `*`), comparing weakly.
-fn matches_etag(if_none_match: Option<&HeaderValue>, etag: &HeaderValue) -> bool {
+pub(crate) fn matches_etag(if_none_match: Option<&HeaderValue>, etag: &HeaderValue) -> bool {
     let Some(value) = if_none_match.and_then(|value| value.to_str().ok()) else {
         return false;
     };
@@ -280,7 +280,7 @@ fn content_range_unsatisfied(len: u64) -> HeaderValue {
 
 /// `inline` or `attachment` with the name twice (RFC 6266): an ASCII stand-in for old clients,
 /// and the exact name, percent-encoded as UTF-8 (RFC 8187), which browsers prefer.
-fn content_disposition(kind: &str, name: &str) -> HeaderValue {
+pub(crate) fn content_disposition(kind: &str, name: &str) -> HeaderValue {
     let ascii: String = name
         .chars()
         .map(|c| {

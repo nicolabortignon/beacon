@@ -11,7 +11,7 @@ describe("What's new page", () => {
     renderApp('/changelog');
 
     expect(await screen.findByRole('heading', {level: 1, name: "What's new"})).toBeDefined();
-    await waitFor(() => expect(document.title).toBe("What's new · Beacon"));
+    await waitFor(() => expect(document.title).toBe("What's new · Northwind"));
     expect(screen.getByRole('navigation', {name: 'Main'})).toBeDefined();
     // The changelog and the version come from the same build, so the running version is the
     // newest release: the first one, right under the page's heading. Its commit comes from

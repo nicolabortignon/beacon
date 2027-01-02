@@ -27,7 +27,7 @@ describe('route error page', () => {
       await screen.findByRole('heading', {level: 1, name: 'Something went wrong'})
     ).toBeDefined();
     expect(screen.getByRole('navigation', {name: 'Main'})).toBeDefined();
-    await waitFor(() => expect(document.title).toBe('Something went wrong · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Something went wrong · Northwind'));
 
     homePage.broken = false;
     await user.click(screen.getByRole('button', {name: 'Try again'}));

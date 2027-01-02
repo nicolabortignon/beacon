@@ -57,7 +57,7 @@ describe('group page', () => {
     // Inside the group, posts don't repeat its name.
     expect(within(feed).queryByRole('link', {name: 'Design'})).toBeNull();
     expect(api.calls('GET /api/v1/groups/:id/posts')[0]?.url.searchParams.get('limit')).toBe('20');
-    await waitFor(() => expect(document.title).toBe('Design · Beacon'));
+    await waitFor(() => expect(document.title).toBe('Design · Northwind'));
   });
 
   it('shows the group’s shape while it loads, then the group', async () => {

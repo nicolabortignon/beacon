@@ -1,6 +1,7 @@
 import {Button, ButtonGroup, Content, IllustratedMessage} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useRouter} from '@tanstack/react-router';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 
 const page = style({
@@ -19,7 +20,7 @@ export function RouteError() {
   const router = useRouter();
   return (
     <div className={page}>
-      <title>Something went wrong · Beacon</title>
+      <DocumentTitle page="Something went wrong" />
       <IllustratedMessage>
         <PageHeading>Something went wrong</PageHeading>
         <Content>This page couldn't be shown. Try again, or come back later if it keeps happening.</Content>

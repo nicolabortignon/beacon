@@ -7,6 +7,16 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Admin › Organisation: owners and admins rename the organisation and give it a logo, which the header, the sign-in screens and browser tabs then show (Fomalhaut, part 3 of 3).
+
+### Added
+- Admin › Organisation, a new tab for owners and admins: change the organisation's name (checked as setup checks it), and give it a logo by dragging an image in or choosing one (PNG, JPEG, GIF or WebP, at least 96 pixels on its longest side; SVG isn't accepted). Beacon remakes the logo as two transparent squares, 96 and 192 pixels, in its sandboxed image worker, fitting a wide logo into the square with space above and below rather than squeezing or cropping it. The page previews both sizes on a light and a dark background, and Remove logo brings back Beacon's wordmark. Renaming, setting and removing the logo are recorded in the audit log ("Updated the organisation"), at most 20 changes a minute.
+- `GET /setup` gains `orgLogo`, and the logo's squares are served without signing in, so the sign-in screen can show them, but only while they're the logo: a replaced or removed logo stops being served at once. New API: `PATCH /admin/organisation`, `PUT` and `DELETE /admin/organisation/logo`, `GET /organisation/logo/{id}/{size}`.
+- The header and the sign-in, setup and invite screens show your organisation's logo and name once it has a logo, and browser tabs say "Home · Your organisation" instead of "Home · Beacon".
+
+### Fixed
+- One-line fields (people's names, job titles and the like, group and chat names, announcement titles, the organisation's name) refuse the Unicode line and paragraph separators, as they already refused line breaks.
+
 ## [0.0.47] - 2027-01-02
 
 Owners and admins make a group required, for everyone or for the people they choose, and the people it's required for stay in it (Gacrux).
