@@ -5,11 +5,12 @@ import type {ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {conversationId, messageId} from '../test/chatFixtures';
 import {commentId} from '../test/engagementFixtures';
-import {postId} from '../test/fixtures';
+import {member, postId, sessionFor} from '../test/fixtures';
 import {mockApi, problem, reportRoutes} from '../test/mockApi';
 import {reportFixture} from '../test/reportFixtures';
 import {ApiProblemError} from './http';
 import {createQueryClient} from './queryClient';
+import {clearAccountData, sessionQueryKey} from './session';
 import {reportsApi, useReport, useReportSending} from './reports';
 
 const targets: ReportTarget[] = [
@@ -121,5 +122,39 @@ describe('useReport', () => {
 
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith({report, alreadyReported: false}));
     await waitFor(() => expect(elsewhere.result.current).toBe(false));
+  });
+
+  it('says nothing about a report answered after the reader signed out', async () => {
+    let answer: () => void = () => {};
+    const late = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    mockApi({
+      routes: {
+        'POST /api/v1/posts/:id/report': async () => {
+          await late;
+          return Response.json(reportFixture(1), {status: 201});
+        }
+      }
+    });
+    const queryClient = createQueryClient({maxRetries: 0});
+    queryClient.setQueryData(sessionQueryKey, sessionFor(member));
+    const wrapper = ({children}: {children: ReactNode}) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const onSuccess = vi.fn();
+    const onError = vi.fn();
+    const sending = renderHook(() => useReportSending(targets[0]!), {wrapper});
+    const {result} = renderHook(() => useReport(targets[0]!, {onSuccess, onError}), {wrapper});
+
+    act(() => result.current.mutate({reason: 'spam'}));
+    await waitFor(() => expect(sending.result.current).toBe(true));
+    // Signing out forgets the session (useSignOut), and the next person may sign in here.
+    clearAccountData(queryClient);
+    answer();
+
+    await waitFor(() => expect(sending.result.current).toBe(false));
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
-import type {CreateReportRequest, Report, ReportTarget} from '@beacon/core';
-import {useIsMutating, useMutation} from '@tanstack/react-query';
+import type {CreateReportRequest, Report, ReportTarget, SessionResponse} from '@beacon/core';
+import {useIsMutating, useMutation, useQueryClient} from '@tanstack/react-query';
 import {api, contractResponse} from './api';
+import {sessionQueryKey} from './session';
 
 /** What sending a report came to: the report, and whether it had been made already. */
 export interface ReportOutcome {
@@ -51,14 +52,24 @@ export interface ReportCallbacks {
 /**
  * Sends a report about `target`. Nothing cached changes: only moderators see reports. The
  * callbacks are the mutation's own, so they run even if the component that sent it has gone
- * (unlike those given to `mutate`, which TanStack Query drops then).
+ * (unlike those given to `mutate`, which TanStack Query drops then), but not once the person who
+ * sent it has signed out: nothing said to one person is shown to the next.
  */
 export function useReport(target: ReportTarget, {onSuccess, onError}: ReportCallbacks = {}) {
+  const queryClient = useQueryClient();
+  const signedInAs = () => queryClient.getQueryData<SessionResponse>(sessionQueryKey)?.user.id;
+  const stillSignedIn = (context: {sender: string | undefined} | undefined) =>
+    context !== undefined && context.sender === signedInAs();
   return useMutation({
     mutationKey: reportKeys.about(target),
     mutationFn: (body: CreateReportRequest) => reportsApi.send(target, body),
-    onSuccess: outcome => onSuccess?.(outcome),
-    onError: error => onError?.(error)
+    onMutate: () => ({sender: signedInAs()}),
+    onSuccess: (outcome, _body, context) => {
+      if (stillSignedIn(context)) onSuccess?.(outcome);
+    },
+    onError: (error, _body, context) => {
+      if (stillSignedIn(context)) onError?.(error);
+    }
   });
 }
 
