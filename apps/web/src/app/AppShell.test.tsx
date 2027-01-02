@@ -591,8 +591,8 @@ describe('Reports', () => {
 });
 
 // A page fills the window (rule 1's exception) when its route asks: always (`true`, a chat
-// conversation), or only from SIDE_COLUMN, 1280px (`'wide'`, the chat split view). No route in the
-// app asks for `'wide'` on its own yet, so these render the frame around a page that does.
+// conversation), or only from SIDE_COLUMN, 1280px (`'wide'`, the chat split view's layout route).
+// These render the frame around a test page that asks for each, apart from the chat routes.
 describe('pages that fill the window', () => {
   function renderFrameAround(fillsWindow: boolean | 'wide') {
     mockApi();
