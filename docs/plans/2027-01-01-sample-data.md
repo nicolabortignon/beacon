@@ -100,6 +100,7 @@ Deterministic from a fixed seed (`rand`'s `Xoshiro256PlusPlus`, pure Rust), rela
   - a few polls (2–5 options, some multiple choice, some closed) with votes that follow the poll's rules; the company group's first poll stays open, so real people can vote in it too.
 - **Nothing else changes:** no real account, group, post or row is written, except the count rows of hashtags used by sample posts in Everyone (as posting does).
 - **Speed:** batched inserts (`unnest`, 5,000 rows a statement). 3,000 people must finish within a couple of minutes on an Intel N100. Measured on the Mac (release build, the `timings` test): 50 people add in 0.09 s and remove in 0.07 s; 300 in 0.14 s and 0.12 s; 3,000 (about 380,000 rows, most of them views) in 2.0 s and 1.7 s. Generating 3,000 in memory takes 57 ms.
+  - **With photos** (2027-01-02, release build on the Mac, the shared dev Postgres busy with other agents' tests, so a range of runs): before photos, 50 people added in 0.10–0.17 s and removed in 0.13–0.23 s, 300 in 0.15–0.30 s and 0.19–0.56 s, 3,000 in 2.7–2.9 s and 3.4–3.8 s; with them, 50 in 0.8–1.5 s and 0.15–0.32 s, 300 in 1.1–2.1 s and 0.3–0.8 s, 3,000 in 6.4–8.6 s and 4.8–6.7 s. Making the 40 photos takes about 0.6 s whatever the size; the rest is files: each person's two links and their directory's sync, which macOS makes a full flush of the disk (`F_FULLFSYNC`), so 32 are written at a time. Linux syncs are far cheaper. Two baseline removals of 3,000 took 96 and 114 s under load before photos existed: removal's speed varies with the database's statistics and load (a follow-up below).
 
 ### Photos (Canopus, 2027-01-02)
 The owner asked for "real placeholder avatars" from Lorem Picsum. Beacon makes no third-party calls at runtime, so 40 photos were downloaded once and ship inside the server.
@@ -156,6 +157,7 @@ What stays: every real account, group and membership outside sample groups, and 
 - **Vitest:** the page's states (off, not an owner, none, adding with progress, ready with counts, removing, failed), both confirmations, polling, and errors.
 
 ## Follow-ups
+- Removing 3,000 sample people usually takes 3–7 s on the Mac, but twice took over 90 s (before photos, with the shared database under load): worth an `EXPLAIN ANALYZE` of removal's statements right after adding, when the tables' statistics are stale.
 - `media.owner_id` has no index, so deleting 3,000 sample people checks `media` once for each (one scan each): cheap while media is small, slow on an instance with many uploads. An index (`media (owner_id)`) would make removal's cost independent of how much media there is, as the person indexes in `0007` did for the other tables.
 - Expose `isSample` so the web and mobile apps can badge sample people, groups and posts.
 - Refuse requests to join sample groups (their admins can't answer them).
