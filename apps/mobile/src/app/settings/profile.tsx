@@ -2,7 +2,7 @@ import type { User } from '@beacon/core';
 import { Button, InlineAlert, ProgressCircle, Text, TextField, useShowToast, useTheme } from '@beacon/ui-native';
 import { usePreventRemove, useRouter } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Alert, StyleSheet, View, type ScrollView, type TextInput } from 'react-native';
+import { AccessibilityInfo, Alert, StyleSheet, View, type Pressable, type ScrollView, type TextInput } from 'react-native';
 import { PersonAvatar } from '@/components/PersonAvatar';
 import { StackScroll } from '@/components/Screen';
 import { removeMyPhoto, updateProfile } from '@/lib/accountsApi';
@@ -194,6 +194,8 @@ function EditProfileForm({ user }: { user: User }) {
 
 /** The photo's size here: the profile's. */
 const PHOTO_SIZE = 88;
+/** Time for the screen to lose Remove photo before the screen reader moves to Choose photo. */
+const FOCUS_AFTER_CHANGE_MS = 100;
 
 /**
  * The person's photo (or initials) with Choose photo and Remove photo. Each change is saved at once,
@@ -212,9 +214,15 @@ function ProfilePhoto({ user }: { user: User }) {
   // Set at once, so a second press before the picker opens doesn't open another.
   const busy = useRef(false);
   const uploading = progress !== null;
+  const chooseButton = useRef<ComponentRef<typeof Pressable>>(null);
+
+  const focusChoose = () =>
+    setTimeout(() => {
+      if (chooseButton.current !== null) AccessibilityInfo.sendAccessibilityEvent(chooseButton.current, 'focus');
+    }, FOCUS_AFTER_CHANGE_MS);
 
   // Leaving the screen doesn't stop it: the photo is still saved, and the Me tab shows it.
-  const finish = (outcome: PhotoOutcome) => settlePhoto(outcome, { updateUser, refresh, showToast, showAlert: setAlert });
+  const finish = (outcome: PhotoOutcome) => settlePhoto(outcome, { updateUser, refresh, showToast, showAlert: setAlert, focusChoose });
 
   const choose = async () => {
     if (busy.current) return;
@@ -263,6 +271,9 @@ function ProfilePhoto({ user }: { user: User }) {
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing[200] }}>
         <Button
+          // The kit's Button doesn't declare `ref` yet (its TextField does): React 19 passes it as a
+          // prop, and Button hands the props it doesn't use to its Pressable, so it lands there.
+          {...{ ref: chooseButton }}
           variant="secondary"
           fillStyle="outline"
           isPending={uploading}

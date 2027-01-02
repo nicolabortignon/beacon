@@ -181,11 +181,13 @@ export interface PhotoEffects {
   readonly showToast: (variant: 'positive' | 'negative', message: string) => void;
   /** Shows a failure on Edit profile, under the photo's buttons. */
   readonly showAlert: (alert: ErrorMessage) => void;
+  /** Moves the screen reader to Choose photo (Remove photo has gone with the photo). */
+  readonly focusChoose: () => void;
 }
 
 /**
- * Tells the person how it went: a new photo or its removal is recorded and confirmed in a toast, and
- * a failure shows in Edit profile's alert. When it's unclear whether the new photo took, the person is
+ * Tells the person how it went: a new photo or its removal is recorded and confirmed in a toast (and
+ * after a removal, the screen reader moves to Choose photo), and a failure shows in Edit profile's alert. When it's unclear whether the new photo took, the person is
  * asked for again too, so every screen shows the photo they really have.
  */
 export function settlePhoto(outcome: PhotoOutcome, effects: PhotoEffects): void {
@@ -197,6 +199,8 @@ export function settlePhoto(outcome: PhotoOutcome, effects: PhotoEffects): void 
     case 'removed':
       effects.updateUser(outcome.user);
       effects.showToast('positive', 'Photo removed.');
+      // The button that had focus has gone: the way to add a photo again takes it, as on the web.
+      effects.focusChoose();
       return;
     case 'unconfirmed':
       effects.refresh();

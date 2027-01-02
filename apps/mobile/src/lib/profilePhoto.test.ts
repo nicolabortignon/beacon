@@ -244,6 +244,7 @@ describe('settlePhoto', () => {
       refresh: vi.fn<PhotoEffects['refresh']>(),
       showToast: vi.fn<PhotoEffects['showToast']>(),
       showAlert: vi.fn<PhotoEffects['showAlert']>(),
+      focusChoose: vi.fn<PhotoEffects['focusChoose']>(),
     };
   }
 
@@ -257,6 +258,16 @@ describe('settlePhoto', () => {
     expect(removed.updateUser).toHaveBeenCalledWith(ada);
     expect(removed.showToast).toHaveBeenCalledWith('positive', 'Photo removed.');
     expect(removed.refresh).not.toHaveBeenCalled();
+  });
+
+  it('moves the screen reader to Choose photo once Remove photo has gone with the photo', () => {
+    const removed = effects();
+    settlePhoto({ kind: 'removed', user: ada }, removed);
+    expect(removed.focusChoose).toHaveBeenCalledOnce();
+    // A new photo keeps Remove photo, and focus stays where it is.
+    const updated = effects();
+    settlePhoto({ kind: 'updated', user: { ...ada, photo } }, updated);
+    expect(updated.focusChoose).not.toHaveBeenCalled();
   });
 
   it('shows a refusal, and asks for the person again only when it’s unclear what happened', () => {
@@ -278,7 +289,7 @@ describe('settlePhoto', () => {
     for (const outcome of [{ kind: 'cancelled' }, { kind: 'signed-out' }] as const) {
       const quiet = effects();
       settlePhoto(outcome, quiet);
-      expect([quiet.updateUser, quiet.refresh, quiet.showToast, quiet.showAlert].every((spy) => spy.mock.calls.length === 0)).toBe(true);
+      expect([quiet.updateUser, quiet.refresh, quiet.showToast, quiet.showAlert, quiet.focusChoose].every((spy) => spy.mock.calls.length === 0)).toBe(true);
     }
   });
 });
