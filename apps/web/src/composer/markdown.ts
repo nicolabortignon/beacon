@@ -2,6 +2,7 @@ import {
   activeTokenAt,
   normaliseHashtag,
   parseBeaconMarkdown,
+  serializeImage,
   serializeMention
 } from '@beacon/core';
 import {CodeNode} from '@lexical/code-core';
@@ -40,6 +41,7 @@ import {
   type LexicalNode,
   ParagraphNode
 } from 'lexical';
+import {$isImageNode, type ImageRef} from './images/ImageNode';
 import {$isLiteralHashNode, LiteralHashNode} from './LiteralHashNode';
 import {$createMentionNode, $isMentionNode, MentionNode} from './MentionNode';
 
@@ -51,7 +53,8 @@ import {$createMentionNode, $isMentionNode, MentionNode} from './MentionNode';
 // - a `#` that was escaped in the post being edited stays escaped (LiteralHashNode);
 // - a line of a paragraph, quote or list item that would start a block (`# `, `> `, `- `, `1. `,
 //   a rule or a setext underline) is escaped, so text typed as text stays text;
-// - headings go up to level 3 (Beacon renders 4–6 as 3).
+// - headings go up to level 3 (Beacon renders 4–6 as 3);
+// - an image placed in the text is an image block, `![alt](attachment:<id>)`, on its own.
 
 const NEVER = /(?!)/;
 
@@ -337,6 +340,37 @@ const DIVIDER: ElementTransformer = {
   type: 'element'
 };
 
+/** A UUID in the 8-4-4-4-12 form, as an image block's destination needs it. */
+const ATTACHMENT_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+/**
+ * For the export under way, the attachment an image in the text places, or null when it can't be
+ * placed (see ExportOptions); and the attachments already written. Null without a way to look
+ * them up: each image is then written with the attachment ID it holds.
+ */
+let placeImage: ((ref: ImageRef) => string | null) | null = null;
+let placedImages: Set<string> | null = null;
+
+/**
+ * An image placed in the text, as an image block of its own (blank lines around it, as around a
+ * paragraph). One whose attachment can't be placed writes nothing, and neither does a second
+ * placement of the same attachment: the server refuses both.
+ */
+const IMAGE: ElementTransformer = {
+  dependencies: [],
+  export: node => {
+    if (!$isImageNode(node)) return null;
+    const ref = node.getRef();
+    const id = placeImage ? placeImage(ref) : ref.attachmentId;
+    if (id === null || !ATTACHMENT_ID.test(id) || placedImages?.has(id)) return '';
+    placedImages?.add(id);
+    return serializeImage(node.getAlt(), id);
+  },
+  regExp: NEVER,
+  replace: () => false,
+  type: 'element'
+};
+
 /** Wraps a block transformer so each line of its content is kept from starting a block. */
 function escapingLineStarts(transformer: ElementTransformer): ElementTransformer {
   return {
@@ -362,6 +396,7 @@ export const BEACON_TRANSFORMERS: Transformer[] = [
   escapingLineStarts(UNORDERED_LIST),
   escapingLineStarts(ORDERED_LIST),
   PARAGRAPH,
+  IMAGE,
   CODE,
   INLINE_CODE,
   BOLD_ITALIC_STAR,
@@ -385,9 +420,21 @@ export const BEACON_TRANSFORMERS: Transformer[] = [
  */
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 
+export interface ExportOptions {
+  /**
+   * The ID of the attachment an image in the text places, or null when it can't be placed: still
+   * uploading, refused, or no longer among the post's attachments (an image brought back by undo
+   * after it was removed). The composer passes its attachments' answer; without one, images are
+   * written with the attachment ID they hold.
+   */
+  imageId?: (ref: ImageRef) => string | null;
+}
+
 /** The editor's content as Beacon Markdown, ready to send: trimmed, without control characters. */
-export function $exportBody(): string {
+export function $exportBody({imageId}: ExportOptions = {}): string {
   usingStandIns = !ANY_STAND_IN.test($getRoot().getTextContent());
+  placeImage = imageId ?? null;
+  placedImages = imageId ? new Set() : null;
   try {
     const markdown = $convertToMarkdownString(BEACON_TRANSFORMERS);
     return (
@@ -400,6 +447,8 @@ export function $exportBody(): string {
       .trim();
   } finally {
     usingStandIns = false;
+    placeImage = null;
+    placedImages = null;
   }
 }
 

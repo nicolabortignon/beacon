@@ -6,6 +6,8 @@
  * contract (@beacon/api). All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
  */
 
+import type { Block } from './markdown/ast';
+
 /** JPEG, PNG, GIF and WebP uploads become images; everything else is a file, served only as a download. */
 export type AttachmentKind = 'image' | 'file';
 
@@ -82,3 +84,37 @@ export const MEDIA_LIMITS = {
   /** Composers wait this long after typing stops before asking for a link preview. */
   linkPreviewDebounceMs: 600,
 } as const;
+
+/** A post's images, as readers see them: those its body places, then the grid's. */
+export interface PostImages {
+  /** The image attachments the body places (Beacon Markdown image blocks), in body order, each once. */
+  placed: Attachment[];
+  /** The post's other images, in display order: the grid below its text. */
+  grid: Attachment[];
+}
+
+/**
+ * Which of a post's images its body places, and which stay in the grid. An image block places an
+ * attachment only when it's one of the post's images; the server refuses anything else, but an old
+ * post may hold the syntax, and then the block shows its alt text. Files are in neither list. The
+ * viewer shows `[...placed, ...grid]`.
+ */
+export function placedImages(blocks: readonly Block[], attachments: readonly Attachment[]): PostImages {
+  const images = new Map<string, Attachment>();
+  for (const item of attachments) if (item.kind === 'image') images.set(item.id, item);
+  const placed: Attachment[] = [];
+  const taken = new Set<string>();
+  // A walk of its own rather than the parser's helpers: this module stays free of markdown-it.
+  const visit = (block: Block): void => {
+    if (block.type === 'quote') block.children.forEach(visit);
+    else if (block.type === 'list') for (const item of block.items) item.forEach(visit);
+    else if (block.type === 'image') {
+      const image = images.get(block.attachmentId);
+      if (image === undefined || taken.has(block.attachmentId)) return;
+      taken.add(block.attachmentId);
+      placed.push(image);
+    }
+  };
+  blocks.forEach(visit);
+  return { placed, grid: [...images.values()].filter((image) => !taken.has(image.id)) };
+}

@@ -1,8 +1,9 @@
 // A chat message's attachments (the ChatThread block's `renderAttachments` slot).
 // - Spectrum gap: S2 has no image grid, lightbox or attachment row (the design's documented gaps),
 //   so this builds nothing new: it composes what posts use, the app's AttachmentGrid (opening
-//   MediaViewer, with the images' descriptions) and FileAttachmentRow (downloading with the session
-//   token, then the share sheet). Chat images are kept in memory only, never on disk
+//   MediaViewer, with the images' descriptions, which this holds as a post card holds its own) and
+//   FileAttachmentRow (downloading with the session token, then the share sheet). Chat images are
+//   kept in memory only, never on disk, in the grid and the viewer, which shows `large`
 //   (lib/media/imageCache.ts).
 // - Tokens: spacing-100 between the grid and the rows; as wide as a bubble can be (the kit's
 //   BUBBLE_MAX_WIDTH_RATIO inside the thread's spacing-300 padding), at most 320pt; at the end of the
@@ -14,10 +15,11 @@
 
 import type { Attachment } from '@beacon/core';
 import { BUBBLE_MAX_WIDTH_RATIO, useTheme } from '@beacon/ui-native';
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import { AttachmentGrid } from '@/components/media/AttachmentGrid';
 import { FileAttachmentRow } from '@/components/media/FileAttachmentRow';
+import { MediaViewer } from '@/components/media/MediaViewer';
 import { chatMediaWidth } from '@/lib/chat/attachments';
 import { splitAttachments } from '@/lib/media/grid';
 
@@ -34,14 +36,17 @@ export const ChatAttachments = memo(function ChatAttachments({ attachments, labe
   // The thread's rows are padded by spacing-300 on each side.
   const width = chatMediaWidth(windowWidth, spacing[300], BUBBLE_MAX_WIDTH_RATIO);
   const { images, files } = useMemo(() => splitAttachments(attachments), [attachments]);
+  // The image the viewer is open on, or null while it's closed.
+  const [viewing, setViewing] = useState<number | null>(null);
   return (
     <View style={{ width, gap: spacing[100], alignItems: isOwn ? 'flex-end' : 'flex-start' }}>
-      {images.length > 0 ? <AttachmentGrid images={images} fixedWidth={width} memoryOnly labelPrefix={label} /> : null}
+      {images.length > 0 ? <AttachmentGrid images={images} onOpen={setViewing} fixedWidth={width} memoryOnly labelPrefix={label} /> : null}
       {files.map((file, index) => (
         <View key={file.id} style={{ alignSelf: 'stretch' }}>
           <FileAttachmentRow file={file} labelPrefix={images.length === 0 && index === 0 ? label : null} />
         </View>
       ))}
+      {viewing !== null && images.length > 0 ? <MediaViewer images={images} initialIndex={viewing} memoryOnly onClose={() => setViewing(null)} /> : null}
     </View>
   );
 });

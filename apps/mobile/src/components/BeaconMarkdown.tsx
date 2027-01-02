@@ -1,8 +1,9 @@
 // A post body: the Beacon Markdown AST drawn with native views and text. Each paragraph and heading
 // is one Text, with a nested Text for each styled run, link, mention and hashtag (the runs come from
-// lib/markdown/renderModel.ts). No HTML, no WebView, no network.
+// lib/markdown/renderModel.ts). No HTML, no WebView, no network: an image block (Mirfak) is drawn by
+// the caller's `renderImage` (the post card's placed images), and otherwise shows its alt text.
 
-import type { Block, Inline } from '@beacon/core';
+import type { Block, ImageBlock, Inline } from '@beacon/core';
 import type { TypeStyleName } from '@beacon/tokens';
 import { Text, useTheme, type Theme } from '@beacon/ui-native';
 import { Fragment, memo, type ReactNode } from 'react';
@@ -17,11 +18,18 @@ export interface BeaconMarkdownProps {
   onPressMention: (userId: string, name: string) => void;
   /** A hashtag was pressed, with its normalised tag; the post card opens `hashtags/[tag]`. */
   onPressHashtag: (tag: string) => void;
+  /**
+   * Draws an image block, wherever it stands (quotes and list items too); the post card draws the
+   * post's placed images. Without it (comments, chat, which can't place images), an image block
+   * shows as `ImageAltText`. The element it returns needs `key`.
+   */
+  renderImage?: (block: ImageBlock, key: number) => ReactNode;
 }
 
 interface RenderContext {
   readonly theme: Theme;
   readonly handlers: Pick<BeaconMarkdownProps, 'onPressLink' | 'onPressMention' | 'onPressHashtag'>;
+  readonly renderImage: BeaconMarkdownProps['renderImage'];
 }
 
 /** Each block takes its direction from its first strong character, like `dir="auto"` on the web. */
@@ -34,10 +42,20 @@ const STRUCK_IN_LINK: TextStyle = { textDecorationLine: 'underline line-through'
 const TABULAR_NUMBERS: TextStyle = { fontVariant: ['tabular-nums'] };
 
 /** Renders a post body. Keep `blocks` and the handlers stable (memoised) so posts don't re-render needlessly. */
-export const BeaconMarkdown = memo(function BeaconMarkdown({ blocks, onPressLink, onPressMention, onPressHashtag }: BeaconMarkdownProps) {
+export const BeaconMarkdown = memo(function BeaconMarkdown({ blocks, onPressLink, onPressMention, onPressHashtag, renderImage }: BeaconMarkdownProps) {
   const theme = useTheme();
-  return renderBlocks(blocks, 0, { theme, handlers: { onPressLink, onPressMention, onPressHashtag } });
+  return renderBlocks(blocks, 0, { theme, handlers: { onPressLink, onPressMention, onPressHashtag }, renderImage });
 });
+
+/**
+ * An image block shown as its alt text, in a paragraph of its own, as a post showed the syntax before
+ * Mirfak; nothing when it has none. Used where images can't be placed, and by a `renderImage` for a
+ * block that doesn't place one of the post's images (an old post, or an ID that isn't its image).
+ */
+export function ImageAltText({ block }: { block: ImageBlock }) {
+  // The parser gives the alt text as plain text, trimmed.
+  return block.alt === '' ? null : <Text style={AUTO_DIRECTION}>{block.alt}</Text>;
+}
 
 /** Blocks stacked with a gap. `depth` counts the quotes and lists around them. */
 function renderBlocks(blocks: readonly Block[], depth: number, context: RenderContext, gap: number = context.theme.spacing[200]): ReactNode {
@@ -89,6 +107,8 @@ function renderBlock(block: Block, key: number, depth: number, context: RenderCo
       );
     case 'divider':
       return <View key={key} style={{ height: borderWidth[100], backgroundColor: colors.gray[300] }} />;
+    case 'image':
+      return context.renderImage !== undefined ? context.renderImage(block, key) : <ImageAltText key={key} block={block} />;
     default:
       // A block type this version doesn't know: skip it rather than fail the whole post.
       return null;
