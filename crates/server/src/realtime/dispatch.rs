@@ -1107,3 +1107,158 @@ pub async fn run(state: AppState, db: PgPool) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn person(db: &PgPool, name: &str) -> Uuid {
+        sqlx::query_scalar(
+            "insert into users (id, email, display_name, org_role) \
+             values (uuidv7(), uuidv7() || '@example.com', $1, 'member') returning id",
+        )
+        .bind(name)
+        .fetch_one(db)
+        .await
+        .unwrap()
+    }
+
+    fn stored(id: i64, conversation: Uuid, change: Change) -> StoredEvent {
+        let now = OffsetDateTime::now_utc();
+        StoredEvent {
+            id,
+            scope: Scope::Conversation(conversation),
+            change,
+            occurred_at: now,
+            created_at: now,
+        }
+    }
+
+    /// Each Bellatrix event is prepared once for everyone, but a reply whose quoted message is
+    /// outside some recipients' history: that one is prepared twice, at the same position, for
+    /// audiences that don't overlap, from the facts already loaded.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn only_a_reply_some_cant_see_the_quote_of_is_prepared_twice(db: PgPool) {
+        let (ada, bo, cy) = (
+            person(&db, "Ada").await,
+            person(&db, "Bo").await,
+            person(&db, "Cy").await,
+        );
+        let conversation = Uuid::now_v7();
+        sqlx::query("insert into conversations (id, kind, last_seq) values ($1, 'group', 3)")
+            .bind(conversation)
+            .execute(&db)
+            .await
+            .unwrap();
+        // Cy joined after the first message.
+        for (user, history_from) in [(ada, 0_i64), (bo, 0), (cy, 1)] {
+            sqlx::query(
+                "insert into conversation_members \
+                     (conversation_id, user_id, role, history_from, last_read_seq, joined_at) \
+                 values ($1, $2, 'member', $3, $3, now() - interval '1 hour')",
+            )
+            .bind(conversation)
+            .bind(user)
+            .bind(history_from)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        let (first, second, third) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        for (id, seq, reply_to) in [
+            (first, 1_i64, None),
+            (second, 2, Some(first)),
+            (third, 3, Some(second)),
+        ] {
+            sqlx::query(
+                "insert into chat_messages (id, conversation_id, seq, author_id, body, reply_to_id) \
+                 values ($1, $2, $3, $4, 'Hi', $5)",
+            )
+            .bind(id)
+            .bind(conversation)
+            .bind(seq)
+            .bind(ada)
+            .bind(reply_to)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        sqlx::query("update chat_messages set edited_at = now() where id = $1")
+            .bind(second)
+            .execute(&db)
+            .await
+            .unwrap();
+        let events = vec![
+            stored(
+                1,
+                conversation,
+                Change::MessageCreated { message_id: second },
+            ),
+            stored(
+                2,
+                conversation,
+                Change::MessageCreated { message_id: third },
+            ),
+            stored(
+                3,
+                conversation,
+                Change::MessageUpdated { message_id: second },
+            ),
+            stored(
+                4,
+                conversation,
+                Change::MessageReactionsChanged { message_id: second },
+            ),
+        ];
+        let key = CursorKey::new(&[7; 32]).unwrap();
+
+        let prepared = prepare(&db, &key, events, &[ada, bo, cy]).await.unwrap();
+
+        let at = |id: i64| -> Vec<&Prepared> {
+            prepared
+                .iter()
+                .filter(|prepared| prepared.outgoing.position.id == id)
+                .collect()
+        };
+        let people = |prepared: &Prepared| match &prepared.audience {
+            Audience::People(people) => {
+                let mut people: Vec<Uuid> = people.iter().copied().collect();
+                people.sort();
+                people
+            }
+            Audience::Person(person) => vec![*person],
+        };
+        let sorted = |mut ids: Vec<Uuid>| {
+            ids.sort();
+            ids
+        };
+        // The reply to the first message: the quote for Ada and Bo, `unavailable` for Cy.
+        let split = at(1);
+        assert_eq!(split.len(), 2);
+        assert_eq!(people(split[0]), sorted(vec![ada, bo]));
+        assert_eq!(people(split[1]), vec![cy]);
+        let text = |prepared: &Prepared| -> serde_json::Value {
+            serde_json::from_str(prepared.outgoing.text.as_str()).unwrap()
+        };
+        assert_eq!(
+            text(split[0])["data"]["message"]["replyTo"]["id"],
+            json(first)
+        );
+        assert_eq!(
+            text(split[1])["data"]["message"]["replyTo"],
+            serde_json::json!({"state": "unavailable", "id": null, "author": null,
+                               "excerpt": null, "attachmentCount": 0})
+        );
+        // Everything else once, for everyone.
+        for id in 2..=4 {
+            let once = at(id);
+            assert_eq!(once.len(), 1, "event {id}");
+            assert_eq!(people(once[0]), sorted(vec![ada, bo, cy]), "event {id}");
+        }
+    }
+
+    fn json(id: Uuid) -> serde_json::Value {
+        serde_json::json!(id)
+    }
+}

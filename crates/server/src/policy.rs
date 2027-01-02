@@ -4681,7 +4681,7 @@ mod group_tests {
             .execute(&db)
             .await
             .unwrap();
-        // Messages 1 and 2 stay; 3 and 4 are deleted.
+        // Messages 1 and 2 stay; 3 and 4 are deleted (by their author: erased).
         let mut messages = Vec::new();
         for seq in 1..=4_i64 {
             let id = uuid::Uuid::now_v7();
@@ -4689,8 +4689,8 @@ mod group_tests {
             sqlx::query(
                 "insert into chat_messages \
                      (id, conversation_id, seq, author_id, body, deleted_at, deleted_by) \
-                 values ($1, $2, $3, $4, 'Hi', case when $5 then now() end, \
-                         case when $5 then $4 end)",
+                 values ($1, $2, $3, $4, case when $5 then '' else 'Hi' end, \
+                         case when $5 then now() end, case when $5 then $4 end)",
             )
             .bind(id)
             .bind(conversation)

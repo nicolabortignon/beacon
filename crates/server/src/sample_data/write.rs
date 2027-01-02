@@ -462,8 +462,8 @@ async fn follow(
     Ok(())
 }
 
-/// Writes `org`'s chats, their people and their messages; `owner` stands in for
-/// [`Talker::Owner`].
+/// Writes `org`'s chats, their people, their messages (replies, edits and deletions included) and
+/// the reactions to them; `owner` stands in for [`Talker::Owner`].
 async fn write_chats(
     tx: &mut Transaction<'_, Postgres>,
     org: &SampleOrg,
@@ -479,7 +479,7 @@ async fn write_chats(
         progress,
         SampleDataStep::Engagement,
         (50, 55),
-        org.chats.len() + members + org.chat_messages.len(),
+        org.chats.len() + members + org.chat_messages.len() + org.chat_reactions.len(),
     )
     .await;
     let mut last = vec![0_i64; org.chats.len()];
@@ -575,10 +575,23 @@ async fn write_chats(
         let authors: Vec<Uuid> = batch.iter().map(|m| talker(m.author)).collect();
         let bodies: Vec<&str> = batch.iter().map(|m| m.body.as_str()).collect();
         let created: Vec<OffsetDateTime> = batch.iter().map(|m| m.created_at).collect();
+        // A quoted message comes before its reply, in this batch or an earlier one.
+        let replies: Vec<Option<Uuid>> = batch
+            .iter()
+            .map(|m| m.reply_to.map(|quoted| org.chat_messages[quoted].id))
+            .collect();
+        let edited: Vec<Option<OffsetDateTime>> = batch.iter().map(|m| m.edited_at).collect();
+        let deleted: Vec<Option<OffsetDateTime>> = batch.iter().map(|m| m.deleted_at).collect();
         sqlx::query(
-            "insert into chat_messages (id, conversation_id, seq, author_id, body, created_at) \
-             select * from unnest($1::uuid[], $2::uuid[], $3::int8[], $4::uuid[], $5::text[], \
-                 $6::timestamptz[])",
+            "insert into chat_messages (id, conversation_id, seq, author_id, body, created_at, \
+                 reply_to_id, edited_at, deleted_at, deleted_by) \
+             select m.id, m.conversation_id, m.seq, m.author_id, m.body, m.created_at, \
+                    m.reply_to_id, m.edited_at, m.deleted_at, \
+                    case when m.deleted_at is not null then m.author_id end \
+             from unnest($1::uuid[], $2::uuid[], $3::int8[], $4::uuid[], $5::text[], \
+                 $6::timestamptz[], $7::uuid[], $8::timestamptz[], $9::timestamptz[]) \
+                 as m (id, conversation_id, seq, author_id, body, created_at, reply_to_id, \
+                       edited_at, deleted_at)",
         )
         .bind(&ids)
         .bind(&conversations)
@@ -586,6 +599,29 @@ async fn write_chats(
         .bind(&authors)
         .bind(&bodies)
         .bind(&created)
+        .bind(&replies)
+        .bind(&edited)
+        .bind(&deleted)
+        .execute(&mut **tx)
+        .await?;
+        stage.wrote(batch.len()).await;
+    }
+    for batch in org.chat_reactions.chunks(BATCH) {
+        let messages: Vec<Uuid> = batch
+            .iter()
+            .map(|r| org.chat_messages[r.target].id)
+            .collect();
+        let users: Vec<Uuid> = batch.iter().map(|r| org.people[r.person].id).collect();
+        let kinds: Vec<&str> = batch.iter().map(|r| r.kind).collect();
+        let at: Vec<OffsetDateTime> = batch.iter().map(|r| r.at).collect();
+        sqlx::query(
+            "insert into chat_reactions (message_id, user_id, reaction, created_at) \
+             select * from unnest($1::uuid[], $2::uuid[], $3::text[], $4::timestamptz[])",
+        )
+        .bind(&messages)
+        .bind(&users)
+        .bind(&kinds)
+        .bind(&at)
         .execute(&mut **tx)
         .await?;
         stage.wrote(batch.len()).await;
