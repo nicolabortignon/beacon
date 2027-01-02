@@ -4,7 +4,9 @@
 // it as unread when it isn't on screen. `message.deleted` says a message was deleted by its author
 // or removed by a moderator: it becomes a tombstone in its place, and stops counting as unread.
 // `message.updated` (an edit), `message.reactions.changed` and `message.own_reaction.changed`
-// (Bellatrix) go to an open conversation, and an edit to the list's preview, without a fetch. Started next to the
+// (Bellatrix) go to an open conversation, and an edit to the list's preview, without a fetch.
+// `typing.started` and `typing.stopped` (Betelgeuse) go to the typing store, which also lets someone
+// go when their message arrives, and forgets everyone whenever the stream drops. Started next to the
 // rest of the live routing (../live/routing.ts). Pure apart from the injected client and API, so it
 // can be unit-tested in Node.
 
@@ -18,6 +20,7 @@ import { getConversation, parseConversationMessage } from './chatApi';
 import { conversationsStore, isListLoaded, type ConversationsStore } from './conversations';
 import { isNewerId, type MessageRemoval } from './model';
 import { chatSignals, openConversations, type ChatSignals, type OpenConversations } from './signals';
+import { typingStore, type TypingStore } from './typing';
 
 export interface ChatRoutingOptions {
   readonly api: ApiClient;
@@ -28,6 +31,8 @@ export interface ChatRoutingOptions {
   readonly counts?: Pick<NotificationsStore, 'counts' | 'setCounts' | 'beginFetch' | 'fetched'>;
   readonly signals?: ChatSignals;
   readonly open?: OpenConversations;
+  /** Who is typing where (Betelgeuse). */
+  readonly typing?: TypingStore;
   /** Random numbers in [0, 1), for spreading fetches. `Math.random` by default. */
   readonly random?: () => number;
 }
@@ -47,6 +52,7 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
   const counts = options.counts ?? notificationsStore;
   const signals = options.signals ?? chatSignals;
   const open = options.open ?? openConversations;
+  const typing = options.typing ?? typingStore;
   const random = options.random ?? Math.random;
 
   let isStopped = false;
@@ -147,6 +153,8 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
       // attachment is dropped (the message kept) and a message that can't be read is ignored.
       const message = parseConversationMessage(data);
       if (message === undefined) return;
+      // Their message is what they were typing.
+      typing.stopped(conversationId, message.author.id);
       signals.emit({ type: 'message', message });
       const own = message.author.id === readerId;
       // Replayed after it was deleted, it comes as its tombstone: nothing to read, and the server
@@ -205,6 +213,20 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
     client.onResync(() => {
       store.invalidate();
       signals.emit({ type: 'resync' });
+    }),
+
+    client.on('typing.started', ({ conversationId, userId }) => {
+      // The server never says it of the reader; a client never shows it either.
+      if (userId !== readerId) typing.started(conversationId, userId);
+    }),
+
+    client.on('typing.stopped', ({ conversationId, userId }) => {
+      typing.stopped(conversationId, userId);
+    }),
+
+    client.onStatus((status) => {
+      // A `typing.stopped` sent while the stream was down is never replayed: start again from nobody.
+      if (status !== 'open') typing.clear();
     }),
   ];
 

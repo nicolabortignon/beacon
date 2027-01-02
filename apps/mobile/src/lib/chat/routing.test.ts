@@ -11,6 +11,7 @@ import { createNotificationsStore } from '../notifications';
 import { createConversationsStore } from './conversations';
 import { routeChatEvents } from './routing';
 import { createChatSignals, createOpenConversations, type ChatSignal } from './signals';
+import { createTypingStore } from './typing';
 
 const ORIGIN = 'https://beacon.example.com';
 
@@ -42,9 +43,10 @@ function setup({ list = [directConversation({ unreadCount: 0 }), groupConversati
   const received: ChatSignal[] = [];
   signals.subscribe((signal) => received.push(signal));
   const open = createOpenConversations();
-  const stop = routeChatEvents(client, { api, readerId: me.id, store, counts, signals, open, random: () => 0 });
+  const typing = createTypingStore();
+  const stop = routeChatEvents(client, { api, readerId: me.id, store, counts, signals, open, typing, random: () => 0 });
   const waits = () => vi.advanceTimersByTimeAsync(0);
-  return { socket, store, counts, received, open, requests, stop, waits };
+  return { client, socket, store, counts, received, open, typing, requests, stop, waits };
 }
 
 beforeEach(() => {
@@ -318,5 +320,44 @@ describe('resync and stopping', () => {
     // Only what was said at once, before it stopped.
     expect(received).toEqual([{ type: 'updated', conversationId: 'k-2' }]);
     expect(requests).toEqual([]);
+  });
+});
+
+describe('typing (Betelgeuse)', () => {
+  it('shows who starts typing where, until they stop', () => {
+    const { socket, typing } = setup();
+    socket().send('typing.started', { conversationId: 'k-2', userId: ada.id });
+    expect(typing.typists('k-2')).toEqual([ada.id]);
+    socket().send('typing.stopped', { conversationId: 'k-2', userId: ada.id });
+    expect(typing.typists('k-2')).toEqual([]);
+  });
+
+  it('stops showing someone as typing once their message arrives', () => {
+    const { socket, typing } = setup();
+    socket().send('typing.started', { conversationId: 'k-2', userId: ada.id });
+    expect(typing.typists('k-2')).toEqual([ada.id]);
+    socket().send('message.created', { conversationId: 'k-2', message: message(5, ada, { conversationId: 'k-2' }) });
+    expect(typing.typists('k-2')).toEqual([]);
+  });
+
+  it('never shows the reader as typing', () => {
+    const { socket, typing } = setup();
+    socket().send('typing.started', { conversationId: 'k-2', userId: me.id });
+    expect(typing.typists('k-2')).toEqual([]);
+  });
+
+  it('forgets everyone typing when the stream drops, since a stop may be missed meanwhile', () => {
+    const { socket, typing } = setup();
+    socket().send('typing.started', { conversationId: 'k-2', userId: ada.id });
+    expect(typing.typists('k-2')).toEqual([ada.id]);
+    socket().serverCloses(1006);
+    expect(typing.typists('k-2')).toEqual([]);
+  });
+
+  it('stops listening when routing stops', () => {
+    const { socket, typing, stop } = setup();
+    stop();
+    socket().send('typing.started', { conversationId: 'k-2', userId: ada.id });
+    expect(typing.typists('k-2')).toEqual([]);
   });
 });
