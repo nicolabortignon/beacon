@@ -12,6 +12,15 @@ Sample data's made-up people have faces now: two thirds of them get a placeholde
 ### Added
 - Sample data gives two thirds of its sample people a profile photo, one of 40 placeholder photos that come with Beacon: people, animals, plants, food and places. They're from Lorem Picsum, which serves photos from Unsplash under the Unsplash Licence; each photographer is credited in Beacon's source code. A photo of a woman or of a man only goes to someone whose first name fits. They're real profile photos, shown and served like anyone's, and removing sample data removes them too, files and all. Nothing is fetched from the internet while Beacon runs: the photos are part of it. Adding 3,000 sample people takes a few seconds longer.
 
+## [0.0.61] - 2027-01-02
+
+Chat messages on the server can carry images and files, which only the people in the conversation who can see the message can open (Bellatrix, part 1 of 9: chat attachments (server)).
+
+### Added
+- Chat attachments on the server (not yet in the apps): a message can carry up to 10 images and files, uploaded as for posts (images are cleaned in the sandboxed image worker, with their location removed), with a description on each image, and no text at all if you like. They can't be changed once sent. Only the people in the conversation whose history includes the message can open them: not someone added afterwards, not the organisation's owners and admins, not moderators, and not even the person who sent them once they've left. They stop loading the moment their message is removed or you leave the conversation, even from the browser's cache, and the files of messages that go (a conversation everyone has left, say) are deleted within the hour.
+- A reported chat message's snapshot lists what its attachments were (names, types, sizes and descriptions), never the files, as for posts.
+- The API: `SendMessageRequest.attachments`, `ConversationMessage.attachments` (in `message.created` too) and `ConversationMessagePreview.attachmentCount`; `GET /media/{id}/{variant}` serves chat attachments `Cache-Control: private, no-cache`, so every display checks they may still be read, and uploads not attached yet too, since an attachment keeps its upload's address. Retrying a send with the same `Idempotency-Key` compares the attachments' descriptions as well.
+
 ## [0.0.60] - 2027-01-02
 
 Posts show the faces of the last people to react, and of the last people to see them for those who may see who (Canopus, part 5).

@@ -18,7 +18,7 @@ use common::engagement::comment_uri;
 use common::groups::{
     Person, answer, code, group_uri, id_of, post_uri, send_in_background, until_waiting_for_locks,
 };
-use common::media::phone_photo;
+use common::media::{PDF, phone_photo};
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
@@ -1247,6 +1247,76 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     add(&app, &owner, 50).await;
 }
 
+/// A real person's files in a one-to-one with a sample person go with the conversation: nobody
+/// could read them from the moment it went, and the clean-up purges them (Bellatrix).
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn removal_purges_real_peoples_attachments_in_chats_that_go(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let bo = app.person("Bo Member", "member").await;
+    let cy = app.person("Cy Member", "member").await;
+    add(&app, &owner, 50).await;
+    let sample: Uuid = sqlx::query_scalar(
+        "select id from users where is_sample and status = 'active' order by id limit 1",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let (status, with_sample) = answer(
+        app.send(
+            bo.post("/api/v1/conversations/direct")
+                .json(json!({"userId": sample})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{with_sample}");
+    let gone = app.upload(&bo, "gone.pdf", PDF).await;
+    let kept = app.upload(&bo, "kept.pdf", PDF).await;
+    let real = app.direct(&bo, &cy).await;
+    for (conversation, upload) in [(&with_sample, &gone), (&real, &kept)] {
+        let (status, message) = answer(
+            app.send(
+                bo.post(&format!(
+                    "/api/v1/conversations/{}/messages",
+                    conversation["id"].as_str().unwrap()
+                ))
+                .json(json!({"body": "A file", "attachments": [{"id": upload["id"]}]})),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{message}");
+    }
+
+    remove(&app, &owner).await;
+
+    let state = |upload: &Value| {
+        sqlx::query_as::<_, (bool, bool)>(
+            "select detached_at is not null, purge_at is not null from media where id = $1",
+        )
+        .bind(upload["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+        .fetch_one(&app.db)
+    };
+    assert_eq!(state(&gone).await.unwrap(), (true, true));
+    assert_eq!(state(&kept).await.unwrap(), (false, false));
+    let fetched = app
+        .send(bo.get(&format!(
+            "/api/v1/media/{}/full",
+            gone["id"].as_str().unwrap()
+        )))
+        .await;
+    assert_eq!(fetched.status(), StatusCode::NOT_FOUND);
+    let fetched = app
+        .send(cy.get(&format!(
+            "/api/v1/media/{}/full",
+            kept["id"].as_str().unwrap()
+        )))
+        .await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_sample_admin_doesnt_count_as_a_real_groups_admin(db: PgPool) {
@@ -2254,6 +2324,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     ),
     // Into the messages that go.
     (
+        "chat_message_attachments (message_id) -> chat_messages, on delete cascade",
+        "deleted with their messages; a trigger marks the media for the clean-up to purge",
+    ),
+    (
         "moderation_cases (message_id) -> chat_messages, on delete set null",
         "a real person's message in a sample conversation keeps its case, the message gone; \
          sample people's go with them",
@@ -2279,6 +2353,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "instance (logo_media_id) -> media, on delete no action",
         "the organisation's logo is never sample media",
+    ),
+    (
+        "chat_message_attachments (media_id) -> media, on delete no action",
+        "deleted with their messages first; sample people never upload",
     ),
     (
         "link_previews (image_media_id) -> media, on delete no action",

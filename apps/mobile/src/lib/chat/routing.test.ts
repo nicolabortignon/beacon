@@ -94,7 +94,7 @@ describe('message.created', () => {
     socket().send('message.created', { conversationId: 'k-9', message: unknown });
     await waits();
     expect(requests.map((request) => request.path).sort()).toEqual(['/api/v1/conversations/k-9', '/api/v1/me/unread-counts']);
-    const fetched = groupConversation({ id: 'k-9', lastMessage: { id: unknown.id, author: ada, excerpt: 'Hi', createdAt: unknown.createdAt, deletedAt: null, removedByModerator: false }, lastActivityAt: unknown.createdAt, unreadCount: 1 });
+    const fetched = groupConversation({ id: 'k-9', lastMessage: { id: unknown.id, author: ada, excerpt: 'Hi', attachmentCount: 0, createdAt: unknown.createdAt, deletedAt: null, removedByModerator: false }, lastActivityAt: unknown.createdAt, unreadCount: 1 });
     await requests.find((request) => request.path.endsWith('k-9'))!.answer(200, fetched);
     await requests.find((request) => request.path.endsWith('unread-counts'))!.answer(200, { notifications: 0, chat: 2 });
     expect(store.snapshot().items[0]).toEqual(fetched);
