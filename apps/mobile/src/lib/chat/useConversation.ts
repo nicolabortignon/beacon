@@ -153,6 +153,9 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
   // Everyone's counts heard while the reader's own reaction to that message was on its way: taken
   // after its answer, so the reader's reaction isn't counted twice meanwhile.
   const heldCounts = useRef(new Map<string, { readonly counts: ReactionSummary['counts']; readonly total: number }>());
+  // The reader's own reaction heard live (it reaches this device too) while their request for that
+  // message was on its way: taken after its answer, as counts are, so the count doesn't dip meanwhile.
+  const heldOwnReactions = useRef(new Map<string, ReactionType | null>());
   const requests = useRef(new Set<AbortController>());
   const marker = useRef<ReadMarker | null>(null);
   // Messages that arrive while it first loads: the page may have been made before them.
@@ -197,6 +200,13 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
         if (viewerReaction !== undefined) messages = messagesWithOwnReaction(messages, messageId, viewerReaction);
         return messages === loaded.thread.messages ? loaded : { ...loaded, thread: { ...loaded.thread, messages } };
       }),
+    [withLoaded],
+  );
+
+  /** The reader's own reaction to a message, set on one of their devices (this one included). */
+  const setOwnReaction = useCallback(
+    (messageId: string, reaction: ReactionType | null) =>
+      withLoaded((loaded) => ({ ...loaded, thread: changed(loaded.thread, (messages) => messagesWithOwnReaction(messages, messageId, reaction)) })),
     [withLoaded],
   );
 
@@ -296,9 +306,9 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
             else setReactions(signal.messageId, signal.counts, signal.total);
             break;
           case 'ownReaction':
-            if (signal.conversationId === id) {
-              withLoaded((loaded) => ({ ...loaded, thread: changed(loaded.thread, (messages) => messagesWithOwnReaction(messages, signal.messageId, signal.reaction)) }));
-            }
+            if (signal.conversationId !== id) break;
+            if (pendingReactions.current.get(signal.messageId)?.sending === true) heldOwnReactions.current.set(signal.messageId, signal.reaction);
+            else setOwnReaction(signal.messageId, signal.reaction);
             break;
           case 'conversation':
             if (signal.conversation.id === id) withLoaded((loaded) => ({ ...loaded, conversation: signal.conversation }));
@@ -311,7 +321,7 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
             break;
         }
       }),
-    [signals, id, withLoaded, check, receive, remove, setReactions],
+    [signals, id, withLoaded, check, receive, remove, setReactions, setOwnReaction],
   );
 
   // The reader's own messages: the server's takes the pending one's place, even without the stream.
@@ -428,9 +438,12 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
       const result = reaction === null ? await removeMessageReaction(api, id, messageId) : await setMessageReaction(api, id, messageId, reaction);
       const held = heldCounts.current.get(messageId);
       heldCounts.current.delete(messageId);
+      const heldOwn = heldOwnReactions.current.get(messageId);
+      heldOwnReactions.current.delete(messageId);
       const desired = pendingReactions.current.get(messageId)?.desired ?? reaction;
       if (result.ok) setReactions(messageId, result.data.counts, result.data.total, result.data.viewerReaction);
       if (held !== undefined) setReactions(messageId, held.counts, held.total);
+      if (heldOwn !== undefined) setOwnReaction(messageId, heldOwn);
       if (!result.ok) {
         pendingReactions.current.delete(messageId);
         showReactions();
@@ -447,7 +460,7 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
       showReactions();
       callbacks.current.onReacted?.(result.data.viewerReaction);
     },
-    [api, id, setReactions, showReactions],
+    [api, id, setReactions, setOwnReaction, showReactions],
   );
   const react = useCallback(
     (messageId: string, reaction: ReactionType | null) => {

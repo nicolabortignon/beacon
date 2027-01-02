@@ -439,6 +439,40 @@ describe('message actions', () => {
       await reactionRequests(server)[0]!.answer(200, reactions({ like: 1 }, 'like'));
       expect(server.hook.result.current.messages[0]!.reactions).toEqual([{ type: 'like', emoji: '👍', label: 'Like', count: 2, isMine: true }]);
     });
+
+    it('holds the reader’s own reaction heard live while their request for it is on its way, so the count doesn’t dip', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1, ada, { reactions: reactions({ like: 2 }) })], olderCursor: null });
+      act(() => server.hook.result.current.react(messageId(1), 'like'));
+      const chip = () => server.hook.result.current.messages[0]!.reactions?.map((entry) => [entry.type, entry.count, entry.isMine]);
+      expect(chip()).toEqual([['like', 3, true]]);
+      // The stream tells this device too, before the request's answer and before the counts.
+      act(() => server.signals.emit({ type: 'ownReaction', conversationId: 'k-1', messageId: messageId(1), reaction: 'like' }));
+      expect(chip()).toEqual([['like', 3, true]]);
+      await reactionRequests(server)[0]!.answer(200, reactions({ like: 3 }, 'like'));
+      expect(chip()).toEqual([['like', 3, true]]);
+    });
+
+    it('takes the own reaction it held once the answer is in, as it takes held counts', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1)], olderCursor: null });
+      act(() => server.hook.result.current.react(messageId(1), 'like'));
+      // Changed on another of the reader's devices after this one's request reached the server.
+      act(() => server.signals.emit({ type: 'ownReaction', conversationId: 'k-1', messageId: messageId(1), reaction: 'love' }));
+      act(() => server.signals.emit({ type: 'reactions', conversationId: 'k-1', messageId: messageId(1), counts: reactions({ love: 1 }).counts, total: 1 }));
+      await reactionRequests(server)[0]!.answer(200, reactions({ like: 1 }, 'like'));
+      expect(server.hook.result.current.messageById.get(messageId(1))!.reactions).toEqual(reactions({ love: 1 }, 'love'));
+      expect(server.hook.result.current.messages[0]!.reactions).toEqual([{ type: 'love', emoji: '❤️', label: 'Love', count: 1, isMine: true }]);
+    });
+
+    it('takes the own reaction it held when the request fails', async () => {
+      const server = setup();
+      await server.answer(directConversation(), { items: [message(1)], olderCursor: null });
+      act(() => server.hook.result.current.react(messageId(1), 'like'));
+      act(() => server.signals.emit({ type: 'ownReaction', conversationId: 'k-1', messageId: messageId(1), reaction: 'love' }));
+      await reactionRequests(server)[0]!.answer(503, {});
+      expect(server.hook.result.current.messageById.get(messageId(1))!.reactions.viewerReaction).toBe('love');
+    });
   });
 
   describe('deleting', () => {
