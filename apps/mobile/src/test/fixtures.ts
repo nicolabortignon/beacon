@@ -1,6 +1,6 @@
 // Test data shared by the app's tests. Only tests import this file, so none of it ships.
 
-import type { Post, PostViewer, ReactionSummary } from '@beacon/core';
+import type { Attachment, Post, PostViewer, ReactionSummary } from '@beacon/core';
 
 /** No reactions: all seven counts zero, and none of the person's own. */
 export function noReactionsFixture(): ReactionSummary {
@@ -13,20 +13,21 @@ export function noReactionsFixture(): ReactionSummary {
 
 /**
  * The parts v0.0.4 adds to a post, as the server answers until engagement and media arrive: no
- * attachments, link preview or poll, and no reactions, comments or views.
+ * attachments, link preview or poll, no reactions, comments or views, and so no faces.
  */
 export function postPlaceholders(): Pick<
   Post,
-  'attachments' | 'linkPreview' | 'linkPreviewOff' | 'poll' | 'reactions' | 'commentCount' | 'seenCount'
+  'attachments' | 'linkPreview' | 'linkPreviewOff' | 'poll' | 'reactions' | 'commentCount' | 'seenCount' | 'recentlySeenBy'
 > {
   return {
     attachments: [],
     linkPreview: null,
     linkPreviewOff: false,
     poll: null,
-    reactions: noReactionsFixture(),
+    reactions: { ...noReactionsFixture(), recent: [] },
     commentCount: 0,
     seenCount: 0,
+    recentlySeenBy: [],
   };
 }
 
@@ -43,5 +44,23 @@ export function postViewer(flags: Partial<PostViewer> = {}): PostViewer {
     following: false,
     muted: false,
     ...flags,
+  };
+}
+
+/** An image attachment with all three variants (a file with `kind: 'file'` and only `full`). */
+export function attachmentFixture(id: string, overrides: Partial<Attachment> = {}): Attachment {
+  return {
+    id,
+    kind: 'image',
+    name: `${id}.jpg`,
+    contentType: 'image/jpeg',
+    size: 1,
+    width: 1600,
+    height: 1200,
+    animated: false,
+    placeholder: null,
+    altText: '',
+    urls: { full: `/api/v1/media/${id}/full`, large: `/api/v1/media/${id}/large`, thumb: `/api/v1/media/${id}/thumb` },
+    ...overrides,
   };
 }

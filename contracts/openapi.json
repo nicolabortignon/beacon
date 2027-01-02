@@ -4700,7 +4700,7 @@
           "chat"
         ],
         "summary": "Send a message",
-        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request\n(same conversation, same body) returns the message already sent with `200` instead of sending\nit again; reusing the key in the same conversation for a different message is\n`validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per\nperson.",
+        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). A message can carry up to 10 images and files:\nupload each with `POST /uploads`, then list them in `attachments`; with attachments the body\nmay be empty. They're the members' whose history includes the message, and can't be changed\nafterwards. With an `Idempotency-Key`, repeating the request (same conversation, same body,\nsame attachments in the same order with the same descriptions) returns the message already\nsent with `200` instead of sending it again (a message deleted since comes back as its\ntombstone); reusing the key in the same conversation for a different message is\n`validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per\nperson.",
         "operationId": "sendMessage",
         "parameters": [
           {
@@ -4788,7 +4788,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message.",
+            "description": "`validation_failed`: the body (empty without attachments); `attachments` (more than 10), `attachments[n].id` (listed twice, or not an unattached upload of the caller's), `attachments[n].altText` (on a file, not one line, or over 1,000 characters); or an `Idempotency-Key` that's malformed or was used for a different message.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7933,7 +7933,7 @@
           "media"
         ],
         "summary": "An image or file",
-        "description": "The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images\nhave `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and\n`thumb`); files have `full` only. Attachments are for anyone who can read their post,\nunattached uploads for their uploader, and link-preview images and people's current profile\nphotos for anyone signed in; everything else (a replaced or removed photo, say) is\n`not_found`. Files are always downloads, and `?download=1` downloads an image too. Supports\n`Range`, `If-Range` and `If-None-Match`.",
+        "description": "The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images\nhave `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and\n`thumb`); files have `full` only. A post's attachments are for anyone who can read the post; a\nchat message's for the members of its conversation whose history includes it, while it isn't\ndeleted; unattached uploads for their uploader; and link-preview images and people's current\nprofile photos for anyone signed in. Everything else (a replaced or removed photo, say) is\n`not_found`. Chat attachments are served `Cache-Control: private, no-cache`, so every display\nrevalidates (a `304` while the reader still may) and they stop loading the moment their\nmessage is deleted or the reader leaves; so are unattached uploads, whose URL stays the same\nonce sent. Everything else is `private, immutable`. Files are always downloads, and\n`?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.",
         "operationId": "getMedia",
         "parameters": [
           {
@@ -10183,11 +10183,11 @@
         },
         "responses": {
           "200": {
-            "description": "The post's reactions now.",
+            "description": "The post's reactions now, with the last people to react.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReactionSummary"
+                  "$ref": "#/components/schemas/PostReactionSummary"
                 }
               }
             }
@@ -10283,11 +10283,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The post's reactions now.",
+            "description": "The post's reactions now, with the last people to react.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReactionSummary"
+                  "$ref": "#/components/schemas/PostReactionSummary"
                 }
               }
             }
@@ -11653,7 +11653,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process.",
+            "description": "`validation_failed` on `uploadId`: not one of the caller's uploads that no post or chat message has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12706,7 +12706,7 @@
       },
       "Attachment": {
         "type": "object",
-        "description": "A photo or file on a post, or an upload not attached yet.",
+        "description": "A photo or file on a post or chat message, or an upload not attached yet.",
         "required": [
           "id",
           "kind",
@@ -12777,7 +12777,7 @@
       },
       "AttachmentInput": {
         "type": "object",
-        "description": "One entry of a post's attachments: display order is array order.",
+        "description": "One entry of a post's or chat message's attachments: display order is array order.",
         "required": [
           "id"
         ],
@@ -12789,7 +12789,7 @@
           "id": {
             "type": "string",
             "format": "uuid",
-            "description": "An upload of the caller's that isn't attached yet, or one of the post's attachments."
+            "description": "An upload of the caller's that isn't attached yet, or (editing a post) one of the post's\nattachments."
           }
         },
         "additionalProperties": false
@@ -13609,11 +13609,19 @@
           "conversationId",
           "author",
           "body",
+          "attachments",
           "createdAt",
           "deletedAt",
           "removedByModerator"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "description": "Its images and files, in display order: `[]` when it has none, and once it's deleted.\nOnly members whose history includes the message can fetch them, while it isn't deleted."
+          },
           "author": {
             "$ref": "#/components/schemas/UserSummary"
           },
@@ -13636,7 +13644,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its\nauthor and time, with `body` empty."
+            "description": "When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its\nauthor and time, with `body` empty and no attachments."
           },
           "id": {
             "type": "string",
@@ -13655,11 +13663,19 @@
           "id",
           "author",
           "excerpt",
+          "attachmentCount",
           "createdAt",
           "deletedAt",
           "removedByModerator"
         ],
         "properties": {
+          "attachmentCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many images and files it has (so a message with only a photo can say so); 0 once it's\ndeleted.",
+            "maximum": 10,
+            "minimum": 0
+          },
           "author": {
             "$ref": "#/components/schemas/UserSummary"
           },
@@ -13789,7 +13805,7 @@
         "properties": {
           "body": {
             "type": "string",
-            "description": "Beacon Markdown: 1 to 8,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags, under the same rules as post\nbodies.",
+            "description": "Beacon Markdown: 1 to 8,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags, under the same rules as post\nbodies, except that only posts place images in their text: an image block\n(`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.",
             "example": "Thanks, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)!"
           },
           "parentId": {
@@ -13913,7 +13929,7 @@
           },
           "body": {
             "type": "string",
-            "description": "Beacon Markdown: up to 20,000 characters after trimming, at least one of them visible\nunless the body is empty, which only a post with attachments may be. Mentioning at most\n50 people and using at most 30 hashtags. No control characters but tab and newline.\nLists and quotes nest at most 19 levels deep, and no line may be indented so that the\napps could show it as code where CommonMark continues a paragraph.",
+            "description": "Beacon Markdown: up to 20,000 characters after trimming, at least one of them visible\nunless the body is empty, which only a post with attachments may be. Mentioning at most\n50 people and using at most 30 hashtags. No control characters but tab and newline.\nLists and quotes nest at most 19 levels deep, and no line may be indented so that the\napps could show it as code where CommonMark continues a paragraph.\n\nAn image attachment of the post can be placed in the text as a block on a line of its\nown, `![alt text](attachment:<id>)`, its alt text at most 300 characters on one line,\nwithout invisible formatting characters. Placing anything but the post's own images (one\nof `attachments`), a file, or the same image twice is `validation_failed` on `body`.\nImages not placed show below the text.",
             "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
           },
           "linkPreview": {
@@ -16662,6 +16678,7 @@
           "reactions",
           "commentCount",
           "seenCount",
+          "recentlySeenBy",
           "viewer"
         ],
         "properties": {
@@ -16734,7 +16751,14 @@
             ]
           },
           "reactions": {
-            "$ref": "#/components/schemas/ReactionSummary"
+            "$ref": "#/components/schemas/PostReactionSummary"
+          },
+          "recentlySeenBy": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            },
+            "description": "The last people to see it: at most 3, newest first, as \"Seen by\" lists them. Empty\nunless `viewer.canSeeSeenBy`; never the author."
           },
           "seenCount": {
             "type": "integer",
@@ -16786,6 +16810,29 @@
             "format": "uuid"
           }
         }
+      },
+      "PostReactionSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ReactionSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "recent"
+            ],
+            "properties": {
+              "recent": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UserSummary"
+                },
+                "description": "The last people to react: at most 3, newest first, whatever their reaction, as \"Who\nreacted\" lists them (changing one's reaction counts as reacting again)."
+              }
+            }
+          }
+        ],
+        "description": "A post's reactions: the counts, and the last people to react."
       },
       "PostResult": {
         "type": "object",
@@ -17078,7 +17125,8 @@
           "commentId",
           "groupId",
           "counts",
-          "total"
+          "total",
+          "recent"
         ],
         "properties": {
           "commentId": {
@@ -17099,6 +17147,16 @@
           "postId": {
             "type": "string",
             "format": "uuid"
+          },
+          "recent": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            },
+            "description": "A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);\n`null` for a comment's reactions."
           },
           "total": {
             "type": "integer",
@@ -18304,9 +18362,17 @@
           "body"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "description": "Up to 10 of the caller's unattached uploads (`POST /uploads`), in display order, with\ndescriptions for images. They can't be changed once sent.",
+            "maxItems": 10
+          },
           "body": {
             "type": "string",
-            "description": "Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags.",
+            "description": "Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. With attachments it may be\nempty (`''`). Only posts place images in their text: an image block\n(`![alt text](attachment:<id>)` on a line of its own) is `validation_failed` on `body`.",
             "example": "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
           }
         },
@@ -18714,11 +18780,11 @@
             "items": {
               "$ref": "#/components/schemas/AttachmentInput"
             },
-            "description": "The whole new list, in display order: keep, reorder, add, remove or describe. Each is one\nof the post's attachments or an unattached upload of the author's; those left out are\ndetached. A post with a poll takes none."
+            "description": "The whole new list, in display order: keep, reorder, add, remove or describe. Each is one\nof the post's attachments or an unattached upload of the author's; those left out are\ndetached. A post with a poll takes none. Without a new `body`, leaving out an image the\nbody places is `validation_failed` on `attachments`: take it out of the text too."
           },
           "body": {
             "type": "string",
-            "description": "The new body, with the same rules as a new post's. The earlier version is kept.",
+            "description": "The new body, with the same rules as a new post's. The earlier version is kept. Images\nit places (`![alt text](attachment:<id>)` on a line of its own) must be the post's own\nimages as the edit leaves them: of the new `attachments` when sent, else of its current\nones. Anything else, a file, or the same image twice is `validation_failed` on `body`.\nImages not placed show below the text.",
             "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
           },
           "linkPreview": {

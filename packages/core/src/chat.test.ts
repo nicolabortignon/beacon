@@ -10,6 +10,7 @@ import {
   type Conversation,
   type ConversationMember,
 } from './chat';
+import { MEDIA_LIMITS } from './media';
 
 const person = (displayName: string, active = true): ConversationMember => ({
   user: { id: `u-${displayName}`, displayName, jobTitle: null, department: null, photo: null },
@@ -48,6 +49,15 @@ describe('chat', () => {
     const roles: Record<components['schemas']['ChatRole'], true> = { admin: true, member: true };
     expect([...CONVERSATION_KINDS].sort()).toEqual(Object.keys(kinds).sort());
     expect([...CHAT_ROLES].sort()).toEqual(Object.keys(roles).sort());
+  });
+
+  it('takes as many attachments on a message as on a post, as the contract states', () => {
+    const schemas = JSON.parse(contract).components.schemas;
+    expect(CHAT_LIMITS.attachmentsPerMessage).toBe(MEDIA_LIMITS.maxAttachments);
+    expect(schemas.SendMessageRequest.properties.attachments.maxItems).toBe(CHAT_LIMITS.attachmentsPerMessage);
+    expect(schemas.ConversationMessagePreview.properties.attachmentCount.maximum).toBe(
+      CHAT_LIMITS.attachmentsPerMessage,
+    );
   });
 
   it('counts unread up to the maximum the contract states', () => {

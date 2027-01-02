@@ -6,7 +6,8 @@ import {beaconMarkdownFixtures} from '../test/beaconMarkdownFixtures';
 import {BeaconMarkdown} from './BeaconMarkdown';
 
 // The renderer against every case of the shared fixtures: readers see the fixture's plain text,
-// every link, mention and hashtag is a link to the right place, and nothing else is.
+// every link, mention and hashtag is a link to the right place, and nothing else is. Image blocks
+// go to the post's image renderer (here a stand-in without text, as a placed image shows none).
 
 /** The elements a post's body may contain. `span` is the "opens in a new tab" note. */
 const ELEMENTS = new Set(
@@ -51,9 +52,25 @@ function linksIn(nodes: readonly (Block | Inline)[]): number {
   }, 0);
 }
 
+/** How many image blocks the tree holds, wherever they are. */
+function imagesIn(blocks: readonly Block[]): number {
+  return blocks.reduce((count, block) => {
+    if (block.type === 'image') return count + 1;
+    if (block.type === 'quote') return count + imagesIn(block.children);
+    if (block.type === 'list') return count + imagesIn(block.items.flat());
+    return count;
+  }, 0);
+}
+
 describe.each(beaconMarkdownFixtures)('BeaconMarkdown: $name', fixture => {
   it('shows what a reader should see, linked as it should be', () => {
-    const {container} = render(<BeaconMarkdown blocks={fixture.ast} />);
+    const {container} = render(
+      <BeaconMarkdown
+        blocks={fixture.ast}
+        renderImage={(block, key) => <span key={key} data-attachment={block.attachmentId} />}
+      />
+    );
+    expect(container.querySelectorAll('[data-attachment]')).toHaveLength(imagesIn(fixture.ast));
 
     expect(collapsed(visibleText(container).replaceAll(NEW_TAB_NOTE, ''))).toBe(
       collapsed(fixture.plainText)

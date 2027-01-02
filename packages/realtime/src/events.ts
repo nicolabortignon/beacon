@@ -72,6 +72,8 @@ export interface ReactionsChangedData {
   groupId: string;
   counts: ReactionCounts;
   total: number;
+  /** A post's last reactors, as `Post.reactions.recent` (at most 3, newest first); `null` for a comment's reactions. */
+  recent: UserSummary[] | null;
 }
 
 export interface PollOptionCount {
@@ -172,15 +174,42 @@ export interface UserSummary {
 
 export type ChatRole = 'admin' | 'member';
 
+/** JPEG, PNG, GIF and WebP uploads become images; everything else is a file, a download. */
+export type AttachmentKind = 'image' | 'file';
+
+/** Paths under the server's origin, such as `/api/v1/media/{id}/large`. */
+export interface MediaUrls {
+  full: string;
+  large: string | null;
+  thumb: string | null;
+}
+
+/** An image or file on a chat message (or a post), as `@beacon/core`'s `Attachment`. */
+export interface Attachment {
+  id: string;
+  kind: AttachmentKind;
+  name: string;
+  contentType: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  animated: boolean;
+  placeholder: string | null;
+  altText: string;
+  urls: MediaUrls;
+}
+
 /** A chat message, as `GET /conversations/{id}/messages` lists it. `body` is Beacon Markdown. */
 export interface ConversationMessage {
   id: string;
   conversationId: string;
   author: UserSummary;
-  /** `''` once the message is deleted. */
+  /** `''` once the message is deleted; may be `''` when it has attachments. */
   body: string;
+  /** Its images and files, in display order; `[]` once it's deleted. */
+  attachments: Attachment[];
   createdAt: string;
-  /** When it was deleted (it stays as a tombstone in its place), or `null`. */
+  /** When it was deleted (it stays as a tombstone in its place, without attachments), or `null`. */
   deletedAt: string | null;
   /** A moderator removed it. */
   removedByModerator: boolean;

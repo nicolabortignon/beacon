@@ -105,6 +105,7 @@ export function conversationsReducer(state: ConversationsState, action: Conversa
           id: message.id,
           author: message.author,
           excerpt: message.deletedAt === null ? chatExcerpt(message.body) : null,
+          attachmentCount: message.deletedAt === null ? message.attachments.length : 0,
           createdAt: message.createdAt,
           deletedAt: message.deletedAt,
           removedByModerator: message.removedByModerator,

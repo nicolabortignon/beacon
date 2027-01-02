@@ -1,5 +1,6 @@
 //! Serving media: `GET /media/{id}/{variant}`, to whoever may read the item, with headers that
-//! keep a file from ever running as a page, private immutable caching and Range requests.
+//! keep a file from ever running as a page, private caching (immutable, but revalidated every
+//! time for chat attachments and uploads) and Range requests.
 
 use std::ops::Range;
 
@@ -16,13 +17,30 @@ use super::pipeline::VariantName;
 use super::{AttachmentKind, Media, MediaRow, MediaVariant, media_columns};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiQuery, Problem};
-use crate::posts;
+use crate::{policy, posts};
 
 /// Files never run as pages, even opened directly: no scripts, no plugins, a unique origin.
 pub(crate) const SANDBOX: &str = "default-src 'none'; sandbox";
 /// Media never changes once stored, so browsers may keep it as long as they like, for the
 /// signed-in person only.
 const CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
+/// Chat attachments are revalidated on every display (a `304` costs one indexed query), so they
+/// stop loading the moment their message is deleted or their reader leaves, even from the
+/// browser's cache. So are unattached uploads, whose URL an attachment keeps once it's sent.
+const REVALIDATED_CACHE_CONTROL: &str = "private, no-cache";
+
+/// Whether the caller `$2` may fetch media item `$1` as an attachment of a chat message
+/// ([`policy::read_chat_attachment`]): one probe by the attachment's unique `media_id`, the
+/// message's primary key and the membership's.
+pub const CHAT_READABLE_SQL: &str = concat!(
+    "select exists (select 1 from chat_message_attachments cma \
+     join chat_messages msg on msg.id = cma.message_id \
+     left join conversation_members m \
+         on m.conversation_id = msg.conversation_id and m.user_id = $2 \
+     where cma.media_id = $1 and ",
+    policy::sql_can_read_chat_attachment!(),
+    ")"
+);
 
 /// `GET /media/{id}/{variant}` query parameters.
 #[derive(Debug, Deserialize, IntoParams)]
@@ -32,13 +50,14 @@ pub struct MediaQuery {
     pub download: Option<String>,
 }
 
-/// An item with the post it's attached to, if any, and whether it's someone's current profile
-/// photo.
+/// An item with the post or chat message it's attached to, if any, and whether it's someone's
+/// current profile photo.
 #[derive(Debug, sqlx::FromRow)]
 struct ServedRow {
     #[sqlx(flatten)]
     media: MediaRow,
     post_id: Option<Uuid>,
+    message_id: Option<Uuid>,
     is_photo: bool,
 }
 
@@ -46,11 +65,15 @@ struct ServedRow {
 ///
 /// The bytes of one variant of an upload, attachment, link-preview image or profile photo. Images
 /// have `full`, `large` and `thumb` (link-preview images only `large`, profile photos `large` and
-/// `thumb`); files have `full` only. Attachments are for anyone who can read their post,
-/// unattached uploads for their uploader, and link-preview images and people's current profile
-/// photos for anyone signed in; everything else (a replaced or removed photo, say) is
-/// `not_found`. Files are always downloads, and `?download=1` downloads an image too. Supports
-/// `Range`, `If-Range` and `If-None-Match`.
+/// `thumb`); files have `full` only. A post's attachments are for anyone who can read the post; a
+/// chat message's for the members of its conversation whose history includes it, while it isn't
+/// deleted; unattached uploads for their uploader; and link-preview images and people's current
+/// profile photos for anyone signed in. Everything else (a replaced or removed photo, say) is
+/// `not_found`. Chat attachments are served `Cache-Control: private, no-cache`, so every display
+/// revalidates (a `304` while the reader still may) and they stop loading the moment their
+/// message is deleted or the reader leaves; so are unattached uploads, whose URL stays the same
+/// once sent. Everything else is `private, immutable`. Files are always downloads, and
+/// `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
 #[utoipa::path(
     get,
     path = "/v1/media/{id}/{variant}",
@@ -83,9 +106,11 @@ pub(crate) async fn get(
     let row = sqlx::query_as::<_, ServedRow>(concat!(
         "select ",
         media_columns!(),
-        ", pa.post_id, \
+        ", pa.post_id, cma.message_id, \
          exists (select 1 from users u where u.photo_media_id = m.id) as is_photo \
-         from media m left join post_attachments pa on pa.media_id = m.id \
+         from media m \
+         left join post_attachments pa on pa.media_id = m.id \
+         left join chat_message_attachments cma on cma.media_id = m.id \
          where m.id = $1"
     ))
     .bind(id)
@@ -93,6 +118,15 @@ pub(crate) async fn get(
     .await?
     .ok_or(ApiError::NotFound)?;
     readable(&auth, &row).await?;
+    // An unattached upload (only its uploader reads it) keeps its URL once sent in a chat, so it's
+    // revalidated as chat attachments are: nothing sent stays in the sender's cache after they
+    // leave or a moderator removes the message.
+    let unattached = row.media.owner_id.is_some() && row.media.attached_at.is_none();
+    let cache_control = if row.message_id.is_some() || unattached {
+        REVALIDATED_CACHE_CONTROL
+    } else {
+        CACHE_CONTROL
+    };
     let row = row.media;
     let variant = VariantName::parse(&variant)
         .filter(|variant| row.kind == AttachmentKind::Image || *variant == VariantName::Full)
@@ -107,7 +141,7 @@ pub(crate) async fn get(
         .expect("IDs and variant names are visible ASCII");
     if matches_etag(headers.get(header::IF_NONE_MATCH), &etag) {
         let mut response = StatusCode::NOT_MODIFIED.into_response();
-        caching_headers(response.headers_mut(), etag);
+        caching_headers(response.headers_mut(), etag, cache_control);
         return Ok(response);
     }
     let content_type = row.content_type_of(variant).to_owned();
@@ -143,7 +177,7 @@ pub(crate) async fn get(
     let mut response = Response::new(Body::from_stream(ReaderStream::new(reader)));
     *response.status_mut() = status;
     let response_headers = response.headers_mut();
-    caching_headers(response_headers, etag);
+    caching_headers(response_headers, etag, cache_control);
     let header_value = |value: String| HeaderValue::from_str(&value).expect("ASCII");
     response_headers.insert(
         header::CONTENT_TYPE,
@@ -177,13 +211,32 @@ pub(crate) async fn get(
     Ok(response)
 }
 
-/// Whether the caller may read the item: anyone who can read its post, its uploader while it's
-/// unattached, anyone signed in for a link-preview image or someone's current profile photo.
+/// Whether the caller may read the item: anyone who can read its post; for a chat message's,
+/// the members whose history includes the message while it isn't deleted; its uploader while
+/// it's unattached; anyone signed in for a link-preview image or someone's current profile photo.
 /// Everything else is `not_found`, even a post in a closed group the caller can see, and a photo
 /// once it's replaced or removed.
 async fn readable(auth: &AuthSession, row: &ServedRow) -> Result<(), ApiError> {
-    // A photo is never on a post, but if one were, the post would decide.
-    if row.is_photo && row.post_id.is_none() && row.media.detached_at.is_none() {
+    // A photo is never on a post or a chat message, but if one were, the post or the message
+    // would decide: an attachment is only ever served by its own rules.
+    if row.is_photo
+        && row.post_id.is_none()
+        && row.message_id.is_none()
+        && row.media.detached_at.is_none()
+    {
+        return Ok(());
+    }
+    if row.message_id.is_some() {
+        // Asked again on every request: chat attachments are revalidated on every display.
+        let allowed: bool = sqlx::query_scalar(CHAT_READABLE_SQL)
+            .bind(row.media.id)
+            .bind(auth.user.id)
+            .fetch_one(&auth.db)
+            .await?;
+        // Never on a post as well; if one were, both would have to allow it.
+        if !allowed || row.media.detached_at.is_some() || row.post_id.is_some() {
+            return Err(ApiError::NotFound);
+        }
         return Ok(());
     }
     if let Some(post_id) = row.post_id {
@@ -207,11 +260,11 @@ async fn readable(auth: &AuthSession, row: &ServedRow) -> Result<(), ApiError> {
     }
 }
 
-fn caching_headers(headers: &mut HeaderMap, etag: HeaderValue) {
+fn caching_headers(headers: &mut HeaderMap, etag: HeaderValue, cache_control: &'static str) {
     headers.insert(header::ETAG, etag);
     headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static(CACHE_CONTROL),
+        HeaderValue::from_static(cache_control),
     );
 }
 

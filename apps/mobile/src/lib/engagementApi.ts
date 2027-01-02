@@ -7,7 +7,7 @@
 // type from a newer server is ignored, because the app can't draw it.
 
 import type { components } from '@beacon/api';
-import { IDEMPOTENCY_KEY_HEADER, REACTION_TYPES, type Comment, type CommentViewer, type CommentsPage, type Page, type Reactor, type SeenByEntry, type Voter } from '@beacon/core';
+import { IDEMPOTENCY_KEY_HEADER, REACTION_TYPES, RECENT_PEOPLE, type Comment, type CommentViewer, type CommentsPage, type Page, type Reactor, type SeenByEntry, type Voter } from '@beacon/core';
 import { parseUserSummary } from './accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from './api';
 import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
@@ -20,11 +20,13 @@ type CommentsQuery = QueryParams<'/posts/{id}/comments', 'get'>;
 type CursorPageQuery = QueryParams<'/comments/{id}/replies', 'get'>;
 type ReactorsQuery = QueryParams<'/posts/{id}/reactions', 'get'>;
 
-/** What the post and the comment reaction endpoints both answer, to setting and to removing a reaction. */
-type ReactionAnswer = ResponseJson<'/posts/{id}/reaction', 'put'> &
-  ResponseJson<'/posts/{id}/reaction', 'delete'> &
-  ResponseJson<'/comments/{id}/reaction', 'put'> &
-  ResponseJson<'/comments/{id}/reaction', 'delete'>;
+/**
+ * What the post and the comment reaction endpoints answer, to setting and to removing a reaction:
+ * a comment's reactions, or a post's, which also hold its last reactors (`recent`).
+ */
+type ReactionAnswer =
+  | (ResponseJson<'/posts/{id}/reaction', 'put'> & ResponseJson<'/posts/{id}/reaction', 'delete'>)
+  | (ResponseJson<'/comments/{id}/reaction', 'put'> & ResponseJson<'/comments/{id}/reaction', 'delete'>);
 /** What the post and the comment "who reacted" endpoints both answer. */
 type ReactorsAnswer = ResponseJson<'/posts/{id}/reactions', 'get'> & ResponseJson<'/comments/{id}/reactions', 'get'>;
 
@@ -114,12 +116,16 @@ export function deleteComment(api: ApiClient, commentId: string): Promise<ApiRes
 /** `PUT /posts/{id}/reaction` or `PUT /comments/{id}/reaction`: replaces the person's reaction. */
 export function setReaction(api: ApiClient, target: ReactionTarget, type: ReactionType): Promise<ApiResult<ReactionAnswer>> {
   const body: RequestJson<'/posts/{id}/reaction', 'put'> & RequestJson<'/comments/{id}/reaction', 'put'> = { type };
-  return api.request('PUT', reactionPath(target), { body, parse: parseReactionSummary });
+  return api.request('PUT', reactionPath(target), { body, parse: reactionAnswerParser(target) });
 }
 
 /** `DELETE /posts/{id}/reaction` or `DELETE /comments/{id}/reaction`. */
 export function removeReaction(api: ApiClient, target: ReactionTarget): Promise<ApiResult<ReactionAnswer>> {
-  return api.request('DELETE', reactionPath(target), { parse: parseReactionSummary });
+  return api.request('DELETE', reactionPath(target), { parse: reactionAnswerParser(target) });
+}
+
+function reactionAnswerParser(target: ReactionTarget): (data: unknown) => ReactionAnswer | undefined {
+  return target.kind === 'post' ? parsePostReactionSummary : parseReactionSummary;
 }
 
 /** `GET /posts/{id}/reactions` or `GET /comments/{id}/reactions`: newest first; `type` filters. */
@@ -204,6 +210,11 @@ export function noReactions(): Schemas['ReactionSummary'] {
   return { counts, total: 0, viewerReaction: null };
 }
 
+/** A post's reactions when there are none: no counts and no faces. */
+export function noPostReactions(): Schemas['PostReactionSummary'] {
+  return { ...noReactions(), recent: [] };
+}
+
 /**
  * Reactions on a post or comment: all seven counts and the total as whole numbers, and the person's
  * own reaction or null. A reaction of theirs from a newer server reads as none, so the app only ever
@@ -220,6 +231,22 @@ export function parseReactionSummary(data: unknown): Schemas['ReactionSummary'] 
   const total = wholeNumber(data.total);
   if (total === undefined || (data.viewerReaction !== null && typeof data.viewerReaction !== 'string')) return undefined;
   return { counts, total, viewerReaction: parseReactionType(data.viewerReaction) ?? null };
+}
+
+/**
+ * A post's reactions: `parseReactionSummary`'s, with its last reactors (`recent`). Malformed people
+ * are dropped, at most `RECENT_PEOPLE` are kept, and a server from before faces (no `recent`) reads
+ * as none.
+ */
+export function parsePostReactionSummary(data: unknown): Schemas['PostReactionSummary'] | undefined {
+  const summary = parseReactionSummary(data);
+  if (summary === undefined || !isRecord(data)) return undefined;
+  return { ...summary, recent: parseFaces(data.recent) };
+}
+
+/** A post's faces (`reactions.recent`, `recentlySeenBy`): well-formed people, at most `RECENT_PEOPLE`; anything else is none. */
+export function parseFaces(data: unknown): Schemas['UserSummary'][] {
+  return (parseList(data, parseUserSummary) ?? []).slice(0, RECENT_PEOPLE);
 }
 
 export function parsePollOption(data: unknown): Schemas['PollOption'] | undefined {

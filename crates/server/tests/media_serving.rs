@@ -78,10 +78,8 @@ async fn files_are_served_as_sandboxed_downloads_cached_privately(db: PgPool) {
             HeaderName::from_static("cross-origin-resource-policy"),
             "same-origin",
         ),
-        (
-            header::CACHE_CONTROL,
-            "private, max-age=31536000, immutable",
-        ),
+        // Not attached yet: revalidated, as its URL stays the same once sent in a chat.
+        (header::CACHE_CONTROL, "private, no-cache"),
         (header::ACCEPT_RANGES, "bytes"),
         (header::CONTENT_LENGTH, &PDF.len().to_string()),
     ] {
@@ -196,7 +194,7 @@ async fn range_requests_get_the_bytes_they_ask_for(db: PgPool) {
         );
         assert_eq!(
             header_of(&response, header::CACHE_CONTROL),
-            "private, max-age=31536000, immutable"
+            "private, no-cache"
         );
         assert_eq!(body_bytes(response).await, PDF[start..=end], "{asked}");
     }

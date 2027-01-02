@@ -10,7 +10,21 @@ export type Block =
   | { type: 'quote'; children: Block[] }
   | { type: 'list'; ordered: boolean; start: number | null; items: Block[][] }
   | { type: 'code'; lang: string | null; text: string }
-  | { type: 'divider' };
+  | { type: 'divider' }
+  /**
+   * One of the post's image attachments, placed here: an `attachment:` image alone on a line of a
+   * paragraph (see contracts/beacon-markdown/README.md). `attachmentId` is a lowercase UUID; `alt`
+   * is its description as plain text, trimmed. Renderers show the attachment when it's one of the
+   * post's images, and otherwise `alt` as text.
+   */
+  | ImageBlock;
+
+/** An image block (see Block). */
+export interface ImageBlock {
+  type: 'image';
+  attachmentId: string;
+  alt: string;
+}
 
 export type Inline =
   | { type: 'text'; text: string }
@@ -23,6 +37,12 @@ export type Inline =
   /** `tag` is normalised (NFC, then lowercase); `text` is as written, without the `#`. */
   | { type: 'hashtag'; tag: string; text: string }
   | { type: 'break' };
+
+/** An image block as the extract lists it (see BeaconMarkdownExtract.images). */
+export interface PlacedImage {
+  attachmentId: string;
+  alt: string;
+}
 
 /** What the server stores for a post, and what search and notifications show. */
 export interface BeaconMarkdownExtract {
@@ -38,8 +58,14 @@ export interface BeaconMarkdownExtract {
    * link preview is for the first one. The server's list is the same, string for string.
    */
   links: string[];
-  /** What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed. */
+  /** What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed. Image blocks add nothing. */
   plainText: string;
+  /**
+   * Every image block, in order, repeats kept: the attachments the body places and their
+   * descriptions. The server refuses a body that places anything but the post's own images, or
+   * one twice.
+   */
+  images: PlacedImage[];
   /**
    * Whether block quotes, lists and list items nest 20 levels deep, counting each of them.
    * markdown-it hides content in such a post, so the server rejects it and composers should warn
