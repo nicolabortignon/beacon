@@ -19,23 +19,23 @@ const ITEMS: Item[] = [
 function grid(items: Item[], isLoading = false) {
   return render(
     <CardGrid
-      aria-label="Teams"
+      aria-label="Groups"
       items={items}
       isLoading={isLoading}
       placeholder={
         <Card>
           <Content>
-            <Text slot="title">A team’s name</Text>
+            <Text slot="title">A group’s name</Text>
           </Content>
         </Card>
       }
       emptyState={
         <IllustratedMessage>
-          <Heading>No teams yet</Heading>
+          <Heading>No groups yet</Heading>
         </IllustratedMessage>
       }>
       {item => (
-        <Card href={`/teams/${item.id}`}>
+        <Card href={`/groups/${item.id}`}>
           <Content>
             <Text slot="title">{item.name}</Text>
           </Content>
@@ -58,13 +58,13 @@ describe('CardGrid', () => {
   it('lists every card at once, each an S2 card link filling its cell', () => {
     grid(ITEMS);
 
-    const list = screen.getByRole('list', {name: 'Teams'});
+    const list = screen.getByRole('list', {name: 'Groups'});
     expect(list.getAttribute('aria-busy')).toBeNull();
     const links = within(list).getAllByRole('link');
     expect(links.map(link => [link.textContent, link.getAttribute('href')])).toEqual([
-      ['Design', '/teams/a'],
-      ['Engines', '/teams/b'],
-      ['Finance', '/teams/c']
+      ['Design', '/groups/a'],
+      ['Engines', '/groups/b'],
+      ['Finance', '/groups/c']
     ]);
     expect(within(list).getAllByRole('listitem')).toHaveLength(3);
     // As wide as its column, not S2's standalone 320px.
@@ -81,17 +81,17 @@ describe('CardGrid', () => {
   it('shows placeholders, hidden from screen readers, while the first page loads', () => {
     grid([], true);
 
-    const list = screen.getByRole('list', {name: 'Teams'});
+    const list = screen.getByRole('list', {name: 'Groups'});
     expect(list.getAttribute('aria-busy')).toBe('true');
     expect(within(list).queryAllByRole('listitem')).toHaveLength(0);
     expect(list.querySelectorAll('li[aria-hidden="true"]').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('heading', {name: 'No teams yet'})).toBeNull();
+    expect(screen.queryByRole('heading', {name: 'No groups yet'})).toBeNull();
   });
 
   it('shows the empty state instead of the list once there is nothing to show', () => {
     grid([]);
 
-    expect(screen.getByRole('heading', {name: 'No teams yet'})).toBeDefined();
+    expect(screen.getByRole('heading', {name: 'No groups yet'})).toBeDefined();
     expect(screen.queryByRole('list')).toBeNull();
   });
 });
