@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Toasts arrive in the mobile app's building blocks: short messages that confirm what happened, say what went wrong, and offer "Undo" or "Try again".
+
+### Added
+- A toast among the mobile app's building blocks, as in Spectrum 2, ready for screens to use in place of alerts: a short message at the bottom of the screen, above the tab bar and the keyboard, in grey, blue, green or red with an icon, a Dismiss button and at most one action such as "Undo" or "Try again". Confirmations close themselves after 5 seconds, or longer if Android's "Time to take action" setting asks for it; errors and toasts with an action stay until dismissed, as on the web. One shows at a time, the newest first, and a toast that's touched or left behind when the app goes to the background waits. Screen readers hear each toast as it appears, with where to find its action ("Post deleted. Undo at the bottom of the screen."). With Reduce Motion toasts fade in and out instead of rising.
+
 ## [0.0.31] - 2027-01-01
 
 Chat on the web: your conversations, live, with unread counts on the Chat tab.
