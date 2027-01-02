@@ -36,6 +36,7 @@ import {useCurrentUser} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
 import {ImportRows} from '../people-admin/ImportRows';
 import {announce} from '../ui/announce';
+import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** A file chosen to import: its name and text. */
@@ -54,7 +55,8 @@ const section = style({display: 'flex', flexDirection: 'column', gap: 16});
 // Headings take focus only from code, when a step replaces the button that had it: no ring, as
 // for the page's own heading.
 const heading = style({font: 'heading', color: 'heading', margin: 0, outlineStyle: 'none'});
-const text = style({font: 'body', color: 'body', margin: 0, maxWidth: 640});
+// Sentences keep a readable length on the page's whole width; the preview's table spans it.
+const text = style({font: 'body', color: 'body', margin: 0, ...measure()});
 const list = style({font: 'body', color: 'body', margin: 0, paddingStart: 20});
 // Column names and values as typed: Geist Mono at 12px.
 const code = style({...metaFont(), color: 'body'});
