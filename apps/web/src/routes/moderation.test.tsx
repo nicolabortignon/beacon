@@ -1,8 +1,8 @@
 import type {ModerationCase} from '@beacon/core';
 // The style macro, called as a plain function, names the classes a macro call would make.
 import {style} from '@react-spectrum/s2/style';
-import {screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import {act, screen, waitFor, within} from '@testing-library/react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {formatRelativeTime} from '../lib/format';
 import {lastAnnouncement} from '../test/announcements';
 import {member} from '../test/fixtures';
@@ -15,6 +15,7 @@ import {
   resolved
 } from '../test/moderationQueueFixtures';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const CASES = 'GET /api/v1/moderation/cases';
 
@@ -181,7 +182,7 @@ describe('moderation queue', () => {
     expect(await screen.findByRole('heading', {level: 1, name: 'Reports'})).toBeDefined();
     await table();
     expect(screen.queryByRole('tablist', {name: 'Admin'})).toBeNull();
-    expect(screen.getByRole('tablist', {name: 'Reports'})).toBeDefined();
+    expect(screen.getByRole('radiogroup', {name: 'Reports'})).toBeDefined();
   });
 
   it('is where Admin’s Reports address goes', async () => {
@@ -201,14 +202,14 @@ describe('moderation queue', () => {
     expect(router.state.location.pathname).toBe(`/moderation/${caseId(1)}`);
   });
 
-  it('shows resolved cases on the Resolved tab, with the decision, keeping the tab in the address', async () => {
+  it('shows resolved cases under Resolved, with the decision, keeping the choice in the address', async () => {
     const removed = resolved(moderationCase(2, {excerpt: 'Removed post'}), 'removed');
     const {user, router, api} = renderQueue('/moderation', {
       cases: [moderationCase(1), removed]
     });
     await rowOf(await table(), 'Reported post 1');
 
-    await user.click(screen.getByRole('tab', {name: 'Resolved'}));
+    await user.click(screen.getByRole('radio', {name: 'Resolved'}));
 
     const grid = await screen.findByRole('grid', {name: 'Resolved reports'});
     const row = await rowOf(grid, 'Removed post');
@@ -223,14 +224,14 @@ describe('moderation queue', () => {
     await waitFor(() => expect(lastAnnouncement()).toBe('1 resolved report.'));
   });
 
-  it('opens at the Resolved tab from the address', async () => {
+  it('opens at Resolved from the address', async () => {
     renderQueue('/moderation?tab=resolved', {
       cases: [resolved(moderationCase(1), 'dismissed')]
     });
 
     const grid = await screen.findByRole('grid', {name: 'Resolved reports'});
     expect(cells(await rowOf(grid, 'Reported post 1')).at(-1)?.textContent).toMatch(/^Dismissed/);
-    expect(screen.getByRole('tab', {name: 'Resolved'}).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('radio', {name: 'Resolved'}).getAttribute('aria-checked')).toBe('true');
   });
 
   it('shows more cases, asking for the next page with its cursor', async () => {
@@ -255,7 +256,7 @@ describe('moderation queue', () => {
     const grid = await table();
     expect(await within(grid).findByText('No open reports')).toBeDefined();
 
-    await user.click(screen.getByRole('tab', {name: 'Resolved'}));
+    await user.click(screen.getByRole('radio', {name: 'Resolved'}));
     const resolvedGrid = await screen.findByRole('grid', {name: 'Resolved reports'});
     expect(await within(resolvedGrid).findByText('No resolved reports yet')).toBeDefined();
   });
@@ -286,5 +287,218 @@ describe('moderation queue', () => {
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
     expect(await within(await table()).findByText('No open reports')).toBeDefined();
+  });
+});
+
+describe('moderation queue, across widths', () => {
+  const pageWidth = () =>
+    document.querySelector<HTMLElement>('[data-page-width]')?.dataset.pageWidth;
+
+  /** Each column's width as the table lays it out, in its header's order. */
+  const columnWidths = (grid: HTMLElement) =>
+    within(grid)
+      .getAllByRole('columnheader')
+      .map(header => Number.parseFloat(header.style.width));
+
+  const sum = (widths: number[]) => widths.reduce((total, width) => total + width, 0);
+
+  /** The element around the table that holds it to the page's width, if any. */
+  function tableRegion(grid: HTMLElement): HTMLElement | undefined {
+    const holds = classesOf(style({contain: 'inline-size', minWidth: 0, width: 'full'}));
+    for (let element = grid.parentElement; element; element = element.parentElement) {
+      const own = element.className.split(' ');
+      if (holds.every(name => own.includes(name))) return element;
+    }
+    return undefined;
+  }
+
+  it('takes the whole width, its table fitting inside the page’s padding at 1024px', async () => {
+    setScreenWidth(1024);
+    renderQueue('/moderation', {cases: [moderationCase(1)]});
+    const grid = await table();
+    await rowOf(grid, 'Reported post 1');
+
+    expect(pageWidth()).toBe('full');
+    // Without a width (jsdom has no layout), each column is at its least. At 1024px the page has
+    // 704px inside its padding (1024 less the 240 navigation, the frame's 16 and 2 × 32); a
+    // classic scrollbar takes up to 16 of them, and the table's border 2.
+    expect(sum(columnWidths(grid))).toBeLessThanOrEqual(704 - 16 - 2);
+  });
+
+  it('keeps the longest reason on one line, even at its least width', async () => {
+    setScreenWidth(1024);
+    renderQueue('/moderation', {cases: [moderationCase(1)]});
+    const grid = await table();
+    await rowOf(grid, 'Reported post 1');
+
+    // "Harassment or bullying", an S2 badge, broke onto two lines at 1024 and 1440px, where the
+    // column had its least width, 160px, or a share near it. 208px holds it: about 150px of text,
+    // the badge's 12px on each side, and the cell's 16.
+    const [, , reasons] = columnWidths(grid);
+    expect(reasons).toBeGreaterThanOrEqual(208);
+  });
+
+  it.each([390, 1024])(
+    'holds the table to the page at %ipx, so it scrolls inside itself rather than widening it',
+    async width => {
+      setScreenWidth(width);
+      renderQueue('/moderation', {cases: [moderationCase(1)]});
+      const grid = await table();
+
+      const region = tableRegion(grid);
+      expect(region).toBeDefined();
+      expect(screen.getByRole('main').contains(region!)).toBe(true);
+    }
+  );
+
+  describe('on a wide screen', () => {
+    // The table's width, as the browser would measure it at 1920px: 1920 less the navigation
+    // (240), the frame's end margin (16), the page's padding (2 × 32) and the table's border (2).
+    const TABLE_WIDTH = 1598;
+    beforeEach(() => {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+        configurable: true,
+        get: () => TABLE_WIDTH
+      });
+    });
+    afterEach(() => {
+      delete (HTMLElement.prototype as {clientWidth?: number}).clientWidth;
+    });
+
+    it('gives the extra width to what was reported, not to the short columns', async () => {
+      setScreenWidth(1920);
+      renderQueue('/moderation', {cases: [moderationCase(1)]});
+      const grid = await table();
+      await rowOf(grid, 'Reported post 1');
+
+      const [what, where, reasons, reports, opened] = columnWidths(grid);
+      expect(sum(columnWidths(grid))).toBeCloseTo(TABLE_WIDTH, 0);
+      expect(where).toBeLessThanOrEqual(240);
+      expect(reasons).toBeLessThanOrEqual(320);
+      expect(reports).toBe(96);
+      expect(opened).toBeLessThanOrEqual(200);
+      // What was reported is wider than the other text columns together.
+      expect(what).toBeGreaterThan(where! + reasons! + opened!);
+    });
+  });
+});
+
+describe('moderation queue inside Admin, as Admin’s tabs fold', () => {
+  // jsdom has no layout, so S2's Tabs can't tell whether their tabs fit. They measure a hidden copy
+  // of their tab list (its `[data-hidden-tab]`s) against that copy's own box, and fold into a
+  // picker when the last tab ends past it. Lay those out as a browser would: each tab 8px a letter
+  // and 32px from the next, in a box as wide as the page's content (and tall enough for the table's
+  // rows). Anything outside the page measures 0 by 0, as in a browser: React Aria keeps its hidden
+  // copies in a `<template>`.
+  let screenWidth = 1024;
+  const contentWidth = () =>
+    screenWidth - (screenWidth >= 1024 ? 240 + 16 : 0) - 2 * (screenWidth >= 768 ? 32 : 16);
+  const tabWidth = (tab: Element) => (tab.textContent ?? '').length * 8;
+  const rect = (left: number, width: number, height = 48) =>
+    ({x: left, y: 0, left, top: 0, right: left + width, bottom: height, width, height}) as DOMRect;
+  const resizeCallbacks = new Set<ResizeObserverCallback>();
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (!this.isConnected) return rect(0, 0, 0);
+      if (this.hasAttribute('data-hidden-tab')) {
+        let left = 0;
+        for (let tab = this.previousElementSibling; tab; tab = tab.previousElementSibling) {
+          left += tabWidth(tab) + 32;
+        }
+        return rect(left, tabWidth(this));
+      }
+      return rect(0, contentWidth(), 800);
+    });
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe() {
+          resizeCallbacks.add(this.callback);
+        }
+        unobserve() {
+          resizeCallbacks.delete(this.callback);
+        }
+        disconnect() {
+          resizeCallbacks.delete(this.callback);
+        }
+      }
+    );
+  });
+  afterEach(() => resizeCallbacks.clear());
+
+  /** Gives the test a screen `width` pixels wide, laid out as above. */
+  function layOutAt(width: number) {
+    screenWidth = width;
+    const {resize} = setScreenWidth(width);
+    return {
+      resize(next: number) {
+        screenWidth = next;
+        resize(next);
+        act(() => {
+          for (const callback of resizeCallbacks) {
+            callback([{} as ResizeObserverEntry], {} as ResizeObserver);
+          }
+        });
+      }
+    };
+  }
+
+  const AUDIT = {'GET /api/v1/admin/audit': () => json({items: [], nextCursor: null})};
+  const heading = {'/admin/audit': 'Audit log', '/moderation': 'Reports'} as const;
+
+  /** The picker Admin's tabs fold into, once it's there. */
+  const adminPicker = () => screen.findByRole('button', {name: /Reports|Audit log/});
+
+  describe.each(['/admin/audit', '/moderation'] as const)('at %s', path => {
+    it.each([390, 1024])(
+      'folds them into a picker at %ipx, so they never widen the page',
+      async width => {
+        layOutAt(width);
+        renderQueue(path, {cases: [moderationCase(1)], routes: AUDIT});
+        await screen.findByRole('heading', {level: 1, name: heading[path]});
+
+        expect(await adminPicker()).toBeDefined();
+        await waitFor(() => expect(screen.queryByRole('tablist', {name: 'Admin'})).toBeNull());
+      }
+    );
+  });
+
+  it('keeps Open and Resolved under the folded tabs, switching by keyboard', async () => {
+    layOutAt(390);
+    const {user, router} = renderQueue('/moderation', {
+      cases: [moderationCase(1), resolved(moderationCase(2, {excerpt: 'Removed post'}), 'removed')]
+    });
+    // Folding renders the page again, in the folded tabs' panel: find the table after it.
+    expect(await adminPicker()).toBeDefined();
+    await rowOf(await table(), 'Reported post 1');
+    const open = screen.getByRole('radio', {name: 'Open'});
+    expect(open.getAttribute('aria-checked')).toBe('true');
+
+    act(() => open.focus());
+    await user.keyboard('{ArrowRight}');
+    const resolvedChoice = screen.getByRole('radio', {name: 'Resolved'});
+    expect(document.activeElement).toBe(resolvedChoice);
+    await user.keyboard(' ');
+
+    await rowOf(await screen.findByRole('grid', {name: 'Resolved reports'}), 'Removed post');
+    expect(router.state.location.search).toEqual({tab: 'resolved'});
+    expect(resolvedChoice.getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('tablist', {name: 'Admin'})).toBeNull();
+  });
+
+  it('folds them when the window narrows from 1440 to 1024px', async () => {
+    const {resize} = layOutAt(1440);
+    renderQueue('/moderation', {cases: [moderationCase(1)]});
+    await rowOf(await table(), 'Reported post 1');
+    expect(screen.getByRole('tablist', {name: 'Admin'})).toBeDefined();
+
+    resize(1024);
+
+    expect(await adminPicker()).toBeDefined();
+    expect(screen.queryByRole('tablist', {name: 'Admin'})).toBeNull();
   });
 });

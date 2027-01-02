@@ -76,6 +76,7 @@ export function SecuritySettingsPage() {
   return (
     <PageLayout
       title="Security"
+      width="form"
       description={
         'These are the devices signed in to your account. If you don’t recognise one, sign it ' +
         'out.'

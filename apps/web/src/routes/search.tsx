@@ -34,6 +34,7 @@ import {hashtagHref} from '../lib/links';
 import {resultList, SearchResultItem} from '../search/SearchResultItem';
 import {searchQuery} from '../search/searchApi';
 import {announce} from '../ui/announce';
+import {measure} from '../ui/layout' with {type: 'macro'};
 
 export const SEARCH_TYPE_LABELS: Record<SearchType, string> = {
   all: 'All',
@@ -45,16 +46,41 @@ export const SEARCH_TYPE_LABELS: Record<SearchType, string> = {
 
 const panel = style({display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 16});
 
-const section = style({display: 'flex', flexDirection: 'column', gap: 8});
+// All's sections, in the order they're read at every width: one column, then from 1280px (S2's
+// `xl`, where pages get a side column) people beside groups, and posts and comments across both.
+// A plain grid rather than PageColumns: posts aren't a side column, and the narrow order stays.
+const allSections = style({
+  display: 'grid',
+  gridTemplateColumns: {default: ['minmax(0, 1fr)'], xl: ['minmax(0, 1fr)', 'minmax(0, 1fr)']},
+  columnGap: 32,
+  rowGap: 24,
+  alignItems: 'start'
+});
+
+// `isAcross`: the whole width of All's grid, for posts and comments, and for people or groups
+// when they come alone.
+const section = style<{isAcross: boolean}>({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 8,
+  minWidth: 0,
+  gridColumnStart: {isAcross: 1},
+  gridColumnEnd: {isAcross: -1}
+});
 
 const sectionHeading = style({font: 'title-lg', color: 'heading', margin: 0});
 
-const note = style({font: 'body', color: 'body', margin: 0});
+const note = style({font: 'body', color: 'body', margin: 0, ...measure()});
+
+// An alert's sentences keep a readable length on the full-width page.
+const readable = style({...measure()});
 
 /**
  * Search: people, groups, posts and comments, finding only what the reader may see. The query
  * (`q`) and what to look through (`type`) live in the address, so results can be shared and Back
  * works. The page grows with its results and the window scrolls; "Show more" loads the next page.
+ * It runs the page's whole width: All puts people beside groups from 1280px, and excerpts keep a
+ * readable length.
  */
 export function SearchPage() {
   const {q = '', type = 'all'} = useSearch({from: '/shell/search'});
@@ -240,10 +266,10 @@ function Results({
     status = `${plural(count, 'result', 'results')} for ${quoted}${
       search.hasNextPage ? '. Show more for more results.' : '.'
     }`;
-    body = (
+    const sections = (
       <>
         {topPeople.length > 0 && (
-          <ResultSection heading="People" items={topPeople}>
+          <ResultSection heading="People" items={topPeople} isAcross={topGroups.length === 0}>
             {first?.morePeople && (
               <div>
                 <Button variant="secondary" onPress={() => onSeeAll('people')}>
@@ -254,7 +280,7 @@ function Results({
           </ResultSection>
         )}
         {topGroups.length > 0 && (
-          <ResultSection heading="Groups" items={topGroups}>
+          <ResultSection heading="Groups" items={topGroups} isAcross={topPeople.length === 0}>
             {first?.moreGroups && (
               <div>
                 <Button variant="secondary" onPress={() => onSeeAll('groups')}>
@@ -266,7 +292,7 @@ function Results({
         )}
         {items.length > 0 &&
           (type === 'all' ? (
-            <ResultSection heading="Posts and comments" items={items} />
+            <ResultSection heading="Posts and comments" items={items} isAcross />
           ) : (
             <ul aria-label={`${SEARCH_TYPE_LABELS[type]} matching ${quoted}`} className={resultList}>
               {items.map(result => (
@@ -274,11 +300,18 @@ function Results({
               ))}
             </ul>
           ))}
+      </>
+    );
+    body = (
+      <>
+        {type === 'all' ? <div className={allSections}>{sections}</div> : sections}
         {search.isFetchNextPageError && (
-          <InlineAlert variant="negative">
-            <Heading>More results couldn’t be loaded</Heading>
-            <Content>{searchErrorMessage(search.error)}</Content>
-          </InlineAlert>
+          <div className={readable}>
+            <InlineAlert variant="negative">
+              <Heading>More results couldn’t be loaded</Heading>
+              <Content>{searchErrorMessage(search.error)}</Content>
+            </InlineAlert>
+          </div>
         )}
         {search.hasNextPage && (
           <div>
@@ -303,19 +336,24 @@ function Results({
   );
 }
 
-/** A titled list of results, such as the best people for `all`. */
+/**
+ * A titled list of results, such as the best people for `all`. `isAcross` spans All's grid, which
+ * otherwise puts people beside groups from 1280px.
+ */
 function ResultSection({
   heading,
   items,
+  isAcross = false,
   children
 }: {
   heading: string;
   items: SearchResult[];
+  isAcross?: boolean;
   children?: ReactNode;
 }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className={section}>
+    <section aria-labelledby={id} className={section({isAcross})}>
       <h2 id={id} className={sectionHeading}>
         {heading}
       </h2>

@@ -7,18 +7,38 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+People added to a group chat can be given its history, on the server (Bellatrix, part 7 of 9: sharing a group chat's history (server)); nothing shows until the apps are updated.
+
+### Added
+- Sharing a group chat's history on the server (not yet in the apps): an admin adding people to a group chat can share the chat's history with them, as far back as the admin can read, or give them only new messages, as before and still the default. Shared messages arrive already read, deleted and removed ones stay deleted, their images and files open as for everyone else, and nothing from before is sent to the newcomers live or notified: they scroll back to it. Someone added back after leaving gets the same choice. Everyone in the chat can see who added each person and which was chosen, and it can't be changed afterwards.
+- The API: `shareHistory` on adding people to a conversation (left out, only new messages); `history` (`from_start`, `shared` or `since_joining`) and `addedBy` on each person in a conversation; `viewer.history` for the caller's own. A conversation shared with someone comes to the top of their list when they're added: `lastActivityAt` is the later of the last message they can see and when they joined.
+
+## [0.0.67] - 2027-01-02
+
+On the web, pages use the whole width beside the navigation, with side columns, card grids and full-width tables, while text keeps a comfortable line length (Hadar).
+
+### Changed
+- On screens 1024px and wider, pages use the space beside the navigation instead of stopping at a fixed width.
+- Home, saved posts and hashtags show announcements, your groups and your latest chats beside the feed from 1280px.
+- Groups and people show as card grids from 1024px.
+- Group pages, posts, profiles and moderation cases get a second column from 1280px: a group's About and members, a post's group, a person's reporting line, a case's decision and reports.
+- Chat shows your conversations beside the open one from 1280px.
+- Admin and moderation tables use the full width, with more room for names, emails and what happened, and scroll within themselves when the window is narrow.
+- Settings and admin forms keep a form's width, and text keeps a comfortable line length everywhere, notification excerpts included.
+
+### Fixed
+- Admin › People no longer leaves a large empty space under the last row, and emails no longer break mid-word.
+- Admin and moderation tables no longer run into the page's edge at 1024px.
+- The audit log's filters line up.
+
+## [0.0.66] - 2027-01-02
+
 Send photos and files in chat on the web (Bellatrix, part 2 of 9).
 
 ### Added
 - Attach up to 10 photos and files to a chat message on the web, with Attach or by dropping or pasting them into the message box, each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
 - Chat messages show their images in a grid that opens the image viewer, and their files as rows to download, above the message's text.
 - A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" when the thread announces it, and "Attachment" or "3 attachments" in the conversation list.
-
-People added to a group chat can be given its history, on the server (Bellatrix, part 7 of 9: sharing a group chat's history (server)); nothing shows until the apps are updated.
-
-### Added
-- Sharing a group chat's history on the server (not yet in the apps): an admin adding people to a group chat can share the chat's history with them, as far back as the admin can read, or give them only new messages, as before and still the default. Shared messages arrive already read, deleted and removed ones stay deleted, their images and files open as for everyone else, and nothing from before is sent to the newcomers live or notified: they scroll back to it. Someone added back after leaving gets the same choice. Everyone in the chat can see who added each person and which was chosen, and it can't be changed afterwards.
-- The API: `shareHistory` on adding people to a conversation (left out, only new messages); `history` (`from_start`, `shared` or `since_joining`) and `addedBy` on each person in a conversation; `viewer.history` for the caller's own. A conversation shared with someone comes to the top of their list when they're added: `lastActivityAt` is the later of the last message they can see and when they joined.
 
 ## [0.0.65] - 2027-01-02
 
