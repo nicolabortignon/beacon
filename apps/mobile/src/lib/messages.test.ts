@@ -37,6 +37,19 @@ describe('apiErrorMessage', () => {
     expect(apiErrorMessage(http(429, 'rate_limited', 120)).detail).toBe('Try again in 2 minutes.');
   });
 
+  it('gives the server’s reason for a refusal, when it sends one', () => {
+    // An organisation owner or admin reading a group they're not in is told what joining would let them do (Peacock).
+    const refusedWith = (detail: string | null): ApiError => ({ kind: 'http', status: 403, code: 'forbidden', title: null, detail, fieldErrors: [], retryAfterSeconds: null });
+    const refused = refusedWith('Join the group to post in it.');
+    expect(apiErrorMessage(refused)).toEqual({ title: "You don't have permission to do that", detail: 'Join the group to post in it.' });
+    expect(failureDialog('You didn’t post', refused)).toEqual({
+      title: 'You didn’t post',
+      message: "You don't have permission to do that. Join the group to post in it.",
+    });
+    expect(apiErrorMessage(refusedWith('  ')).detail).toBe('Ask an administrator if you need access.');
+    expect(apiErrorMessage(http(403, 'forbidden')).detail).toBe('Ask an administrator if you need access.');
+  });
+
   it('explains the group and post conflicts', () => {
     expect(apiErrorMessage(http(409, 'group_archived')).title).toBe('This group is archived');
     expect(apiErrorMessage(http(409, 'last_admin')).detail).toBe('Make someone else an admin first.');

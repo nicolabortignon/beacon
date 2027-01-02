@@ -63,6 +63,12 @@ export function apiErrorMessage(error: ApiError): ErrorMessage {
   }
 }
 
+/** The text, trimmed; null when there's none. */
+function nonBlank(text: string | null): string | null {
+  const trimmed = text?.trim() ?? '';
+  return trimmed === '' ? null : trimmed;
+}
+
 function httpErrorMessage(error: Extract<ApiError, { kind: 'http' }>): ErrorMessage {
   switch (error.code) {
     case 'rate_limited':
@@ -72,7 +78,9 @@ function httpErrorMessage(error: Extract<ApiError, { kind: 'http' }>): ErrorMess
     case 'password_changed':
       return { title: 'Your password was changed', detail: 'Sign in again.' };
     case 'forbidden':
-      return { title: "You don't have permission to do that", detail: 'Ask an administrator if you need access.' };
+      // The server's reason says what would let the person do it, e.g. "Join the group to post in it."
+      // to an organisation owner or admin reading a group they're not in (Peacock).
+      return { title: "You don't have permission to do that", detail: nonBlank(error.detail) ?? 'Ask an administrator if you need access.' };
     case 'not_found':
       return { title: "This isn't available any more", detail: 'It may have been removed. Go back and try again.' };
     case 'validation_failed':
