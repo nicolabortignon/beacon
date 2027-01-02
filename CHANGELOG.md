@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.40] - 2027-01-02
+
 Admin › Groups: owners and admins see every group, give groups nobody runs any more a new admin, archive groups and make them more private (Fomalhaut, part 1 of 3).
 
 ### Added
