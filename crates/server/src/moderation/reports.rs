@@ -84,6 +84,8 @@ struct InGroup {
     posting: GroupPosting,
     is_company: bool,
     archived: bool,
+    /// The group is deleted (named apart from the post's own `deleted`).
+    group_deleted: bool,
     viewer_role: Option<String>,
 }
 
@@ -94,6 +96,7 @@ impl InGroup {
             posting: self.posting,
             is_company: self.is_company,
             archived: self.archived,
+            deleted: self.group_deleted,
         }
     }
 
@@ -110,7 +113,8 @@ impl InGroup {
 macro_rules! in_group_columns {
     () => {
         "g.id as group_id, g.privacy, g.posting, g.is_company, \
-         g.archived_at is not null as archived, vm.role as viewer_role"
+         g.archived_at is not null as archived, g.deleted_at is not null as group_deleted, \
+         vm.role as viewer_role"
     };
 }
 

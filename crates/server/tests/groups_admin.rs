@@ -1,6 +1,7 @@
-//! The admin console for groups (Fomalhaut, part 1): `GET /admin/groups`, appointing admins,
-//! changing privacy from the console, and archiving with the caller's role read under the
-//! group's lock.
+//! The admin console for groups (Fomalhaut): `GET /admin/groups`, appointing admins (and telling
+//! them), changing privacy from the console, archiving with the caller's role read under the
+//! group's lock, and (part 2) deleting and restoring groups. What a deleted group hides
+//! everywhere else is in `group_delete.rs`.
 //!
 //! Needs Postgres: with `deploy/compose.dev.yaml` running, set
 //! `DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon`.
@@ -69,6 +70,17 @@ fn appoint(by: &Person, group: &Value, body: Value) -> Call {
 fn set_privacy(by: &Person, group: &Value, privacy: &str) -> Call {
     by.put(&admin_uri(group, "/privacy"), json!({"privacy": privacy}))
 }
+
+fn delete_group(by: &Person, group: &Value, confirm_name: &str) -> Call {
+    by.post(&admin_uri(group, "/delete"))
+        .json(json!({"confirmName": confirm_name}))
+}
+
+fn restore_group(by: &Person, group: &Value) -> Call {
+    by.post(&admin_uri(group, "/restore"))
+}
+
+const NOTIFICATIONS: &str = "/api/v1/me/notifications";
 
 /// `person`'s role in `group`, if they're in it.
 async fn role_in(app: &TestApp, group: &Value, person: &Person) -> Option<String> {
@@ -188,6 +200,8 @@ async fn groups_come_with_their_counts_and_what_the_reader_may_do(db: PgPool) {
             "isSample": false,
             "isHidden": false,
             "archivedAt": null,
+            "deletedAt": null,
+            "deletedBy": null,
             "createdAt": design["createdAt"],
             // Active people only: the owner, the moderator and Mel.
             "memberCount": 3,
@@ -203,6 +217,8 @@ async fn groups_come_with_their_counts_and_what_the_reader_may_do(db: PgPool) {
                 "privacyOptions": ["closed", "secret"],
                 "canRequire": true,
                 "canStopRequiring": false,
+                "canDelete": true,
+                "canRestore": false,
             },
         })
     );
@@ -217,6 +233,7 @@ async fn groups_come_with_their_counts_and_what_the_reader_may_do(db: PgPool) {
         json!({
             "canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
             "canRequire": false, "canStopRequiring": false,
+            "canDelete": false, "canRestore": false,
         })
     );
 
@@ -291,6 +308,8 @@ async fn secret_groups_outside_the_reader_are_listed_without_their_name(db: PgPo
             "isSample": false,
             "isHidden": true,
             "archivedAt": null,
+            "deletedAt": null,
+            "deletedBy": null,
             "createdAt": secret["createdAt"],
             // How many are in it isn't shown: joining an open group and leaving aren't audited,
             // so the count would say more than the audit log does.
@@ -303,6 +322,7 @@ async fn secret_groups_outside_the_reader_are_listed_without_their_name(db: PgPo
             "viewer": {
                 "canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
                 "canRequire": false, "canStopRequiring": false,
+                "canDelete": false, "canRestore": false,
             },
         })
     );
@@ -803,6 +823,74 @@ async fn the_new_admin_is_told(db: PgPool) {
         mos.event("membership.changed").await,
         json!({"groupId": group["id"], "role": "admin"})
     );
+    assert_eq!(
+        mos.event("notification.created").await["kind"],
+        "group_admin_appointed"
+    );
+    let (_, page) = answer(app.send(mo.get(NOTIFICATIONS)).await).await;
+    let told = &page["items"][0];
+    assert_eq!(told["kind"], "group_admin_appointed");
+    assert_eq!(told["actor"]["id"], json!(owner.id));
+    assert_eq!(
+        told["group"],
+        json!({"id": group["id"], "name": "Left behind", "privacy": "open"})
+    );
+    assert_eq!(
+        (&told["postId"], &told["commentId"], &told["excerpt"]),
+        (&Value::Null, &Value::Null, &Value::Null)
+    );
+    let (_, counts) = answer(app.send(mo.get("/api/v1/me/unread-counts")).await).await;
+    assert_eq!(counts["notifications"], 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_appointment_tells_only_the_appointee_and_only_while_they_see_the_group(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    // In a hidden group: Beacon picks Mo, the only one left, and tells him; Ada learns nothing
+    // more than the console shows.
+    let secret = orphan(&app, "Skunkworks", "secret").await;
+    app.make_member(&secret, &mo, "member").await;
+    let (status, _) = answer(app.send(appoint(&ada, &secret, json!({}))).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, page) = answer(app.send(mo.get(NOTIFICATIONS)).await).await;
+    assert_eq!(page["items"][0]["group"]["name"], "Skunkworks");
+    assert_eq!(page["items"][0]["actor"]["id"], json!(ada.id));
+    let (_, adas) = answer(app.send(ada.get(NOTIFICATIONS)).await).await;
+    assert_eq!(adas["items"], json!([]));
+
+    // Once Mo can't see the group, it's hidden; once it's deleted, too.
+    sqlx::query("delete from group_members where group_id = $1 and user_id = $2")
+        .bind(id_of(&secret))
+        .bind(mo.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let (_, page) = answer(app.send(mo.get(NOTIFICATIONS)).await).await;
+    assert_eq!(page["items"], json!([]));
+    app.make_member(&secret, &mo, "admin").await;
+    let (_, page) = answer(app.send(mo.get(NOTIFICATIONS)).await).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    app.make_member(&secret, &owner, "member").await;
+    let (status, _) = answer(app.send(delete_group(&owner, &secret, "Skunkworks")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, page) = answer(app.send(mo.get(NOTIFICATIONS)).await).await;
+    assert_eq!(page["items"], json!([]));
+
+    // Nobody is told about appointing themselves.
+    let design = orphan(&app, "Design", "open").await;
+    app.make_member(&design, &ada, "member").await;
+    let (status, _) = answer(
+        app.send(appoint(&ada, &design, json!({"userId": ada.id})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, adas) = answer(app.send(ada.get(NOTIFICATIONS)).await).await;
+    assert_eq!(adas["items"], json!([]));
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -1056,7 +1144,7 @@ async fn changes_to_groups_are_rate_limited(db: PgPool) {
         let (status, body) = answer(app.send(set_privacy(&ada, &group, to)).await).await;
         assert_eq!(status, StatusCode::OK, "change {n}: {body}");
     }
-    // Appointing shares the limit.
+    // Appointing, deleting and restoring share the limit.
     assert_eq!(
         code(
             app.send(appoint(&ada, &left, json!({"userId": mo.id})))
@@ -1065,8 +1153,404 @@ async fn changes_to_groups_are_rate_limited(db: PgPool) {
         .await,
         (StatusCode::TOO_MANY_REQUESTS, json!("rate_limited"))
     );
+    assert_eq!(
+        code(app.send(delete_group(&ada, &group, "Quiet")).await).await,
+        (StatusCode::TOO_MANY_REQUESTS, json!("rate_limited"))
+    );
     // Reading isn't limited.
     list(&app, &ada, "").await;
+}
+
+// Deleting and restoring.
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn org_admins_delete_a_group_once_they_type_its_name(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let design = app.group(&mo, "Café Design", "open").await;
+    app.write(&mo, &design, "Hello").await;
+
+    // Members may not; a name that isn't the group's is refused, and nothing changes.
+    assert_eq!(
+        code(app.send(delete_group(&mo, &design, "Café Design")).await).await,
+        (StatusCode::FORBIDDEN, json!("forbidden"))
+    );
+    for wrong in ["Cafe Design", "Café", "Café Design team", ""] {
+        let (status, problem) = answer(app.send(delete_group(&ada, &design, wrong)).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong:?}");
+        assert_eq!(problem["errors"][0]["field"], "confirmName", "{wrong:?}");
+    }
+    let too_long = "Café Design ".repeat(20);
+    let (status, _) = answer(app.send(delete_group(&ada, &design, &too_long)).await).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    for body in [
+        json!({}),
+        json!({"confirmName": "Café Design", "force": true}),
+    ] {
+        let (status, _) = answer(
+            app.send(ada.post(&admin_uri(&design, "/delete")).json(body))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    assert!(app.audit("group.deleted").await.is_empty());
+
+    // Trimmed, whatever the case, and in NFC: "é" typed as "e" and a combining accent.
+    let (status, deleted) = answer(
+        app.send(delete_group(&ada, &design, "  cafe\u{301} DESIGN "))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert!(deleted["deletedAt"].is_string(), "{deleted}");
+    assert_eq!(
+        deleted["deletedBy"],
+        json!({"id": ada.id, "displayName": "Ada Admin", "jobTitle": null, "department": null})
+    );
+    assert_eq!(
+        deleted["viewer"],
+        json!({"canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
+               "canRequire": false, "canStopRequiring": false,
+               "canDelete": false, "canRestore": true})
+    );
+    assert_eq!(
+        app.audited("group.deleted", id_of(&design)).await,
+        [json!({"name": "Café Design"})]
+    );
+
+    // Listed only as deleted.
+    assert_eq!(names(&list(&app, &ada, "").await), ["Everyone"]);
+    assert_eq!(
+        names(&list(&app, &ada, "?state=active").await),
+        ["Everyone"]
+    );
+    let gone = list(&app, &ada, "?state=deleted").await;
+    assert_eq!(names(&gone), ["Café Design"]);
+    assert_eq!(gone["items"][0], deleted);
+
+    // Deleting it again changes nothing, and writes nothing.
+    let (status, again) =
+        answer(app.send(delete_group(&owner, &design, "Café Design")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["deletedAt"], deleted["deletedAt"]);
+    assert_eq!(app.audit("group.deleted").await.len(), 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn restoring_brings_a_group_back_archived_if_it_was(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let design = app.group(&mo, "Design", "open").await;
+    let (status, _) = answer(app.send(mo.post(&group_uri(&design, "/archive"))).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let before = row(&app, &ada, &design).await;
+    let (status, _) = answer(app.send(delete_group(&ada, &design, "Design")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        code(app.send(restore_group(&mo, &design)).await).await,
+        (StatusCode::FORBIDDEN, json!("forbidden"))
+    );
+
+    let (status, restored) = answer(app.send(restore_group(&owner, &design)).await).await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(restored, before, "as it was, archived");
+    assert_eq!(
+        app.audited("group.restored", id_of(&design)).await,
+        [json!({"name": "Design"})]
+    );
+    assert!(
+        list(&app, &ada, "?state=deleted").await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        names(&list(&app, &ada, "?state=archived").await),
+        ["Design"]
+    );
+    // Restoring a group that isn't deleted changes nothing, and writes nothing.
+    let (status, again) = answer(app.send(restore_group(&owner, &design)).await).await;
+    assert_eq!((status, again), (StatusCode::OK, before));
+    assert_eq!(app.audit("group.restored").await.len(), 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn hidden_rows_and_the_company_group_are_never_deleted(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let secret = app.group(&mo, "Skunkworks", "secret").await;
+    let company = app.company_group(&owner).await;
+    let nothing = code(
+        app.send(
+            ada.post(&format!("{GROUPS}/{}/delete", Uuid::now_v7()))
+                .json(json!({"confirmName": "x"})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(nothing, (StatusCode::NOT_FOUND, json!("not_found")));
+    let not_an_id = code(
+        app.send(
+            ada.post(&format!("{GROUPS}/not-a-group/delete"))
+                .json(json!({"confirmName": "x"})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(not_an_id, nothing);
+
+    // Its members are busy: the group's row is held. An outside admin is answered at once, with
+    // the right name or any other, as for a group that doesn't exist; restoring a live secret
+    // group too, so restore can't probe its lock either.
+    let held = hold_row(&app, "groups", id_of(&secret)).await;
+    for call in [
+        delete_group(&ada, &secret, "Skunkworks"),
+        delete_group(&ada, &secret, "Guess"),
+        restore_group(&ada, &secret),
+    ] {
+        let answered = tokio::time::timeout(Duration::from_secs(5), app.send(call))
+            .await
+            .expect("answered without waiting for the group's lock");
+        assert_eq!(code(answered).await, nothing);
+    }
+    held.rollback().await.unwrap();
+
+    // The company group, whatever name is typed.
+    for name in ["Everyone", "nope"] {
+        assert_eq!(
+            code(app.send(delete_group(&owner, &company, name)).await).await,
+            (StatusCode::CONFLICT, json!("company_group"))
+        );
+    }
+    assert!(app.audit("group.deleted").await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_deleted_group_is_only_restored_and_counts_for_no_alert(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let left = orphan(&app, "Left behind", "open").await;
+    app.make_member(&left, &mo, "member").await;
+    assert_eq!(list(&app, &ada, "").await["withoutAdmin"], 1);
+    let (status, _) = answer(app.send(delete_group(&owner, &left, "Left behind")).await).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let page = list(&app, &ada, "?state=deleted&needsAdmin=true").await;
+    assert_eq!(names(&page), ["Left behind"], "still filtered as it is");
+    assert_eq!(page["withoutAdmin"], 0, "but no alert for it");
+    for call in [
+        appoint(&ada, &left, json!({"userId": mo.id})),
+        appoint(&ada, &left, json!({})),
+        set_privacy(&ada, &left, "closed"),
+        ada.post(&group_uri(&left, "/archive")),
+    ] {
+        assert_eq!(
+            code(app.send(call).await).await,
+            (StatusCode::NOT_FOUND, json!("not_found"))
+        );
+    }
+    assert_eq!(role_in(&app, &left, &mo).await.as_deref(), Some("member"));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_deleted_secret_group_is_restored_from_its_hidden_row_after_its_deleter_is_demoted(
+    db: PgPool,
+) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let bob = app.person("Bob Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let board = app.group(&bob, "Board", "secret").await;
+    app.make_member(&board, &mo, "member").await;
+    app.write(&bob, &board, "Minutes").await;
+    let (status, _) = answer(app.send(delete_group(&bob, &board, "Board")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    // Bob is demoted: nobody left who can restore it sees it.
+    set_role(&app, &bob, "member").await;
+
+    // The owner sees a hidden row, with when it was deleted but not by whom (the audit log says
+    // who), and may restore it, without a name to type.
+    let gone = list(&app, &owner, "?state=deleted").await;
+    let row = &gone["items"][0];
+    assert_eq!(
+        (&row["isHidden"], &row["name"]),
+        (&json!(true), &Value::Null)
+    );
+    assert!(row["deletedAt"].is_string(), "{row}");
+    assert_eq!(row["deletedBy"], Value::Null);
+    assert_eq!(
+        row["viewer"],
+        json!({"canAppointAdmin": false, "canArchive": false, "privacyOptions": [],
+               "canRequire": false, "canStopRequiring": false,
+               "canDelete": false, "canRestore": true})
+    );
+    let (status, restored) = answer(app.send(restore_group(&owner, &board)).await).await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(
+        (
+            &restored["isHidden"],
+            &restored["name"],
+            &restored["deletedAt"]
+        ),
+        (&json!(true), &Value::Null, &Value::Null),
+        "still a hidden row to her"
+    );
+    assert!(!restored.to_string().contains("Board") && !restored.to_string().contains("Bob"));
+
+    // It's back as it was: Bob's an admin of it again, and Mo reads its post.
+    let (status, group) = answer(app.send(bob.get(&group_uri(&board, ""))).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(group["viewerRole"], "admin");
+    let (status, posts) = answer(app.send(mo.get(&group_uri(&board, "/posts"))).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(posts["items"][0]["body"], "Minutes");
+    // The audit log keeps its name from her.
+    let (_, log) = answer(
+        app.send(owner.get(&format!(
+            "/api/v1/admin/audit?action=group.restored&targetType=group&targetId={}",
+            id_of(&board)
+        )))
+        .await,
+    )
+    .await;
+    let entry = &log["items"][0];
+    assert_eq!(entry["actor"]["id"], json!(owner.id));
+    assert_eq!(
+        (&entry["targetLabel"], &entry["details"]),
+        (&Value::Null, &json!({}))
+    );
+    assert_eq!(
+        app.audited("group.restored", id_of(&board)).await,
+        [json!({"name": "Board"})]
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_post_and_a_join_queued_behind_a_delete_find_no_group(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let mo = app.person("Mo Member", "member").await;
+    let otto = app.person("Otto Outsider", "member").await;
+    let group = app.group(&mo, "Design", "open").await;
+    let held = hold_row(&app, "groups", id_of(&group)).await;
+    let deleting = send_in_background(&app, delete_group(&owner, &group, "Design"));
+    until_waiting_for_locks(&app, 1).await;
+    let posting = send_in_background(
+        &app,
+        mo.post(&group_uri(&group, "/posts"))
+            .json(json!({"body": "Just in time?"})),
+    );
+    let joining = send_in_background(&app, otto.post(&group_uri(&group, "/join")));
+    until_waiting_for_locks(&app, 3).await;
+    held.rollback().await.unwrap();
+
+    let (status, body) = deleting.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (label, request) in [("post", posting), ("join", joining)] {
+        let (status, problem) = request.await.unwrap();
+        assert_eq!(
+            (status, &problem["code"]),
+            (StatusCode::NOT_FOUND, &json!("not_found")),
+            "{label}"
+        );
+    }
+    let posts: i64 = sqlx::query_scalar("select count(*) from posts where group_id = $1")
+        .bind(id_of(&group))
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(posts, 0, "nothing was posted");
+    assert_eq!(role_in(&app, &group, &otto).await, None, "nobody joined");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_restore_racing_a_second_delete_ends_as_the_last_one_left_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let group = app.group(&mo, "Design", "open").await;
+    let (status, _) = answer(app.send(delete_group(&owner, &group, "Design")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    // Ada restores it while the owner deletes it again; the restore queues first.
+    let held = hold_row(&app, "groups", id_of(&group)).await;
+    let restoring = send_in_background(&app, restore_group(&ada, &group));
+    until_waiting_for_locks(&app, 1).await;
+    let deleting = send_in_background(&app, delete_group(&owner, &group, "Design"));
+    until_waiting_for_locks(&app, 2).await;
+    held.rollback().await.unwrap();
+
+    let (status, restored) = restoring.await.unwrap();
+    assert_eq!(
+        (status, &restored["deletedAt"]),
+        (StatusCode::OK, &Value::Null)
+    );
+    let (status, deleted) = deleting.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert!(
+        deleted["deletedAt"].is_string(),
+        "the second delete saw it restored"
+    );
+    // Each change is audited, in order, and the group is as the last one left it.
+    let actions: Vec<String> = sqlx::query_scalar(
+        "select action from audit_log where target_id = $1 \
+         and action in ('group.deleted', 'group.restored') order by id",
+    )
+    .bind(id_of(&group))
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        actions,
+        ["group.deleted", "group.restored", "group.deleted"]
+    );
+    let (deleted_at, deleted_by): (bool, Option<Uuid>) =
+        sqlx::query_as("select deleted_at is not null, deleted_by from groups where id = $1")
+            .bind(id_of(&group))
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!((deleted_at, deleted_by), (true, Some(owner.id)));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_group_renamed_while_its_deletion_waits_is_kept(db: PgPool) {
+    let app = TestApp::new(db);
+    app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let mo = app.person("Mo Member", "member").await;
+    let group = app.group(&mo, "Design", "open").await;
+    // Its admin renames it while the deletion waits for the group's row.
+    let mut held = hold_row(&app, "groups", id_of(&group)).await;
+    let request = send_in_background(&app, delete_group(&ada, &group, "Design"));
+    until_waiting_for_locks(&app, 1).await;
+    sqlx::query("update groups set name = 'Design archive' where id = $1")
+        .bind(id_of(&group))
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held.commit().await.unwrap();
+
+    let (status, problem) = request.await.unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert!(app.audit("group.deleted").await.is_empty());
 }
 
 // The caller's role, read once the group's lock is theirs.
@@ -1100,7 +1584,10 @@ async fn an_admin_demoted_while_waiting_changes_no_group(db: PgPool) {
             appoint(&ada, &group, json!({"userId": mo.id})),
             set_privacy(&ada, &group, "closed"),
         ],
-        vec![ada.post(&group_uri(&group, "/archive"))],
+        vec![
+            ada.post(&group_uri(&group, "/archive")),
+            delete_group(&ada, &group, "Left behind"),
+        ],
     ];
     for calls in rounds {
         set_role(&app, &ada, "admin").await;
@@ -1120,13 +1607,14 @@ async fn an_admin_demoted_while_waiting_changes_no_group(db: PgPool) {
     }
     assert_eq!(role_in(&app, &group, &mo).await.as_deref(), Some("member"));
     assert_eq!(privacy_of(&app, &group).await, "open");
-    let archived: bool =
-        sqlx::query_scalar("select archived_at is not null from groups where id = $1")
-            .bind(id_of(&group))
-            .fetch_one(&app.db)
-            .await
-            .unwrap();
-    assert!(!archived);
+    let (archived, deleted): (bool, bool) = sqlx::query_as(
+        "select archived_at is not null, deleted_at is not null from groups where id = $1",
+    )
+    .bind(id_of(&group))
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(!archived && !deleted);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

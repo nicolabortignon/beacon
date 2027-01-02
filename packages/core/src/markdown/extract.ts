@@ -68,6 +68,36 @@ function blockText(block: Block): string {
   }
 }
 
+/**
+ * What a reader sees, block by block, in order: the text of each paragraph, heading and code block,
+ * wherever it is (quotes and lists have no text of their own), line breaks as `\n`. Empty ones are
+ * left out. The texts of `beacon_content::extract`'s `blocks`, for excerpts.
+ */
+export function beaconMarkdownBlockTexts(blocks: Block[]): string[] {
+  const texts: string[] = [];
+  const visit = (block: Block): void => {
+    switch (block.type) {
+      case 'paragraph':
+      case 'heading':
+      case 'code': {
+        const text = block.type === 'code' ? block.text : inlineText(block.children);
+        if (text !== '') texts.push(text);
+        break;
+      }
+      case 'quote':
+        block.children.forEach(visit);
+        break;
+      case 'list':
+        for (const item of block.items) item.forEach(visit);
+        break;
+      case 'divider':
+        break;
+    }
+  };
+  blocks.forEach(visit);
+  return texts;
+}
+
 /** An `href` the tree gives a web link: its scheme is already lowercase. */
 const WEB_HREF = /^https?:/;
 

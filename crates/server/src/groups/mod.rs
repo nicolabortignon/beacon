@@ -26,7 +26,9 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
-use crate::policy::{self, Actor, GroupFacts, sql_can_see_group, sql_required_for};
+use crate::policy::{
+    self, Actor, GroupFacts, sql_can_see_group, sql_group_live, sql_required_for,
+};
 use crate::realtime::{self, Change, Scope};
 use crate::users::{self, OrgRole, User};
 use crate::{AppState, validate};
@@ -250,6 +252,8 @@ pub(crate) struct GroupRow {
     pub posting: GroupPosting,
     pub is_company: bool,
     pub archived_at: Option<OffsetDateTime>,
+    /// Deleted from the console: nobody sees it ([`policy::see_group`]).
+    pub deleted: bool,
     pub last_post_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
     /// Filled in by [`count_members`].
@@ -276,7 +280,8 @@ pub(crate) struct GroupRow {
 macro_rules! group_columns {
     () => {
         "g.id, g.name, g.description, g.privacy, g.posting, g.is_company, g.archived_at, \
-         g.last_post_at, g.created_at, vm.role as viewer_role"
+         g.deleted_at is not null as deleted, g.last_post_at, g.created_at, \
+         vm.role as viewer_role"
     };
 }
 
@@ -332,6 +337,7 @@ impl GroupRow {
             posting: self.posting,
             is_company: self.is_company,
             archived: self.archived_at.is_some(),
+            deleted: self.deleted,
         }
     }
 
@@ -645,6 +651,7 @@ impl Cursor for NameCursor {}
 /// the company group first, then by latest post (newest first, groups without posts last), then
 /// by name. `scope=discover`: open and closed groups the caller isn't in and that aren't
 /// archived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.
+/// Deleted groups are never listed.
 #[utoipa::path(
     get,
     path = "/v1/groups",
@@ -669,7 +676,9 @@ pub(crate) async fn list(
         "select ",
         group_columns!(),
         " from groups g join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
-         order by g.is_company desc, g.last_post_at desc nulls last, lower(g.name), g.id \
+         where ",
+        sql_group_live!(),
+        " order by g.is_company desc, g.last_post_at desc nulls last, lower(g.name), g.id \
          limit $2"
     ))
     .bind(auth.user.id)
@@ -712,7 +721,8 @@ async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPag
         group_columns!(),
         ", lower(g.name) as sort_name \
          from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
-         where vm.user_id is null and g.archived_at is null and g.privacy in ('open', 'closed') \
+         where vm.user_id is null and g.archived_at is null and g.deleted_at is null \
+           and g.privacy in ('open', 'closed') \
            and ($2::text is null or lower(g.name) like $3 or $2 <% lower(g.name)) \
            and (lower(g.name), g.id) > (coalesce($4::text, ''), coalesce($5::uuid, '00000000-0000-0000-0000-000000000000')) \
          order by lower(g.name), g.id limit $6"

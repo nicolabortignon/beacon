@@ -139,9 +139,14 @@ describe('parseNotification', () => {
     expect(parseNotification({ ...ana, kind: 7 })).toEqual({ ...ana, kind: 'unknown' });
   });
 
-  it('refuses one without an ID, a post, a group or an actor', () => {
+  it('reads one about a group itself, without a post', () => {
+    const appointed = { ...ana, kind: 'group_admin_appointed', postId: null, excerpt: null };
+    expect(parseNotification(appointed)).toEqual(appointed);
+  });
+
+  it('refuses one without an ID, a group or an actor, or with a post that isn’t an ID', () => {
     expect(parseNotification({ ...ana, id: 7 })).toBeUndefined();
-    expect(parseNotification({ ...ana, postId: null })).toBeUndefined();
+    expect(parseNotification({ ...ana, postId: 7 })).toBeUndefined();
     expect(parseNotification({ ...ana, group: { id: 'g-1' } })).toBeUndefined();
     expect(parseNotification({ ...ana, actor: { id: 'u-1' } })).toBeUndefined();
     expect(parseNotification({ ...ana, createdAt: null })).toBeUndefined();

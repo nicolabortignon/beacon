@@ -5,9 +5,13 @@
 //! - **Labels.** Each entry names its target where that's one join away: a group's name, a
 //!   person's name, an invite's email address, an announcement's title.
 //! - **Secret groups.** Owners and admins see that a secret group they aren't in exists, and its
-//!   membership changes, but not its name (`policy::see_group`): its entries have no label, and
-//!   their details keep only [`kept_for_hidden_group`]'s facts. An entry about a group that's
-//!   gone counts as hidden too, since nobody can tell any more whether it was secret.
+//!   membership changes, but not its name (`policy::hidden_by_privacy`): its entries have no
+//!   label, and their details keep only [`kept_for_hidden_group`]'s facts. An entry about a group
+//!   that's gone counts as hidden too, since nobody can tell any more whether it was secret.
+//! - **Deleted groups** (Fomalhaut part 2) keep their entries and, for readers their privacy
+//!   lets see them, their name: the entry says the group is deleted (`targetDeleted`), so the
+//!   name isn't taken for a group anyone can open. Privacy alone decides what's hidden here
+//!   (`policy::sql_privacy_shows_group!`), as in the console.
 //! - **Planned for the values asked for.** The query holds only the filters asked for, and runs
 //!   as an unnamed statement, so Postgres plans each request with its actual values and picks the
 //!   index that fits (migration 0014). A cached generic plan can't know that `group.archived` is
@@ -28,7 +32,7 @@ use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
-use crate::policy::{self, sql_can_see_group};
+use crate::policy::{self, sql_privacy_shows_group};
 use crate::users::UserSummary;
 
 /// Default page size.
@@ -307,6 +311,9 @@ pub struct AuditEntry {
     /// `null` for everything else, and once the target is gone.
     #[schema(required = true, example = "Engineering")]
     pub target_label: Option<String>,
+    /// The group it was about has been deleted (it can be restored from Admin › Groups): its
+    /// label, if any, is a name nobody can open now. `false` for everything else.
+    pub target_deleted: bool,
     /// Where the request came from, when known.
     #[schema(required = true, example = "203.0.113.10")]
     pub ip: Option<String>,
@@ -341,6 +348,7 @@ struct EntryRow {
     target_label: Option<String>,
     /// A secret group the caller isn't in.
     target_hidden: bool,
+    target_deleted: bool,
 }
 
 /// The details a secret group's entry keeps for someone outside the group: who and which roles,
@@ -358,6 +366,8 @@ fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
         Action::GroupRoleChanged => &["userId", "from", "to"],
         Action::GroupRequestApproved | Action::GroupRequestDeclined => &["requestId", "userId"],
         Action::GroupAdminAppointed => &["userId", "from", "automatic"],
+        // Their only detail is the name.
+        Action::GroupDeleted | Action::GroupRestored => &[],
         // Who it's required for, as membership changes show who; never the counts, which would
         // say roughly how many members the group has.
         Action::GroupRequiredSet => &["scope", "userIds"],
@@ -416,6 +426,7 @@ impl From<EntryRow> for AuditEntry {
             target_type: row.target_type,
             target_id: row.target_id,
             target_label: row.target_label,
+            target_deleted: row.target_deleted,
             ip: row.ip,
             details,
         }
@@ -429,15 +440,16 @@ const SELECT_ENTRIES: &str = concat!(
             au.job_title as actor_job_title, au.department as actor_department, \
             case a.target_type \
                 when 'group' then case when ",
-    sql_can_see_group!(),
+    sql_privacy_shows_group!(),
     " then g.name end \
                 when 'user' then tu.display_name \
                 when 'invite' then ti.email::text \
                 when 'announcement' then an.title \
             end as target_label, \
             coalesce(not ",
-    sql_can_see_group!(),
-    ", a.target_type = 'group') as target_hidden \
+    sql_privacy_shows_group!(),
+    ", a.target_type = 'group') as target_hidden, \
+            g.deleted_at is not null as target_deleted \
      from audit_log a \
      left join users au on au.id = a.actor_user_id \
      left join groups g on a.target_type = 'group' and g.id = a.target_id \

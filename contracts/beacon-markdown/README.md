@@ -7,6 +7,8 @@
 
 The rules below are copied from the v0.0.3 plan (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`) and the v0.0.4 plan (`docs/plans/2026-12-31-v0.0.4-engagement-media.md`, for `links`), followed by the details the plans leave open and how they were settled. The fixtures were written by hand from these rules, never by recording what an implementation produced, except `links`: the TypeScript parser added it to every case, and the cases where it matters were checked by hand. When a parser disagrees with a fixture, check the rules first.
 
+`excerpts.json` is a second, smaller contract: what a notification or chat list preview shows for a body, `{name, input, excerpt}`, with `excerpt` `null` when no text is left. The server makes these with `notifications::excerpt` (`crates/server`), and the apps, for a message that arrives live, with `chatExcerpt` in `@beacon/core`. Both run every case exactly. The rule: the plain text of each block, or line after a line break, on one line, joined with " · ", or with a space after sentence punctuation or a comma (closing quotes and brackets aside); control characters and bidi embeddings, overrides and isolates removed; at most 140 characters, the last being "…" when cut, never after a dangling "·".
+
 ## Fixture format
 
 An array of `{name, input, ast, mentions, hashtags, links, plainText, tooDeep?, ambiguousIndentLine?}`:

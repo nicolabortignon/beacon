@@ -24,6 +24,13 @@
 //! Every change then takes the group's row lock and reads the caller's role again, holding their
 //! row until it commits, so someone demoted or deactivated while their request waited acts with
 //! the role they have now; every change is audited in the same transaction.
+//!
+//! **Deleting groups** (part 2): owners and admins delete a group they can see, never the
+//! company group, after typing its name (`confirmName`), and restore it later. Deleting is soft:
+//! the group is hidden from everyone everywhere (`policy::see_group`, `sql_group_live!`) until
+//! it's restored, and comes back as it was. This console is the one place that lists deleted
+//! groups (`state=deleted`), so it goes by privacy alone (`policy::hidden_by_privacy`,
+//! `sql_privacy_shows_group!`); every action but restoring answers `404` on a deleted group.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -40,10 +47,12 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRole, GroupRow};
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
+use crate::notifications;
 use crate::page::{self, Cursor};
-use crate::policy::{self, Actor, GroupFacts, sql_can_see_group};
+use crate::policy::{self, Actor, GroupFacts, sql_group_live, sql_privacy_shows_group};
+use crate::realtime::{self, Change, Scope};
 use crate::required_groups::RequiredScope;
-use crate::users::{self, OrgRole};
+use crate::users::{self, OrgRole, UserSummary};
 use crate::{AppState, search};
 
 /// Default page size of the list.
@@ -58,13 +67,28 @@ const CANDIDATES: i64 = 20;
 
 const OVERSEERS: &str = "Only the organisation's owners and admins can oversee groups.";
 
-/// Whether a group is archived, as a filter.
+/// Whether a group is archived or deleted, as a filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum GroupState {
     Active,
     Archived,
+    /// Deleted, and restorable.
+    Deleted,
 }
+
+impl GroupState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Archived => "archived",
+            Self::Deleted => "deleted",
+        }
+    }
+}
+
+/// Longest `confirmName` compared, in characters: far longer than any group's name (80).
+const MAX_CONFIRM_NAME: usize = 200;
 
 /// A group as the admin console lists it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -85,6 +109,15 @@ pub struct AdminGroup {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
     pub archived_at: Option<OffsetDateTime>,
+    /// When it was deleted; `null` unless it's deleted. Nobody sees a deleted group anywhere else
+    /// until it's restored.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    pub deleted_at: Option<OffsetDateTime>,
+    /// Who deleted it; `null` unless it's deleted, for hidden groups (the audit log says who), and
+    /// once their account is gone.
+    #[schema(required = true)]
+    pub deleted_by: Option<UserSummary>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     /// Active members; `null` for hidden groups (joining an open group and leaving aren't
@@ -136,6 +169,11 @@ pub struct AdminGroupViewer {
     /// Stop requiring it (`DELETE /admin/groups/{id}/requirement`): while it's required, hidden
     /// groups included.
     pub can_stop_requiring: bool,
+    /// Delete it (`POST /admin/groups/{id}/delete`): a group the caller can see, not deleted,
+    /// never the company group.
+    pub can_delete: bool,
+    /// Restore it (`POST /admin/groups/{id}/restore`): any deleted group, hidden ones included.
+    pub can_restore: bool,
 }
 
 /// A page of the admin console's groups.
@@ -163,7 +201,8 @@ pub struct AdminGroupsQuery {
     /// Only groups with this privacy.
     #[param(value_type = Option<GroupPrivacy>)]
     pub privacy: Option<String>,
-    /// Only active groups, or only archived ones.
+    /// Only active groups, only archived ones, or only deleted ones. Left out: active and
+    /// archived groups, never deleted ones.
     #[param(value_type = Option<GroupState>)]
     pub state: Option<String>,
     /// `true`: only groups without an active admin; `false`: only groups with one.
@@ -189,6 +228,15 @@ pub struct AppointGroupAdminRequest {
     #[serde(default, deserialize_with = "groups::not_null")]
     #[schema(nullable = false)]
     pub user_id: Option<Uuid>,
+}
+
+/// Delete a group.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteGroupRequest {
+    /// The group's name, typed to confirm: compared trimmed, in Unicode NFC and ignoring case.
+    #[schema(example = "Design")]
+    pub confirm_name: String,
 }
 
 /// A group's new privacy.
@@ -227,10 +275,15 @@ struct Row {
     is_company: bool,
     is_sample: bool,
     archived_at: Option<OffsetDateTime>,
+    deleted_at: Option<OffsetDateTime>,
+    deleted_by_id: Option<Uuid>,
+    deleted_by_display_name: Option<String>,
+    deleted_by_job_title: Option<String>,
+    deleted_by_department: Option<String>,
     created_at: OffsetDateTime,
     last_post_at: Option<OffsetDateTime>,
     viewer_role: Option<String>,
-    /// A secret group the caller isn't in.
+    /// A secret group the caller isn't in, deleted or not.
     hidden: bool,
     has_posts: bool,
     sort_name: String,
@@ -248,13 +301,14 @@ macro_rules! sql_has_active_admin {
     };
 }
 
-/// The list's order within its two parts: the name in lower case for groups the caller can see,
-/// and nothing for the others, which follow by ID, so their place says nothing of their names.
+/// The list's order within its two parts: the name in lower case for groups the caller can see
+/// (by their privacy: deleted ones too), and nothing for the others, which follow by ID, so their
+/// place says nothing of their names.
 macro_rules! sort_name {
     () => {
         concat!(
             "case when ",
-            sql_can_see_group!(),
+            sql_privacy_shows_group!(),
             " then lower(g.name) else '' end"
         )
     };
@@ -266,39 +320,48 @@ macro_rules! select_groups {
     () => {
         concat!(
             "select g.id, g.name, g.privacy, g.posting, g.is_company, g.is_sample, \
-                    g.archived_at, g.created_at, g.last_post_at, vm.role as viewer_role, \
+                    g.archived_at, g.deleted_at, d.id as deleted_by_id, \
+                    d.display_name as deleted_by_display_name, \
+                    d.job_title as deleted_by_job_title, d.department as deleted_by_department, \
+                    g.created_at, g.last_post_at, vm.role as viewer_role, \
                     (select rq.scope from group_requirements rq where rq.group_id = g.id) \
                         as required_scope, \
                     not ",
-            sql_can_see_group!(),
+            sql_privacy_shows_group!(),
             " as hidden, \
                     exists (select 1 from posts p \
                             where p.group_id = g.id and p.deleted_at is null) as has_posts, ",
             sort_name!(),
             " as sort_name \
              from groups g \
-             left join group_members vm on vm.group_id = g.id and vm.user_id = $1 "
+             left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
+             left join users d on d.id = g.deleted_by "
         )
     };
 }
 
-/// The list for the caller `$1`: privacy `$2`, archived or not `$3`, names like `$4` (groups
-/// they can see only), without an active admin `$5`, required or not `$10` (each `null` for
-/// any), after the cursor `($6, $7, $8)`, at most `$9`. Public for the query plan test.
+/// The list for the caller `$1`: privacy `$2`, state `$3` (`null`: active and archived, never
+/// deleted), names like `$4` (groups they can see only), without an active admin `$5`, required
+/// or not `$10` (each `null` for any), after the cursor `($6, $7, $8)`, at most `$9`. Public for
+/// the query plan test.
 pub const LIST_SQL: &str = concat!(
     select_groups!(),
     "where ($2::text is null or g.privacy = $2) \
-       and ($3::bool is null or (g.archived_at is not null) = $3) \
+       and case $3::text \
+             when 'deleted' then g.deleted_at is not null \
+             when 'archived' then g.deleted_at is null and g.archived_at is not null \
+             when 'active' then g.deleted_at is null and g.archived_at is null \
+             else g.deleted_at is null end \
        and ($10::bool is null \
             or exists (select 1 from group_requirements rq where rq.group_id = g.id) = $10) \
        and ($4::text is null or (",
-    sql_can_see_group!(),
+    sql_privacy_shows_group!(),
     " and lower(g.name) like $4)) \
        and ($5::bool is null or ",
     sql_has_active_admin!(),
     " <> $5) \
        and ($6::bool is null or (not ",
-    sql_can_see_group!(),
+    sql_privacy_shows_group!(),
     ", ",
     sort_name!(),
     ", g.id) > ($6, $7, $8)) \
@@ -317,9 +380,12 @@ pub const COUNTS_SQL: &str = "select m.group_id, \
 const LIST_COUNTS_SQL: &str = "select group_id, count(*) from group_required_people \
      where group_id = any($1) group by group_id";
 
-/// How many groups have no active admin. Public for the query plan test.
+/// How many groups have no active admin, leaving out deleted ones. Public for the query plan
+/// test.
 pub const WITHOUT_ADMIN_SQL: &str = concat!(
-    "select count(*) from groups g where not ",
+    "select count(*) from groups g where ",
+    sql_group_live!(),
+    " and not ",
     sql_has_active_admin!()
 );
 
@@ -369,8 +435,12 @@ impl AdminGroupsQuery {
         let state = given(self.state.as_deref()).and_then(|text| match text {
             "active" => Some(GroupState::Active),
             "archived" => Some(GroupState::Archived),
+            "deleted" => Some(GroupState::Deleted),
             _ => {
-                errors.push(FieldError::new("state", "Choose active or archived."));
+                errors.push(FieldError::new(
+                    "state",
+                    "Choose active, archived or deleted.",
+                ));
                 None
             }
         });
@@ -496,6 +566,7 @@ fn admin_group(
         posting: row.posting,
         is_company: row.is_company,
         archived: row.archived_at.is_some(),
+        deleted: row.deleted_at.is_some(),
     };
     let viewer_role = GroupRole::parse(row.viewer_role)?;
     let actor = Actor {
@@ -535,6 +606,18 @@ fn admin_group(
         *to != row.privacy && policy::oversee_privacy(&facts, &actor, *to, row.has_posts).is_ok()
     })
     .collect();
+    let can_delete = !facts.deleted && policy::delete_group(&facts, &actor).is_ok();
+    let can_restore = facts.deleted && policy::restore_group(&facts, &actor).is_ok();
+    // A hidden row stays as bare as part 1's: who deleted it is in the audit log.
+    let deleted_by = row
+        .deleted_by_id
+        .filter(|_| !row.hidden)
+        .map(|id| UserSummary {
+            id,
+            display_name: row.deleted_by_display_name.unwrap_or_default(),
+            job_title: row.deleted_by_job_title,
+            department: row.deleted_by_department,
+        });
     Ok(AdminGroup {
         id: row.id,
         name: (!row.hidden).then_some(row.name),
@@ -543,6 +626,8 @@ fn admin_group(
         is_sample: row.is_sample,
         is_hidden: row.hidden,
         archived_at: row.archived_at,
+        deleted_at: row.deleted_at,
+        deleted_by,
         created_at: row.created_at,
         member_count: (!row.hidden).then_some(members),
         admin_count: admins,
@@ -556,6 +641,8 @@ fn admin_group(
             privacy_options,
             can_require: policy::require_group(&facts, &actor).is_ok(),
             can_stop_requiring: scope.is_some() && policy::stop_requiring(&facts, &actor).is_ok(),
+            can_delete,
+            can_restore,
         },
     })
 }
@@ -565,7 +652,8 @@ fn admin_group(
 /// Every group in the organisation, for owners and admins: by name, a page at a time, filtered
 /// by privacy, state, whether it has an active admin, whether it's required and a search of
 /// names. Secret groups the caller isn't in are listed without their name or last post, after the
-/// others, and never match a search.
+/// others, and never match a search. Deleted groups are listed only with `state=deleted`, and
+/// `withoutAdmin` leaves them out.
 #[utoipa::path(
     get,
     path = "/v1/admin/groups",
@@ -592,7 +680,7 @@ pub(crate) async fn list(
         .persistent(false)
         .bind(auth.user.id)
         .bind(filters.privacy.map(GroupPrivacy::as_str))
-        .bind(filters.state.map(|state| state == GroupState::Archived))
+        .bind(filters.state.map(GroupState::as_str))
         .bind(&filters.pattern)
         .bind(filters.needs_admin)
         .bind(filters.cursor.as_ref().map(|cursor| cursor.hidden))
@@ -740,8 +828,9 @@ async fn longest_member(
 /// Makes a member of a group its admin. In a group the caller can see, they name an active
 /// member (`userId`); in a group without an active admin they may leave it out, and the member
 /// there longest (a moderator first) is appointed. In a secret group the caller isn't in, only
-/// the latter, and only while it has no active admin. Never the company group. Appointing
-/// someone already an admin changes nothing.
+/// the latter, and only while it has no active admin. Never the company group, nor a deleted
+/// group. Appointing someone already an admin changes nothing. The new admin is told (a
+/// `group_admin_appointed` notification), unless they appointed themselves.
 #[utoipa::path(
     post,
     path = "/v1/admin/groups/{id}/admins",
@@ -833,6 +922,7 @@ pub(crate) async fn appoint_admin(
         )
         .await?;
         groups::membership_changed(&mut tx, group.id, user, Some(GroupRole::Admin)).await?;
+        notifications::group_admin_appointed(&mut tx, group.id, user, auth.user.id).await?;
     }
     let shown = load(&mut tx, group.id, auth.user.id, org_role).await?;
     tx.commit().await?;
@@ -912,9 +1002,290 @@ pub(crate) async fn change_privacy(
     Ok(Json(shown))
 }
 
+/// What `confirmName` and the name are trimmed of: Unicode White_Space (`char::is_whitespace`)
+/// and the byte order mark U+FEFF. `packages/core`'s `confirmsGroupName` trims exactly the same
+/// set, so the web's Delete button and the server agree (Rust's `trim` keeps U+FEFF, and
+/// JavaScript's `trim` keeps U+0085).
+fn is_trimmed(c: char) -> bool {
+    c.is_whitespace() || c == '\u{FEFF}'
+}
+
+/// Whether `typed` confirms the group name `name`: the same once each is trimmed
+/// ([`is_trimmed`]), in Unicode NFC and in lower case. Anything longer than
+/// [`MAX_CONFIRM_NAME`] doesn't.
+fn confirms(typed: &str, name: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    let folded = |text: &str| -> String {
+        let lower = text
+            .trim_matches(is_trimmed)
+            .nfc()
+            .collect::<String>()
+            .to_lowercase();
+        lower.nfc().collect()
+    };
+    typed.chars().count() <= MAX_CONFIRM_NAME && folded(typed) == folded(name)
+}
+
+/// `422` on `confirmName` unless it confirms `name`.
+fn confirm(typed: &str, name: &str) -> Result<(), ApiError> {
+    if confirms(typed, name) {
+        Ok(())
+    } else {
+        Err(ApiError::invalid(
+            "confirmName",
+            "That's not this group's name. Type it as it's shown.",
+        ))
+    }
+}
+
+/// Tells each member of `group` it's gone (`membership.changed` with no role), or, once
+/// restored, their role again, so their clients drop it from their groups and feeds, or bring it
+/// back. Call [`crate::realtime::Realtime::wake`] once committed.
+async fn tell_members(
+    conn: &mut PgConnection,
+    group: Uuid,
+    restored: bool,
+) -> Result<(), ApiError> {
+    let members: Vec<(Uuid, String)> = sqlx::query_as(
+        "select user_id, role from group_members where group_id = $1 order by user_id",
+    )
+    .bind(group)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut changes = Vec::with_capacity(members.len());
+    for (user, role) in members {
+        let role = GroupRole::parse(Some(role))?.filter(|_| restored);
+        changes.push((
+            Scope::Person(user),
+            Change::MembershipChanged {
+                group_id: group,
+                role,
+            },
+        ));
+    }
+    realtime::emit(conn, changes).await?;
+    Ok(())
+}
+
+/// Delete a group
+///
+/// Deletes a group the caller can see, after they type its name (`confirmName`: compared
+/// trimmed, in Unicode NFC and ignoring case), whatever it holds. Deleting is soft: nobody sees
+/// the group anywhere (its page, posts, comments, search, hashtags, notifications, saved posts,
+/// events) until it's restored (`POST /admin/groups/{id}/restore`), and nothing in it is removed.
+/// Members are told (`membership.changed` with `role: null`). Archived groups can be deleted;
+/// the company group can't (`company_group`). A secret group the caller isn't in is `not_found`,
+/// before its name is compared. Deleting a deleted group changes nothing. Audited
+/// (`group.deleted`).
+#[utoipa::path(
+    post,
+    path = "/v1/admin/groups/{id}/delete",
+    tag = "admin",
+    operation_id = "deleteGroup",
+    security(("session" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The group's ID.")),
+    request_body = DeleteGroupRequest,
+    responses(
+        (status = 200, description = "The group, deleted, as the list shows it.", body = AdminGroup),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`company_group`.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: `confirmName` isn't the group's name.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn delete(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(id): Path<String>,
+    ApiJson(request): ApiJson<DeleteGroupRequest>,
+) -> Result<Json<AdminGroup>, ApiError> {
+    may_oversee(&auth)?;
+    let id = groups::parse_id(&id)?;
+    let mut tx = auth.db.begin().await?;
+    // Refused before the lock, in this order: a group the caller can't see by its privacy, the
+    // company group, then a name that isn't the group's, so the name is never compared with one
+    // the caller can't see.
+    let seen = groups::load(&mut tx, id, auth.user.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    policy::delete_group(&seen.facts(), &seen.actor(auth.user.org_role)?)?;
+    confirm(&request.confirm_name, &seen.name)?;
+    let (org_role, group) = lock_group(&mut tx, &auth, id).await?;
+    policy::delete_group(&group.facts(), &group.actor(org_role)?)?;
+    // Renamed while this waited: the caller confirmed a name it no longer has.
+    confirm(&request.confirm_name, &group.name)?;
+    if !group.deleted {
+        rate_limit(&state, &auth)?;
+        sqlx::query(
+            "update groups set deleted_at = now(), deleted_by = $2, updated_at = now() \
+             where id = $1",
+        )
+        .bind(group.id)
+        .bind(auth.user.id)
+        .execute(&mut *tx)
+        .await?;
+        audit::record(
+            &mut tx,
+            audit::Entry {
+                actor: Some(auth.user.id),
+                action: Action::GroupDeleted,
+                target_id: Some(group.id),
+                details: json!({"name": group.name}),
+                ip: auth.meta.ip,
+            },
+        )
+        .await?;
+        tell_members(&mut tx, group.id, false).await?;
+    }
+    let shown = load(&mut tx, group.id, auth.user.id, org_role).await?;
+    tx.commit().await?;
+    state.realtime().wake();
+    Ok(Json(shown))
+}
+
+/// Restore a group
+///
+/// Brings a deleted group back exactly as it was: its members and their roles, posts, comments,
+/// saves, requests to join and announcements, archived if it was archived. Members are told
+/// (`membership.changed` with their role). A deleted secret group the caller isn't in is
+/// restored too, so it can't be stranded when whoever deleted it loses their role; the answer is
+/// its hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group
+/// that isn't deleted changes nothing. Audited (`group.restored`).
+#[utoipa::path(
+    post,
+    path = "/v1/admin/groups/{id}/restore",
+    tag = "admin",
+    operation_id = "restoreGroup",
+    security(("session" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The group's ID.")),
+    responses(
+        (status = 200, description = "The group, restored, as the list shows it.", body = AdminGroup),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a live secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn restore(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(id): Path<String>,
+) -> Result<Json<AdminGroup>, ApiError> {
+    may_oversee(&auth)?;
+    let id = groups::parse_id(&id)?;
+    let mut tx = auth.db.begin().await?;
+    // A live secret group the caller isn't in is refused before the lock, so restoring can't
+    // probe its activity. A deleted one has none: it waits for the lock, and is checked again
+    // under it (still deleted, the caller still an owner or admin).
+    let seen = groups::load(&mut tx, id, auth.user.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    policy::restore_group(&seen.facts(), &seen.actor(auth.user.org_role)?)?;
+    let (org_role, group) = lock_group(&mut tx, &auth, id).await?;
+    policy::restore_group(&group.facts(), &group.actor(org_role)?)?;
+    if group.deleted {
+        rate_limit(&state, &auth)?;
+        sqlx::query(
+            "update groups set deleted_at = null, deleted_by = null, updated_at = now() \
+             where id = $1",
+        )
+        .bind(group.id)
+        .execute(&mut *tx)
+        .await?;
+        audit::record(
+            &mut tx,
+            audit::Entry {
+                actor: Some(auth.user.id),
+                action: Action::GroupRestored,
+                target_id: Some(group.id),
+                details: json!({"name": group.name}),
+                ip: auth.meta.ip,
+            },
+        )
+        .await?;
+        tell_members(&mut tx, group.id, true).await?;
+    }
+    let shown = load(&mut tx, group.id, auth.user.id, org_role).await?;
+    tx.commit().await?;
+    state.realtime().wake();
+    Ok(Json(shown))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_is_confirmed_by_its_name_trimmed_in_nfc_whatever_the_case() {
+        assert!(confirms("Design", "Design"));
+        assert!(confirms("  design ", "Design"));
+        assert!(confirms("DESIGN", "Design"));
+        // "é" typed as e and a combining accent confirms the single code point, and back.
+        assert!(confirms("Caf\u{65}\u{301}", "Caf\u{e9}"));
+        assert!(confirms("CAF\u{c9}", "Caf\u{65}\u{301}"));
+        // The same trimming as packages/core (groups.test.ts): a pasted byte order mark, a next
+        // line, a no-break space or an ideographic space around it.
+        assert!(confirms("Design\u{feff}", "Design"));
+        assert!(confirms("\u{85}Design\u{a0}", "Design"));
+        assert!(confirms("\u{3000}Design\u{2028}", "Design"));
+        assert!(!confirms("De\u{feff}sign", "Design"));
+        assert!(!confirms("Desig", "Design"));
+        assert!(!confirms("Design team", "Design"));
+        assert!(!confirms("", "Design"));
+        let long = "a".repeat(MAX_CONFIRM_NAME + 1);
+        assert!(!confirms(&long, &long));
+        assert!(confirms(
+            &"a".repeat(MAX_CONFIRM_NAME),
+            &"a".repeat(MAX_CONFIRM_NAME)
+        ));
+    }
+
+    #[test]
+    fn names_are_trimmed_of_white_space_and_the_byte_order_mark_only() {
+        // The set packages/core's confirmsGroupName trims too (TRIMMED there).
+        let ranges: [(u32, u32); 11] = [
+            (0x09, 0x0d),
+            (0x20, 0x20),
+            (0x85, 0x85),
+            (0xa0, 0xa0),
+            (0x1680, 0x1680),
+            (0x2000, 0x200a),
+            (0x2028, 0x2029),
+            (0x202f, 0x202f),
+            (0x205f, 0x205f),
+            (0x3000, 0x3000),
+            (0xfeff, 0xfeff),
+        ];
+        let listed: Vec<u32> = ranges
+            .into_iter()
+            .flat_map(|(from, to)| from..=to)
+            .collect();
+        let trimmed: Vec<u32> = (0..=0x10ffff_u32)
+            .filter_map(char::from_u32)
+            .filter(|c| is_trimmed(*c))
+            .map(u32::from)
+            .collect();
+        assert_eq!(trimmed, listed);
+    }
+
+    #[test]
+    fn deleting_takes_the_name_and_nothing_else() {
+        let request: DeleteGroupRequest =
+            serde_json::from_value(json!({"confirmName": "Design"})).unwrap();
+        assert_eq!(request.confirm_name, "Design");
+        assert!(serde_json::from_value::<DeleteGroupRequest>(json!({})).is_err());
+        assert!(
+            serde_json::from_value::<DeleteGroupRequest>(json!({"confirmName": null})).is_err()
+        );
+        assert!(
+            serde_json::from_value::<DeleteGroupRequest>(
+                json!({"confirmName": "Design", "force": true})
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn a_member_may_be_named_or_left_out() {

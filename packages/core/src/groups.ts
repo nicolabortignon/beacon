@@ -229,8 +229,11 @@ export interface HashtagPostsPage extends Page<Post> {
   tag: string;
 }
 
-/** Whether a group is archived, as the admin console filters it. */
-export type GroupState = 'active' | 'archived';
+/**
+ * Whether a group is archived or deleted, as the admin console filters it. Without a state the
+ * console lists active and archived groups, never deleted ones.
+ */
+export type GroupState = 'active' | 'archived' | 'deleted';
 
 /** A group as the admin console lists it (`GET /admin/groups`, Fomalhaut). */
 export interface AdminGroup {
@@ -244,6 +247,10 @@ export interface AdminGroup {
   /** A secret group the reader isn't in: no name, member count or last post, and only an admin to appoint. */
   isHidden: boolean;
   archivedAt: string | null;
+  /** When it was deleted; `null` unless it's deleted. Nobody sees a deleted group anywhere else until it's restored. */
+  deletedAt: string | null;
+  /** Who deleted it; `null` unless it's deleted (or their account is gone). */
+  deletedBy: UserSummary | null;
   createdAt: string;
   /** Active members; `null` for hidden groups (joining and leaving aren't all audited). */
   memberCount: number | null;
@@ -281,6 +288,10 @@ export interface AdminGroupViewer {
   canRequire: boolean;
   /** Stop requiring it (while it's required, hidden groups included). */
   canStopRequiring: boolean;
+  /** Delete it (`POST /admin/groups/{id}/delete`): a group the reader can see, never the company group. */
+  canDelete: boolean;
+  /** Restore it (`POST /admin/groups/{id}/restore`): a deleted group the reader can see. */
+  canRestore: boolean;
 }
 
 /** `GET /admin/groups`: by name; secret groups the reader isn't in come last, by creation. */
@@ -311,13 +322,48 @@ export interface ChangeGroupPrivacyRequest {
   privacy: GroupPrivacy;
 }
 
+/**
+ * `POST /admin/groups/{id}/delete` (Fomalhaut part 2). Deleting is soft: the group is hidden from
+ * everyone until it's restored (`POST /admin/groups/{id}/restore`, no body).
+ */
+export interface DeleteGroupRequest {
+  /** The group's name, typed to confirm: compared trimmed, in Unicode NFC and ignoring case (`confirmsGroupName`). */
+  confirmName: string;
+}
+
+/** Longest `confirmName` the server compares, in characters. */
+const MAX_CONFIRM_NAME = 200;
+
+/**
+ * What a typed name and the group's name are trimmed of, exactly as the server trims them
+ * (`is_trimmed` in `groups_admin.rs`): Unicode White_Space and the byte order mark U+FEFF.
+ * `String.prototype.trim` alone would differ: it keeps U+0085, which the server trims.
+ */
+const TRIMMED =
+  '[\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A' +
+  '\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]';
+const TRIM = new RegExp(`^${TRIMMED}+|${TRIMMED}+$`, 'g');
+
+/** Trimmed (`TRIMMED`), in NFC, then lower case, then NFC again (lower-casing can undo NFC). */
+function foldName(text: string): string {
+  return text.replace(TRIM, '').normalize('NFC').toLowerCase().normalize('NFC');
+}
+
+/**
+ * Whether `typed` confirms the group name `name`, as the server decides for `confirmName`: the
+ * same once each is trimmed (`TRIMMED`), in Unicode NFC and in lower case.
+ */
+export function confirmsGroupName(typed: string, name: string): boolean {
+  return [...typed].length <= MAX_CONFIRM_NAME && foldName(typed) === foldName(name);
+}
+
 /** The most people a group can be required for by name; for more, require it for everyone. */
 export const MAX_REQUIRED_PEOPLE = 500;
 
 /** `PUT /admin/groups/{id}/requirement` and its preview. */
 export interface SetGroupRequirementRequest {
   scope: RequiredScope;
-  /** With `people`: 1 to 500 people, each active or on the list already; left out with `everyone`. */
+  /** With `people`: 1 to 500 people (repeats count once), each active or on the list already, of the group's kind; left out with `everyone`. */
   userIds?: string[];
 }
 

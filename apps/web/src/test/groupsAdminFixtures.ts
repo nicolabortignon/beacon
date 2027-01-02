@@ -8,7 +8,7 @@ import type {
   User,
   UserSummary
 } from '@beacon/core';
-import {summaryOf} from './fixtures';
+import {owner, summaryOf} from './fixtures';
 import {json, type MockRoutes} from './mockApi';
 
 /** A group as the admin console lists it: `number` tells groups apart. */
@@ -25,6 +25,8 @@ export function adminGroup(
     isSample: false,
     isHidden: false,
     archivedAt: null,
+    deletedAt: null,
+    deletedBy: null,
     createdAt: '2026-12-01T09:00:00Z',
     memberCount: 12,
     adminCount: 1,
@@ -39,6 +41,8 @@ export function adminGroup(
       privacyOptions: ['closed', 'secret'],
       canRequire: true,
       canStopRequiring: false,
+      canDelete: true,
+      canRestore: false,
       ...viewer
     }
   };
@@ -58,7 +62,9 @@ export function hiddenGroup(number: number, fields: Partial<AdminGroup> = {}): A
       canArchive: false,
       privacyOptions: [],
       canRequire: false,
-      canStopRequiring: false
+      canStopRequiring: false,
+      canDelete: false,
+      canRestore: false
     },
     ...fields
   });
@@ -69,11 +75,34 @@ export function memberOf(user: User, role: GroupRole = 'member'): GroupMember {
   return {user: summaryOf(user), role, joinedAt: '2026-12-02T09:00:00Z', isRequired: null};
 }
 
+/** A group `owner` deleted, as the console lists it under Deleted: it can only be restored. */
+export function deletedGroup(
+  number: number,
+  fields: Partial<Omit<AdminGroup, 'viewer'>> & {viewer?: Partial<AdminGroupViewer>} = {}
+): AdminGroup {
+  return adminGroup(number, {
+    deletedAt: '2027-01-02T10:15:00Z',
+    deletedBy: summaryOf(owner),
+    ...fields,
+    viewer: {
+      canAppointAdmin: false,
+      canArchive: false,
+      privacyOptions: [],
+      canRequire: false,
+      canStopRequiring: false,
+      canDelete: false,
+      canRestore: true,
+      ...fields.viewer
+    }
+  });
+}
+
 /**
  * A server holding `groups`, as `GET /admin/groups` lists them (filtered by `privacy`, `state`,
- * `needsAdmin`, `required` and `q`, by name with hidden groups last, `limit` at a time), with
- * `members` of each group by ID, the people on each required group's list (`lists`, by ID), and
- * changing them as the console's endpoints would. A requirement adds `added` people.
+ * `needsAdmin`, `required` and `q`, by name with hidden groups last, `limit` at a time; deleted
+ * groups only with `state=deleted`), with `members` of each group by ID, the people on each
+ * required group's list (`lists`, by ID), and changing them as the console's endpoints would. A
+ * requirement adds `added` people.
  */
 export function groupsAdminRoutes(
   start: AdminGroup[],
@@ -98,7 +127,12 @@ export function groupsAdminRoutes(
       const from = Number(url.searchParams.get('cursor') ?? 0);
       const matching = groups
         .filter(group => !privacy || group.privacy === privacy)
-        .filter(group => !state || (state === 'archived') === (group.archivedAt !== null))
+        .filter(group =>
+          state === 'deleted'
+            ? group.deletedAt !== null
+            : group.deletedAt === null &&
+              (!state || (state === 'archived') === (group.archivedAt !== null))
+        )
         .filter(group => needsAdmin === null || (needsAdmin === 'true') === (group.adminCount === 0))
         .filter(group => required === null || (required === 'true') === group.isRequired)
         .filter(group => !q || (group.name?.toLowerCase().includes(q) ?? false))
@@ -106,7 +140,7 @@ export function groupsAdminRoutes(
       return json({
         items: matching.slice(from, from + limit),
         nextCursor: from + limit < matching.length ? String(from + limit) : null,
-        withoutAdmin: groups.filter(group => group.adminCount === 0).length
+        withoutAdmin: groups.filter(group => group.adminCount === 0 && !group.deletedAt).length
       });
     },
     'GET /api/v1/groups/:id/members': ({params, url}) => {
@@ -160,6 +194,42 @@ export function groupsAdminRoutes(
           isRequired: false,
           requirement: null,
           viewer: {...group.viewer, canArchive: !group.isCompany, canStopRequiring: false}
+        })
+      );
+    },
+    'POST /api/v1/admin/groups/:id/delete': ({params}) => {
+      const group = groups.find(candidate => candidate.id === params.id)!;
+      return json(
+        update(params.id!, {
+          deletedAt: '2027-01-02T12:00:00Z',
+          deletedBy: group.isHidden ? null : summaryOf(owner),
+          viewer: {
+            canAppointAdmin: false,
+            canArchive: false,
+            privacyOptions: [],
+            canRequire: false,
+            canStopRequiring: false,
+            canDelete: false,
+            canRestore: true
+          }
+        })
+      );
+    },
+    'POST /api/v1/admin/groups/:id/restore': ({params}) => {
+      const group = groups.find(candidate => candidate.id === params.id)!;
+      return json(
+        update(params.id!, {
+          deletedAt: null,
+          deletedBy: null,
+          viewer: {
+            canAppointAdmin: true,
+            canArchive: !group.isRequired,
+            privacyOptions: ['closed', 'secret'],
+            canRequire: true,
+            canStopRequiring: group.isRequired,
+            canDelete: true,
+            canRestore: false
+          }
         })
       );
     }

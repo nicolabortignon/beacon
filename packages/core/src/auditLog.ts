@@ -31,6 +31,8 @@ export type AuditAction =
   | 'group.request_approved'
   | 'group.request_declined'
   | 'group.admin_appointed'
+  | 'group.deleted'
+  | 'group.restored'
   // Gacrux: required groups
   | 'group.required_set'
   | 'group.required_changed'
@@ -73,6 +75,8 @@ export const AUDIT_ACTIONS = [
   'group.request_approved',
   'group.request_declined',
   'group.admin_appointed',
+  'group.deleted',
+  'group.restored',
   'group.required_set',
   'group.required_changed',
   'group.required_cleared',
@@ -125,6 +129,11 @@ export interface AuditEntry {
    * gone.
    */
   targetLabel: string | null;
+  /**
+   * The group it was about has been deleted (it can be restored from Admin › Groups): its label,
+   * if any, names a group nobody can open now. `false` for everything else.
+   */
+  targetDeleted: boolean;
   ip: string | null;
   details: AuditDetails;
 }

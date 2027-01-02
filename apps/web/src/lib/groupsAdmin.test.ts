@@ -1,6 +1,6 @@
 import {ApiProblemError} from './http';
 import {describe, expect, it} from 'vitest';
-import {adminGroup, hiddenGroup} from '../test/groupsAdminFixtures';
+import {adminGroup, deletedGroup, hiddenGroup} from '../test/groupsAdminFixtures';
 import {
   groupActions,
   groupLabel,
@@ -64,18 +64,19 @@ describe('groupLabel', () => {
 });
 
 describe('groupActions', () => {
-  it('offers what the server allows, archiving or unarchiving by state', () => {
+  it('offers what the server allows, archiving or unarchiving by state, deleting last', () => {
     expect(groupActions(adminGroup(1))).toEqual([
       'appoint-admin',
       'change-privacy',
       'require',
-      'archive'
+      'archive',
+      'delete'
     ]);
     expect(
       groupActions(
         adminGroup(1, {archivedAt: '2027-01-01T00:00:00Z', viewer: {canRequire: false}})
       )
-    ).toEqual(['appoint-admin', 'change-privacy', 'unarchive']);
+    ).toEqual(['appoint-admin', 'change-privacy', 'unarchive', 'delete']);
     expect(groupActions(hiddenGroup(2))).toEqual(['appoint-admin']);
     expect(
       groupActions(
@@ -85,7 +86,8 @@ describe('groupActions', () => {
             canAppointAdmin: false,
             canArchive: false,
             privacyOptions: [],
-            canRequire: false
+            canRequire: false,
+            canDelete: false
           }
         })
       )
@@ -93,7 +95,7 @@ describe('groupActions', () => {
   });
 
   it('offers making a group required, or changing and stopping its requirement', () => {
-    const plain = {canAppointAdmin: false, privacyOptions: []};
+    const plain = {canAppointAdmin: false, privacyOptions: [], canDelete: false};
     expect(groupActions(adminGroup(1, {viewer: plain}))).toEqual(['require', 'archive']);
     expect(
       groupActions(
@@ -114,11 +116,24 @@ describe('groupActions', () => {
             canArchive: false,
             privacyOptions: [],
             canRequire: false,
-            canStopRequiring: true
+            canStopRequiring: true,
+            canDelete: false,
+            canRestore: false
           }
         })
       )
     ).toEqual(['stop-requiring']);
+  });
+
+  it('offers only restoring a deleted group, and nothing when the reader may not', () => {
+    expect(groupActions(deletedGroup(4))).toEqual(['restore']);
+    expect(groupActions(deletedGroup(5, {viewer: {canRestore: false}}))).toEqual([]);
+    // Whatever else the flags say.
+    expect(
+      groupActions(
+        deletedGroup(6, {viewer: {canArchive: true, canDelete: true, canRequire: true}})
+      )
+    ).toEqual(['restore']);
   });
 });
 
@@ -138,6 +153,14 @@ describe('refusal', () => {
         })
       )
     ).toBe('Choose someone active in this group.');
+    expect(
+      refusal(
+        refused(422, {
+          code: 'validation_failed',
+          errors: [{field: 'confirmName', message: 'That’s not this group’s name.'}]
+        })
+      )
+    ).toBe('That’s not this group’s name.');
     expect(
       refusal(refused(409, {code: 'privacy_widening'}), {privacy_widening: 'Only more private.'})
     ).toBe('Only more private.');

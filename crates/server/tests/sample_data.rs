@@ -1781,6 +1781,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "only sample groups, deleted first",
     ),
     (
+        "groups (deleted_by) -> users, on delete set null",
+        "sample people never delete groups (they can't sign in)",
+    ),
+    (
         "identities (user_id) -> users, on delete cascade",
         "sample people have none",
     ),
@@ -1887,6 +1891,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "deleted with the requirement, which goes with the group",
     ),
     ("posts (group_id) -> groups, on delete no action", "deleted"),
+    (
+        "notifications (group_id) -> groups, on delete cascade",
+        "deleted with the group",
+    ),
     (
         "moderation_cases (group_id) -> groups, on delete cascade",
         "cases about what was in sample groups go with them",

@@ -117,10 +117,10 @@ export interface ModerationOverview { scope: ModerationScope; openCases: number 
 
 export type CaseStatus = 'open' | 'resolved';
 export type CaseOutcome = 'removed' | 'dismissed';
-export type PlaceKind = 'group' | 'secret_group' | 'conversation';
+export type PlaceKind = 'group' | 'secret_group' | 'deleted_group' | 'conversation';  // deleted_group: Fomalhaut part 2
 export interface ModerationPlace {
   kind: PlaceKind;
-  group: GroupRef | null;                      // 'group' only
+  group: GroupRef | null;                      // 'group', and 'deleted_group' if the reader could see it
   conversationKind: ConversationKind | null;   // 'conversation' only
 }
 export interface ReasonCount { reason: ReportReason; count: number }   // most reported first

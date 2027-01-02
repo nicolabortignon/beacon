@@ -5,6 +5,7 @@ import {formatDateTime} from '../lib/format';
 import {admin, member, owner, summaryOf} from '../test/fixtures';
 import {
   adminGroup,
+  deletedGroup,
   groupsAdminRoutes,
   hiddenGroup,
   memberOf
@@ -18,7 +19,13 @@ const company = adminGroup(1, {
   memberCount: 3,
   adminCount: 2,
   viewerRole: 'admin',
-  viewer: {canAppointAdmin: false, canArchive: false, privacyOptions: [], canRequire: false}
+  viewer: {
+    canAppointAdmin: false,
+    canArchive: false,
+    privacyOptions: [],
+    canRequire: false,
+    canDelete: false
+  }
 });
 const design = adminGroup(2, {
   name: 'Design',
@@ -408,6 +415,7 @@ describe('admin: groups', () => {
       expect(await screen.findByText('Design archived')).toBeDefined();
     });
   });
+
   describe('required groups', () => {
     const safety = adminGroup(5, {
       name: 'Safety',
@@ -429,7 +437,9 @@ describe('admin: groups', () => {
         canArchive: false,
         privacyOptions: [],
         canRequire: false,
-        canStopRequiring: true
+        canStopRequiring: true,
+        canDelete: false,
+        canRestore: false
       }
     });
     const directory = {
@@ -608,6 +618,153 @@ describe('admin: groups', () => {
       expect(within(dialog).getByText(/^You’re not in it\./)).toBeDefined();
       await user.click(within(dialog).getByRole('button', {name: 'Stop requiring'}));
       expect(await screen.findByText('The secret group is no longer required')).toBeDefined();
+    });
+  });
+
+  describe('deleting and restoring', () => {
+    const gone = deletedGroup(5, {name: 'Old launches', archivedAt: '2026-12-20T09:00:00Z'});
+
+    it('deletes a group once its name is typed, and says it can be restored', async () => {
+      const {user, api} = renderGroups();
+      await openAction(user, 'Design', 'Actions for Design', 'Delete…');
+
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByRole('heading', {name: 'Delete Design?'})).toBeDefined();
+      expect(dialog.textContent).toContain('You can restore it from Admin › Groups.');
+      const remove = within(dialog).getByRole('button', {name: 'Delete'});
+      const field = within(dialog).getByRole('textbox', {
+        name: 'Type the group’s name to confirm'
+      });
+      // Keyboard users type straight away.
+      await waitFor(() => expect(document.activeElement).toBe(field));
+      await user.type(field, 'Desig');
+      expect(remove.hasAttribute('disabled')).toBe(true);
+      // Matched as the server matches it: trimmed, whatever the case.
+      await user.type(field, 'N ');
+      expect(remove.hasAttribute('disabled')).toBe(false);
+      await user.click(remove);
+
+      expect(await screen.findByText('Design deleted')).toBeDefined();
+      expect(api.calls('POST /api/v1/admin/groups/:id/delete')[0]?.body).toEqual({
+        confirmName: 'DesigN '
+      });
+      // Deleted groups are listed only under Deleted.
+      await waitFor(() => expect(screen.queryByRole('row', {name: /Design/})).toBeNull());
+    });
+
+    it('never offers to delete the company group or a hidden secret group', async () => {
+      const {user} = renderGroups();
+
+      const everyone = await rowOf('Everyone');
+      expect(within(everyone).queryByRole('button', {name: /Actions for/})).toBeNull();
+      const hidden = await rowOf(`created ${secretCreated}`);
+      await user.click(within(hidden).getByRole('button', {name: secretMenu}));
+      expect(await screen.findByRole('menuitem', {name: 'Appoint an admin…'})).toBeDefined();
+      expect(screen.queryByRole('menuitem', {name: 'Delete…'})).toBeNull();
+    });
+
+    it('says why a deletion was refused, without offering to try again', async () => {
+      const {user} = renderGroups({
+        routes: {
+          'POST /api/v1/admin/groups/:id/delete': () =>
+            problem(422, 'validation_failed', {
+              errors: [{field: 'confirmName', message: 'That’s not this group’s name.'}]
+            })
+        }
+      });
+      await openAction(user, 'Design', 'Actions for Design', 'Delete…');
+      const dialog = await screen.findByRole('alertdialog');
+      await user.type(within(dialog).getByRole('textbox'), 'Design');
+      await user.click(within(dialog).getByRole('button', {name: 'Delete'}));
+
+      expect(
+        await screen.findByText('Design wasn’t deleted. That’s not this group’s name.')
+      ).toBeDefined();
+      expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
+    });
+
+    it('lists deleted groups with when and by whom, offering only to restore them', async () => {
+      const {user} = renderGroups({
+        groups: [company, design, gone],
+        path: '/admin/groups?state=deleted'
+      });
+
+      const row = await rowOf('Old launches');
+      expect(screen.queryByRole('row', {name: /Design/})).toBeNull();
+      expect(row.textContent).toContain('Deleted');
+      expect(row.textContent).toContain(formatDateTime(gone.deletedAt!));
+      expect(row.textContent).toContain(`by ${owner.displayName}`);
+      expect(within(row).queryByRole('link')).toBeNull();
+      await user.click(within(row).getByRole('button', {name: 'Actions for Old launches'}));
+      const items = await screen.findAllByRole('menuitem');
+      expect(items.map(item => item.textContent)).toEqual(['Restore…']);
+    });
+
+    it('restores a group as it was, still archived', async () => {
+      const {user, api} = renderGroups({
+        groups: [company, design, gone],
+        path: '/admin/groups?state=deleted'
+      });
+      await openAction(user, 'Old launches', 'Actions for Old launches', 'Restore…');
+
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByRole('heading', {name: 'Restore Old launches?'})).toBeDefined();
+      expect(dialog.textContent).toContain('come back as they were. It stays archived.');
+      await user.click(within(dialog).getByRole('button', {name: 'Restore'}));
+
+      expect(await screen.findByText('Old launches restored')).toBeDefined();
+      expect(api.calls('POST /api/v1/admin/groups/:id/restore')[0]?.path).toBe(
+        `/api/v1/admin/groups/${gone.id}/restore`
+      );
+      expect(await screen.findByText('No deleted groups')).toBeDefined();
+    });
+
+    it('restores a deleted secret group the reader is not in, from its hidden row', async () => {
+      const hiddenGone = deletedGroup(6, {
+        name: null,
+        privacy: 'secret',
+        isHidden: true,
+        memberCount: null,
+        deletedBy: null,
+        createdAt: '2027-01-03T09:00:00Z'
+      });
+      const created = formatDateTime(hiddenGone.createdAt);
+      const {user, api} = renderGroups({
+        groups: [company, hiddenGone],
+        path: '/admin/groups?state=deleted'
+      });
+
+      const row = await rowOf(`created ${created}`);
+      expect(row.textContent).toContain('Deleted');
+      expect(row.textContent).not.toContain(' by ');
+      await openAction(
+        user,
+        `created ${created}`,
+        `Actions for the secret group created ${created}`,
+        'Restore…'
+      );
+      const dialog = await screen.findByRole('alertdialog');
+      expect(
+        within(dialog).getByRole('heading', {name: `Restore the secret group created ${created}?`})
+      ).toBeDefined();
+      expect(dialog.textContent).toContain('you still won’t see its name or posts');
+      await user.click(within(dialog).getByRole('button', {name: 'Restore'}));
+
+      expect(await screen.findByText('The secret group was restored')).toBeDefined();
+      expect(api.calls('POST /api/v1/admin/groups/:id/restore')[0]?.path).toBe(
+        `/api/v1/admin/groups/${hiddenGone.id}/restore`
+      );
+    });
+
+    it('offers the Deleted state among the filters', async () => {
+      const {user, router} = renderGroups();
+      await rowOf('Design');
+
+      await user.click(screen.getByRole('button', {name: /State/}));
+      await user.click(await screen.findByRole('option', {name: 'Deleted'}));
+
+      await waitFor(() => expect(router.state.location.search).toMatchObject({state: 'deleted'}));
+      expect(await screen.findByText('No deleted groups')).toBeDefined();
     });
   });
 });

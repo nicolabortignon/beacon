@@ -28,6 +28,8 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'group.request_approved': 'Approved a request to join',
   'group.request_declined': 'Declined a request to join',
   'group.admin_appointed': 'Appointed a group admin',
+  'group.deleted': 'Deleted a group',
+  'group.restored': 'Restored a group',
   'group.required_set': 'Made a group required',
   'group.required_changed': 'Changed who a group is required for',
   'group.required_cleared': 'Stopped requiring a group',

@@ -71,6 +71,9 @@ pub enum NotificationKind {
     /// Someone commented on (or replied under) a post the recipient follows. At most one unread
     /// per post: it leads to the comments since.
     FollowedPostComment,
+    /// An owner or admin made the recipient an admin of a group, from the admin console. About
+    /// the group itself: no post.
+    GroupAdminAppointed,
 }
 
 impl NotificationKind {
@@ -82,6 +85,7 @@ impl NotificationKind {
             Self::CommentReply => "comment_reply",
             Self::PollClosed => "poll_closed",
             Self::FollowedPostComment => "followed_post_comment",
+            Self::GroupAdminAppointed => "group_admin_appointed",
         }
     }
 }
@@ -97,6 +101,7 @@ impl TryFrom<String> for NotificationKind {
             "comment_reply" => Ok(Self::CommentReply),
             "poll_closed" => Ok(Self::PollClosed),
             "followed_post_comment" => Ok(Self::FollowedPostComment),
+            "group_admin_appointed" => Ok(Self::GroupAdminAppointed),
             _ => Err(format!("unknown notification kind {value:?}")),
         }
     }
@@ -108,12 +113,15 @@ impl TryFrom<String> for NotificationKind {
 pub struct Notification {
     pub id: Uuid,
     pub kind: NotificationKind,
-    /// Who did it: the author of the post or comment, or whoever closed the poll (its author
-    /// when it closed by itself).
+    /// Who did it: the author of the post or comment, whoever closed the poll (its author when it
+    /// closed by itself), or whoever appointed the recipient.
     pub actor: UserSummary,
-    /// The group of the post it's about.
+    /// The group of the post it's about, or the group it's about (`group_admin_appointed`).
     pub group: GroupRef,
-    pub post_id: Uuid,
+    /// The post it's about; `null` for a notification about the group itself
+    /// (`group_admin_appointed`), which leads to the group.
+    #[schema(required = true)]
+    pub post_id: Option<Uuid>,
     /// The comment it's about (`comment_mention`, `post_comment`, `comment_reply`,
     /// `followed_post_comment`); `null` for the others.
     #[schema(required = true)]
@@ -123,7 +131,8 @@ pub struct Notification {
     #[schema(required = true)]
     pub comment_parent_id: Option<Uuid>,
     /// Plain text from the comment (comment kinds) or the post (a poll's is its question), as it
-    /// is now: at most 140 characters, never Markdown or HTML. `null` when there's no text.
+    /// is now: at most 140 characters, never Markdown or HTML. `null` when there's no text, and
+    /// for a notification about the group itself.
     #[schema(required = true, example = "Thanks @Ada Lovelace for the notes!")]
     pub excerpt: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -259,6 +268,31 @@ async fn write(
     Ok(created)
 }
 
+/// Tells `appointee` that `actor` made them an admin of `group`, from the admin console. Nobody
+/// is told about their own appointment. Call it in the appointment's transaction, holding the
+/// group's lock and the appointee's row, and wake the realtime stream once it has committed.
+pub(crate) async fn group_admin_appointed(
+    conn: &mut PgConnection,
+    group: Uuid,
+    appointee: Uuid,
+    actor: Uuid,
+) -> Result<(), sqlx::Error> {
+    if appointee == actor {
+        return Ok(());
+    }
+    let created: Created = sqlx::query_as(
+        "insert into notifications (recipient_id, kind, actor_id, group_id) \
+         values ($1, $2, $3, $4) returning id, recipient_id, kind",
+    )
+    .bind(appointee)
+    .bind(NotificationKind::GroupAdminAppointed.as_str())
+    .bind(actor)
+    .bind(group)
+    .fetch_one(&mut *conn)
+    .await?;
+    announce_created(conn, &[created]).await
+}
+
 /// Keeps one unread `followed_post_comment` per person per post: each one just written in
 /// `created` replaces the unread ones its recipient had about `post`, so it's about the newest
 /// comment, and, being newer than any notification already shown, marking all read "up to" one of
@@ -319,8 +353,8 @@ pub(crate) async fn showing(
         return Ok(HashSet::new());
     }
     let showing: Vec<Uuid> = sqlx::query_scalar(concat!(
-        "select n.id from notifications n join posts p on p.id = n.post_id \
-         join groups g on g.id = p.group_id \
+        "select n.id from notifications n left join posts p on p.id = n.post_id \
+         join groups g on g.id = coalesce(p.group_id, n.group_id) \
          left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
          left join post_subscriptions s on s.post_id = p.id and s.user_id = n.recipient_id \
          left join comments c on c.id = n.comment_id \
@@ -596,7 +630,7 @@ struct NotificationRow {
     kind: NotificationKind,
     created_at: OffsetDateTime,
     read_at: Option<OffsetDateTime>,
-    post_id: Uuid,
+    post_id: Option<Uuid>,
     comment_id: Option<Uuid>,
     comment_parent_id: Option<Uuid>,
     actor_id: Uuid,
@@ -608,8 +642,8 @@ struct NotificationRow {
     #[sqlx(try_from = "String")]
     group_privacy: GroupPrivacy,
     /// The start of the comment's body, or the post's: one character more than an excerpt
-    /// reads, so a cut body can be told from a whole one.
-    body_start: String,
+    /// reads, so a cut body can be told from a whole one. `None` for the group kinds.
+    body_start: Option<String>,
 }
 
 impl NotificationRow {
@@ -631,7 +665,7 @@ impl NotificationRow {
             post_id: self.post_id,
             comment_id: self.comment_id,
             comment_parent_id: self.comment_parent_id,
-            excerpt: excerpt(&self.body_start),
+            excerpt: self.body_start.as_deref().and_then(excerpt),
             created_at: self.created_at,
             read_at: self.read_at,
         }
@@ -640,14 +674,14 @@ impl NotificationRow {
 
 /// The notifications of the recipient `$1` that show to them, with `joins` (a literal) joined
 /// too, followed by more conditions, as a literal for `concat!`. `n` is the notification, `p` its
-/// post, `g` the post's group, `vm` the recipient's membership of it, `s` their subscription to
-/// the post, `c` the comment and `pc` the comment's top-level comment (the last four
-/// left-joined).
+/// post (left-joined: none for a notification about the group itself), `g` the post's group or
+/// the group it's about, `vm` the recipient's membership of it, `s` their subscription to the
+/// post, `c` the comment and `pc` the comment's top-level comment (the last four left-joined).
 macro_rules! visible_notifications {
     ($joins:literal) => {
         concat!(
-            "from notifications n join posts p on p.id = n.post_id \
-             join groups g on g.id = p.group_id ",
+            "from notifications n left join posts p on p.id = n.post_id \
+             join groups g on g.id = coalesce(p.group_id, n.group_id) ",
             $joins,
             " \
              left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
@@ -686,9 +720,9 @@ pub(crate) async fn unread_counts(
 ///
 /// The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
 /// posts and comments, comments on their posts and on posts they follow, replies to their
-/// comments, and polls they voted in closing. Only those they can still read show: one about a
-/// deleted post or comment, in a group they can no longer read, or about a post they've muted, is
-/// left out (and not counted as unread).
+/// comments, polls they voted in closing, and being made a group's admin. Only those they can
+/// still read show: one about a deleted post or comment, in a group they can no longer read (or
+/// that's been deleted), or about a post they've muted, is left out (and not counted as unread).
 #[utoipa::path(
     get,
     path = "/v1/me/notifications",
@@ -854,9 +888,11 @@ pub(crate) async fn mark_all_read(
 
 /// The excerpt of a body: its Beacon Markdown plain text (mentions as `@Name`, links as their
 /// text, no markup), from at most its first 2,000 characters (cut at a line break when there's
-/// one), with control characters and bidi embeddings, overrides and isolates removed, each run of
-/// whitespace as one space, and at most [`MAX_EXCERPT`] characters, the last being "…" when cut.
-/// `None` when nothing is left.
+/// one), with control characters and bidi embeddings, overrides and isolates removed, on one line
+/// as [`content::excerpt_lines`] puts it (whitespace collapsed, and its headings, paragraphs,
+/// list items and line breaks joined with " · ", or with a space after sentence punctuation or a
+/// comma), and at most [`MAX_EXCERPT`] characters, the last being "…" when cut. `None` when
+/// nothing is left.
 pub fn excerpt(body: &str) -> Option<String> {
     let source = match body.char_indices().nth(EXCERPT_SOURCE) {
         None => body,
@@ -868,43 +904,42 @@ pub fn excerpt(body: &str) -> Option<String> {
             }
         }
     };
-    shorten(&content::extract(source).plain_text, MAX_EXCERPT)
+    let extracted = content::extract(source);
+    // Hidden characters go first, so a line holding nothing else is skipped, and punctuation
+    // before one still ends its line.
+    let blocks: Vec<String> = extracted
+        .blocks
+        .iter()
+        .map(|block| block.text.chars().filter(|&c| !is_hidden(c)).collect())
+        .collect();
+    shorten(
+        content::excerpt_lines(blocks.iter().map(String::as_str), MAX_EXCERPT),
+        MAX_EXCERPT,
+    )
 }
 
-/// `text` on one line: without control characters or bidi embeddings, overrides and isolates,
-/// each run of whitespace as one space, trimmed, and cut to `max` characters, the last being "…".
-fn shorten(text: &str, max: usize) -> Option<String> {
-    let mut kept: Vec<char> = Vec::new();
-    let mut space = false;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            space = true;
-            continue;
-        }
-        if c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}') {
-            continue;
-        }
-        if space && !kept.is_empty() {
-            kept.push(' ');
-        }
-        space = false;
-        kept.push(c);
-        if kept.len() > max {
-            break;
-        }
-    }
-    if kept.is_empty() {
+/// Whether an excerpt leaves `c` out: control characters other than whitespace, which collapses
+/// instead, and bidi embeddings, overrides and isolates. Bidi marks stay: right-to-left text
+/// needs them.
+fn is_hidden(c: char) -> bool {
+    !c.is_whitespace()
+        && (c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+}
+
+/// `text`, cut to `max` characters, the last being "…". `None` when it's empty.
+fn shorten(text: String, max: usize) -> Option<String> {
+    // A space or zero-width joiner would be left dangling before the ellipsis, as would a
+    // separator.
+    const DANGLING: [char; 2] = [' ', '\u{200D}'];
+    if text.is_empty() {
         return None;
     }
-    if kept.len() > max {
-        kept.truncate(max - 1);
-        // A space or zero-width joiner would be left dangling before the ellipsis.
-        while kept.last().is_some_and(|&c| c == ' ' || c == '\u{200D}') {
-            kept.pop();
-        }
-        kept.push('…');
+    if text.chars().nth(max).is_none() {
+        return Some(text);
     }
-    Some(kept.into_iter().collect())
+    let cut: String = text.chars().take(max - 1).collect();
+    let kept = content::trim_dangling_separator(cut.trim_end_matches(DANGLING));
+    Some(format!("{}…", kept.trim_end_matches(DANGLING)))
 }
 
 // Retention.
@@ -944,6 +979,7 @@ mod tests {
             NotificationKind::CommentReply,
             NotificationKind::PollClosed,
             NotificationKind::FollowedPostComment,
+            NotificationKind::GroupAdminAppointed,
         ] {
             assert_eq!(
                 NotificationKind::try_from(kind.as_str().to_owned()),
@@ -957,24 +993,38 @@ mod tests {
         assert!(NotificationKind::try_from("reaction".to_owned()).is_err());
     }
 
-    #[test]
-    fn excerpts_are_the_plain_text_on_one_line() {
-        let body = "# Plan\n\nThanks @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b) \
-                    for **this** [link](https://example.com) and `code`\n\n> quoted\n\n\
-                    - one\n- two <i>raw</i>";
-        assert_eq!(
-            excerpt(body).as_deref(),
-            Some("Plan Thanks @Ada Lovelace for this link and code quoted one two <i>raw</i>")
-        );
+    /// A case of `contracts/beacon-markdown/excerpts.json`: a body and its excerpt. `chatExcerpt`
+    /// in `@beacon/core` runs the same cases, because the apps make the preview of a message that
+    /// arrives live themselves.
+    #[derive(Deserialize)]
+    struct Fixture {
+        name: String,
+        input: String,
+        excerpt: Option<String>,
     }
 
     #[test]
-    fn excerpts_drop_bidi_overrides_and_isolates() {
-        assert_eq!(
-            excerpt("a \u{202E}b\u{202C} \u{2066}c\u{2069} \u{200F}d").as_deref(),
-            Some("a b c \u{200F}d"),
-            "marks stay: right-to-left text needs them"
-        );
+    fn excerpts_match_the_shared_fixtures() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/beacon-markdown/excerpts.json");
+        let json = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("can't read {}: {error}", path.display()));
+        let fixtures: Vec<Fixture> =
+            serde_json::from_str(&json).expect("excerpts.json is an array of fixtures");
+        assert!(!fixtures.is_empty());
+        let failures: Vec<String> = fixtures
+            .iter()
+            .filter_map(|fixture| {
+                let actual = excerpt(&fixture.input);
+                (actual != fixture.excerpt).then(|| {
+                    format!(
+                        "{}: {actual:?}, expected {:?}",
+                        fixture.name, fixture.excerpt
+                    )
+                })
+            })
+            .collect();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
@@ -991,6 +1041,22 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_never_ends_in_a_separator() {
+        // 137 characters, then " · tail": the cut falls right after the "·".
+        let first = "x".repeat(MAX_EXCERPT - 3);
+        assert_eq!(
+            excerpt(&format!("{first}\n\ntail")),
+            Some(format!("{first}…"))
+        );
+        // 136 characters, then " · tail": the cut falls right after the space that follows it.
+        let first = "x".repeat(MAX_EXCERPT - 4);
+        assert_eq!(
+            excerpt(&format!("{first}\n\ntail")),
+            Some(format!("{first}…"))
+        );
+    }
+
+    #[test]
     fn excerpts_read_only_the_start_of_long_bodies() {
         let first_line = "start ".repeat(100);
         let body = format!(
@@ -1002,12 +1068,5 @@ mod tests {
         // A body that's one long line is cut where the characters run out.
         let one_line = "word ".repeat(1_000);
         assert!(excerpt(&one_line).unwrap().starts_with("word word"));
-    }
-
-    #[test]
-    fn nothing_visible_is_no_excerpt() {
-        assert_eq!(excerpt(""), None);
-        assert_eq!(excerpt("  \n\t "), None);
-        assert_eq!(excerpt("\u{202E}"), None);
     }
 }
