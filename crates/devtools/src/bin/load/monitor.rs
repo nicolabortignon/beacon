@@ -34,6 +34,8 @@ pub async fn sample(
     let mut samples = Vec::new();
     let mut waits = LockWaits::new();
     let mut every = tokio::time::interval(EVERY);
+    // A late tick waits its turn rather than bunching up: rates need samples spread out.
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = every.tick() => {}
@@ -112,8 +114,9 @@ impl Peaks {
         for sample in samples {
             if let Some((rss, cpu)) = sample.process {
                 peaks.rss_kib = Some(peaks.rss_kib.map_or(rss, |peak| peak.max(rss)));
+                // Rates over less than a second say more about scheduling than about CPU.
                 if let Some((at, before)) = previous
-                    && sample.at_s > at
+                    && sample.at_s - at >= 1.0
                 {
                     let cores = (cpu - before) / (sample.at_s - at);
                     peaks.cpu_peak_cores =
