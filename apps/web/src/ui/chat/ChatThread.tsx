@@ -33,6 +33,7 @@ import {
   scrollDecision,
   shouldLoadOlder,
   threadDays,
+  tombstoneText,
   typingText
 } from './chatModel';
 import {useNow} from '../useNow';
@@ -52,7 +53,7 @@ export interface ChatThreadProps {
   isLoadingOlder?: boolean;
   /**
    * A message's body, e.g. its Beacon Markdown. By default, its plain text with line breaks kept.
-   * Never raw HTML.
+   * Never raw HTML. Not asked for a deleted message, which shows its tombstone instead.
    */
   renderBody?: (message: ChatMessage) => ReactNode;
   /**
@@ -200,24 +201,35 @@ const metadata = style({
 
 // Others' on grey, the reader's on a subtle informative blue: both with neutral text at over
 // 10:1, light or dark. Not the accent, which the Send button has to itself. In forced colours,
-// where backgrounds go, a border keeps each bubble's shape.
-const bubble = style<{isOwn: boolean}>({
+// where backgrounds go, a border keeps each bubble's shape. A deleted message keeps the bubble's
+// shape as a quiet dashed gray-400 outline with no fill, so it reads as something that was there.
+const bubble = style<{isOwn: boolean; isRemoved: boolean}>({
   maxWidth: '[85%]',
   minWidth: 0,
   boxSizing: 'border-box',
   paddingX: 12,
   paddingY: 8,
   borderRadius: 'lg',
-  borderStyle: 'solid',
+  borderStyle: {default: 'solid', isRemoved: 'dashed'},
   borderWidth: 1,
-  borderColor: {default: 'transparent', forcedColors: 'ButtonBorder'},
-  backgroundColor: {default: 'gray-100', isOwn: 'informative-subtle'},
+  borderColor: {default: 'transparent', isRemoved: 'gray-400', forcedColors: 'ButtonBorder'},
+  backgroundColor: {default: 'gray-100', isOwn: 'informative-subtle', isRemoved: 'transparent'},
   font: 'body',
   color: 'neutral',
   overflowWrap: 'anywhere'
 });
 
 const plainText = style({whiteSpace: 'pre-wrap'});
+
+// What a deleted message says in its place: metadata, so Geist Mono at a fixed 12px, upright, in
+// neutral-subdued.
+const tombstoneLine = style({
+  display: 'block',
+  fontFamily: '--beacon-font-mono',
+  fontSize: '[12px]',
+  lineHeight: '[16px]',
+  color: 'neutral-subdued'
+});
 
 const receiptLine = style({display: 'flex', alignItems: 'center', gap: 4, marginTop: 2});
 
@@ -263,11 +275,14 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   to them) and `VisuallyHidden`; Beacon's `Initials` (the person avatar); an ordered list per
  *   day.
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
- *   `lg` radius, a `ButtonBorder` outline in forced colours; names in `ui` bold; times, day
- *   separators, receipts and the unread line in Geist Mono 12/16, `neutral-subdued` (negative for
+ *   `lg` radius, a `ButtonBorder` outline in forced colours; a deleted message's bubble a dashed
+ *   1px `gray-400` outline with no fill; names in `ui` bold; times, day separators, receipts, the
+ *   unread line and a deleted message's words in Geist Mono 12/16, `neutral-subdued` (negative for
  *   "Not sent"); the unread line's rules in S2's medium Divider tokens.
  * - Behaviour: a labelled region that keyboard users can focus and scroll; each message is a list
- *   item that reads "Ada Lovelace, 14:05: Lunch?"; others' new messages are announced through the
+ *   item that reads "Ada Lovelace, 14:05: Lunch?"; a deleted one keeps its place, group and time
+ *   and reads "Ada Lovelace, 14:05: Removed by a moderator" (or "This message was deleted" when
+ *   its author deleted it), with no receipt; others' new messages are announced through the
  *   shared announcer, once; "New messages" takes focus back to the region.
  * - Exit: an S2 chat or message-list component.
  */
@@ -478,7 +493,7 @@ interface MessageItemProps {
 /**
  * One message, as a list item that reads "Ada Lovelace, 14:05: Lunch?" (or "You, …", with
  * ", Not sent" when it failed). The visible group header repeats that, so it's hidden from
- * screen readers.
+ * screen readers. A deleted message shows what its tombstone says in place of its body.
  */
 function MessageItem({
   message,
@@ -491,6 +506,7 @@ function MessageItem({
   const bubbleId = useId();
   const {isOwn} = message;
   const time = formatMessageTime(message.sentAt);
+  const tombstone = tombstoneText(message);
 
   const visibleHeader = isGroupStart && (
     <div aria-hidden="true" className={header}>
@@ -502,13 +518,19 @@ function MessageItem({
   );
 
   const body = (
-    <div id={bubbleId} className={bubble({isOwn})}>
+    <div id={bubbleId} className={bubble({isOwn, isRemoved: tombstone !== null})}>
       <VisuallyHidden elementType="span">
         {`${isOwn ? 'You' : message.authorName}, `}
         <time dateTime={message.sentAt}>{time}</time>
         {': '}
       </VisuallyHidden>
-      {renderBody ? renderBody(message) : <span className={plainText}>{message.text}</span>}
+      {tombstone !== null ? (
+        <span className={tombstoneLine}>{tombstone}</span>
+      ) : renderBody ? (
+        renderBody(message)
+      ) : (
+        <span className={plainText}>{message.text}</span>
+      )}
     </div>
   );
 
