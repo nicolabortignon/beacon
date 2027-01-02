@@ -4,10 +4,10 @@
 // button instead.
 
 import type { LinkPreview } from '@beacon/core';
-import { ActionButton, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { ActionButton, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { Image } from 'expo-image';
 import type { ReactNode } from 'react';
-import { Alert, Linking, Pressable, View } from 'react-native';
+import { Linking, Pressable, View } from 'react-native';
 import { siteHost, webHref } from '@/lib/linkPreview/display';
 import { useMediaSource, useReduceMotion } from './hooks';
 import { MediaIcon } from './MediaIcon';
@@ -28,6 +28,7 @@ export function LinkPreviewCard({ preview, onRemove }: LinkPreviewCardProps) {
   const { colors, spacing } = theme;
   const reduceMotion = useReduceMotion();
   const source = useMediaSource(preview.image?.url ?? null);
+  const showToast = useShowToast();
   const image = preview.image;
   const wide = image !== null && image.width / image.height >= WIDE;
   const title = preview.title ?? (preview.siteName === null ? siteHost(preview.url) : null);
@@ -117,7 +118,7 @@ export function LinkPreviewCard({ preview, onRemove }: LinkPreviewCardProps) {
       accessibilityHint="Opens in your browser"
       disabled={href === null}
       onPress={() => {
-        if (href !== null) Linking.openURL(href).catch(() => Alert.alert('Couldn’t open the link', href, undefined, { cancelable: true }));
+        if (href !== null) Linking.openURL(href).catch(() => showToast('negative', 'Couldn’t open the link'));
       }}
       style={({ pressed }) => [frame, { backgroundColor: pressed ? colors.gray[200] : colors.backgroundBase }]}
     >

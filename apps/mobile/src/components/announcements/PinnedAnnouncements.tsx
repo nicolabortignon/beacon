@@ -4,12 +4,13 @@
 // (usePendingAnnouncementsUpdates).
 
 import type { Announcement } from '@beacon/core';
-import { AnnouncementBanner, announcementDoneMessage, useTheme } from '@beacon/ui-native';
+import { AnnouncementBanner, announcementDoneMessage, useShowToast, useTheme, type ShowToast } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
-import { AccessibilityInfo, Alert, View } from 'react-native';
+import { AccessibilityInfo, View } from 'react-native';
 import { ACKNOWLEDGE_GONE_MESSAGE, acknowledgeFailureDialog, bannerOf } from '@/lib/announcements';
 import { useApi } from '@/lib/session';
+import { failureText } from '@/lib/toast';
 import { usePendingAnnouncements, type AcknowledgeOutcome } from '@/lib/usePendingAnnouncements';
 import { useNow } from '@/lib/useNow';
 
@@ -17,9 +18,9 @@ const announce = (message: string) => AccessibilityInfo.announceForAccessibility
 
 /**
  * What the reader hears or sees once their acknowledgement has settled: the banner has gone, so the
- * screen says so (never before the server has answered); an alert says why when it stays.
+ * screen says so (never before the server has answered); a toast says why when it stays.
  */
-function tellOutcome(announcement: Announcement, outcome: AcknowledgeOutcome) {
+function tellOutcome(announcement: Announcement, outcome: AcknowledgeOutcome, showToast: ShowToast) {
   switch (outcome.kind) {
     case 'acknowledged':
       announce(announcementDoneMessage(announcement.requiresAcknowledgement));
@@ -28,9 +29,10 @@ function tellOutcome(announcement: Announcement, outcome: AcknowledgeOutcome) {
       announce(ACKNOWLEDGE_GONE_MESSAGE);
       return;
     case 'failed': {
-      // Nothing opens when the session ended: sign-in is already showing.
-      const dialog = acknowledgeFailureDialog(announcement, outcome.error);
-      if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
+      // Nothing shows when the session ended: sign-in is already showing. The banner's button stays
+      // to try again.
+      const message = failureText(acknowledgeFailureDialog(announcement, outcome.error));
+      if (message !== null) showToast('negative', message);
       return;
     }
     case 'busy':
@@ -43,6 +45,7 @@ export function PinnedAnnouncements() {
   const router = useRouter();
   const { spacing } = useTheme();
   const now = useNow();
+  const showToast = useShowToast();
   const { items, acknowledgingIds, acknowledge } = usePendingAnnouncements(api);
   // An answer that arrives after Home has gone (signing out removes it) says nothing.
   const mounted = useRef(false);
@@ -63,7 +66,7 @@ export function PinnedAnnouncements() {
           isAcknowledging={acknowledgingIds.has(announcement.id)}
           onAcknowledge={() => {
             void acknowledge(announcement).then((outcome) => {
-              if (mounted.current) tellOutcome(announcement, outcome);
+              if (mounted.current) tellOutcome(announcement, outcome, showToast);
             });
           }}
         />

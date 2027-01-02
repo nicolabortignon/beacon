@@ -1,5 +1,16 @@
+import { typeRamp } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
-import { conversationLabel, conversationTime, hasUnread } from './conversationListItemModel';
+import { avatarGroupContents, avatarRowWidth, overflowLabel, overflowLabelFont } from './avatarGroupModel';
+import {
+  CONVERSATION_AVATAR_SIZE,
+  GROUP_AVATAR_MAX,
+  GROUP_AVATAR_SIZE,
+  conversationLabel,
+  conversationTime,
+  groupAvatar,
+  hasUnread,
+  memberCountLabel,
+} from './conversationListItemModel';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -56,6 +67,62 @@ describe('hasUnread', () => {
   });
 });
 
+describe('groupAvatar', () => {
+  const members = ['Ada Lovelace', 'Ben Okafor', 'Cy Twombly', 'Dana Scully', 'Ed Norton'].map((name, index) => ({ id: `u${index}`, name }));
+
+  it('counts everyone but the reader, so a group of 20 shows 2 avatars and "+17"', () => {
+    const group = groupAvatar(members, 20);
+    expect(group).toEqual({ people: members, total: 19 });
+    const { visible, overflow } = avatarGroupContents(group!.people, GROUP_AVATAR_MAX, group!.total);
+    expect(visible.map((person) => person.name)).toEqual(['Ada Lovelace', 'Ben Okafor']);
+    expect(overflowLabel(overflow)).toBe('+17');
+  });
+
+  it('shows no "+N" for a group of 3, whose 2 others both show', () => {
+    const group = groupAvatar(members.slice(0, 2), 3);
+    expect(group).toEqual({ people: members.slice(0, 2), total: 2 });
+    expect(overflowLabel(avatarGroupContents(group!.people, GROUP_AVATAR_MAX, group!.total).overflow)).toBeNull();
+  });
+
+  it('is nothing for a one-to-one, or a group with no one else listed: the row shows one avatar', () => {
+    expect(groupAvatar(undefined, undefined)).toBeNull();
+    expect(groupAvatar(undefined, 2)).toBeNull();
+    expect(groupAvatar([], 1)).toBeNull();
+  });
+
+  it('counts the members listed when the count is missing or too small', () => {
+    expect(groupAvatar(members, undefined)?.total).toBe(5);
+    expect(groupAvatar(members, 3)?.total).toBe(5);
+    expect(groupAvatar(members, Number.NaN)?.total).toBe(5);
+  });
+
+  it('fits the one-to-one avatar’s square, so names line up, even for the largest group', () => {
+    const width = avatarRowWidth(GROUP_AVATAR_MAX, GROUP_AVATAR_SIZE);
+    expect(width).toBe(35);
+    expect(width).toBeLessThanOrEqual(CONVERSATION_AVATAR_SIZE);
+    // "+N" under the avatars is Geist Mono 12 on a 16pt line, each character 0.6 of the size wide.
+    expect(overflowLabelFont(GROUP_AVATAR_SIZE)).toEqual({ variant: 'meta' });
+    const meta = typeRamp.mobile.meta;
+    expect(GROUP_AVATAR_SIZE + meta.lineHeight).toBeLessThanOrEqual(CONVERSATION_AVATAR_SIZE);
+    // A group of 250, the most there can be: the reader, 2 avatars and "+247".
+    const widest = overflowLabel(250 - 1 - GROUP_AVATAR_MAX)!;
+    expect(widest.length * meta.fontSize * 0.6).toBeLessThanOrEqual(CONVERSATION_AVATAR_SIZE);
+  });
+});
+
+describe('memberCountLabel', () => {
+  it('says how many people, the reader included', () => {
+    expect(memberCountLabel(20)).toBe('20 people');
+    expect(memberCountLabel(1)).toBe('1 person');
+  });
+
+  it('is empty without a count, or for one that isn’t', () => {
+    expect(memberCountLabel(undefined)).toBe('');
+    expect(memberCountLabel(0)).toBe('');
+    expect(memberCountLabel(2.5)).toBe('');
+  });
+});
+
 describe('conversationLabel', () => {
   const row = { name: 'Design team', unreadCount: 3, time: '5 minutes ago', excerpt: 'Ada: see you at 3' };
 
@@ -78,5 +145,15 @@ describe('conversationLabel', () => {
 
   it('leaves out a time that could not be read, rather than a dangling comma', () => {
     expect(conversationLabel({ ...row, time: '' })).toBe('Design team, 3 unread. Ada: see you at 3');
+  });
+
+  it('says a group’s size after its name, which its avatars’ "+N" shows the eye', () => {
+    expect(conversationLabel({ ...row, memberCount: 20 })).toBe('Design team, 20 people, 3 unread, 5 minutes ago. Ada: see you at 3');
+    expect(conversationLabel({ ...row, memberCount: 20, unreadCount: 0, excerpt: null })).toBe('Design team, 20 people, 5 minutes ago');
+  });
+
+  it('is the same for a one-to-one, which has no member count', () => {
+    const direct = { name: 'Ada Lovelace', unreadCount: 1, time: 'just now', excerpt: 'Hi' };
+    expect(conversationLabel(direct)).toBe('Ada Lovelace, 1 unread, just now. Hi');
   });
 });

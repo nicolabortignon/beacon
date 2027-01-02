@@ -4,10 +4,10 @@
 // mayPublishAnnouncement); the server decides again, and the form says why when it refuses.
 
 import { ANNOUNCEMENT_LIMITS, type Announcement } from '@beacon/core';
-import { Button, InlineAlert, SwitchRow, Text, TextField, useTheme } from '@beacon/ui-native';
+import { Button, InlineAlert, SwitchRow, Text, TextField, useShowToast, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Alert, View, type TextInput } from 'react-native';
+import { Alert, View, type TextInput } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { StackScroll } from '@/components/Screen';
 import {
@@ -46,6 +46,7 @@ function PublishForm({ postId }: { postId: string }) {
   const router = useRouter();
   const { spacing } = useTheme();
   const { signedIn } = useSession();
+  const showToast = useShowToast();
   const [draft, setDraft] = useState<PublishDraft>(NEW_ANNOUNCEMENT_DRAFT);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<PublishField>>({});
   // Keyed, so the same refusal twice in a row is read out again.
@@ -97,7 +98,7 @@ function PublishForm({ postId }: { postId: string }) {
       // The post menu needs the company group; publishing makes Home check its announcements again.
       announcementsStore.learnCompanyGroup(result.data.group.id);
       announcementsStore.invalidate();
-      AccessibilityInfo.announceForAccessibilityWithOptions('Announcement published.', { queue: true });
+      showToast('positive', 'Announcement published.');
       // Left meanwhile: it's published, and the reader stays where they went.
       setPublished(result.data);
       return;

@@ -1,28 +1,19 @@
 import type { Session } from '@beacon/core';
-import { Badge, Button, InlineAlert, ListGroup, ListItem, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { Badge, Button, InlineAlert, ListGroup, ListItem, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useCallback, useEffect, useState } from 'react';
-import { AccessibilityInfo, Alert, View } from 'react-native';
+import { Alert, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { StackScroll } from '@/components/Screen';
 import { listSessions, revokeOtherSessions, revokeSession } from '@/lib/accountsApi';
 import { describeDevice, lastActiveLabel, revokedOthersMessage, signOutLabel, signedInLabel, sortSessions } from '@/lib/devices';
-import { apiErrorMessage, failureDialog, type ErrorMessage } from '@/lib/messages';
+import { apiErrorMessage, type ErrorMessage } from '@/lib/messages';
 import { useApi } from '@/lib/session';
+import { useShowFailure } from '@/lib/toast';
 
 type DevicesState =
   | { readonly status: 'loading' }
   | { readonly status: 'loaded'; readonly sessions: readonly Session[] }
   | { readonly status: 'error'; readonly message: ErrorMessage };
-
-const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
-
-/**
- * Failed actions open a dialog, which is seen wherever the list is scrolled to; Back closes it on
- * Android. Nothing opens when the session ended: sign-in is already showing.
- */
-const showFailure = (dialog: { readonly title: string; readonly message: string } | null) => {
-  if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
-};
 
 /**
  * "Signed-in devices" (the web app's /settings/security): every session on the account, with
@@ -31,6 +22,9 @@ const showFailure = (dialog: { readonly title: string; readonly message: string 
 export default function SignedInDevicesScreen() {
   const api = useApi();
   const { spacing } = useTheme();
+  // Results and failures show as toasts, seen wherever the list is scrolled to.
+  const showToast = useShowToast();
+  const showFailure = useShowFailure();
   const [state, setState] = useState<DevicesState>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
   const [revoking, setRevoking] = useState<ReadonlySet<string>>(new Set());
@@ -72,9 +66,9 @@ export default function SignedInDevicesScreen() {
     // Already gone (expired or revoked elsewhere) counts as done.
     if (result.ok || (result.error.kind === 'http' && result.error.status === 404)) {
       removeSessions((other) => other.id !== session.id);
-      announce(`Signed out of ${name}.`);
+      showToast('positive', `Signed out of ${name}.`);
     } else {
-      showFailure(failureDialog(`Couldn't sign out of ${name}`, result.error));
+      showFailure(`${name} wasn’t signed out`, result.error, () => revoke(session));
     }
   };
 
@@ -83,11 +77,11 @@ export default function SignedInDevicesScreen() {
     const result = await revokeOtherSessions(api);
     setRevokingOthers(false);
     if (!result.ok) {
-      showFailure(failureDialog("Couldn't sign out of other devices", result.error));
+      showFailure('Other devices weren’t signed out', result.error, revokeOthers);
       return;
     }
     removeSessions((session) => session.current);
-    announce(revokedOthersMessage(result.data.revoked));
+    showToast('positive', revokedOthersMessage(result.data.revoked));
   };
 
   // Signing out of several devices at once is confirmed first.
