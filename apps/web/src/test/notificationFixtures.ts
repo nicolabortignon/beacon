@@ -25,6 +25,7 @@ export function notificationFixture(n: number, fields: Partial<Notification> = {
     commentId: isAboutComment ? commentId(n) : null,
     commentParentId: null,
     excerpt: `Notification number ${n}`,
+    moderation: null,
     createdAt: new Date(Date.UTC(2026, 11, 30, 11, 0, n)).toISOString(),
     readAt: null,
     ...fields

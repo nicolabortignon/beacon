@@ -46,11 +46,12 @@ export const UNREAD_COUNT_CAP = 100;
 /**
  * The accessible name of something with an unread badge: "Chat, 3 unread", or "Notifications,
  * 99+ unread" at the server's cap, as the badge shows it; just the label when nothing is unread.
+ * `counts` says what the count counts when it isn't unread things: "Reports, 3 open".
  */
-export function unreadLabel(label: string, count: number): string {
+export function unreadLabel(label: string, count: number, counts = 'unread'): string {
   const unread = unreadCount(count);
   if (unread === 0) return label;
-  return `${label}, ${unread >= UNREAD_COUNT_CAP ? '99+' : unread} unread`;
+  return `${label}, ${unread >= UNREAD_COUNT_CAP ? '99+' : unread} ${counts}`;
 }
 
 // A count is a value, so it's Geist Mono at 12px, as Beacon's type rules have it; S2's badge would
@@ -79,12 +80,21 @@ export function UnreadBadge({count, className}: {count: number; className?: stri
  * are. The whole name is one string for screen readers, so no browser puts a space before the
  * comma. Just the label when nothing is unread.
  */
-export function LabelWithUnread({label, count}: {label: string; count: number}) {
+export function LabelWithUnread({
+  label,
+  count,
+  counts
+}: {
+  label: string;
+  count: number;
+  /** What the count counts, when it isn't unread things (see `unreadLabel`). */
+  counts?: string;
+}) {
   if (unreadCount(count) === 0) return label;
   return (
     <>
       <span aria-hidden>{label}</span>
-      <VisuallyHidden elementType="span">{unreadLabel(label, count)}</VisuallyHidden>
+      <VisuallyHidden elementType="span">{unreadLabel(label, count, counts)}</VisuallyHidden>
     </>
   );
 }

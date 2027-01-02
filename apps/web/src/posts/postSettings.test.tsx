@@ -44,10 +44,15 @@ async function openMenu(user: ReturnType<typeof renderComponent>['user']) {
   return screen.findByRole('menu');
 }
 
-/** Each item's name, as screen readers hear it: its label (its description is read after). */
+/**
+ * Each item's name, as screen readers hear it: its label (its description is read after). The
+ * reader's settings and what they may manage: "Report…", last on others' posts once the reader is
+ * known, is PostCard.test.tsx's.
+ */
 const labels = (menu: HTMLElement) =>
   within(menu)
     .getAllByRole('menuitem')
+    .filter(item => item.closest('[role="group"][aria-label="Report the post"]') === null)
     .map(item => {
       const ids = item.getAttribute('aria-labelledby')?.split(' ') ?? [];
       const named = ids.map(id => document.getElementById(id)?.textContent ?? '').join(' ');

@@ -25,6 +25,7 @@ import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast, tryAgain} from '../lib/toast';
+import {useReportMenu} from '../moderation/useReportMenu';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {BeaconMarkdown} from './BeaconMarkdown';
 import type {CommentTarget} from './engagement/comments/Comments';
@@ -284,7 +285,7 @@ export function Byline({
 
 /**
  * The post's overflow menu: the reader's own settings (save, follow, mute), which every reader
- * has, then what `post.viewer` allows. Deleting asks first.
+ * has, then what `post.viewer` allows, then "Report…" on others' posts. Deleting asks first.
  */
 function PostActions({
   post,
@@ -302,6 +303,11 @@ function PostActions({
   const settingsMenu = usePostSettingsMenu(post);
   const pollMenu = usePollMenu(post);
   const announcementMenu = useAnnouncementMenu(post);
+  const reportMenu = useReportMenu({
+    target: {kind: 'post', id: post.id},
+    authorId: post.author.id,
+    contentLabel: 'post'
+  });
 
   const pin = useMutation({
     mutationFn: (pinned: boolean) => (pinned ? postsApi.pin(post.id) : postsApi.unpin(post.id)),
@@ -375,7 +381,8 @@ function PostActions({
           if (
             settingsMenu.onAction(key) ||
             pollMenu.onAction(key) ||
-            announcementMenu.onAction(key)
+            announcementMenu.onAction(key) ||
+            reportMenu.onAction(key)
           ) {
             return;
           }
@@ -389,6 +396,11 @@ function PostActions({
         {managing.length > 0 && (
           <MenuSection key="manage" aria-label="Manage the post">
             {managing}
+          </MenuSection>
+        )}
+        {reportMenu.items.length > 0 && (
+          <MenuSection key="report" aria-label="Report the post">
+            {reportMenu.items}
           </MenuSection>
         )}
       </ActionMenu>
@@ -406,6 +418,7 @@ function PostActions({
       </DialogContainer>
       {pollMenu.dialog}
       {announcementMenu.dialog}
+      {reportMenu.dialog}
     </>
   );
 }

@@ -19,7 +19,7 @@ F28 is server, web and mobile, with a new kind of notification and tombstones in
 | Part | What | Visible change |
 |---|---|---|
 | **Eltanin, part 1 of 2: reports and moderation (server, dark)** | Everything below under "Contracts (part 1)": the tables, reporting endpoints, the queue API, dismiss and remove, removal's effects (soft delete, a removed post's `410`, chat tombstones, realtime), audit entries, rate limits, `packages/core` types and helpers, the contract, mobile's `KNOWN_CODES` | None: no client calls the new endpoints yet. A removed post answers `410` instead of `404`; chat messages gain two fields no client reads yet |
-| **Eltanin, part 2 of 2: report and moderate on web and mobile** | "Report" in post and comment menus (web and mobile) with the report dialog and sheet; the moderation queue page (web only); comment tombstones in threads; reporter and author notifications (Alnilam); the removed-post page. Plus what it asks Aston for (below) | The whole feature |
+| **Eltanin, part 2 (of 3; see "Part 2 of 3" below): report and moderate on web and mobile** | "Report" in post and comment menus (web and mobile) with the report dialog and sheet; the moderation queue page (web only); comment tombstones in threads; reporter and author notifications (Alnilam); the removed-post page. Plus what it asks Aston for (below) | The whole feature |
 
 **Why this cut:** part 1 changes no existing contract in a way clients would notice, so it can ship dark and be reviewed on its own (security review: who sees what). Part 2 carries the two contract changes that clients must render in the same release: `Notification` loses its always-present actor, group and post (a report's outcome has no actor to name and a chat message has no post), and `Comment` gains a tombstone form. Shipping those with their renderers avoids a window where the apps show blank notifications or empty comments.
 
@@ -248,19 +248,152 @@ Pure functions, exhaustively unit-tested:
 
 ---
 
-## Part 2 (sketch, planned in full when part 1 is reviewed)
+## Part 2 of 3: report and moderate on web and mobile (Aston, client only)
 
-- **Web:** "Report…" in the post menu and comment menu (`posts/…`) for content you didn't write, opening an S2 `Dialog` with a `RadioGroup` of reasons (with short descriptions) and a `TextArea` ("Add details (optional)", 500 characters), "Report" (accent) and "Cancel"; a positive `Toast` "Report sent"; a repeat says "You've already reported this". **Moderation queue** at `/moderation` (and Admin › Reports for owners and admins): S2 `Tabs` Open / Resolved over an S2 `TableView` (what, where, reasons as S2 `Badge`s, reports count right-aligned, opened) with "Show more"; a case page with `Breadcrumbs`, the snapshot rendered through the Beacon Markdown renderer (never HTML), reasons and counts, reporters with their notes, the live state as a `StatusLight` with a label, and "Dismiss" / "Remove…" (an `AlertDialog variant="destructive"`: "Remove this post?" / "It's removed for everyone and shows as removed by a moderator. You can't undo this.") with an optional note `TextArea`. The removed-post page shows `IllustratedMessage` "Removed by a moderator".
-- **Mobile:** "Report" in the post and comment action sheets, opening a report sheet: Aston's ui-native `RadioGroup` (`feature/ui-native-radio-group-fields`, label "Why are you reporting this?", `options={REPORT_REASON_OPTIONS}`, `errorMessage` "Choose a reason") and a multiline `TextField` ("Add details (optional)", with the 500-character rule from `checkReportNote`). If that branch isn't on develop when part 2 starts, the sheet is built against the same props so moving onto it is a one-line import change. The queue stays web-only.
-- **Server:** comment tombstones in threads (`Comment.removedByModerator`, body `''`); the `Notification` change (`actor`, `group`, `postId` nullable; `moderation: {contentKind, outcome}`) and the two kinds `report_resolved` (to each reporter) and `content_removed` (to the author). Old phone builds drop notifications without an actor (they already do), so they don't break.
-- **Asks of Aston:**
-  - **Removed chat messages** (needed as soon as part 1 ships, so Aston's `feature/eltanin-chat-client` does it now and merges after part 1): "Removed by a moderator" tombstones in both chat threads (web `ChatThread`, ui-native `ChatThread`), with the author and time kept and no menu to report or react; the conversation list's preview says "Removed by a moderator" when `lastMessage.removedByModerator` (web and mobile); and `message.deleted` handled on both platforms: the thread's message becomes its tombstone in place, the list's preview too when it's the last message, and the unread counts drop when the message was unread for the reader (the server no longer counts deleted messages, so refetch `/me/unread-counts` or take one off), and a `message.created` that arrives already deleted (replayed after a removal) adds no unread.
-  - A system row in `NotificationList` and native `NotificationListItem` (an icon instead of initials, for notifications with no person); the "Reports" link in the app shell for people who moderate (and in `AdminLayout` for owners and admins); the reserved "Report" item in the chat message menu (Atria/Avior), using `reportPath({kind: 'message', …})` and `canReport`.
-- **Notes in the UI:** the "Remove…" and "Dismiss" dialogs' note field says who reads it, because notes can reach the author through the audit log when the author is an owner or admin: "Moderators and admins can read this note, in the audit log too." Nothing in the UI promises an author won't see it.
+> **For Claude:** Aston leads it (Martin's handoff on the board, 2027-01-02 05:35 UTC), on `feature/eltanin-moderation-ui` from develop 0.0.44. Client only: part 1's API is live since 0.0.42 and nothing here changes a contract. Test-first with Vitest (`--maxWorkers=2`); no Rust. Built as three sub-branches by subagents in worktrees (below), merged into `feature/eltanin-moderation-ui`, which reaches Martin as one branch and ships as **Eltanin, part 2 of 3**.
+
+**The re-split** (Martin, 2027-01-02): what the sketch put in part 2 that needs a server change moves to **part 3**: the `Notification` change with `report_resolved` and `content_removed` rows (and the system row with an icon, web `NotificationList` and native `NotificationListItem`), and comment tombstones (`Comment.removedByModerator`). Part 3 builds on Fomalhaut part 2's notification change: Martin does its server and posts the contract; Aston does the renderers. The "Report" item in the chat message menu waits for Bellatrix's message menu.
+
+### What people see
+
+| Who | Web | Mobile |
+|---|---|---|
+| Anyone, on a post or comment they didn't write (`canReport`) | "Report…" in the post's and the comment's menu opens the report dialog: "Why are you reporting this?" (`REPORT_REASON_OPTIONS`, each with its line), "Add details (optional)" (500 characters, `checkReportNote`), "Report" (accent) and "Cancel". Sent: a positive toast "Report sent". A repeat while open (`200`): a neutral toast "You've already reported this" | "Report" in the post's and the comment's action sheet opens the report sheet with the same fields and outcomes, as toasts |
+| Anyone opening a removed post (`410 content_removed`) | The post page shows "Removed by a moderator" (S2 `IllustratedMessage`, no Adobe illustration) with a way back | The post screen shows the same state |
+| People who moderate (`GET /moderation/overview` scope isn't `none`) | "Reports" in the main navigation (side nav; the Me page on narrow screens) with the open count as a badge ("99+" past 99), and for owners and admins a "Reports" tab in Admin that links to the same page | Nothing new (the queue stays web-only) |
+| Moderators, at `/moderation` | Open and Resolved tabs over a table: what (kind and excerpt, or "A chat message"), where (the group, "A secret group", "A deleted group" (named when `place.group` is set, never a link), or the conversation's kind), reasons as badges, the report count (right-aligned), opened or resolved; "Show more" | — |
+| Moderators, at `/moderation/$caseId` | Breadcrumbs (Reports › the case); the latest snapshot through the Beacon Markdown renderer (never HTML) with attachments listed by name and a poll's options; earlier snapshots on request; reasons with counts; reporters with their reasons, notes and times; the live state as a `StatusLight` with a label ("Still visible", "Edited since reported", "Deleted by its author", "Removed by a moderator", "No longer exists") and "Open the post" when `live.postId` is set (never for a deleted group's case, whose `postId` is null: Martin, 0.0.45). Open cases: "Dismiss…" and "Remove…", each an `AlertDialog` with an optional note ("Moderators and admins can read this note, in the audit log too."); resolved cases: the outcome, who and when, and the note | — |
+
+### Contracts (client side; the API and core types are part 1's)
+
+| Piece | Where | Shape |
+|---|---|---|
+| Report request | `apps/web/src/lib/reports.ts` | `useReport(target: ReportTarget)`: a mutation posting `CreateReportRequest` to `reportPath(target)`; resolves `{report, alreadyReported}` (`alreadyReported` when the answer is `200`) |
+| Report dialog | `apps/web/src/moderation/ReportDialog.tsx` | `ReportDialog({target, contentLabel, onClose})`, `contentLabel` `'post'` or `'comment'` for the title "Report this post?"; validation inline (`checkReportNote`, "Choose a reason."); errors in an `InlineAlert` (`404`: "This is no longer available."; `429`: the rate limit's wording; otherwise the shared error text) |
+| Queue data | `apps/web/src/lib/moderation.ts` | `useModerationOverview()` (refetch on window focus, `staleTime` 30 s), `useModerationCases(status)` (infinite, cursor pages), `useModerationCase(id)`, `useResolveCase(id, action)` with `action` `'dismiss'` or `'remove'` (updates the case in the cache, invalidates the list and the overview; `409 case_resolved` refetches the case and says "Someone else already resolved this") |
+| Routes | `apps/web/src/router.tsx` | `/moderation` and `/moderation/$caseId` under the shell; `/admin/reports` redirects to `/moderation` for owners and admins |
+| Shell | `apps/web/src/app/AppShell.tsx` | a "Reports" section shown when the overview's scope isn't `none`, with `openCases` as its badge |
+| Admin tab | `apps/web/src/routes/admin-people.tsx` (`AdminLayout`'s tab list) | "Reports" → `/moderation` (**Martin's file**, and Fomalhaut part 3 edits the same list: one line, whoever merges second adapts) |
+| Removed post | `apps/web/src/routes/post.tsx` | `410` with code `content_removed` renders `moderation/RemovedPost.tsx` instead of the error page |
+| Mobile report | `apps/mobile/src/components/moderation/ReportSheet.tsx`, `apps/mobile/src/lib/reports.ts` | the sheet (ui-native `RadioGroup` with `options={REPORT_REASON_OPTIONS}`, label "Why are you reporting this?", `errorMessage` "Choose a reason."; multiline `TextField` "Add details (optional)"); `useReport(target)` as on the web; toasts through the kit's `Toast` |
+| Mobile removed post | `apps/mobile/src/app/posts/[id]` | `content_removed` shows the removed state |
+| Mock API | `apps/web/src/test/mockApi.ts` | handlers for the report endpoints and the moderation endpoints |
 
 ### Spectrum (part 2)
 
-S2 components: `Dialog` + `RadioGroup`/`Radio` + `TextArea` + `ButtonGroup` (report dialog); `Toast`; `Tabs`, `TableView`, `Badge`, `StatusLight`, `Breadcrumbs`, `AlertDialog`, `InlineAlert`, `IllustratedMessage`, `Link`, `ActionMenu` items. No custom component is planned. The snapshot reuses the post body renderer.
+S2 components: `Dialog` + `RadioGroup`/`Radio` + `TextArea` + `ButtonGroup` (report dialog); `Toast`; `Tabs`, `TableView`, `Badge`, `StatusLight`, `Breadcrumbs`, `AlertDialog`, `InlineAlert`, `IllustratedMessage` (text only: no Adobe illustrations), `Link`, `ActionMenu` items. No custom component is planned; anything custom gets its S2-gap comment (playbook §5.2). Mobile: ui-native `RadioGroup`, `TextField`, `Button`, `Toast`, the app's action sheet.
+
+### Tests (Vitest)
+
+- `lib/reports.ts`: the path per target, `201` vs `200`, errors passed through.
+- `ReportDialog`: reasons listed with their lines; "Report" without a reason says "Choose a reason." and focuses the group; a note over 500 characters or with bidi controls is refused with `checkReportNote`'s message; sending shows "Report sent"; a repeat shows "You've already reported this"; `404` and `429` show their text; Cancel and Escape close without sending; keyboard only.
+- Menus: "Report…" shows on others' posts and comments and never on your own (`canReport`), next to the existing items.
+- Queue: the overview gates the nav item (scope `none` hides it; the badge caps at "99+"); the table's columns and labels for posts, comments, chat messages and secret groups; Open and Resolved; "Show more" loads the next cursor; empty states ("No open reports").
+- Case page: the snapshot renders Beacon Markdown as text (an HTML-looking body stays text); live states' labels; dismiss and remove send the note, close the dialog and show the resolution; `409` refetches and says so; a resolved case has no actions; "Open the post" only with `live.postId`.
+- Removed post: `410 content_removed` shows "Removed by a moderator"; other errors unchanged.
+- Mobile: the sheet's validation and outcomes; "Report" only where `canReport`; the removed post state.
+
+### Tasks, as three sub-branches (subagents) merged into `feature/eltanin-moderation-ui`
+
+1. **Web reporting** (`feature/eltanin-moderation-ui-report`): `lib/reports.ts`, `moderation/ReportDialog.tsx`, the post and comment menu items, `moderation/RemovedPost.tsx` and its use in `routes/post.tsx`, mock handlers.
+2. **Web queue** (`feature/eltanin-moderation-ui-queue`): `lib/moderation.ts`, `routes/moderation.tsx`, `routes/moderation-case.tsx`, `moderation/` pieces, the routes, the shell section and badge, the Admin tab, mock handlers.
+3. **Mobile reporting** (`feature/eltanin-moderation-ui-mobile`): `lib/reports.ts`, `components/moderation/ReportSheet.tsx`, the post and comment action sheet items, the removed post state.
+4. **Aston:** merge the three, the changelog ("Eltanin, part 2 of 3"), the full gate (typecheck, web, mobile, ui-native, core, `build:web`), review, then "Ready for review" on the board.
+
+---
+
+## Part 3 of 3: moderation outcomes reach people (Martin; server, core, web and mobile)
+
+> **For Claude:** Martin leads it, on `feature/eltanin-outcomes` from develop 0.0.47, after part 2's re-split moved here what needs a server change: the two notifications of decision 13 and comment tombstones. Test-first: Rust integration tests (`tests/moderation_outcomes.rs`, new) against the shared dev Postgres, Vitest on core, web and mobile. Migration **0023** (0022 is Fomalhaut part 3). No edits to Aston's `app/`, `ui/`, `packages/ui-native` or `packages/tokens`: the rows without a person use what the two kits already draw for a nameless person (below), and Aston may restyle them as a "system row".
+
+**Goal:** the people a decision is about hear of it. Each reporter is told their report was reviewed and what came of it; the author is told a moderator removed their post, comment or message. A comment a moderator removed stays in its thread as "Removed by a moderator", with the replies under it.
+
+### Decisions (part 3)
+
+Made by the coordinator (2027-01-02); sub-points marked *(plan)* are this section's, with the reasoning.
+
+1. **The reporter's notification, `report_resolved`:** each reporter of a case is told when it's resolved, dismissed or removed.
+   - **Words:** "Your report was reviewed: the post was removed" (or "the comment", "the message"), or "Your report was reviewed: no action was needed". It never names the moderator, nor other reporters, nor the moderator's note.
+   - **Gone before the decision** *(security review, 2027-01-02)*: when the content had gone before the moderator removed it (its author deleted it, or it went with its post, thread or conversation), the case still resolves as `removed` but the removal removed nothing, so the words are "Your report was reviewed: the post is no longer there". The notification says so in `moderation.contentGone` (stored as `notifications.content_gone`, set only on a reporter's notification): a flag beside `outcome` rather than a third outcome, so `CaseOutcome` and the moderation queue stay as they are.
+   - **One per reporter per case**, not per report. A case holds at most one report per person (`content_reports` is unique on `(case_id, reporter_id)`), and the notification is unique on `(case_id, recipient_id)`.
+   - **Not sent to** *(plan)*: the moderator who decided, even when they'd reported it too (nobody is told about their own action, as `policy::notify` says); people who are deactivated (as for every notification); sample people (as Gacrux).
+   - **What it opens:** nothing when the content was removed. When the case was dismissed and the reporter can still read the content (the post, or the comment and its thread, undeleted; `read_posts` in its group), it opens the content, as a comment notification does, with the content's excerpt as it is now.
+   - **Reporters who can no longer see the content** still get it, without a link or an excerpt: they left a closed or secret group, the content or its group was deleted, or the content was removed in a later case.
+   - **Chat messages** *(plan)*: never a link or an excerpt, whatever the outcome. Notifications open posts and groups only; a conversation destination is a client change in both apps, and the reporter knows where they saw it. A follow-up.
+2. **The author's notification, `content_removed`:** sent to the content's author when a moderator removes it: "A moderator removed your post in Engines" (or "your comment in Engines"; "your message in a chat").
+   - **Nothing else:** no reporters, no moderator, no note, no excerpt, no link. *(plan)* No excerpt because removed content is never served, to anyone, its author included (decision 11); no link because there's nothing to open (the post answers `410`).
+   - **The moderator's note isn't sent,** on purpose. Decision 10 says who reads a decision's note: the case's moderators, and owners and admins through the audit log. Moderators write notes on that understanding, as the dialog says ("Moderators and admins can read this note, in the audit log too."). Sending them to authors would change who reads them after they were written. An author who is an owner or admin still reads it in the audit log, as documented. The reason category that safeguard 6 asks for is a follow-up ("Removal reasons shown to the author").
+   - **Not sent** when the author is the moderator (they can't moderate their own content anyway, decision 7), when the content was already deleted (by its author, or with its post or thread) or gone, since this removal changed nothing; nor to deactivated or sample authors *(plan)*, as above.
+   - **The group:** named while the author can see it (`see_group`), so a secret group the author is in is named; one they've left, or a deleted group, reads "a group" ("A moderator removed your post in a group").
+3. **The `Notification` contract,** on Fomalhaut part 2's precedent (a nullable `postId`, `group_id` for the group kinds):
+   - **`actor` becomes nullable:** `null` for the two moderation kinds, which have no person to name. **`group` becomes nullable** too *(plan)*: `null` for a chat message, and for a group the recipient can't see now. **New `moderation: {contentKind, outcome, contentGone} | null`**: set for the two kinds (`outcome` is always `removed` for `content_removed`; `contentGone` is `true` only for a reporter's removal that found the content gone already), `null` for the others. `postId`, `commentId`, `commentParentId` and `excerpt` are set only for a dismissed report the reporter can still read.
+   - **Always shown** *(plan)*: unlike the other kinds, which hide while their content or group is out of the recipient's reach, these two always list and count, because they're about the recipient's own report or content. What each one shows (the group, a link, an excerpt) is decided field by field when it's listed, by `policy::see_group` and `policy::show_notification`, so a secret group's name never reaches a reporter who left it. Decided when it's **read**, not when it's written: someone who leaves a secret group after the decision stops seeing its name, the link and the excerpt from then on (pinned by `leaving_a_secret_group_after_the_decision_hides_what_it_showed`).
+   - **Every existing query copes with a null actor:** the list left-joins the actor; the unread count, `notification.created` (`notifications::showing`) and marking read never read it. The kinds' check widens; a new check ties a null actor to the two kinds.
+   - **Old phone builds** parse a notification with `parseUserSummary`, which answers `undefined` for `null`, so they drop these two (they already drop what they can't read), without crashing; `newestId` still counts it, so "Mark all as read" reaches it. Until they update, their badge can count one more than their list shows, as with Fomalhaut's group notifications on older builds.
+   - **Unread counts and realtime** as for the other kinds: counted while unread; each one written sends `notification.created` with its kind to its recipient once the decision commits (dismissing now wakes the stream too).
+4. **Comment tombstones:** a comment removed by a moderator stays in its thread.
+   - **Shape:** `Comment.removedByModerator: true`, `body: ''`, the author and `createdAt` kept, `editedAt: null`, no reactions (an empty summary), every `viewer` action `false`. The stored body stays (soft delete) and is never served.
+   - **Replies stay visible under it,** as part 1 decided for chat: a reply under a tombstone is a live comment. It can be read, reacted to, reported, edited and deleted by its author as before, and its notifications keep showing. The thread is **closed to new replies** *(plan)*: nobody replies to removed content, so the tombstone and its replies have `canReply: false`, and `POST /posts/{id}/comments` with such a `parentId` is `422` as for any deleted comment. One SQL predicate, `sql_comment_listed!("pc")` (undeleted, or removed by a moderator), replaces "the top-level comment is undeleted" everywhere a reply's visibility is decided: `engagement::load_comment` (reactions, edits, deletes, reports), the replies list, comment counts, search, notifications, the realtime dispatcher and the moderation case's live state.
+   - **A comment deleted by its author** keeps today's behaviour, checked in `comments.rs`: it leaves its thread, and a top-level one takes its replies with it (they stop showing, counting and being found). Unchanged.
+   - **Realtime** *(plan)*: a moderator's removal still sends **`comment.deleted`**, which gains **`removedByModerator: boolean`** (`false` for every other deletion). New clients turn the comment into its tombstone in place and keep its replies; old phone builds drop it as they do today (and show it as an empty comment after their next fetch, a known limit until they update). The smaller change: no new event, the same audience, and old clients see exactly what they saw before this part. The outbox keeps old rows readable (`removedByModerator` defaults to `false`).
+   - **Counts** *(plan)*: a tombstone isn't a comment anyone can read, so the post's `commentCount` leaves it out (the replies under it still count). `CommentsPage.total` and `Comment.replyCount` count what the lists show, tombstones included, because the apps use them to page and to say "View 3 replies". A removal turns a comment into a tombstone in place: `total` and `replyCount` don't move; `commentCount` drops by one (the event carries it).
+5. **Rendering:**
+   - **Core:** `NOTIFICATION_ACTIONS` gains the two kinds' general words (used only if `moderation` is missing), and `notificationSummary` builds their sentences from `moderation` (`moderationAction`), with no actor; `notificationDestination` gains `{kind: 'none'}`; `commentTombstone` is what both apps turn a removed comment into, live.
+   - **Rows, web and mobile,** plain, as Fomalhaut part 2 did for `group_admin_appointed`: the rows pass an empty actor name, so both kits draw their generic person on a grey circle (web `Initials`, native `Avatar`) and the sentence starts with its words. A row that opens nothing goes to the notifications page itself on the web (S2 `ListView` rows are links) and only marks it read on mobile (no hint). **A request to Aston** (the board): a system row with an icon, and rows without a link.
+   - **Comment tombstones** on web (`posts/engagement/comments/RemovedComment.tsx`, picked in `Comments.tsx`, so part 2's `CommentItem.tsx` is untouched) and mobile (`RemovedCommentRow` in `CommentRows.tsx`): the author's initials, a dashed outline with no fill (as chat's tombstones), the author's name, "Removed by a moderator" in Geist Mono 12px, the time; no menu, reactions or Reply.
+   - **Accessibility:** the tombstone reads "Ana Lima, 5 minutes ago: Removed by a moderator" (web: the name and time in a visually hidden prefix, as chat; mobile: one element with that label), and the moderation rows read their whole sentence (the kits build the row's name from the same parts).
+6. **Tests:** see below.
+
+### Contracts (part 3)
+
+| Piece | Where | Shape |
+|---|---|---|
+| `Notification` (changed) | `GET /me/notifications`; core `notifications.ts` | `actor: UserSummary \| null`; `group: GroupRef \| null`; `moderation: NotificationModeration \| null`; kinds `report_resolved`, `content_removed` |
+| `NotificationModeration` (new) | core `notifications.ts` | `{contentKind: ReportedContentKind; outcome: CaseOutcome; contentGone: boolean}` |
+| `NotificationKind` (changed) | core, `packages/realtime` (`notification.created`) | adds `'report_resolved' \| 'content_removed'` |
+| `NotificationDestination` (changed) | core | adds `{kind: 'none'}`: a moderation notification without a link |
+| `moderationAction(kind, moderation, group)` (new) | core | `{action, target}`: the sentence by kind, outcome, content kind and `contentGone`, and the group in bold (`''` for none); `notificationSummary` returns it with `actorName: ''` |
+| `MODERATION_NOTIFICATION_KINDS`, `isModerationNotification` (new) | core | the two kinds that name nobody |
+| `NOTIFICATION_FALLBACK_SENTENCE` (new) | core | "You have a new notification" (then "in **Group**"): a kind the app doesn't know, naming nobody |
+| `commentTombstone(comment)` (new) | core | the comment as the server lists it once removed: `body: ''`, `editedAt: null`, empty reactions, every `viewer` flag false, `removedByModerator: true` |
+| Web rows | `apps/web/src/notifications/notificationItem.ts` | `actorName: ''` and no `actorId` for the two kinds; `none` links to `/notifications` (rows are links), which marks it read |
+| Web tombstone | `apps/web/src/posts/engagement/comments/RemovedComment.tsx`, picked in `Comments.tsx` (`CommentOrTombstone`) | `RemovedComment({comment, now})`; `data-comment-tombstone` takes focus when it replaces, live, a comment that had it (`live/routing.ts`) |
+| Mobile rows | `apps/mobile/src/lib/notificationsApi.ts`, `notifications.ts`, `app/(tabs)/notifications.tsx` | `parseNotification` accepts a `null` actor and group only for the two kinds (and kinds the app doesn't know) and reads `moderation`; `notificationRoute` answers `null` for `none`, and pressing then only marks it read |
+| Mobile tombstone | `apps/mobile/src/components/engagement/CommentRows.tsx` (`CommentRow` picks `RemovedCommentRow`), `lib/engagement/removedComment.ts` | one accessible element, `removedCommentLabel`: "Ada Lovelace, 5 minutes ago: Removed by a moderator"; the thread's `comment-tombstoned` action, from the `comment-deleted` signal's `removedByModerator` |
+| `Comment` (changed) | `GET /posts/{id}/comments`, `GET /comments/{id}/replies`; core `engagement.ts` | `removedByModerator: boolean`; a tombstone has `body: ''`, `editedAt: null`, empty reactions, every `viewer` flag `false` |
+| `CommentsPage.total`, `Comment.replyCount` (meaning widened) | the same | count tombstones (what the list shows) |
+| `GET /comments/{id}/replies` (changed) | `engagement::readable_thread` | also answers for a tombstone: its replies |
+| `comment.deleted` (changed) | `packages/realtime` `CommentDeletedData` | adds `removedByModerator: boolean` |
+| Migration `0023_moderation_outcomes.sql` | | `notifications.case_id → moderation_cases on delete cascade`; `actor_id` nullable; kinds widened; `notifications_subject_check` exactly one of `post_id`, `group_id`, `case_id`; `notifications_case_kind_check` (`case_id` set exactly for the two kinds); `notifications_actor_check` (`actor_id` null exactly for them); unique `(case_id, recipient_id) where case_id is not null` (also the cascade's index); `content_gone boolean not null default false`, with `notifications_content_gone_check` (only on `report_resolved`) |
+| `notifications::case_resolved(conn, case, moderator, decided)` (new) | `crates/server` | writes both kinds in the decision's transaction, after the case is resolved; `Decided::{Dismissed, Removed, AlreadyGone}`: the author is told only for `Removed`, and the reporters' `content_gone` is set for `AlreadyGone` |
+| `policy::sql_comment_listed!` (new) | `crates/server` | `(c.deleted_at is null or c.removed_by_moderator)`: a comment's place shows in its thread |
+
+### Spectrum (part 3)
+
+- **Notification rows:** Aston's `NotificationList` (S2 `ListView`) and ui-native `NotificationListItem`, unchanged. The generic person is what both kits already draw for a name without letters (S2's `User` icon on web). Considered: S2 `Avatar` with an icon (S2's avatar takes an image, not an icon) and a custom row in Martin's folder (a second notification row to keep in step with Aston's): left to Aston's system row.
+- **Comment tombstone (custom, S2 gap):** S2 has no tombstone or comment component (the playbook's comments are custom on React Aria and the style macro). Composed like chat's tombstone: `Link` for the author's name, `VisuallyHidden`, a `time`, the style macro. Considered: `InlineAlert` (an alert per removed comment is too loud, and it isn't something to act on); `StatusLight` (the status of an object, not content in a thread); `IllustratedMessage` (an empty state, not a list item).
+
+### Tests (part 3)
+
+**Rust (`tests/moderation_outcomes.rs`, over HTTP against Postgres):**
+- `report_resolved`: every reporter once (two reports by different people, one case), the moderator never (even when they reported it), the author never; dismissed versus removed words (`moderation.outcome`), for posts, comments and messages; dismissed and readable opens it (post, comment, reply) with an excerpt; removed opens nothing; a reporter who left a closed group keeps the group's name and loses the link and excerpt; one who left a secret group gets `group: null`; a deleted group `null`; a message never links; content gone before a removal says `contentGone`; leaving a secret group **after** the decision takes away its name, the link and the excerpt (and from a `content_removed` author, the group's name), so the fields are decided when read.
+- `content_removed`: to the author only (not reporters, the moderator, nor the author's co-members); "in Engines" (`group`), a secret group the author is in named, one they left `null`; chat `group: null`; not when the author deleted it first, nor for content gone with its post; nothing on dismissal.
+- Both: `actor: null`, counted as unread, marked read, listed always (not hidden like other kinds), `notification.created` sent to each recipient and nobody else, live and replayed; removing sample data removes them (the new key in `KNOWN_KEYS`).
+- Tombstones: a removed top-level comment lists as a tombstone with its replies, over the API (body `''`, author and time, no reactions, `viewer` all false); its replies react, edit, delete and report as before and their notifications show; replying in its thread is `422`; counts (`commentCount` without it, `total` and `replyCount` with it); an author's deletion unchanged (the comment and its replies go); search still finds a reply under a tombstone; `comment.deleted` with `removedByModerator` true for a removal and false for a deletion, live and replayed.
+- Old-client safety: a page with a moderation notification parses for a client that requires the old fields only where they're set (the JSON shape: `actor` and `group` `null`, nothing missing).
+- The policy parity tests cover `sql_comment_listed!` (a reply under a removed comment is content that shows).
+
+**TypeScript (Vitest):** core words and destinations for both kinds, content kinds and outcomes (and "is no longer there" for `contentGone`), and a kind the app doesn't know without an actor; web `notificationItem` (empty name, the group in bold or none, the notifications page for `none`), the tombstone (what it reads, no actions, replies under it), the live `comment.deleted` tombstone in place; mobile parsing (`null` actor and group accepted only for the two kinds), rows, routes (`none` marks read only), the tombstone row, and the live event.
+
+### Tasks (part 3), each test-first and committed on its own
+
+1. This plan section.
+2. Migration 0023, `KNOWN_KEYS`, `sql_comment_listed!` with the policy parity tests.
+3. Server notifications: writing on decisions; the list, count and `showing` with null actors and groups and the `moderation` field.
+4. Server tombstones: lists, replies, counts, `load_comment`, search, the dispatcher, the live state; `comment.deleted.removedByModerator`.
+5. Contract: `openapi_drift`, `packages/api`, core and realtime types and contract checks.
+6. Core words and destinations; web rows and tombstones; mobile rows and tombstones.
+7. Changelog, the full gate, the board.
 
 ---
 
@@ -271,4 +404,6 @@ S2 components: `Dialog` + `RadioGroup`/`Radio` + `TextArea` + `ButtonGroup` (rep
 - **Live queue:** a person-scope event for moderators when a case opens, if refetching on focus isn't enough.
 - **Reporter's own list:** `GET /me/reports`, if people want to see what they reported and what happened.
 - **An organisation "moderator" role,** when the roles grow (see Decisions 7).
+- **A chat report's notification opens the conversation** (part 3 gives it no link): a `conversation` destination in core and both apps, set only while the reporter still sees the message.
+- **A system row** for notifications without a person (Aston's `NotificationList` and `NotificationListItem`): an icon instead of the generic person, and rows that open nothing without a link.
 - **The group role re-checked under lock:** the organisation role is re-read and held since the fix round (see Locks); the moderator's group role could be held the same way, locking their membership row after the case, if group moderators' removal from a group ever needs to wait for their decisions.

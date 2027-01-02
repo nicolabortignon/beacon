@@ -20,6 +20,7 @@ const comment = (id: string): Comment => ({
   editedAt: null,
   replyCount: 0,
   reactions: noReactionsFixture(),
+  removedByModerator: false,
   viewer: { canEdit: false, canDelete: false, canReply: true, canReact: true },
 });
 

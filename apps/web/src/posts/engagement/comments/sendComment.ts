@@ -75,7 +75,8 @@ async function send(
     editedAt: null,
     replyCount: 0,
     reactions: noReactions(),
-    viewer: {canEdit: false, canDelete: false, canReply: false, canReact: false}
+    viewer: {canEdit: false, canDelete: false, canReply: false, canReact: false},
+    removedByModerator: false
   };
   // Refreshes already on their way would bring the lists back without it.
   const filters = commentFilters({postId, parentId});
