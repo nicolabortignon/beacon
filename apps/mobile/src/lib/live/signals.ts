@@ -100,7 +100,6 @@ export interface PostHolders {
 
 export function createPostHolders(): PostHolders {
   const holders = new Set<(postId: string) => HeldPost | undefined>();
-  const copies = (postId: string) => [...holders].flatMap((find) => find(postId) ?? []);
   return {
     hold(find) {
       // Wrapped, so the same function registered twice is let go of once each.
@@ -111,7 +110,7 @@ export function createPostHolders(): PostHolders {
       };
     },
     isHeld: (postId) => [...holders].some((find) => find(postId) !== undefined),
-    isHeldSeeingWho: (postId) => copies(postId).some((post) => post.viewer.canSeeSeenBy),
+    isHeldSeeingWho: (postId) => [...holders].some((find) => find(postId)?.viewer.canSeeSeenBy === true),
   };
 }
 
