@@ -340,6 +340,25 @@ describe('useDraftAttachments', () => {
     expect(current().inputs()).toEqual([{id: fileFixture(1).id}]);
   });
 
+  it('gives each item a key that no other page makes, as another tab or a reload would', async () => {
+    // Image nodes carry the key in Lexical's clipboard, so an image copied in one composer and
+    // pasted into another must find none of that one's attachments. A fresh copy of the module is
+    // a page of its own.
+    vi.resetModules();
+    const other = await import('./useDraftAttachments');
+    const {items, current} = setUp([imageFixture(1)]);
+    const theirs = renderHook(() =>
+      other.useDraftAttachments({initial: [imageFixture(1)], announce: vi.fn()})
+    );
+
+    act(() => void current().add([localFile('beach.jpg', 'image/jpeg')]));
+    act(() => void theirs.result.current.add([localFile('beach.jpg', 'image/jpeg')]));
+
+    const mine = items().map(item => item.key);
+    const keys = new Set([...mine, ...theirs.result.current.items.map(item => item.key)]);
+    expect(keys.size).toBe(4);
+  });
+
   it('starts from a post’s attachments when editing, and tells when they change', async () => {
     const existing = [imageFixture(1, {altText: 'The canal'}), fileFixture(2)];
     const {api, items, settle, current} = setUp(existing);

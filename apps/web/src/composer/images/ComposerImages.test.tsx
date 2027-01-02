@@ -1,5 +1,5 @@
 import type {Post} from '@beacon/core';
-import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, renderHook, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {lastAnnouncement} from '../../test/announcements';
 import {design, groupRefOf, owner, postFixture, summaryOf} from '../../test/fixtures';
@@ -348,6 +348,49 @@ describe('images in a new post’s text', () => {
     await user.click(screen.getByRole('button', {name: 'Post'}));
     await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
     expect(api.calls(CREATE)[0]?.body).toEqual({body: 'Before'});
+  });
+
+  it('shows an image copied from a composer on another page as removed, and doesn’t post it', async () => {
+    const photo = localFile('office.png', 'image/png');
+    const {api, user, box} = await insertAfterText([photo]);
+    answerUploads([photo]);
+    await waitFor(() => expect(xhr.pending()).toHaveLength(0));
+    // What Lexical copies from a composer in another tab: its first image, by its draft key.
+    vi.resetModules();
+    const other = await import('../attachments/useDraftAttachments');
+    const theirs = renderHook(() => other.useDraftAttachments({announce: vi.fn()}));
+    act(() => void theirs.result.current.add([localFile('theirs.png', 'image/png')]));
+    const copied = JSON.stringify({
+      namespace: 'beacon-composer',
+      nodes: [
+        {
+          type: 'beacon-image',
+          version: 1,
+          draftKey: theirs.result.current.items[0]!.key,
+          attachmentId: '',
+          alt: 'Theirs'
+        }
+      ]
+    });
+
+    fireEvent.paste(box, {
+      clipboardData: {
+        types: ['application/x-lexical-editor'],
+        files: [],
+        getData: (type: string) => (type === 'application/x-lexical-editor' ? copied : '')
+      }
+    });
+
+    const pasted = await screen.findByRole('group', {name: 'Image: Theirs'});
+    expect(
+      within(pasted).getByText('This image was removed from the post, so it won’t be posted here.')
+    ).toBeDefined();
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    expect(api.calls(CREATE)[0]?.body).toMatchObject({
+      attachments: [{id: idOf(photo), altText: ''}]
+    });
+    expect((api.calls(CREATE)[0]?.body as {body: string}).body).not.toContain('Theirs');
   });
 
   it('moves an image the server finds isn’t one to the attachments, as a file', async () => {

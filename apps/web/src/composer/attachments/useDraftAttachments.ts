@@ -25,7 +25,7 @@ export type DraftStatus = 'uploading' | 'uploaded' | 'failed';
 
 /** A file in the composer: on its way to the server, there, or refused. */
 export interface DraftAttachment {
-  /** Stable for the item's life in the composer. */
+  /** Stable for the item's life in the composer, and made by no other page (see newKey). */
   key: string;
   /** From the file's type until the server answers, then the server's. */
   kind: AttachmentKind;
@@ -83,8 +83,16 @@ export interface DraftAttachments {
   attachments: () => Attachment[];
 }
 
-let lastKey = 0;
-const newKey = () => `attachment-${++lastKey}`;
+/**
+ * A key no other composer, tab or page load makes: image nodes carry theirs in Lexical's clipboard
+ * (ImageNode), so an image copied in one composer and pasted into another finds none of that one's
+ * attachments, and shows as removed. 32 random hex digits (not `crypto.randomUUID`, which browsers
+ * only offer on HTTPS pages, and a Beacon server may be reached over plain HTTP).
+ */
+function newKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return `attachment-${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
+}
 
 /** A description as the server keeps it: one line, trimmed. */
 export function cleanAltText(altText: string): string {
