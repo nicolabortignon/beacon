@@ -557,6 +557,13 @@ async fn a_reply_quotes_only_a_visible_message_of_its_conversation_that_stays(db
     let chat = app.group_chat(&ada, &[&bo], None).await;
     let elsewhere = app.group_chat(&ada, &[&bo, &cy], None).await;
     let before_cy = app.say(&ada, &chat, "Before Cy").await;
+    let deleted_before_cy = app.say(&ada, &chat, "Deleted before Cy").await;
+    assert_eq!(
+        app.send(delete(&ada, &chat, &deleted_before_cy))
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
     add_members(&app, &ada, &chat, &[&cy]).await;
     let other_conversation = app.say(&ada, &elsewhere, "Over here").await;
     let gone = app.say(&ada, &chat, "Soon gone").await;
@@ -585,7 +592,7 @@ async fn a_reply_quotes_only_a_visible_message_of_its_conversation_that_stays(db
         // Nothing about a deleted message outside the sender's history either.
         (
             &cy,
-            json!(before_cy["id"]),
+            json!(deleted_before_cy["id"]),
             "Choose a message of this conversation.",
         ),
     ];
