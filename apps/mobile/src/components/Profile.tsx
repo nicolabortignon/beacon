@@ -1,13 +1,14 @@
 // A person's profile, shared by the Me tab and the People directory.
 
 import type { User } from '@beacon/core';
-import { Avatar, Badge, ListGroup, Text, useTheme } from '@beacon/ui-native';
+import { Badge, ListGroup, Text, useTheme } from '@beacon/ui-native';
 import { Linking, Pressable, View } from 'react-native';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { jobLine, profileFacts, roleLabel, type ProfileFact } from '@/lib/profile';
 
-type HeaderUser = Pick<User, 'id' | 'displayName' | 'jobTitle' | 'department' | 'orgRole' | 'status'>;
+type HeaderUser = Pick<User, 'id' | 'displayName' | 'jobTitle' | 'department' | 'orgRole' | 'status' | 'photo'>;
 
-/** Avatar, name, job and role, centred. */
+/** Photo (or initials), name, job and role, centred. */
 export function ProfileHeader({ user }: { user: HeaderUser }) {
   const { spacing } = useTheme();
   const job = jobLine(user);
@@ -15,7 +16,7 @@ export function ProfileHeader({ user }: { user: HeaderUser }) {
   const deactivated = user.status === 'deactivated';
   return (
     <View style={{ alignItems: 'center', gap: spacing[200] }}>
-      <Avatar name={user.displayName} id={user.id} size={88} />
+      <PersonAvatar person={user} size={88} />
       <View style={{ alignItems: 'center', gap: spacing[75] }}>
         <Text variant="headingSm" style={{ textAlign: 'center' }}>
           {user.displayName}

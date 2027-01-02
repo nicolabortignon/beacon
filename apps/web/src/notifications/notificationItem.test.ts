@@ -2,6 +2,7 @@ import type {NotificationKind} from '@beacon/core';
 import {describe, expect, it} from 'vitest';
 import {commentId} from '../test/engagementFixtures';
 import {postId} from '../test/fixtures';
+import {personPhoto, withPhoto} from '../test/mockApi';
 import {notificationFixture} from '../test/notificationFixtures';
 import {notificationItem} from './notificationItem';
 
@@ -65,13 +66,16 @@ describe('notificationItem', () => {
     expect(item.href).toBe(`/posts/${postId(1)}`);
   });
 
-  it('carries the actor’s account ID, so their initials have their own colour', () => {
+  it('carries the actor’s account ID, so their initials have their own colour, and their photo', () => {
     const notification = notificationFixture(1);
+    const withActorPhoto = notificationFixture(2, {actor: withPhoto(notification.actor!, 5)});
 
     expect(notificationItem(notification)).toMatchObject({
       actorName: notification.actor?.displayName,
-      actorId: notification.actor?.id
+      actorId: notification.actor?.id,
+      actorPhoto: null
     });
+    expect(notificationItem(withActorPhoto).actorPhoto).toEqual(personPhoto(5));
   });
 
   it('keeps the excerpt, the time and whether it’s been read', () => {

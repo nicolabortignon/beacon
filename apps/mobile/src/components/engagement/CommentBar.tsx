@@ -5,11 +5,12 @@
 // sent before it's sent (the post composer's checks, with the comment limit). A comment put back after
 // a try that may have created it goes again under that try's key; a changed version asks first.
 
-import { Avatar, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
+import { ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useEffect, useMemo, useState, type ComponentRef, type Dispatch, type RefObject } from 'react';
 import { Alert, Pressable, StyleSheet, Text as NativeText, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { COMMENT_RULES, checkBody } from '@/lib/composer/limits';
 import { mentionLabel, prepareBody, serializeSegments } from '@/lib/composer/segments';
 import { sendFailure, type BodyRejection } from '@/lib/composer/submission';
@@ -127,7 +128,7 @@ export function CommentBar({ bar, dispatch, inputRef, onSend, onSaveEdit, autoFo
               key={person.id}
               title={person.displayName}
               strong
-              leading={<Avatar name={person.displayName} id={person.id} size={32} />}
+              leading={<PersonAvatar person={person} size={32} />}
               accessibilityLabel={`Mention ${person.displayName}`}
               onPress={() => dispatch({ type: 'composer', action: { type: 'mention', token, person } })}
             />

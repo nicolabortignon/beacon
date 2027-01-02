@@ -1,10 +1,11 @@
 import type { JoinRequest } from '@beacon/core';
-import { Avatar, Button, ListGroup, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
+import { Button, ListGroup, ProgressCircle, Text, useShowToast, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { StackScroll } from '@/components/Screen';
 import type { ApiError } from '@/lib/api';
 import { approveJoinRequest, declineJoinRequest, listJoinRequests } from '@/lib/groupsApi';
@@ -103,7 +104,7 @@ function RequestRow({ request, now, busy, onAnswer }: { request: JoinRequest; no
   return (
     <View style={{ padding: spacing[300], gap: spacing[300] }}>
       <View accessible accessibilityLabel={[name, job, when].filter((part) => part !== null).join(', ')} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[300] }}>
-        <Avatar name={name} id={request.user.id} size={44} />
+        <PersonAvatar person={request.user} size={44} />
         <View style={{ flex: 1, gap: spacing[50] }}>
           <Text variant="titleSm">{name}</Text>
           {job !== null ? <Text tone="subdued">{job}</Text> : null}
