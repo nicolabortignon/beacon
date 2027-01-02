@@ -1,4 +1,5 @@
 import {
+  type AddConversationMembersRequest,
   CHAT_LIMITS,
   type Conversation,
   conversationTitle,
@@ -96,15 +97,11 @@ export function AddPeopleDialog({
     ...(members.data?.items ?? conversation.members).map(person => person.user.id)
   ];
 
+  // What's sent is the request itself, so what's said once it's done is what was sent.
   const add = useMutation({
-    mutationFn: () => {
-      const userIds = chosen.map(person => person.id);
-      return chatApi.addMembers(
-        conversation.id,
-        canShare ? {userIds, shareHistory: history === 'shared'} : {userIds}
-      );
-    },
-    onSuccess: everyone => {
+    mutationFn: (request: AddConversationMembersRequest) =>
+      chatApi.addMembers(conversation.id, request),
+    onSuccess: (everyone, request) => {
       // The answer is everyone in it now, as People lists them.
       queryClient.setQueryData(chatKeys.members(conversation.id), everyone);
       void queryClient.invalidateQueries({
@@ -113,10 +110,10 @@ export function AddPeopleDialog({
       });
       void queryClient.invalidateQueries({queryKey: chatKeys.list(), exact: true});
       close();
-      const added = `Added ${plural(chosen.length, 'person', 'people')} to ${title}.`;
+      const added = `Added ${plural(request.userIds.length, 'person', 'people')} to ${title}.`;
       toast(
         'positive',
-        canShare && history === 'shared' ? `${added} They can read the chat’s history.` : added
+        request.shareHistory === true ? `${added} They can read the chat’s history.` : added
       );
     },
     onError: error => setFailure(addRefusal(error))
@@ -146,11 +143,13 @@ export function AddPeopleDialog({
                 : undefined
             }
             autoFocus
+            isDisabled={add.isPending}
           />
           {canShare && (
             <RadioGroup
               label="Chat history"
               description="Everyone in this conversation can see which you chose."
+              isDisabled={add.isPending}
               value={history}
               onChange={value => setHistory(value === 'shared' ? 'shared' : 'new')}>
               <Radio value="new" description="They can read messages sent from now on.">
@@ -175,7 +174,8 @@ export function AddPeopleDialog({
           isPending={add.isPending}
           onPress={() => {
             setFailure(null);
-            add.mutate();
+            const userIds = chosen.map(person => person.id);
+            add.mutate(canShare ? {userIds, shareHistory: history === 'shared'} : {userIds});
           }}>
           {chosen.length > 1 ? `Add ${chosen.length} people` : 'Add'}
         </Button>

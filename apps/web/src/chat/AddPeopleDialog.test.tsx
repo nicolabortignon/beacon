@@ -6,7 +6,7 @@ import {
   type ConversationMessage
 } from '@beacon/core';
 import type {QueryClient} from '@tanstack/react-query';
-import {screen, waitFor, within} from '@testing-library/react';
+import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {chatKeys} from '../lib/chat';
 import {
@@ -56,12 +56,17 @@ const designTeam: ConversationMember[] = [
 ];
 
 /**
- * The conversation's page. Adding people answers everyone in it, the newcomers with `history`
- * and added by the reader, and from then on the server lists them too.
+ * The conversation's page. Adding people answers everyone in it (once `addAnswered` settles, when
+ * given), the newcomers with `history` and added by the reader, and from then on the server lists
+ * them too.
  */
 function renderGroup(
   conversation: Conversation = groupChatFixture(),
-  {history = 'since_joining', routes = {}}: {history?: ChatHistory; routes?: MockRoutes} = {}
+  {
+    history = 'since_joining',
+    routes = {},
+    addAnswered
+  }: {history?: ChatHistory; routes?: MockRoutes; addAnswered?: Promise<unknown>} = {}
 ) {
   let people = designTeam;
   return renderApp(`/chat/${conversation.id}`, {
@@ -71,7 +76,8 @@ function renderGroup(
       'POST /api/v1/conversations/:id/read': () => json({notifications: 0, chat: 0}),
       'GET /api/v1/me/unread-counts': () => json({notifications: 0, chat: 0}),
       [MEMBERS]: () => json({items: people}),
-      [ADD]: ({body}) => {
+      [ADD]: async ({body}) => {
+        await addAnswered;
         const {userIds} = body as {userIds: string[]};
         people = [
           ...people,
@@ -217,6 +223,37 @@ describe('adding people to a group chat', () => {
     expect(
       await screen.findByText('Added 1 person to Design team. They can read the chat’s history.')
     ).toBeDefined();
+    expect(api.calls(ADD)[0]?.body).toEqual({userIds: [ada!.id], shareHistory: true});
+  });
+
+  it('holds what’s chosen still while adding, and says what was sent', async () => {
+    let answer: (() => void) | undefined;
+    const addAnswered = new Promise(resolve => (answer = () => resolve(undefined)));
+    const {user, api} = renderGroup(groupChatFixture(), {history: 'shared', addAnswered});
+
+    await openDialog(user);
+    await choose(user, 'colleague 100', 'Colleague 100');
+    await user.click(within(dialog()).getByRole('radio', {name: 'Share the chat’s history'}));
+    await user.click(within(dialog()).getByRole('button', {name: 'Add'}));
+    await waitFor(() => expect(api.calls(ADD)).toHaveLength(1));
+
+    // Nothing can change what's being sent until the server answers.
+    const field = within(dialog()).getByRole('searchbox', {name: 'Find people'});
+    expect(field.hasAttribute('disabled')).toBe(true);
+    const newOnly = within(dialog()).getByRole('radio', {name: 'Only new messages'});
+    expect(newOnly.hasAttribute('disabled')).toBe(true);
+    await user.click(newOnly);
+    expect((newOnly as HTMLInputElement).checked).toBe(false);
+    const chosen = within(dialog()).getByRole('row', {name: 'Colleague 100'});
+    expect(chosen.getAttribute('aria-disabled')).toBe('true');
+    await user.click(within(chosen).getByRole('button'));
+    expect(within(dialog()).getByRole('row', {name: 'Colleague 100'})).toBeDefined();
+    act(() => answer?.());
+
+    expect(
+      await screen.findByText('Added 1 person to Design team. They can read the chat’s history.')
+    ).toBeDefined();
+    expect(api.calls(ADD)).toHaveLength(1);
     expect(api.calls(ADD)[0]?.body).toEqual({userIds: [ada!.id], shareHistory: true});
   });
 
