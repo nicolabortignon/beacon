@@ -13,6 +13,7 @@ use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content;
+use crate::db;
 use crate::groups;
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::page::{self, Cursor};
@@ -247,12 +248,15 @@ pub(crate) async fn group(
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) = page::split(rows, limit, post_cursor);
-    let mut conn = auth.db.acquire().await?;
-    Ok(Json(GroupPostsPage {
-        pinned: posts::into_posts(&mut conn, &state, pinned, &auth.user).await?,
-        items: posts::into_posts(&mut conn, &state, rows, &auth.user).await?,
+    // One snapshot for both lists, rather than one each (see `engagement::for_posts`).
+    let mut snapshot = auth.db.begin_with(db::READ_SNAPSHOT).await?;
+    let page = GroupPostsPage {
+        pinned: posts::into_posts(&mut snapshot, &state, pinned, &auth.user).await?,
+        items: posts::into_posts(&mut snapshot, &state, rows, &auth.user).await?,
         next_cursor,
-    }))
+    };
+    snapshot.commit().await?;
+    Ok(Json(page))
 }
 
 /// A page of a hashtag's posts.

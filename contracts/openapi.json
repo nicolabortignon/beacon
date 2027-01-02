@@ -17424,7 +17424,8 @@
             "items": {
               "$ref": "#/components/schemas/UserSummary"
             },
-            "description": "The last people to see it: at most 3, newest first, as \"Seen by\" lists them. Empty\nunless `viewer.canSeeSeenBy`; never the author."
+            "description": "The last people to see it: at most 3, newest first, as \"Seen by\" lists them. Empty\nunless `viewer.canSeeSeenBy`; never the author.",
+            "maxItems": 3
           },
           "seenCount": {
             "type": "integer",
@@ -17493,7 +17494,8 @@
                 "items": {
                   "$ref": "#/components/schemas/UserSummary"
                 },
-                "description": "The last people to react: at most 3, newest first, whatever their reaction, as \"Who\nreacted\" lists them (changing one's reaction counts as reacting again)."
+                "description": "The last people to react: at most 3, newest first, whatever their reaction, as \"Who\nreacted\" lists them (changing one's reaction counts as reacting again).",
+                "maxItems": 3
               }
             }
           }
@@ -17867,7 +17869,8 @@
             "items": {
               "$ref": "#/components/schemas/UserSummary"
             },
-            "description": "A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);\n`null` for a comment's reactions."
+            "description": "A post's last people to react, as `Post.reactions.recent` (at most 3, newest first);\n`null` for a comment's reactions.",
+            "maxItems": 3
           },
           "total": {
             "type": "integer",
