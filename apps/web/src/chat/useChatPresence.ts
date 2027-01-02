@@ -120,16 +120,16 @@ export function useTypingNames(conversation: Conversation): readonly string[] {
   const queryClient = useQueryClient();
   const typists = useTypists(conversation.id);
   const names = typists.map(id => knownName(queryClient, conversation, id));
-  const isMissing = names.some(name => name === undefined);
-  const members = useQuery({...conversationMembersQuery(conversation.id), enabled: isMissing});
+  // Drawn again once the people arrive, when the names are read again.
+  useQuery({
+    ...conversationMembersQuery(conversation.id),
+    enabled: names.some(name => name === undefined)
+  });
   const key = names.join('\n');
   return useMemo(
-    () =>
-      typists
-        .map(id => knownName(queryClient, conversation, id))
-        .filter((name): name is string => name !== undefined),
-    // The names, not the arrays: a refresh with the same people keeps the same list.
-    [key, members.data]
+    () => names.filter((name): name is string => name !== undefined),
+    // The names, not the array: the same people keep the same list, so the line stays as it is.
+    [key]
   );
 }
 
