@@ -2,7 +2,8 @@ import {
   CHAT_LIMITS,
   type Conversation,
   cannotSendReason,
-  conversationTitle
+  conversationTitle,
+  threadStartNote
 } from '@beacon/core';
 import {
   Button,
@@ -236,6 +237,7 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
               lastReadMessageId={lastReadAtOpen}
               onLoadOlder={messages.hasNextPage ? loadOlder : undefined}
               isLoadingOlder={messages.isFetchingNextPage}
+              startNote={threadStartNote(conversation) ?? undefined}
               onRetry={retry}
               onDiscard={discard}
               renderBody={renderBody}

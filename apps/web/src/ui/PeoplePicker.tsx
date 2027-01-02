@@ -14,6 +14,8 @@
 //   tags (arrow keys move, Delete or Backspace removes), and Shift+Tab goes back. Enter in the
 //   field chooses the first match. Choosing someone empties the field, and the people chosen (and
 //   anyone in `exclude`) are left out of the matches. At `maxSelected` the field is disabled.
+//   `isDisabled` disables it all (the field, the matches and the chosen tags), as while the people
+//   chosen are being sent.
 //   While a search runs the list shows S2's loading spinner (`loadingState`); with no matches it
 //   says so. Screen readers hear how many people a search found (or that no one matches), and
 //   who was added or removed.
@@ -64,6 +66,8 @@ export interface PeoplePickerProps {
   errorMessage?: string;
   /** Focuses the search field on mount, as a dialog that opens for picking should. */
   autoFocus?: boolean;
+  /** Nothing can be typed, chosen or removed: while the people chosen are being sent, say. */
+  isDisabled?: boolean;
 }
 
 const stack = style({display: 'flex', flexDirection: 'column', gap: 16});
@@ -83,7 +87,8 @@ export function PeoplePicker({
   maxSelected = Infinity,
   description = 'Search by name, email address, job title or department.',
   errorMessage: selectedError,
-  autoFocus
+  autoFocus,
+  isDisabled = false
 }: PeoplePickerProps) {
   const [input, setInput] = useState('');
   const [q, setQ] = useState('');
@@ -121,7 +126,7 @@ export function PeoplePicker({
   }, [hasAnswered, q, people.dataUpdatedAt, people.errorUpdatedAt]);
 
   function choose(person: UserSummary | undefined) {
-    if (!person || isFull) return;
+    if (!person || isFull || isDisabled) return;
     onSelectedChange([...selected, person]);
     setInput('');
     announce(`Added ${person.displayName}.`);
@@ -129,7 +134,7 @@ export function PeoplePicker({
 
   function remove(keys: Set<Key>) {
     const removed = selected.filter(person => keys.has(person.id));
-    if (removed.length === 0) return;
+    if (removed.length === 0 || isDisabled) return;
     onSelectedChange(selected.filter(person => !keys.has(person.id)));
     announce(`Removed ${removed.map(person => person.displayName).join(', ')}.`);
   }
@@ -142,7 +147,7 @@ export function PeoplePicker({
         value={input}
         onChange={setInput}
         onSubmit={() => choose(suggestions[0])}
-        isDisabled={isFull}
+        isDisabled={isFull || isDisabled}
         autoFocus={autoFocus}
       />
       <ListView
@@ -151,6 +156,7 @@ export function PeoplePicker({
         selectionMode="none"
         overflowMode="wrap"
         loadingState={isSearching ? 'loading' : 'idle'}
+        disabledKeys={isDisabled ? suggestions.map(person => person.id) : undefined}
         onAction={key => choose(suggestions.find(person => person.id === key))}
         renderEmptyState={() =>
           typed === ''
@@ -170,6 +176,7 @@ export function PeoplePicker({
         label={`${selectedLabel} (${selected.length})`}
         items={selected}
         onRemove={remove}
+        disabledKeys={isDisabled ? selected.map(person => person.id) : undefined}
         isInvalid={selectedError !== undefined}
         errorMessage={selectedError}
         renderEmptyState={() => 'No one chosen yet.'}>

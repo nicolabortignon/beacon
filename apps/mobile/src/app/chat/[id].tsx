@@ -1,4 +1,4 @@
-import { CHAT_LIMITS, cannotSendReason, conversationTitle, type Conversation } from '@beacon/core';
+import { CHAT_LIMITS, cannotSendReason, conversationTitle, threadStartNote, type Conversation } from '@beacon/core';
 import {
   ActionButton,
   Button,
@@ -8,6 +8,7 @@ import {
   ProgressCircle,
   Text,
   useTheme,
+  type ActionSheetAction,
   type ChatAttachmentsContext,
   type ChatMessage,
 } from '@beacon/ui-native';
@@ -32,7 +33,7 @@ import { useComposerAttachments } from '@/lib/attachments/useComposerAttachments
 import { outgoingAttachments, sendBlockedReason } from '@/lib/chat/attachments';
 import { leaveConversation } from '@/lib/chat/chatApi';
 import { conversationsStore } from '@/lib/chat/conversations';
-import { conversationAvatar } from '@/lib/chat/model';
+import { conversationAvatar, conversationMenuItems, emptyThreadText, type ConversationMenuItem } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
 import { useConversation } from '@/lib/chat/useConversation';
 import { announce, focusForScreenReader, showFailure } from '@/lib/feedback';
@@ -55,7 +56,8 @@ const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
  * up to 10 photos and files, as the post composer does: they upload as they're picked, Send waits
  * for them, and a message may be only attachments. The header shows who it's with (the other
  * person's avatar, or a group's first three members') and its name; its menu has "View profile" in a
- * one-to-one, and "People" and "Leave conversation…" in a group.
+ * one-to-one, and "People", "Add people" (for its admins) and "Leave conversation…" in a group.
+ * Someone added with only new messages is told so above the oldest message (or in the empty state).
  */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -180,20 +182,30 @@ export default function ConversationScreen() {
         ],
         { cancelable: true },
       );
-    showActionSheet({
-      title,
-      actions: [
-        ...(other !== undefined
-          ? [{ key: 'profile', label: 'View profile', onPress: () => router.push({ pathname: '/people/[id]', params: { id: other.user.id } }) }]
-          : []),
-        ...(conversation.kind === 'group'
-          ? [{ key: 'people', label: 'People', accessibilityHint: 'Shows everyone in this conversation', onPress: () => router.push({ pathname: '/chat/[id]/people', params: { id: conversation.id } }) }]
-          : []),
-        ...(conversation.kind === 'group' && conversation.viewer.canLeave && !removed
-          ? [{ key: 'leave', label: 'Leave conversation…', destructive: true, accessibilityHint: 'Asks you to confirm first', onPress: confirmLeave }]
-          : []),
-      ],
-    });
+    const action = (item: ConversationMenuItem): ActionSheetAction => {
+      switch (item) {
+        case 'profile':
+          return {
+            key: item,
+            label: 'View profile',
+            onPress: () => {
+              if (other !== undefined) router.push({ pathname: '/people/[id]', params: { id: other.user.id } });
+            },
+          };
+        case 'people':
+          return { key: item, label: 'People', accessibilityHint: 'Shows everyone in this conversation', onPress: () => router.push({ pathname: '/chat/[id]/people', params: { id: conversation.id } }) };
+        case 'add-people':
+          return {
+            key: item,
+            label: 'Add people',
+            accessibilityHint: 'Opens a screen to choose people and whether they can read the chat’s history',
+            onPress: () => router.push({ pathname: '/chat/[id]/add-people', params: { id: conversation.id } }),
+          };
+        case 'leave':
+          return { key: item, label: 'Leave conversation…', destructive: true, accessibilityHint: 'Asks you to confirm first', onPress: confirmLeave };
+      }
+    };
+    showActionSheet({ title, actions: conversationMenuItems(conversation, removed).map(action) });
   }, [conversation, removed, title, leave, router, showActionSheet]);
 
   // Changed only with the title, the avatars and the menu.
@@ -274,7 +286,7 @@ export default function ConversationScreen() {
       ) : null}
       {thread.messages.length === 0 ? (
         <View style={{ flex: 1 }}>
-          <EmptyState icon="chat" title="No messages yet" description="Write the first one below." />
+          <EmptyState icon="chat" {...emptyThreadText(conversation)} />
         </View>
       ) : (
         <ChatThread
@@ -288,6 +300,7 @@ export default function ConversationScreen() {
           // No longer in it: no images or files, and each message's bubble says what it had ("Photo").
           renderAttachments={removed ? undefined : renderAttachments}
           lastReadMessageId={thread.lastReadMessageId}
+          startNote={threadStartNote(conversation) ?? undefined}
         />
       )}
       <ToastsAbove>

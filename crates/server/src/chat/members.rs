@@ -37,6 +37,12 @@ pub struct ConversationMembers {
 pub struct AddConversationMembersRequest {
     /// Active people; those already in it are skipped. At most 250 people in all.
     pub user_ids: Vec<Uuid>,
+    /// `true` shares the chat's history with everyone this adds: they can read what was said
+    /// before, as far back as the caller can. Left out or `false`: only the messages sent from
+    /// now on. Everyone in the conversation sees which was chosen, and by whom; it can't be
+    /// changed afterwards.
+    #[serde(default)]
+    pub share_history: bool,
 }
 
 /// Change someone's role in a group conversation.
@@ -55,9 +61,11 @@ macro_rules! select_members {
                     u.photo_media_id, x.role, \
                     case when ",
             super::sql_unsaid_direct!(),
-            " then now() else x.joined_at end as joined_at, u.status = 'active' as active \
-             from conversation_members x join users u on u.id = x.user_id \
+            " then now() else x.joined_at end as joined_at, u.status = 'active' as active, ",
+            super::sql_member_history!("x", "ab"),
+            " from conversation_members x join users u on u.id = x.user_id \
              join conversations c on c.id = x.conversation_id \
+             left join users ab on ab.id = x.added_by \
              where x.conversation_id = $1 "
         )
     };
@@ -137,9 +145,12 @@ pub(crate) async fn list(
 /// Add people to a group conversation
 ///
 /// Adds active people to a group conversation, as members. For its admins. Those already in it
-/// are skipped. Newcomers see the messages sent from now on, not the ones before. Each newcomer
-/// gets `conversation.membership.changed`, and the members `conversation.updated`. Shares the
-/// limit on editing: 30 a minute per person.
+/// are skipped, and keep what they can read. Newcomers see the messages sent from now on, not the
+/// ones before, unless `shareHistory` is `true`: then they can read the chat's history too, as
+/// far back as the caller can, arriving already read. Everyone sees the choice, and who made it,
+/// in each newcomer's `history` and `addedBy`. Nothing from before is sent to them live: they
+/// load it in pages. Each newcomer gets `conversation.membership.changed`, and the members
+/// `conversation.updated`. Shares the limit on editing: 30 a minute per person.
 #[utoipa::path(
     post,
     path = "/v1/conversations/{id}/members",
@@ -153,7 +164,7 @@ pub(crate) async fn list(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an admin, or a one-to-one.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such conversation the caller is in.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all; `shareHistory` not a boolean.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -201,15 +212,23 @@ pub(crate) async fn add(
         if total > MAX_MEMBERS {
             return Err(too_many("userIds"));
         }
-        // They see what's said from now on: the conversation's row is locked, so no message is
-        // numbered meanwhile.
+        // They join now, and have read everything so far: the conversation's row is locked, so
+        // no message is numbered meanwhile. Their history starts there too, or, shared, where
+        // the caller's does.
+        let (history_from, history) =
+            policy::newcomer_history(request.share_history, member.history_from, member.last_seq);
         sqlx::query(
             "insert into conversation_members \
-                 (conversation_id, user_id, role, history_from, last_read_seq) \
-             select $1, person, 'member', $2, $2 from unnest($3::uuid[]) as person order by person",
+                 (conversation_id, user_id, role, history_from, joined_seq, last_read_seq, \
+                  history, added_by) \
+             select $1, person, 'member', $2, $3, $3, $4, $5 \
+             from unnest($6::uuid[]) as person order by person",
         )
         .bind(member.conversation)
+        .bind(history_from)
         .bind(member.last_seq)
+        .bind(history.as_str())
+        .bind(auth.user.id)
         .bind(&newcomers)
         .execute(&mut *tx)
         .await?;
