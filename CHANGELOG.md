@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.57] - 2027-01-02
+
 The list of reports and a report's page read better: the right typeface throughout, and shorter rows (Eltanin).
 
 ### Fixed
