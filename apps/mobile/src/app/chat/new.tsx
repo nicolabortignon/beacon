@@ -137,14 +137,14 @@ export default function NewChatScreen() {
           ) : null}
           {isGroup ? (
             <TextField
-              label="Group name (optional)"
+              label="Group name"
               value={name}
               onChangeText={(next) => {
                 setName(next);
                 setNameProblem(undefined);
               }}
               maxLength={CHAT_LIMITS.nameMaxLength}
-              description="Without one, the group is named after its people."
+              description="Optional. Without a name, the group is named after its people."
               errorMessage={nameProblem}
               autoCapitalize="sentences"
             />
