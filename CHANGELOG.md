@@ -7,8 +7,34 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Switches in the mobile app turn on and off from anywhere on their row, and look like Spectrum 2's.
+
 ### Fixed
 - Switches in the mobile app, "Ask everyone to acknowledge" on a new announcement and "Allow multiple answers" on a poll, now turn on and off when you tap anywhere on their row, label included, not just the small switch. They look like Spectrum 2's switch, with an outlined track when off that's easy to see in light and dark. Screen readers hear each as one switch, with its label, its explanation and whether it's on, and keyboard users reach it in one step and see the focus ring around it.
+
+## [0.0.32] - 2027-01-02
+
+Fixes from a visual check of the web app at every screen width, in light and dark: readable post headings and lists, clearer comments and search, nothing pushed off a phone's screen, and the whole width for pages on tablets.
+
+### Changed
+- On tablets held upright, and other screens narrower than 1024 pixels, the web app now keeps its navigation in the tab bar along the bottom, as on phones, so pages get the whole width. The side navigation used to take a third of the screen there, which cut off columns of the audit log.
+
+### Fixed
+- The "Skip to content" link, which appears when you press Tab at the top of any page, can be read again: it showed as an empty dark pill, its text the same colour as its background, in light and dark.
+- Initials show in each person's own colour, a dark shade of the circle's hue, as designed, instead of always in grey.
+- Headings in posts have their own sizes again: "###" was showing at 13px, smaller than the text around it. Bulleted and numbered lists in posts have their bullets and numbers back.
+- The "+2" over a post's last image, when it has more than four, is white on the dark overlay again; in light mode it was almost black.
+- Names and mentions in comments are easier to read: the comment background is lighter, so blue links reach 4.5:1 in light and dark.
+- Mention and hashtag suggestions stay on screen on phones, instead of running off the right edge and making the page scroll sideways.
+- On phones the composer's buttons wrap onto a second line rather than cutting off Post, and keyboard shortcut hints ("Ctrl+Enter to post") are hidden on touch screens.
+- A post focused in a feed (Page Down, Page Up) shows Spectrum's blue focus ring, not the browser's black outline.
+- Search matches stand out in dark mode.
+- On the Security page, the button for signing out of the device you're using says "Sign out of this device", so it can't be mistaken for signing out a device you don't recognise.
+- The sample data page counts chats and chat messages, says chats are included, and says what removing sample data does to them.
+- Why you can't write in a chat uses curly apostrophes, like the rest of Beacon.
+- The preview text in announcement banners is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line. A heading at the top of the post that repeats the announcement's title no longer shows again right under it.
+- The navigation on your settings pages now lines up with the page below it on phones and tablets, where it used to sit further out than the page's own edge.
+
 
 ## [0.0.31] - 2027-01-01
 
