@@ -30,7 +30,7 @@ describe('notificationItem', () => {
     const item = notificationItem(notification);
 
     expect(sentence('group_admin_appointed')).toBe('Theo Mensah made you an admin of Design');
-    expect(item.href).toBe(`/groups/${notification.group.id}`);
+    expect(item.href).toBe(`/groups/${notification.group?.id}`);
     expect(item.excerpt).toBeUndefined();
   });
 
@@ -45,7 +45,7 @@ describe('notificationItem', () => {
     expect(sentence('required_group_added')).toBe(
       'Theo Mensah added you to the required group Design'
     );
-    expect(item.href).toBe(`/groups/${notification.group.id}`);
+    expect(item.href).toBe(`/groups/${notification.group?.id}`);
     expect(item.excerpt).toBeUndefined();
   });
 
@@ -68,11 +68,11 @@ describe('notificationItem', () => {
 
   it('carries the actor’s account ID, so their initials have their own colour, and their photo', () => {
     const notification = notificationFixture(1);
-    const withActorPhoto = notificationFixture(2, {actor: withPhoto(notification.actor, 5)});
+    const withActorPhoto = notificationFixture(2, {actor: withPhoto(notification.actor!, 5)});
 
     expect(notificationItem(notification)).toMatchObject({
-      actorName: notification.actor.displayName,
-      actorId: notification.actor.id,
+      actorName: notification.actor?.displayName,
+      actorId: notification.actor?.id,
       actorPhoto: null
     });
     expect(notificationItem(withActorPhoto).actorPhoto).toEqual(personPhoto(5));
@@ -112,5 +112,85 @@ describe('notificationItem', () => {
     expect(poll.href).toBe(`/posts/${postId(1)}`);
     expect(comment.href).toBe(`/posts/${postId(1)}?comment=${commentId(7)}`);
     expect(reply.href).toBe(`/posts/${postId(1)}?comment=${commentId(7)}&reply=${commentId(9)}`);
+  });
+  it('tells a reporter what came of their report, naming nobody', () => {
+    const item = notificationItem(
+      notificationFixture(1, {
+        kind: 'report_resolved',
+        actor: null,
+        postId: null,
+        commentId: null,
+        excerpt: null,
+        moderation: {contentKind: 'comment', outcome: 'removed', contentGone: false}
+      })
+    );
+
+    // No name: the row shows the generic person and starts with what happened.
+    expect(item).toMatchObject({
+      actorName: '',
+      actorId: undefined,
+      action: 'Your report was reviewed: the comment was removed',
+      target: '',
+      excerpt: undefined
+    });
+    // Nothing to open: choosing it marks it read where the reader is.
+    expect(item.href).toBe('/notifications');
+  });
+
+  it('tells a reporter when there was nothing left to remove', () => {
+    const item = notificationItem(
+      notificationFixture(1, {
+        kind: 'report_resolved',
+        actor: null,
+        postId: null,
+        excerpt: null,
+        moderation: {contentKind: 'post', outcome: 'removed', contentGone: true}
+      })
+    );
+
+    expect(item.action).toBe('Your report was reviewed: the post is no longer there');
+    expect(item.href).toBe('/notifications');
+  });
+
+  it('opens a dismissed report the reporter can still read, with its excerpt', () => {
+    const item = notificationItem(
+      notificationFixture(1, {
+        kind: 'report_resolved',
+        actor: null,
+        commentId: commentId(9),
+        commentParentId: commentId(7),
+        excerpt: 'A sharp reply',
+        moderation: {contentKind: 'comment', outcome: 'dismissed', contentGone: false}
+      })
+    );
+
+    expect(item.action).toBe('Your report was reviewed: no action was needed');
+    expect(item.href).toBe(`/posts/${postId(1)}?comment=${commentId(7)}&reply=${commentId(9)}`);
+    expect(item.excerpt).toBe('A sharp reply');
+  });
+
+  it('tells an author a moderator removed their post, and where when it can', () => {
+    const removed = (group: ReturnType<typeof notificationFixture>['group']) =>
+      notificationItem(
+        notificationFixture(1, {
+          kind: 'content_removed',
+          actor: null,
+          group,
+          postId: null,
+          excerpt: null,
+          moderation: {contentKind: 'post', outcome: 'removed', contentGone: false}
+        })
+      );
+
+    expect(removed(notificationFixture(1).group)).toMatchObject({
+      actorName: '',
+      action: 'A moderator removed your post in',
+      target: 'Design',
+      href: '/notifications'
+    });
+    expect(removed(null)).toMatchObject({
+      action: 'A moderator removed your post in a group',
+      target: ''
+    });
   });
 });

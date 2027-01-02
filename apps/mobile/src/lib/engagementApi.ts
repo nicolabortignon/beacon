@@ -310,6 +310,8 @@ export function parseComment(data: unknown): Comment | undefined {
     replyCount: parentId === null ? count(data.replyCount) : 0,
     reactions,
     viewer: parseCommentViewer(data.viewer),
+    // A moderator removed it: it's listed as a tombstone (missing from older servers: not removed).
+    removedByModerator: data.removedByModerator === true,
   };
 }
 

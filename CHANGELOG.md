@@ -10,7 +10,33 @@ Each release opens with a one-line summary: a sentence under its heading, before
 Profile photos on the server: people set, replace and remove their own photo, cleaned of metadata and cropped to a square, and owners and admins can remove one, which is recorded in the audit log. Nothing shows them yet (Canopus, slice 3).
 
 ### Added
-- Profile photos, server side. A person makes one of their uploads (JPEG, PNG, GIF or WebP, at least 128 pixels on each side) their photo; Beacon's sandboxed image worker remakes it as two square JPEGs cropped from the centre, 512 and 128 pixels (smaller images aren't scaled up), laid over white, with nothing kept of the file but its pixels and colour profile: no location, camera or dates. Every person in the API now carries `photo`, and a current photo is served to anyone signed in; a replaced or removed photo stops being served at once, and its files go 30 days later. At most 10 new photos an hour. New API: `PUT` and `DELETE /users/me/photo`, and `DELETE /users/{id}/photo` for owners and admins, recorded in the audit log ("Removed someone's photo").
+- Profile photos, server side. A person makes one of their uploads (JPEG, PNG, GIF or WebP, at least 128 pixels on each side, its long side at most 12 times its short side) their photo; Beacon's sandboxed image worker remakes it as two square JPEGs cropped from the centre, 512 and 128 pixels (smaller images aren't scaled up), laid over white, with nothing kept of the file but its pixels and colour profile: no location, camera or dates. Every person in the API now carries `photo`, and a current photo is served to anyone signed in; a replaced or removed photo stops being served at once, and its files go 30 days later, as do those of the upload it was made from. At most 10 new photos an hour. New API: `PUT` and `DELETE /users/me/photo`, and `DELETE /users/{id}/photo` for owners and admins, recorded in the audit log ("Removed someone's photo"); with your own ID, it removes your own photo, as `DELETE /users/me/photo` does.
+
+### Changed
+- The upload a new organisation logo is made from is no longer deleted straight away: it stops being served at once, and goes, files and all, with the clean-up 30 days later, so no file is left behind without its record.
+
+## [0.0.50] - 2027-01-02
+
+People who report something hear what came of it, authors hear when a moderator removes their post, comment or message, and a removed comment stays in its thread as "Removed by a moderator" with its replies (Eltanin, part 3 of 3).
+
+### Added
+- Everyone who reported something is told once it's been reviewed: "Your report was reviewed: the post was removed" (or the comment, or the message), "Your report was reviewed: the post is no longer there" when it had gone before the decision, or "Your report was reviewed: no action was needed". It never says who decided, who else reported it, or the moderator's note. When nothing was done and they can still see what they reported, it opens it; otherwise it opens nothing, and it shows no text from a group they've left.
+- Authors are told when a moderator removes something they wrote: "A moderator removed your post in Design" (or "your comment"; "your message in a chat"; "in a group" once they can't see the group). It doesn't say who reported it, who removed it, or why. Nobody is told about content they'd deleted already.
+- A comment a moderator removed stays in its place in the thread, saying "Removed by a moderator" with who wrote it and when, with nothing to react to or reply to. The replies under it stay, and can still be read, reacted to, edited and reported; its thread takes no new replies. It updates as it happens on the web and in the mobile app.
+- The API: notifications can name nobody (`actor` and `group` may be `null`) and gain `moderation` (what was reported, what was decided, and `contentGone`), with the kinds `report_resolved` and `content_removed`; comments gain `removedByModerator`, and `comment.deleted` says `removedByModerator` too. Older versions of the mobile app leave these two notifications out of their list until they're updated.
+
+### Changed
+- A moderator removing a comment no longer takes its replies away: they stay under its tombstone, and still count among the post's comments. A comment deleted by its author still goes with its replies, as before.
+- This applies to comments moderators removed before this version too (since 0.0.42): on upgrade, each becomes a tombstone, so its replies come back into the thread and the post's comment count, and unread notifications about those replies show again. Unread counts can go up once because of this.
+
+## [0.0.49] - 2027-01-02
+
+Anyone can report a post or a comment to the moderators, on the web and in the app, and the people who moderate review reports on the web under Reports (Eltanin, part 2 of 3).
+
+### Added
+- Report a post or a comment someone else wrote: "Report…" in its menu on the web, or "Report post" and "Report comment" in the app, asks why (spam, harassment or bullying, hate, violence or threats, misinformation, or something else) and for any details you want to add, up to 500 characters. The moderators see your report and who sent it; its author never learns it was you. Reporting the same thing again while your report is still open just says you've already reported it.
+- Reports, on the web, for the people who moderate: organisation owners and admins see every report, and a group's admins and moderators see the reports about its posts and comments. "Reports" in the navigation (from the Me page on phones, and as a tab in Admin) shows how many are open. It lists them oldest first, with what was reported, where, why and how many times, and keeps the ones already decided under Resolved. A report shows what was reported exactly as it was then (and earlier versions if it was edited after), who reported it and why, and what has become of it since. Moderators dismiss it, or remove the post, comment or message for everyone, with an optional note that moderators and admins can read, in the audit log too. A report about a chat message shows that one message and nothing else of the conversation.
+- A post a moderator removed says "Removed by a moderator" when you open it, on the web and in the app, instead of an error.
 
 ## [0.0.48] - 2027-01-02
 

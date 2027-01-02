@@ -50,6 +50,7 @@ const ADMIN_PAGES = [
   {href: '/admin/people', label: 'People', isOwnerOnly: false},
   {href: '/admin/groups', label: 'Groups', isOwnerOnly: false},
   {href: '/admin/announcements', label: 'Announcements', isOwnerOnly: false},
+  {href: '/moderation', label: 'Reports', isOwnerOnly: false},
   {href: '/admin/organisation', label: 'Organisation', isOwnerOnly: false},
   {href: '/admin/audit', label: 'Audit log', isOwnerOnly: false},
   {href: '/admin/sample-data', label: 'Sample data', isOwnerOnly: true}

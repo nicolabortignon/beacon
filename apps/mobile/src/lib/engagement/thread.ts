@@ -5,7 +5,7 @@
 // undo it: changes are counted, and a comment changed since a request started keeps its state here.
 // Pure, so it can be unit-tested in Node.
 
-import type { Comment, CommentsPage, ReactionSummary, RepliesPage, UserSummary } from '@beacon/core';
+import { commentTombstone, type Comment, type CommentsPage, type ReactionSummary, type RepliesPage, type UserSummary } from '@beacon/core';
 import type { ApiError } from '../api';
 import type { Segment } from '../composer/segments';
 import { isNewer } from '../feed';
@@ -89,6 +89,11 @@ export type ThreadAction =
   /** Edited, or its reactions changed. */
   | { readonly type: 'comment-updated'; readonly comment: Comment }
   | { readonly type: 'comment-removed'; readonly commentId: string }
+  /**
+   * A moderator removed it (Eltanin): it becomes its tombstone in place, replies and counts kept
+   * (the lists count tombstones).
+   */
+  | { readonly type: 'comment-tombstoned'; readonly commentId: string }
   /** The realtime stream says a comment's reactions changed: the counts, not the reader's own. Not a change made here. */
   | { readonly type: 'comment-reactions'; readonly commentId: string; readonly counts: ReactionCounts; readonly total: number }
   /**
@@ -264,6 +269,14 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
       const without = (list: readonly Comment[]) => list.filter((reply) => reply.id !== commentId);
       const removed = updateReplies(changeReplyCount(state, parentId, -1), parentId, (thread) => ({ ...thread, items: without(thread.items), added: without(thread.added) }));
       return touch(removed, commentId, parentId);
+    }
+    case 'comment-tombstoned': {
+      const { commentId } = action;
+      const tombstone = (list: readonly Comment[]) => (has(list, commentId) ? list.map((comment) => (comment.id === commentId ? commentTombstone(comment) : comment)) : list);
+      const replies = Object.fromEntries(
+        Object.entries(state.replies).map(([parentId, thread]) => [parentId, { ...thread, items: tombstone(thread.items), added: tombstone(thread.added) }]),
+      );
+      return touch({ ...state, comments: tombstone(state.comments), replies }, commentId);
     }
     case 'comment-reactions': {
       const { commentId, counts, total } = action;

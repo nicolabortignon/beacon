@@ -43,6 +43,7 @@ import ThumbUpIcon from '@react-spectrum/s2/icons/ThumbUp';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode} from 'react';
 import {VisuallyHidden} from 'react-aria-components';
+import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {useCurrentUser} from '../lib/session';
@@ -227,7 +228,7 @@ export function PostPagePlaceholders() {
 export function GroupPageSkeleton() {
   return (
     <div className={page({})}>
-      <title>Group · Beacon</title>
+      <DocumentTitle page="Group" />
       <div>
         <PageHeading styles={heading}>
           <LoadingHeadingText status="Loading group…" placeholder="The group’s name" />
@@ -301,7 +302,7 @@ export function ProfilePageSkeleton({personId}: {personId?: string}) {
   const isOwn = personId !== undefined && me?.id === personId;
   return (
     <div className={page({isProfile: true})}>
-      <title>Profile · Beacon</title>
+      <DocumentTitle page="Profile" />
       <div className={style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 24})}>
         <PersonAvatar name="" photo={null} size="L" />
         <div className={style({flexGrow: 1, minWidth: 0})}>

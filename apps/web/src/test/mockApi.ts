@@ -2,14 +2,18 @@ import {
   type ApiErrorCode,
   type ApiProblem,
   CLIENT_HEADER,
+  type CreateReportRequest,
   type OrgLogo,
   type PersonPhoto,
   type PreferencesUpdate,
+  type Report,
+  type ReportedContentKind,
   type Theme,
   type User
 } from '@beacon/core';
 import {vi} from 'vitest';
 import {health, ORG_NAME, owner, sessionFor} from './fixtures';
+import {reportFixture} from './reportFixtures';
 
 /** A request the app made, as seen by the mock server. */
 export interface MockRequest {
@@ -101,7 +105,16 @@ function defaultRoutes(
     'GET /api/v1/feed': () => json({items: [], nextCursor: null, seenPostId: null}),
     'GET /api/v1/groups': () => json({items: [], nextCursor: null}),
     // Nothing announced, and (whoever is signed in) nothing to offer publishing on.
-    'GET /api/v1/announcements/pending': () => json({items: [], viewerCanPublish: false})
+    'GET /api/v1/announcements/pending': () => json({items: [], viewerCanPublish: false}),
+    // The moderation queue (Eltanin): whoever is signed in moderates nothing, so the queue is
+    // refused and no case is theirs. Tests that moderate replace these, e.g. with
+    // `moderationQueue()` from test/moderationQueueFixtures.ts.
+    'GET /api/v1/moderation/overview': () =>
+      state.user ? json({scope: 'none', openCases: 0}) : problem(401, 'unauthorized'),
+    'GET /api/v1/moderation/cases': () => problem(403, 'forbidden'),
+    'GET /api/v1/moderation/cases/:id': () => problem(404, 'not_found'),
+    'POST /api/v1/moderation/cases/:id/dismiss': () => problem(404, 'not_found'),
+    'POST /api/v1/moderation/cases/:id/remove': () => problem(404, 'not_found')
   };
 }
 
@@ -228,3 +241,32 @@ export function mockApi(options: MockApiOptions = {}) {
 }
 
 export type MockApi = ReturnType<typeof mockApi>;
+
+// Reporting (Eltanin, part 2). Spread `reportRoutes()` into a test's `routes`: reporting a post, a
+// comment or a chat message answers 201 with a new report, and reporting the same one again (while
+// the report is open) answers 200 with the report already made, unchanged, as the server does.
+
+/** The three report endpoints, remembering what was reported. */
+export function reportRoutes(): MockRoutes {
+  const made = new Map<string, Report>();
+  const report =
+    (contentKind: ReportedContentKind): MockHandler =>
+    ({path, body}) => {
+      const existing = made.get(path);
+      if (existing) return json(existing);
+      const {reason, note} = body as CreateReportRequest;
+      const created = reportFixture(made.size + 1, {contentKind, reason, note: note ?? null});
+      made.set(path, created);
+      return json(created, {status: 201});
+    };
+  return {
+    'POST /api/v1/posts/:id/report': report('post'),
+    'POST /api/v1/comments/:id/report': report('comment'),
+    'POST /api/v1/conversations/:id/messages/:messageId/report': report('message')
+  };
+}
+
+/** `GET /posts/{id}` of a post a moderator removed, for someone who could read it. */
+export function removedByModerator(): Response {
+  return problem(410, 'content_removed', {detail: 'A moderator removed this post.'});
+}

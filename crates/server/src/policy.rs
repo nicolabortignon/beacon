@@ -908,6 +908,23 @@ pub fn show_group_notification(group: &GroupFacts, recipient: &Actor) -> bool {
     see_group(group, recipient).is_ok()
 }
 
+/// What a notification about a moderation decision (`report_resolved` to each reporter,
+/// `content_removed` to the author; Eltanin part 3) shows its recipient. It always lists and
+/// counts, being about their own report or content, so what it shows is decided field by field
+/// when it's listed. The group is named while they can see it ([`see_group`]), so a secret
+/// group's name never reaches someone who left it; this says whether it links to the content and
+/// quotes it: only a dismissed report (`dismissed_report`), while the reporter may read the
+/// content now ([`show_notification`], muting aside, as it's about their report, not the post's
+/// activity). A removal never links: the content is gone for everyone, its author included.
+pub fn link_moderated_content(
+    group: &GroupFacts,
+    recipient: &Actor,
+    dismissed_report: bool,
+    content_visible: bool,
+) -> bool {
+    dismissed_report && show_notification(group, recipient, content_visible, false)
+}
+
 // Saving, following and muting posts.
 
 /// Saving a post, following it, unfollowing and muting it, and undoing each: anyone who can read
@@ -1260,6 +1277,25 @@ macro_rules! sql_notify {
 }
 pub(crate) use sql_notify;
 
+/// SQL for whether comment `$c` (an alias, such as `"pc"`) keeps its place in its thread:
+/// undeleted, or removed by a moderator, which leaves a tombstone there (Eltanin part 3). For a
+/// reply's top-level comment it's whether the reply's thread still shows, so replies under a
+/// tombstone stay as they were; a top-level comment its author deleted takes its replies with it.
+/// True when `$c` is null (left-joined: a top-level comment has no top-level comment above it).
+/// A literal for `concat!`.
+macro_rules! sql_comment_listed {
+    ($c:literal) => {
+        concat!(
+            "(",
+            $c,
+            ".deleted_at is null or ",
+            $c,
+            ".removed_by_moderator)"
+        )
+    };
+}
+pub(crate) use sql_comment_listed;
+
 /// SQL for [`show_notification`] and [`show_group_notification`], so the list and the unread
 /// count hide exactly what the rules hide: whether a notification in group `g` shows to its
 /// recipient, where `p` is the post it's about (left-joined: null for a notification about the
@@ -1271,14 +1307,33 @@ macro_rules! sql_notification_visible {
         concat!(
             "(case when p.id is null then ",
             $crate::policy::sql_can_see_group!(),
-            " else p.deleted_at is null and c.deleted_at is null and pc.deleted_at is null \
-             and s.state is distinct from 'muted' and ",
+            " else p.deleted_at is null and c.deleted_at is null and ",
+            $crate::policy::sql_comment_listed!("pc"),
+            " and s.state is distinct from 'muted' and ",
             $crate::policy::sql_can_read_posts!(),
             " end)"
         )
     };
 }
 pub(crate) use sql_notification_visible;
+
+/// SQL for [`link_moderated_content`] once the report is known to be dismissed: whether the
+/// recipient may read the reported content now, where `p` is its post (left-joined: null for a
+/// chat message), `c` the comment with `pc` its top-level comment (left-joined), `g` the post's
+/// group and `vm` the recipient's membership of it. [`show_notification`] without muting. A
+/// literal for `concat!`.
+macro_rules! sql_content_readable {
+    () => {
+        concat!(
+            "(p.id is not null and p.deleted_at is null and c.deleted_at is null and ",
+            $crate::policy::sql_comment_listed!("pc"),
+            " and ",
+            $crate::policy::sql_can_read_posts!(),
+            ")"
+        )
+    };
+}
+pub(crate) use sql_content_readable;
 
 /// SQL for [`see_group`], so search finds groups exactly as single groups are checked: whether
 /// the caller may see group `g`, where `vm` is the caller's membership row, left-joined (null
@@ -2608,6 +2663,10 @@ mod group_tests {
                     format!("show_notification {flag} {live}"),
                     Box::new(move |g, a| yes_or_no(show_notification(g, a, flag, live))),
                 );
+                add(
+                    format!("link_moderated_content {flag} {live}"),
+                    Box::new(move |g, a| yes_or_no(link_moderated_content(g, a, flag, live))),
+                );
                 for muted in bools {
                     add(
                         format!("notify {flag} {live} {muted}"),
@@ -3293,6 +3352,20 @@ mod group_tests {
         check(rule(false, false), &ANY_POSTING, &EVERYONE, NOBODY);
         check(rule(true, true), &ANY_POSTING, &EVERYONE, NOBODY);
         check(rule(false, true), &ANY_POSTING, &EVERYONE, NOBODY);
+    }
+
+    #[test]
+    fn a_moderation_notification_links_only_a_dismissed_report_the_reporter_can_still_read() {
+        let rule = |dismissed, content_visible| {
+            move |g: &GroupFacts, a: &Actor| {
+                yes_or_no(link_moderated_content(g, a, dismissed, content_visible))
+            }
+        };
+        check(rule(true, true), &ANY_POSTING, &EVERYONE, POST_READERS);
+        // Removed (or an author's notification), or the content gone since.
+        check(rule(false, true), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(true, false), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(false, false), &ANY_POSTING, &EVERYONE, NOBODY);
     }
 
     // Saving, following and muting posts.
@@ -4007,7 +4080,10 @@ mod group_tests {
 
     /// `sql_notification_visible!`, which the notification list and unread counts filter by,
     /// agrees with [`show_notification`] for every kind of group that can be stored, group role,
-    /// organisation role and subscription, and for posts, comments and replies deleted or not.
+    /// organisation role and subscription, and for posts, comments and replies deleted or not,
+    /// replies under a comment a moderator removed included (they still show). So does
+    /// `sql_content_readable!`, which decides whether a dismissed report's notification links to
+    /// what was reported, with [`link_moderated_content`].
     #[sqlx::test(migrator = "crate::db::MIGRATOR")]
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
     async fn the_sql_for_showing_notifications_agrees_with_the_rule(db: sqlx::PgPool) {
@@ -4022,16 +4098,18 @@ mod group_tests {
             let mut tx = db.begin().await.unwrap();
             let group = stored_group(&mut tx, kind, &facts, &people).await;
             // What a notification can be about, and whether it's still there: (post deleted,
-            // comment deleted, the reply's top-level comment deleted); `None` for no comment
-            // or no parent.
-            let contents: [(bool, Option<bool>, Option<bool>); 7] = [
+            // comment deleted, the reply's top-level comment: "live", "deleted" by its author or
+            // "removed" by a moderator); `None` for no comment or no parent.
+            let contents: [(bool, Option<bool>, Option<&str>); 9] = [
                 (false, None, None),
                 (true, None, None),
                 (false, Some(false), None),
                 (false, Some(true), None),
-                (false, Some(false), Some(false)),
-                (false, Some(false), Some(true)),
-                (true, Some(false), Some(false)),
+                (false, Some(false), Some("live")),
+                (false, Some(false), Some("deleted")),
+                (false, Some(false), Some("removed")),
+                (false, Some(true), Some("removed")),
+                (true, Some(false), Some("live")),
             ];
             for (post_deleted, comment, parent) in contents {
                 let post: uuid::Uuid = sqlx::query_scalar(
@@ -4046,14 +4124,17 @@ mod group_tests {
                 .unwrap();
                 let parent_id: Option<uuid::Uuid> = match parent {
                     None => None,
-                    Some(deleted) => Some(
+                    Some(state) => Some(
                         sqlx::query_scalar(
-                            "insert into comments (post_id, author_id, body, deleted_at) \
-                             values ($1, $2, 'Top', case when $3 then now() end) returning id",
+                            "insert into comments \
+                                 (post_id, author_id, body, deleted_at, removed_by_moderator) \
+                             values ($1, $2, 'Top', case when $3 <> 'live' then now() end, \
+                                     $3 = 'removed') \
+                             returning id",
                         )
                         .bind(post)
                         .bind(author)
-                        .bind(deleted)
+                        .bind(state)
                         .fetch_one(&mut *tx)
                         .await
                         .unwrap(),
@@ -4077,7 +4158,7 @@ mod group_tests {
                     ),
                 };
                 let content_visible =
-                    !post_deleted && comment != Some(true) && parent != Some(true);
+                    !post_deleted && comment != Some(true) && parent != Some("deleted");
                 for (person, actor, _) in &people {
                     for state in [None, Some("following"), Some("muted")] {
                         set_subscription(&mut tx, post, *person, state).await;
@@ -4102,6 +4183,27 @@ mod group_tests {
                             shown,
                             show_notification(&facts, actor, content_visible, muted),
                             "{kind} group, deleted {deleted}, {actor:?}, post deleted \
+                             {post_deleted}, comment {comment:?}, parent {parent:?}, {state:?}"
+                        );
+                        let readable: bool = sqlx::query_scalar(concat!(
+                            "select ",
+                            sql_content_readable!(),
+                            " from posts p join groups g on g.id = p.group_id \
+                             left join group_members vm on vm.group_id = g.id and vm.user_id = $2 \
+                             left join comments c on c.id = $3 \
+                             left join comments pc on pc.id = c.parent_id \
+                             where p.id = $1"
+                        ))
+                        .bind(post)
+                        .bind(person)
+                        .bind(comment_id)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap();
+                        assert_eq!(
+                            readable,
+                            link_moderated_content(&facts, actor, true, content_visible),
+                            "readable: {kind} group, deleted {deleted}, {actor:?}, post deleted \
                              {post_deleted}, comment {comment:?}, parent {parent:?}, {state:?}"
                         );
                     }

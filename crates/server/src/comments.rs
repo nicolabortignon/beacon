@@ -8,6 +8,12 @@
 //!
 //! Comments follow their post: whoever can read the post reads its comments, and who may write
 //! them is decided in [`crate::policy`].
+//!
+//! A comment a moderator removed (Eltanin) keeps its place as a tombstone: listed with its author
+//! and time, an empty body, no reactions and nothing anyone may do with it. Its replies stay as
+//! they were, but its thread takes no new ones. A comment its author (or a group's moderator)
+//! deleted leaves, and a top-level one takes its replies with it. Which comments keep their
+//! place is [`crate::policy::sql_comment_listed!`].
 
 use std::collections::HashMap;
 
@@ -32,7 +38,7 @@ use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::notifications::{self, NewComment};
 use crate::page::{self, Cursor};
 use crate::photos::PersonPhoto;
-use crate::policy;
+use crate::policy::{self, sql_comment_listed};
 use crate::post_settings;
 use crate::posts;
 use crate::reactions;
@@ -74,10 +80,14 @@ pub struct Comment {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
     pub edited_at: Option<OffsetDateTime>,
-    /// Visible replies; 0 for replies.
+    /// Replies listed under it, tombstones included; 0 for replies.
     pub reply_count: i64,
     pub reactions: ReactionSummary,
     pub viewer: CommentViewer,
+    /// A moderator removed it after reports: it's a tombstone, listed in its place with its
+    /// author and time ("Removed by a moderator"), with `body` empty, `editedAt` null, no
+    /// reactions and every `viewer` action false. Its replies stay listed under it.
+    pub removed_by_moderator: bool,
 }
 
 /// A page of a post's top-level comments.
@@ -89,7 +99,7 @@ pub struct CommentsPage {
     /// Pass as `before` for the page of older comments; `null` on the oldest page.
     #[schema(required = true)]
     pub older_cursor: Option<String>,
-    /// Visible top-level comments on the post.
+    /// Top-level comments listed on the post, tombstones included.
     pub total: i64,
 }
 
@@ -169,7 +179,7 @@ struct ReplyCursor {
 
 impl Cursor for ReplyCursor {}
 
-/// A comment as stored, with its author and how many visible replies it has.
+/// A comment as stored, with its author and how many replies are listed under it.
 #[derive(Debug, sqlx::FromRow)]
 struct CommentRow {
     id: Uuid,
@@ -184,23 +194,35 @@ struct CommentRow {
     author_department: Option<String>,
     author_photo: Option<PersonPhoto>,
     reply_count: i64,
+    /// A tombstone: a moderator removed it.
+    removed_by_moderator: bool,
+    /// A reply whose thread takes no new replies: its top-level comment is a tombstone.
+    thread_closed: bool,
 }
 
 /// Selects [`CommentRow`]s, followed by a `where` clause, as a literal for `concat!`. `c` is
-/// the comment and `a` its author.
+/// the comment, `a` its author and `pc` its top-level comment (left-joined).
 macro_rules! select_comments {
     () => {
-        "select c.id, c.post_id, c.parent_id, c.body, c.created_at, c.edited_at, c.author_id, \
-                a.display_name as author_display_name, a.job_title as author_job_title, \
-                a.department as author_department, a.photo_media_id as author_photo, \
-                (select count(*) from comments r \
-                 where r.parent_id = c.id and r.deleted_at is null) as reply_count \
-         from comments c join users a on a.id = c.author_id "
+        concat!(
+            "select c.id, c.post_id, c.parent_id, c.body, c.created_at, c.edited_at, \
+                    c.author_id, a.display_name as author_display_name, \
+                    a.job_title as author_job_title, a.department as author_department, \
+                    a.photo_media_id as author_photo, \
+                    (select count(*) from comments r where r.parent_id = c.id and ",
+            sql_comment_listed!("r"),
+            ") as reply_count, \
+                    c.removed_by_moderator, coalesce(pc.deleted_at is not null, false) \
+                        as thread_closed \
+             from comments c join users a on a.id = c.author_id \
+             left join comments pc on pc.id = c.parent_id "
+        )
     };
 }
 
 /// The comments in `rows`, all on `post`, as `viewer` sees them, with their reactions (loaded
-/// in one query).
+/// in one query). A tombstone shows nothing of itself but its author and time, and allows
+/// nothing; a reply in a tombstone's thread can't be replied to.
 async fn present<'e>(
     db: impl PgExecutor<'e>,
     rows: Vec<CommentRow>,
@@ -215,14 +237,27 @@ async fn present<'e>(
         .into_iter()
         .map(|row| {
             let is_author = row.author_id == viewer.id;
-            Comment {
-                viewer: CommentViewer {
+            let reactions = reactions.remove(&row.id).unwrap_or_default();
+            let (body, edited_at, reactions, viewer) = if row.removed_by_moderator {
+                let nothing = CommentViewer {
+                    can_edit: false,
+                    can_delete: false,
+                    can_reply: false,
+                    can_react: false,
+                };
+                (String::new(), None, ReactionSummary::default(), nothing)
+            } else {
+                let viewer = CommentViewer {
                     can_edit: policy::edit_comment(&post.facts, &post.actor, is_author).is_ok(),
                     can_delete: policy::delete_comment(&post.facts, &post.actor, is_author).is_ok(),
-                    can_reply,
+                    can_reply: can_reply && !row.thread_closed,
                     can_react,
-                },
-                reactions: reactions.remove(&row.id).unwrap_or_default(),
+                };
+                (row.body, row.edited_at, reactions, viewer)
+            };
+            Comment {
+                viewer,
+                reactions,
                 id: row.id,
                 post_id: row.post_id,
                 parent_id: row.parent_id,
@@ -233,10 +268,11 @@ async fn present<'e>(
                     department: row.author_department,
                     photo: row.author_photo,
                 },
-                body: row.body,
+                body,
                 created_at: row.created_at,
-                edited_at: row.edited_at,
+                edited_at,
                 reply_count: row.reply_count,
+                removed_by_moderator: row.removed_by_moderator,
             }
         })
         .collect())
@@ -258,8 +294,9 @@ async fn load(
     Ok(comments.remove(0))
 }
 
-/// How many visible comments each of `posts` has, replies included, in one query. A reply is
-/// visible while it and its top-level comment are undeleted. Posts without comments are left
+/// How many comments people can read on each of `posts`, replies included, in one query. A
+/// reply counts while it's undeleted and its thread shows (its top-level comment undeleted, or a
+/// tombstone). Tombstones don't count: nobody can read them. Posts without comments are left
 /// out.
 pub(crate) async fn counts<'e>(
     db: impl PgExecutor<'e>,
@@ -268,14 +305,16 @@ pub(crate) async fn counts<'e>(
     if posts.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows: Vec<(Uuid, i64)> = sqlx::query_as(
-        "select t.post_id, (count(*) + sum(r.replies))::int8 \
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(concat!(
+        "select t.post_id, \
+                (count(*) filter (where t.deleted_at is null) + sum(r.replies))::int8 \
          from comments t \
          cross join lateral (select count(*) as replies from comments r \
                              where r.parent_id = t.id and r.deleted_at is null) r \
-         where t.post_id = any($1) and t.parent_id is null and t.deleted_at is null \
-         group by t.post_id",
-    )
+         where t.post_id = any($1) and t.parent_id is null and ",
+        sql_comment_listed!("t"),
+        " group by t.post_id"
+    ))
     .bind(posts)
     .fetch_all(db)
     .await?;
@@ -422,7 +461,8 @@ fn reused_key() -> ApiError {
 ///
 /// The top-level comments of a post the caller can read: the newest page first, oldest first
 /// within each page. `olderCursor` loads the page before. Replies are loaded per comment with
-/// `GET /comments/{id}/replies`.
+/// `GET /comments/{id}/replies`. A comment a moderator removed is listed in its place as a
+/// tombstone (`removedByModerator`), with its replies still under it.
 #[utoipa::path(
     get,
     path = "/v1/posts/{id}/comments",
@@ -448,8 +488,9 @@ pub(crate) async fn list(
         .map_err(|_| ApiError::invalid("before", "This cursor isn't valid for this list."))?;
     let rows: Vec<CommentRow> = sqlx::query_as(concat!(
         select_comments!(),
-        "where c.post_id = $1 and c.parent_id is null and c.deleted_at is null \
-           and c.id < coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
+        "where c.post_id = $1 and c.parent_id is null and ",
+        sql_comment_listed!("c"),
+        " and c.id < coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
          order by c.id desc limit $3"
     ))
     .bind(post.id)
@@ -457,10 +498,10 @@ pub(crate) async fn list(
     .bind(limit + 1)
     .fetch_all(&auth.db)
     .await?;
-    let total: i64 = sqlx::query_scalar(
-        "select count(*) from comments \
-         where post_id = $1 and parent_id is null and deleted_at is null",
-    )
+    let total: i64 = sqlx::query_scalar(concat!(
+        "select count(*) from comments c where c.post_id = $1 and c.parent_id is null and ",
+        sql_comment_listed!("c")
+    ))
     .bind(post.id)
     .fetch_one(&auth.db)
     .await?;
@@ -611,7 +652,8 @@ pub(crate) async fn create(
 
 /// A comment's replies
 ///
-/// The replies to a comment the caller can read, oldest first. Replies have no replies of
+/// The replies to a comment the caller can read, oldest first, tombstones included in their
+/// place. A comment a moderator removed still lists its replies. Replies have no replies of
 /// their own, so for a reply the list is empty.
 #[utoipa::path(
     get,
@@ -632,13 +674,14 @@ pub(crate) async fn replies(
     Path(id): Path<String>,
     ApiQuery(query): ApiQuery<RepliesQuery>,
 ) -> Result<Json<RepliesPage>, ApiError> {
-    let comment = engagement::readable_comment(&auth.db, &id, &auth.user).await?;
+    let comment = engagement::readable_thread(&auth.db, &id, &auth.user).await?;
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     let cursor = ReplyCursor::decode(query.cursor.as_deref())?;
     let rows: Vec<CommentRow> = sqlx::query_as(concat!(
         select_comments!(),
-        "where c.parent_id = $1 and c.deleted_at is null \
-           and c.id > coalesce($2::uuid, '00000000-0000-0000-0000-000000000000') \
+        "where c.parent_id = $1 and ",
+        sql_comment_listed!("c"),
+        " and c.id > coalesce($2::uuid, '00000000-0000-0000-0000-000000000000') \
          order by c.id limit $3"
     ))
     .bind(comment.id)
@@ -814,9 +857,10 @@ pub(crate) struct Deletion {
     pub removed_by_moderator: bool,
 }
 
-/// Deletes a comment for everyone (a top-level comment's replies go with it), the one way
-/// comments are deleted: whoever can read its group hears `comment.deleted`. Call it holding the
-/// comment's row. Auditing someone else's deletion is the caller's.
+/// Deletes a comment for everyone, the one way comments are deleted: whoever can read its group
+/// hears `comment.deleted`. A top-level comment's replies go with it, unless a moderator removed
+/// it (`removed_by_moderator`): then it stays as a tombstone with its replies, and the event says
+/// so. Call it holding the comment's row. Auditing someone else's deletion is the caller's.
 pub(crate) async fn delete_for_everyone(
     conn: &mut PgConnection,
     deletion: Deletion,
@@ -833,6 +877,7 @@ pub(crate) async fn delete_for_everyone(
     let deleted = Change::CommentDeleted {
         comment_id: deletion.comment,
         post_id: deletion.post,
+        removed_by_moderator: deletion.removed_by_moderator,
     };
     realtime::emit(conn, [(Scope::Group(deletion.group), deleted)]).await
 }

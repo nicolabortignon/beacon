@@ -221,16 +221,19 @@ export function notificationListReducer(state: ListState<ListedNotification>, ac
 
 /** What NotificationListItem shows for a notification. */
 export interface NotificationRow {
+  /** Empty for the moderation kinds, which name nobody: the avatar is the generic person. */
   readonly actorName: string;
-  /** Gives the avatar the actor's own colour, as on the web and the rest of the app. */
-  readonly actorId: string;
+  /** Gives the avatar the actor's own colour, as on the web and the rest of the app; none without an actor. */
+  readonly actorId: string | undefined;
   readonly action: string;
+  /** The group's name, in bold; empty when there's none to show. */
   readonly target: string;
   readonly excerpt: string | null;
   /** "5 minutes ago"; empty when the server sent no time it can read. */
   readonly time: string;
   readonly isUnread: boolean;
-  readonly accessibilityHint: string;
+  /** What pressing does; undefined when it opens nothing (it's only marked read). */
+  readonly accessibilityHint: string | undefined;
   /** The actor's photo, over their initials; null without one. */
   readonly actorPhoto: MediaRequest | null;
 }
@@ -243,24 +246,26 @@ export function notificationRow(notification: ListedNotification, now: number, p
   const created = parseTime(notification.createdAt);
   return {
     ...notificationSummary(notification),
-    actorId: notification.actor.id,
+    actorId: notification.actor?.id,
     excerpt: notification.excerpt,
     time: created === null ? '' : formatTimeAgo(created, now),
     isUnread: notification.readAt === null,
     accessibilityHint: hintFor(notificationDestination(notification)),
-    actorPhoto: photoSource?.(notification.actor.photo, ACTOR_AVATAR_PT) ?? null,
+    actorPhoto: notification.actor === null ? null : (photoSource?.(notification.actor.photo, ACTOR_AVATAR_PT) ?? null),
   };
 }
 
-/** What opening a notification does, for screen readers. */
-function hintFor(destination: NotificationDestination): string {
+/** What opening a notification does, for screen readers: nothing to say when it opens nothing. */
+function hintFor(destination: NotificationDestination): string | undefined {
+  if (destination.kind === 'none') return undefined;
   if (destination.kind === 'group') return 'Opens the group';
   return destination.commentId === null ? 'Opens the post' : 'Opens the comment';
 }
 
 /**
  * The post's screen, showing the comment (and the reply in its thread) a notification is about; or
- * the group's, for a notification about the group itself.
+ * the group's, for a notification about the group itself. `notificationRoute` answers null for a
+ * notification that opens nothing (a moderation notification without a link).
  */
 export type NotificationRoute =
   | {
@@ -269,8 +274,9 @@ export type NotificationRoute =
     }
   | { readonly pathname: '/groups/[id]'; readonly params: { readonly id: string } };
 
-export function notificationRoute(notification: ListedNotification): NotificationRoute {
+export function notificationRoute(notification: ListedNotification): NotificationRoute | null {
   const destination = notificationDestination(notification);
+  if (destination.kind === 'none') return null;
   if (destination.kind === 'group') return { pathname: '/groups/[id]', params: { id: destination.groupId } };
   const { postId, commentId, replyId } = destination;
   const params: { id: string; commentId?: string; replyId?: string } = { id: postId };

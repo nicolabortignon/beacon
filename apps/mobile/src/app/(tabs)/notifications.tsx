@@ -40,7 +40,9 @@ export default function NotificationsScreen() {
   const open = useCallback(
     (notification: ListedNotification) => {
       markRead(notification);
-      router.push(notificationRoute(notification));
+      // A moderation notification with nothing to open is only marked read.
+      const route = notificationRoute(notification);
+      if (route !== null) router.push(route);
     },
     [markRead, router],
   );

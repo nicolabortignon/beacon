@@ -19,6 +19,7 @@ import {formatDateTime, formatRelativeTime, formatWait} from '../../../lib/forma
 import {problemOf} from '../../../lib/http';
 import {personHref} from '../../../lib/links';
 import {toast, tryAgain} from '../../../lib/toast';
+import {useReportMenu} from '../../../moderation/useReportMenu';
 import {PersonAvatar} from '../../../ui/PersonAvatar';
 import {BeaconMarkdown} from '../../BeaconMarkdown';
 import {ReactionControls} from '../ReactionControls';
@@ -94,7 +95,8 @@ export interface CommentItemProps {
 
 /**
  * A comment or reply: who wrote it and when, its text, and what the server lets the reader do
- * with it (`comment.viewer`): react, reply, and edit or delete from its menu.
+ * with it (`comment.viewer`): react, reply, and edit or delete from its menu, where others'
+ * comments can be reported too.
  */
 export function CommentItem({comment, onReply, now}: CommentItemProps) {
   const queryClient = useQueryClient();
@@ -108,6 +110,11 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const isReply = comment.parentId !== null;
   const noun = isReply ? 'reply' : 'comment';
+  const reportMenu = useReportMenu({
+    target: {kind: 'comment', id: comment.id},
+    authorId: author.id,
+    contentLabel: noun
+  });
 
   const {id, postId, parentId} = comment;
   const writeReactions = useCallback(
@@ -165,7 +172,8 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
     requestAnimationFrame(() => next?.focus());
   }
 
-  const hasMenu = !pending && !isEditing && (viewer.canEdit || viewer.canDelete);
+  const hasMenu =
+    !pending && !isEditing && (viewer.canEdit || viewer.canDelete || reportMenu.items.length > 0);
   return (
     <div ref={rootRef} className={row}>
       <PersonAvatar name={author.displayName} id={author.id} photo={author.photo} />
@@ -183,6 +191,7 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
                 isQuiet
                 aria-label={`Actions for the ${noun} by ${author.displayName}`}
                 onAction={key => {
+                  if (reportMenu.onAction(key)) return;
                   if (key === 'edit') setEditing(true);
                   else if (key === 'delete') setConfirmingDelete(true);
                 }}>
@@ -198,7 +207,8 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
                       <DeleteIcon />
                       <Text slot="label">Delete…</Text>
                     </MenuItem>
-                  )
+                  ),
+                  ...reportMenu.items
                 ].filter(Boolean)}
               </ActionMenu>
             )}
@@ -280,6 +290,7 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
           </AlertDialog>
         )}
       </DialogContainer>
+      {reportMenu.dialog}
     </div>
   );
 }
