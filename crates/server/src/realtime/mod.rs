@@ -44,14 +44,44 @@ pub(crate) use events::{Change, Scope};
 pub use hub::{Limits, Realtime};
 pub use socket::MAX_CURSOR_LEN;
 
-/// The server's realtime stream, until it's shut down: the dispatcher ([`dispatch::run`]), the
-/// ephemeral worker for typing ([`ephemeral::run`]) and the presence grace
-/// ([`ephemeral::sweep_presence`]). Every replica runs one.
+/// The server's realtime stream, until it's shut down: the dispatcher ([`dispatch::run`]), here,
+/// and beside it, each in a task of its own so a failure in one can't stop the others, the
+/// ephemeral worker for typing ([`ephemeral::run`]) and the presence check
+/// ([`ephemeral::sweep_presence`]). They stop with the stream, or when this is dropped
+/// (aborted). Every replica runs one.
 pub async fn run(state: AppState, db: PgPool) {
     let realtime = state.realtime().clone();
-    tokio::join!(
-        dispatch::run(state, db.clone()),
-        ephemeral::run(realtime.clone(), db),
-        ephemeral::sweep_presence(realtime),
-    );
+    let _beside = AbortOnDrop(vec![
+        tokio::spawn(ephemeral::run(realtime.clone(), db.clone())).abort_handle(),
+        tokio::spawn(ephemeral::sweep_presence(realtime)).abort_handle(),
+    ]);
+    dispatch::run(state, db).await;
+}
+
+/// Aborts its tasks when dropped.
+struct AbortOnDrop(Vec<tokio::task::AbortHandle>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        for task in &self.0 {
+            task.abort();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_tasks_beside_the_dispatcher_stop_with_it() {
+        let worker = tokio::spawn(std::future::pending::<()>());
+        let sweep = tokio::spawn(std::future::pending::<()>());
+        let beside = AbortOnDrop(vec![worker.abort_handle(), sweep.abort_handle()]);
+
+        drop(beside);
+
+        assert!(worker.await.unwrap_err().is_cancelled());
+        assert!(sweep.await.unwrap_err().is_cancelled());
+    }
 }
