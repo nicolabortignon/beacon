@@ -181,8 +181,10 @@ export interface paths {
          * Restore a group
          * @description Brings a deleted group back exactly as it was: its members and their roles, posts, comments,
          *     saves, requests to join and announcements, archived if it was archived. Members are told
-         *     (`membership.changed` with their role). A secret group the caller isn't in is `not_found`.
-         *     Restoring a group that isn't deleted changes nothing. Audited (`group.restored`).
+         *     (`membership.changed` with their role). A deleted secret group the caller isn't in is
+         *     restored too, so it can't be stranded when whoever deleted it loses their role; the answer is
+         *     its hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group
+         *     that isn't deleted changes nothing. Audited (`group.restored`).
          */
         post: operations["restoreGroup"];
         delete?: never;
@@ -2311,10 +2313,7 @@ export interface components {
              *     never the company group.
              */
             canDelete: boolean;
-            /**
-             * @description Restore it (`POST /admin/groups/{id}/restore`): a deleted group the caller can see by its
-             *     privacy.
-             */
+            /** @description Restore it (`POST /admin/groups/{id}/restore`): any deleted group, hidden ones included. */
             canRestore: boolean;
             /** @description The privacies it may move to, most open first; empty when none. */
             privacyOptions: components["schemas"]["GroupPrivacy"][];
@@ -4884,7 +4883,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such group, or a secret group the caller isn't in. */
+            /** @description `not_found`: no such group, or a live secret group the caller isn't in. */
             404: {
                 headers: {
                     [name: string]: unknown;

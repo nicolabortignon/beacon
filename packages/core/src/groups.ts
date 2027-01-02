@@ -309,14 +309,24 @@ export interface DeleteGroupRequest {
 /** Longest `confirmName` the server compares, in characters. */
 const MAX_CONFIRM_NAME = 200;
 
-/** Unicode NFC, then lower case, then NFC again (lower-casing can undo NFC). */
+/**
+ * What a typed name and the group's name are trimmed of, exactly as the server trims them
+ * (`is_trimmed` in `groups_admin.rs`): Unicode White_Space and the byte order mark U+FEFF.
+ * `String.prototype.trim` alone would differ: it keeps U+0085, which the server trims.
+ */
+const TRIMMED =
+  '[\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A' +
+  '\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]';
+const TRIM = new RegExp(`^${TRIMMED}+|${TRIMMED}+$`, 'g');
+
+/** Trimmed (`TRIMMED`), in NFC, then lower case, then NFC again (lower-casing can undo NFC). */
 function foldName(text: string): string {
-  return text.trim().normalize('NFC').toLowerCase().normalize('NFC');
+  return text.replace(TRIM, '').normalize('NFC').toLowerCase().normalize('NFC');
 }
 
 /**
  * Whether `typed` confirms the group name `name`, as the server decides for `confirmName`: the
- * same once each is trimmed, in Unicode NFC and in lower case.
+ * same once each is trimmed (`TRIMMED`), in Unicode NFC and in lower case.
  */
 export function confirmsGroupName(typed: string, name: string): boolean {
   return [...typed].length <= MAX_CONFIRM_NAME && foldName(typed) === foldName(name);

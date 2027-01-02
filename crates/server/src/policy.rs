@@ -418,11 +418,15 @@ pub fn delete_group(group: &GroupFacts, actor: &Actor) -> Decision {
     }
 }
 
-/// Restoring a deleted group from the console: whoever may delete it, so a secret group they
-/// aren't in stays `NotFound`. Restoring a group that isn't deleted changes nothing.
+/// Restoring a deleted group from the console: organisation owners and admins, **deleted secret
+/// groups they aren't in included**. Otherwise a secret group whose deleter was demoted or
+/// deactivated since could never come back, as nobody could join it or be added to it. It reveals
+/// nothing: the answer is the hidden row, the audit entry keeps its name from them, and a deleted
+/// group has no activity to time. A live secret group they aren't in stays `NotFound`, refused
+/// before its lock, as everywhere. Restoring a group that isn't deleted changes nothing.
 pub fn restore_group(group: &GroupFacts, actor: &Actor) -> Decision {
     allow_if(can_oversee_groups(actor.org_role), OVERSEERS)?;
-    if hidden_by_privacy(group, actor) {
+    if !group.deleted && hidden_by_privacy(group, actor) {
         Err(Denied::NotFound)
     } else {
         Ok(())
@@ -2330,7 +2334,10 @@ mod group_tests {
     #[test]
     fn org_admins_delete_and_restore_groups_they_would_see_but_the_company_group() {
         // Deleted or not: deleting a deleted group, or restoring a live one, changes nothing.
+        // A deleted secret group they aren't in is restored too (it reveals nothing, and its
+        // deleter may have lost their role since); a live one stays not found.
         for deleted in [false, true] {
+            let hidden_secret = if deleted { "Y Y Y Y" } else { "Y Y Y N" };
             let as_stored = move |g: &GroupFacts| GroupFacts { deleted, ..*g };
             check(
                 |g, a| delete_group(&as_stored(g), a),
@@ -2356,8 +2363,8 @@ mod group_tests {
                     ("open archived", "Y Y Y Y"),
                     ("closed", "Y Y Y Y"),
                     ("closed archived", "Y Y Y Y"),
-                    ("secret", "Y Y Y N"),
-                    ("secret archived", "Y Y Y N"),
+                    ("secret", hidden_secret),
+                    ("secret archived", hidden_secret),
                     ("company", "Y Y Y Y"),
                     ("company archived", "Y Y Y Y"),
                 ],

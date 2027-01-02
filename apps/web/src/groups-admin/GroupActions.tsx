@@ -446,7 +446,9 @@ function DeleteGroup({group, onSettled}: {group: AdminGroup; onSettled: () => vo
           Nobody will see it, its posts or its members any more, anywhere in Beacon. You can
           restore it from Admin › Groups.
         </p>
+        {/* Focused, so keyboard users type straight away; the label and description say what. */}
         <TextField
+          autoFocus
           label="Type the group’s name to confirm"
           description={`Type “${name}”.`}
           value={typed}
@@ -457,13 +459,17 @@ function DeleteGroup({group, onSettled}: {group: AdminGroup; onSettled: () => vo
   );
 }
 
-/** Restoring a deleted group, as it was. */
+/**
+ * Restoring a deleted group, as it was. A deleted secret group the reader isn't in can be
+ * restored too (whoever deleted it may have lost their role since): it stays hidden from them.
+ */
 function RestoreGroup({group, onSettled}: {group: AdminGroup; onSettled: () => void}) {
-  const name = groupLabel(group);
+  const name = group.isHidden ? 'The secret group' : groupLabel(group);
   const refresh = useRefresh(onSettled);
   const restore = useMutation({
     mutationFn: () => groupsAdminApi.restoreGroup(group.id),
-    onSuccess: () => toast('positive', `${name} restored`),
+    onSuccess: () =>
+      toast('positive', group.isHidden ? `${name} was restored` : `${name} restored`),
     onError: error =>
       toast(
         'negative',
@@ -472,16 +478,22 @@ function RestoreGroup({group, onSettled}: {group: AdminGroup; onSettled: () => v
       ),
     onSettled: refresh
   });
+  const archived = group.archivedAt ? ' It stays archived.' : '';
   return (
     <AlertDialog
-      title={`Restore ${name}?`}
+      title={
+        group.isHidden
+          ? `Restore the secret group created ${hiddenCreated(group)}?`
+          : `Restore ${name}?`
+      }
       variant="confirmation"
       primaryActionLabel="Restore"
       cancelLabel="Cancel"
       onPrimaryAction={() => restore.mutate()}>
-      {`Its members, posts and settings come back as they were.${
-        group.archivedAt ? ' It stays archived.' : ''
-      }`}
+      {group.isHidden
+        ? `It comes back as it was, for its members. You’re not in it, so you still ` +
+          `won’t see its name or posts.${archived}`
+        : `Its members, posts and settings come back as they were.${archived}`}
     </AlertDialog>
   );
 }

@@ -666,7 +666,7 @@
           "admin"
         ],
         "summary": "Restore a group",
-        "description": "Brings a deleted group back exactly as it was: its members and their roles, posts, comments,\nsaves, requests to join and announcements, archived if it was archived. Members are told\n(`membership.changed` with their role). A secret group the caller isn't in is `not_found`.\nRestoring a group that isn't deleted changes nothing. Audited (`group.restored`).",
+        "description": "Brings a deleted group back exactly as it was: its members and their roles, posts, comments,\nsaves, requests to join and announcements, archived if it was archived. Members are told\n(`membership.changed` with their role). A deleted secret group the caller isn't in is\nrestored too, so it can't be stranded when whoever deleted it loses their role; the answer is\nits hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group\nthat isn't deleted changes nothing. Audited (`group.restored`).",
         "operationId": "restoreGroup",
         "parameters": [
           {
@@ -712,7 +712,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "description": "`not_found`: no such group, or a live secret group the caller isn't in.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9968,7 +9968,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/UserSummary",
-                "description": "Who deleted it; `null` unless it's deleted (or their account is gone)."
+                "description": "Who deleted it; `null` unless it's deleted, for hidden groups (the audit log says who), and\nonce their account is gone."
               },
               {
                 "type": "null"
@@ -10057,7 +10057,7 @@
           },
           "canRestore": {
             "type": "boolean",
-            "description": "Restore it (`POST /admin/groups/{id}/restore`): a deleted group the caller can see by its\nprivacy."
+            "description": "Restore it (`POST /admin/groups/{id}/restore`): any deleted group, hidden ones included."
           },
           "privacyOptions": {
             "type": "array",

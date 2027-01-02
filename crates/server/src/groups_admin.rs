@@ -113,7 +113,8 @@ pub struct AdminGroup {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
     pub deleted_at: Option<OffsetDateTime>,
-    /// Who deleted it; `null` unless it's deleted (or their account is gone).
+    /// Who deleted it; `null` unless it's deleted, for hidden groups (the audit log says who), and
+    /// once their account is gone.
     #[schema(required = true)]
     pub deleted_by: Option<UserSummary>,
     #[serde(with = "time::serde::rfc3339")]
@@ -147,8 +148,7 @@ pub struct AdminGroupViewer {
     /// Delete it (`POST /admin/groups/{id}/delete`): a group the caller can see, not deleted,
     /// never the company group.
     pub can_delete: bool,
-    /// Restore it (`POST /admin/groups/{id}/restore`): a deleted group the caller can see by its
-    /// privacy.
+    /// Restore it (`POST /admin/groups/{id}/restore`): any deleted group, hidden ones included.
     pub can_restore: bool,
 }
 
@@ -530,12 +530,16 @@ fn admin_group(
     .collect();
     let can_delete = !facts.deleted && policy::delete_group(&facts, &actor).is_ok();
     let can_restore = facts.deleted && policy::restore_group(&facts, &actor).is_ok();
-    let deleted_by = row.deleted_by_id.map(|id| UserSummary {
-        id,
-        display_name: row.deleted_by_display_name.unwrap_or_default(),
-        job_title: row.deleted_by_job_title,
-        department: row.deleted_by_department,
-    });
+    // A hidden row stays as bare as part 1's: who deleted it is in the audit log.
+    let deleted_by = row
+        .deleted_by_id
+        .filter(|_| !row.hidden)
+        .map(|id| UserSummary {
+            id,
+            display_name: row.deleted_by_display_name.unwrap_or_default(),
+            job_title: row.deleted_by_job_title,
+            department: row.deleted_by_department,
+        });
     Ok(AdminGroup {
         id: row.id,
         name: (!row.hidden).then_some(row.name),
@@ -915,12 +919,25 @@ pub(crate) async fn change_privacy(
     Ok(Json(shown))
 }
 
-/// Whether `typed` confirms the group name `name`: the same once each is trimmed, in Unicode
-/// NFC and in lower case. Anything longer than [`MAX_CONFIRM_NAME`] doesn't.
+/// What `confirmName` and the name are trimmed of: Unicode White_Space (`char::is_whitespace`)
+/// and the byte order mark U+FEFF. `packages/core`'s `confirmsGroupName` trims exactly the same
+/// set, so the web's Delete button and the server agree (Rust's `trim` keeps U+FEFF, and
+/// JavaScript's `trim` keeps U+0085).
+fn is_trimmed(c: char) -> bool {
+    c.is_whitespace() || c == '\u{FEFF}'
+}
+
+/// Whether `typed` confirms the group name `name`: the same once each is trimmed
+/// ([`is_trimmed`]), in Unicode NFC and in lower case. Anything longer than
+/// [`MAX_CONFIRM_NAME`] doesn't.
 fn confirms(typed: &str, name: &str) -> bool {
     use unicode_normalization::UnicodeNormalization;
     let folded = |text: &str| -> String {
-        let lower = text.trim().nfc().collect::<String>().to_lowercase();
+        let lower = text
+            .trim_matches(is_trimmed)
+            .nfc()
+            .collect::<String>()
+            .to_lowercase();
         lower.nfc().collect()
     };
     typed.chars().count() <= MAX_CONFIRM_NAME && folded(typed) == folded(name)
@@ -1049,8 +1066,10 @@ pub(crate) async fn delete(
 ///
 /// Brings a deleted group back exactly as it was: its members and their roles, posts, comments,
 /// saves, requests to join and announcements, archived if it was archived. Members are told
-/// (`membership.changed` with their role). A secret group the caller isn't in is `not_found`.
-/// Restoring a group that isn't deleted changes nothing. Audited (`group.restored`).
+/// (`membership.changed` with their role). A deleted secret group the caller isn't in is
+/// restored too, so it can't be stranded when whoever deleted it loses their role; the answer is
+/// its hidden row. A live secret group the caller isn't in is `not_found`. Restoring a group
+/// that isn't deleted changes nothing. Audited (`group.restored`).
 #[utoipa::path(
     post,
     path = "/v1/admin/groups/{id}/restore",
@@ -1062,7 +1081,7 @@ pub(crate) async fn delete(
         (status = 200, description = "The group, restored, as the list shows it.", body = AdminGroup),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such group, or a secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such group, or a live secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -1074,7 +1093,9 @@ pub(crate) async fn restore(
     may_oversee(&auth)?;
     let id = groups::parse_id(&id)?;
     let mut tx = auth.db.begin().await?;
-    // A group the caller can't see by its privacy is refused before the lock.
+    // A live secret group the caller isn't in is refused before the lock, so restoring can't
+    // probe its activity. A deleted one has none: it waits for the lock, and is checked again
+    // under it (still deleted, the caller still an owner or admin).
     let seen = groups::load(&mut tx, id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -1121,6 +1142,12 @@ mod tests {
         // "é" typed as e and a combining accent confirms the single code point, and back.
         assert!(confirms("Caf\u{65}\u{301}", "Caf\u{e9}"));
         assert!(confirms("CAF\u{c9}", "Caf\u{65}\u{301}"));
+        // The same trimming as packages/core (groups.test.ts): a pasted byte order mark, a next
+        // line, a no-break space or an ideographic space around it.
+        assert!(confirms("Design\u{feff}", "Design"));
+        assert!(confirms("\u{85}Design\u{a0}", "Design"));
+        assert!(confirms("\u{3000}Design\u{2028}", "Design"));
+        assert!(!confirms("De\u{feff}sign", "Design"));
         assert!(!confirms("Desig", "Design"));
         assert!(!confirms("Design team", "Design"));
         assert!(!confirms("", "Design"));
@@ -1130,6 +1157,34 @@ mod tests {
             &"a".repeat(MAX_CONFIRM_NAME),
             &"a".repeat(MAX_CONFIRM_NAME)
         ));
+    }
+
+    #[test]
+    fn names_are_trimmed_of_white_space_and_the_byte_order_mark_only() {
+        // The set packages/core's confirmsGroupName trims too (TRIMMED there).
+        let ranges: [(u32, u32); 11] = [
+            (0x09, 0x0d),
+            (0x20, 0x20),
+            (0x85, 0x85),
+            (0xa0, 0xa0),
+            (0x1680, 0x1680),
+            (0x2000, 0x200a),
+            (0x2028, 0x2029),
+            (0x202f, 0x202f),
+            (0x205f, 0x205f),
+            (0x3000, 0x3000),
+            (0xfeff, 0xfeff),
+        ];
+        let listed: Vec<u32> = ranges
+            .into_iter()
+            .flat_map(|(from, to)| from..=to)
+            .collect();
+        let trimmed: Vec<u32> = (0..=0x10ffff_u32)
+            .filter_map(char::from_u32)
+            .filter(|c| is_trimmed(*c))
+            .map(u32::from)
+            .collect();
+        assert_eq!(trimmed, listed);
     }
 
     #[test]

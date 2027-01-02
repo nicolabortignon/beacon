@@ -154,13 +154,13 @@ export function groupsAdminRoutes(
       return json(
         update(params.id!, {
           deletedAt: '2027-01-02T12:00:00Z',
-          deletedBy: summaryOf(owner),
+          deletedBy: group.isHidden ? null : summaryOf(owner),
           viewer: {
             canAppointAdmin: false,
             canArchive: false,
             privacyOptions: [],
             canDelete: false,
-            canRestore: !group.isHidden
+            canRestore: true
           }
         })
       );

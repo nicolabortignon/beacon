@@ -419,6 +419,8 @@ describe('admin: groups', () => {
       const field = within(dialog).getByRole('textbox', {
         name: 'Type the group’s name to confirm'
       });
+      // Keyboard users type straight away.
+      await waitFor(() => expect(document.activeElement).toBe(field));
       await user.type(field, 'Desig');
       expect(remove.hasAttribute('disabled')).toBe(true);
       // Matched as the server matches it: trimmed, whatever the case.
@@ -499,6 +501,43 @@ describe('admin: groups', () => {
         `/api/v1/admin/groups/${gone.id}/restore`
       );
       expect(await screen.findByText('No deleted groups')).toBeDefined();
+    });
+
+    it('restores a deleted secret group the reader is not in, from its hidden row', async () => {
+      const hiddenGone = deletedGroup(6, {
+        name: null,
+        privacy: 'secret',
+        isHidden: true,
+        memberCount: null,
+        deletedBy: null,
+        createdAt: '2027-01-03T09:00:00Z'
+      });
+      const created = formatDateTime(hiddenGone.createdAt);
+      const {user, api} = renderGroups({
+        groups: [company, hiddenGone],
+        path: '/admin/groups?state=deleted'
+      });
+
+      const row = await rowOf(`created ${created}`);
+      expect(row.textContent).toContain('Deleted');
+      expect(row.textContent).not.toContain(' by ');
+      await openAction(
+        user,
+        `created ${created}`,
+        `Actions for the secret group created ${created}`,
+        'Restore…'
+      );
+      const dialog = await screen.findByRole('alertdialog');
+      expect(
+        within(dialog).getByRole('heading', {name: `Restore the secret group created ${created}?`})
+      ).toBeDefined();
+      expect(dialog.textContent).toContain('you still won’t see its name or posts');
+      await user.click(within(dialog).getByRole('button', {name: 'Restore'}));
+
+      expect(await screen.findByText('The secret group was restored')).toBeDefined();
+      expect(api.calls('POST /api/v1/admin/groups/:id/restore')[0]?.path).toBe(
+        `/api/v1/admin/groups/${hiddenGone.id}/restore`
+      );
     });
 
     it('offers the Deleted state among the filters', async () => {
