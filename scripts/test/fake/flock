@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 #
 # A fake `flock` for the NAS tooling tests (macOS has none). It doesn't lock anything: the tests
-# run one command at a time. The lock counts as held by someone else while $FAKE/lock-busy exists.
+# run one command at a time. The lock counts as held by someone else while $FAKE/lock-busy exists,
+# and the one on file descriptor <fd> while $FAKE/lock-busy-<fd> does (beaconctl: 9 the deploy
+# lock, 8 the backup lock; beacon-backup: 9 the backup lock).
 #   flock [-n | -w <seconds>] <fd>                  succeed, unless the lock is "busy"
 #   flock [-w <seconds>] <file> <command> [args]    run the command
 set -u
@@ -13,6 +15,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $# -gt 0 ] || exit 64
+fd="$1"
 shift
 if [ $# -gt 0 ]; then exec "$@"; fi
-[ ! -e "${FAKE:-/nonexistent}/lock-busy" ]
+[ ! -e "${FAKE:-/nonexistent}/lock-busy" ] && [ ! -e "${FAKE:-/nonexistent}/lock-busy-$fd" ]

@@ -37,6 +37,8 @@ new_stack() {
   export FAKE
   mkdir -p "$STACK" "$FAKE"
   cp "$ROOT/deploy/nas/beaconctl" "$ROOT/deploy/nas/compose.yaml" "$STACK/"
+  mkdir -p "$STACK/backup" "$STACK/backups"
+  cp "$ROOT/deploy/nas/backup/beacon-backup" "$STACK/backup/"
   printf '%s\n' "BEACON_STACK_DIR=$STACK" BEACON_HOST_PORT=8100 POSTGRES_PASSWORD=0123abcd \
     BEACON_IMAGE_TAG= BEACON_PREVIOUS_TAG= > "$STACK/.env"
   echo data > "$FAKE/db"
@@ -331,7 +333,7 @@ assert_eq 2 "$(rc deploy beacon-staging:0.0.5-5555555)" "...also when .env can't
 chmod 600 "$STACK/.env"
 assert_ok "...and then NEEDS_ATTENTION says to fix .env" grep -q "set BEACON_IMAGE_TAG=0.0.4-4444444" "$ATTENTION"
 rm -f "$ATTENTION" "$FAKE/behaviour-$(rev 4444444)"
-dump="$(ls -1 "$STACK/backups" | grep -v pre-restore | tail -n 1)"
+dump="$(ls -1 "$STACK/backups" | grep -v pre-restore | grep '\.sql\.gz$' | tail -n 1)"
 touch "$FAKE/fail-restore"
 assert_eq 2 "$(rc restore "backups/$dump" --yes)" "a restore that fails exits 2"
 rm -f "$FAKE/fail-restore"
@@ -667,7 +669,7 @@ if [ "$(uname -s)" = Darwin ]; then
   }
   if push; then pass; else fail "the first push deploy succeeds"; show_output; fi
   STACK="$NAS_STACK"
-  for f in compose.yaml beaconctl updater/Dockerfile updater/updater.sh updater/.dockerignore stack-version; do
+  for f in compose.yaml beaconctl backup/beacon-backup updater/Dockerfile updater/updater.sh updater/.dockerignore stack-version; do
     assert_ok "it installs $f" cmp -s "$ROOT/deploy/nas/$f" "$STACK/$f"
   done
   assert_eq "-rw-------" "$(ls -l "$STACK/.env" | cut -c1-10)" ".env is private"
@@ -1188,6 +1190,443 @@ assert_ok "...and so does beacon-staging_media" test -e "$FAKE/volumes/beacon-st
 assert_fails "...which deletes a volume Compose made, like the old beacon-staging_pgdata" test -e "$FAKE/volumes/beacon-staging_pgdata"
 if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy afterwards starts the stack again"; show_output; fi
 assert_eq "data+$R1" "$(db)" "...on the data that was there"
+
+# ---------------------------------------------------------------- full backups
+
+# The stack's backup script runs in the backup and restore containers; here it runs on this machine
+# with the fake PostgreSQL tools (scripts/test/fake/pg/), the stack's backups/ and the media volume
+# in $FAKE/media, as the fake Docker's `compose run` does for beaconctl.
+PGFAKE="$FAKEBIN/pg"
+tool() {
+  (BEACON_BACKUP_DIR="$STACK/backups" BEACON_MEDIA_DIR="$FAKE/media" PATH="$PGFAKE:$FAKEBIN:$PATH" \
+    bash "$STACK/backup/beacon-backup" "$@") > "$OUT" 2>&1
+}
+FULL_RE='^[0-9]{8}T[0-9]{6}Z$'
+fulls() { ls -1 "$STACK/backups/full" 2> /dev/null | grep -E "$FULL_RE" | sort; }
+newest_full() { fulls | tail -n 1; }
+partials() { ls -1A "$STACK/backups/full" 2> /dev/null | grep -E '^\.(partial|deleting)-' || true; }
+media_file() {  # <path under objects/> <content>
+  mkdir -p "$FAKE/media/objects/$(dirname "$1")" && printf '%s\n' "$2" > "$FAKE/media/objects/$1"
+}
+inode() { ls -i "$1" | awk '{ print $1 }'; }
+full_status() { sed -n "s/^$1=//p" "$STACK/backups/full/status" 2> /dev/null; }
+info_of() { sed -n "s/^$2=//p" "$STACK/backups/full/$1/info"; }
+dbs() { ls -1 "$FAKE/dbs" 2> /dev/null | tr '\n' ' ' | sed 's/ $//'; }
+# in_order <step>...: $FAKE/steps has lines starting with these, in this order (others between).
+in_order() {
+  PATS="$(printf '%s\n' "$@")" awk 'BEGIN { n = split(ENVIRON["PATS"], p, "\n"); i = 1 }
+    i <= n && index($0, p[i]) == 1 { i++ } END { exit !(i > n) }' "$FAKE/steps" 2> /dev/null && return 0
+  { echo "      steps were:"; sed 's/^/      | /' "$FAKE/steps" 2> /dev/null; } >&3
+  return 1
+}
+no_step() { ! grep -q "^$1" "$FAKE/steps" 2> /dev/null; }
+# rename_full <name> <new name>: make a backup look older (retention keeps one a day).
+rename_full() { mv "$STACK/backups/full/$1" "$STACK/backups/full/$2"; }
+CLEANUP_LOCK_HEX="$(sed -n 's/^const LOCK: i64 = 0x\([0-9a-f_]*\);.*/\1/p' "$ROOT/crates/server/src/cleanup.rs" | tr -d _)"
+
+section "full backups: configuration"
+assert_ok "crates/server/src/cleanup.rs's lock can be read" test -n "$CLEANUP_LOCK_HEX"
+assert_eq "$((16#$CLEANUP_LOCK_HEX))" "$(sed -n 's/^CLEANUP_LOCK=//p' "$ROOT/deploy/nas/backup/beacon-backup")" \
+  "the backup holds the clean-up's own advisory lock (cleanup::LOCK)"
+nas_compose="$ROOT/deploy/nas/compose.yaml"
+service_of() { sed -n "/^  $1:/,/^  [a-z]/p" "$nas_compose"; }
+assert_ok "compose.yaml names the database's image once, as x-postgres-image" \
+  grep -Eqx 'x-postgres-image: &postgres-image postgres:[0-9]+[^ ]*' "$nas_compose"
+assert_ok "...which the postgres service runs" grep -qx '    image: \*postgres-image' <<< "$(service_of postgres)"
+x_backup="$(sed -n '/^x-backup: &backup$/,/^[a-z]/p' "$nas_compose")"
+assert_ok "...and the backup and restore services, so pg_dump is always the server's version" grep -qx '  image: \*postgres-image' <<< "$x_backup"
+for s in backup restore; do
+  assert_ok "the $s service shares x-backup" grep -qx '    <<: \*backup' <<< "$(service_of "$s")"
+done
+assert_ok "x-backup drops every capability" grep -qx '    - ALL' <<< "$(sed -n '/^  cap_drop:/,/^  [a-z]/p' <<< "$x_backup")"
+assert_eq "CHOWN DAC_OVERRIDE FOWNER" "$(sed -n '/^  cap_add:/,/^  [a-z]/p' <<< "$x_backup" | sed -n 's/^    - //p' | tr '\n' ' ' | sed 's/ $//')" \
+  "...but the three it needs"
+assert_ok "...with a read-only root filesystem" grep -qx '  read_only: true' <<< "$x_backup"
+assert_ok "...and no-new-privileges" grep -qx '    - no-new-privileges:true' <<< "$x_backup"
+assert_ok "the backup service mounts the media read-only" grep -qx '      - media:/media:ro' <<< "$(service_of backup)"
+assert_ok "...and the restore service read-write (it's the one that restores it)" grep -qx '      - media:/media' <<< "$(service_of restore)"
+assert_ok "the restore service mounts the backups read-only" grep -q 'backups:/backups:ro$' <<< "$(service_of restore)"
+assert_ok "the restore service only runs when asked (a profile)" grep -qx '    profiles: \["restore"\]' <<< "$(service_of restore)"
+for s in backup restore; do
+  assert_eq "" "$(service_of "$s" | grep -E 'BEACON_STACK_DIR[^}]*}:')" "the $s service doesn't mount the stack directory (.env, the deploy key)"
+done
+assert_ok "stack version 4 or later, so the updater waits for deploy-nas.sh to install the backup service" \
+  test "$(tr -d '[:space:]' < "$ROOT/deploy/nas/stack-version")" -ge 4
+
+section "full backups: a backup"
+new_stack
+echo "data+$R1" > "$FAKE/db"
+media_file 5b/item-1/full "photo one"
+media_file 5b/item-1/thumb "thumb one"
+media_file 0a/item-2/full "file two"
+: > "$FAKE/media/objects/.write-check-Ab12"
+mkdir -p "$FAKE/media/tmp" && echo "half" > "$FAKE/media/tmp/upload-1.part"
+if tool run; then pass; else fail "a backup run succeeds"; show_output; fi
+b1="$(newest_full)"
+B="$STACK/backups/full/$b1"
+assert_ok "...making a backup named after its UTC time" test -n "$b1"
+assert_eq "$b1" "$(tail -n 1 "$OUT")" "...whose name it prints last"
+for f in database.pgdump tables schema info SHA256SUMS; do assert_ok "...with $f" test -s "$B/$f"; done
+assert_eq "DB:data+$R1" "$(sed -n 2p "$B/database.pgdump")" "the dump holds the database"
+assert_eq "$(printf 'public._sqlx_migrations\t1\npublic.content\t%s' $((5 + ${#R1})))" "$(cat "$B/tables")" \
+  "tables has every table's row count"
+assert_eq "1" "$(info_of "$b1" migration)" "info has the newest migration"
+assert_eq "photo one" "$(cat "$B/media/objects/5b/item-1/full")" "the media is in it"
+assert_eq 3 "$(info_of "$b1" media_files)" "...every file of it"
+assert_fails "...but not the server's write probe" test -e "$B/media/objects/.write-check-Ab12"
+assert_fails "...or uploads in progress" test -e "$B/media/tmp"
+assert_eq "drwx------" "$(ls -ld "$B" | cut -c1-10)" "the backup is private"
+assert_eq "" "$(find "$B" -type f ! -perm 600)" "...every file in it"
+assert_eq "" "$(find "$B" -type d ! -perm 700)" "...and every folder"
+assert_eq "7" "$(wc -l < "$B/SHA256SUMS" | tr -d ' ')" "SHA256SUMS lists every file but itself"
+assert_ok "the clean-up's lock was taken first" in_order "pin lock $((16#$CLEANUP_LOCK_HEX))" "pg_dump beacon" "pin end"
+assert_ok "...and the session ended (the lock with it)" test ! -e "$FAKE/pin-held"
+assert_eq ok "$(full_status last_result)" "backups/full/status says it went well"
+assert_eq "$b1" "$(full_status last_success)" "...and names it"
+assert_eq "" "$(partials)" "nothing partial is left"
+if tool verify "$b1"; then pass; else fail "the backup matches its checksums"; show_output; fi
+
+section "full backups: the next one links what hasn't changed"
+rename_full "$b1" 20270101T023000Z
+b1=20270101T023000Z
+echo "data+$R1+$R2" > "$FAKE/db"
+media_file 0a/item-3/full "new file"
+rm -f "$FAKE/media/objects/0a/item-2/full"
+sleep 1
+media_file 5b/item-1/thumb "thumb changed, longer"
+if tool run; then pass; else fail "a second backup succeeds"; show_output; fi
+b2="$(newest_full)"
+assert_ok "...as a new backup" test "$b2" != "$b1"
+assert_eq "$(inode "$STACK/backups/full/$b1/media/objects/5b/item-1/full")" "$(inode "$STACK/backups/full/$b2/media/objects/5b/item-1/full")" \
+  "an unchanged file is hard-linked to the previous backup's copy"
+assert_eq "new file" "$(cat "$STACK/backups/full/$b2/media/objects/0a/item-3/full")" "a new file is copied"
+assert_eq "thumb changed, longer" "$(cat "$STACK/backups/full/$b2/media/objects/5b/item-1/thumb")" "a changed file is copied"
+assert_eq "thumb one" "$(cat "$STACK/backups/full/$b1/media/objects/5b/item-1/thumb")" "...never written through the previous backup's link"
+assert_fails "a file deleted since isn't carried over" test -e "$STACK/backups/full/$b2/media/objects/0a/item-2/full"
+assert_eq "1 2" "$(info_of "$b2" media_linked) $(info_of "$b2" media_copied)" "info counts the linked and copied files"
+assert_eq "$b1" "$(info_of "$b2" previous)" "...and names the previous backup"
+if tool verify "$b2"; then pass; else fail "the checksums a linked file carries over still match"; show_output; fi
+if tool verify "$b1"; then pass; else fail "...and the previous backup is untouched"; show_output; fi
+
+section "full backups: a run that fails leaves no backup"
+# failed_run <what> <text the status must have>: the run fails, with no new backup and nothing
+# partial left, and backups/full/status says why, still naming the last good backup.
+failed_run() {
+  local before last
+  before="$(fulls | tr '\n' ' ')"
+  last="$(full_status last_success)"
+  assert_eq 1 "$(tool run; echo $?)" "$1: the run fails"
+  assert_eq "$before" "$(fulls | tr '\n' ' ')" "...with no new backup"
+  assert_eq "" "$(partials)" "...and nothing partial left"
+  assert_ok "...backups/full/status says so" grep -q "^last_result=failed: .*$2" "$STACK/backups/full/status"
+  assert_eq "$last" "$(full_status last_success)" "...and still names the last good backup"
+  assert_ok "...the clean-up's lock is released" test ! -e "$FAKE/pin-held"
+}
+touch "$FAKE/fail-pg_dump"
+failed_run "pg_dump fails" "pg_dump failed"
+rm -f "$FAKE/fail-pg_dump"
+touch "$FAKE/truncate-pgdump"
+failed_run "a dump that doesn't read back to the end" "doesn't read back"
+touch "$FAKE/pin-drop"
+failed_run "the session holding the clean-up's lock is lost before the media is copied" "lock ended before the media was copied"
+echo "" > "$FAKE/db"
+failed_run "an empty database (no migrations table)" "no migrations table"
+echo "data+$R1+$R2" > "$FAKE/db"
+media_file 0a/item-4/full "can't read me"
+chmod 000 "$FAKE/media/objects/0a/item-4/full"
+failed_run "a media file that can't be read" "Can't copy media file objects/0a/item-4/full"
+chmod 600 "$FAKE/media/objects/0a/item-4/full"
+media_file "0a/item-5/odd name" "?"
+failed_run "a media file the server can't have made" "can't have made"
+rm -rf "$FAKE/media/objects/0a/item-5"
+mkdir -p "$TMP/small-disk"
+printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "/dev/fake 2000000 1990000 10000 99%% /"\n' > "$TMP/small-disk/df"
+chmod +x "$TMP/small-disk/df"
+PATH="$TMP/small-disk:$PATH" failed_run "too little free disk" "MiB free for backups"
+touch "$FAKE/lock-busy-9"
+failed_run "a deploy that holds the backup lock too long" "held the backup lock"
+rm -f "$FAKE/lock-busy-9"
+mkdir -p "$STACK/backups/full/.partial-20261231T000000Z/media" "$STACK/backups/full/.deleting-20261230T000000Z"
+echo "half" > "$STACK/backups/full/.partial-20261231T000000Z/database.pgdump"
+sleep 1
+if tool run; then pass; else fail "after all that, a run succeeds"; show_output; fi
+assert_eq "" "$(partials)" "...and removes what a killed run or prune left"
+assert_eq ok "$(full_status last_result)" "...and the status is ok again"
+
+section "full backups: checks"
+b="$(newest_full)"
+B="$STACK/backups/full/$b"
+cp -p "$B/database.pgdump" "$TMP/dump.saved"
+printf 'X' >> "$B/database.pgdump"
+assert_eq 1 "$(tool verify "$b"; echo $?)" "a changed byte fails the check"
+assert_ok "...naming the file" grep -q "database.pgdump: FAILED" "$OUT"
+cp -p "$TMP/dump.saved" "$B/database.pgdump"
+mv "$B/tables" "$TMP/tables.saved"
+assert_eq 1 "$(tool verify "$b"; echo $?)" "a missing file fails the check"
+mv "$TMP/tables.saved" "$B/tables"
+echo "extra" > "$B/media/objects/0a/extra"
+assert_eq 1 "$(tool verify "$b"; echo $?)" "a file the list doesn't name fails the check"
+assert_ok "...naming it" grep -q "media/objects/0a/extra" "$OUT"
+rm -f "$B/media/objects/0a/extra"
+if tool verify "$b"; then pass; else fail "put back, it passes"; show_output; fi
+assert_eq 1 "$(tool verify 20200101T000000Z; echo $?)" "checking a backup that isn't there fails"
+assert_eq 1 "$(tool verify ../../etc; echo $?)" "...and so does a name that isn't a backup's"
+
+section "full backups: retention"
+# fake_full <name>: a complete backup, as far as pruning looks.
+fake_full() { mkdir -p "$STACK/backups/full/$1" && echo "-" > "$STACK/backups/full/$1/SHA256SUMS"; }
+new_stack
+mkdir -p "$STACK/backups/full"
+for month in "2026 09 30" "2026 10 31" "2026 11 30" "2026 12 31" "2027 01 02"; do
+  set -- $month
+  for day in $(seq 1 "$3"); do fake_full "$1$2$(printf '%02d' "$day")T023000Z"; done
+done
+set --
+assert_eq 124 "$(fulls | wc -l | tr -d ' ')" "four months of nightly backups"
+if tool prune; then pass; else fail "pruning them succeeds"; show_output; fi
+assert_eq "20261130T023000Z 20261213T023000Z 20261220T023000Z 20261227T023000Z 20261228T023000Z 20261229T023000Z 20261230T023000Z 20261231T023000Z 20270101T023000Z 20270102T023000Z" \
+  "$(fulls | tr '\n' ' ' | sed 's/ $//')" "...keeps 7 daily, 4 weekly (Monday to Sunday) and 3 monthly, 10 in all"
+new_stack
+for n in 20261201 20261202 20261203 20261204 20261205 20261220 20261221 20261222 20270102; do fake_full "${n}T023000Z"; done
+tool prune
+assert_eq "20261203T023000Z 20261204T023000Z 20261205T023000Z 20261220T023000Z 20261221T023000Z 20261222T023000Z 20270102T023000Z" \
+  "$(fulls | tr '\n' ' ' | sed 's/ $//')" "after a gap, the last 7 days that have a backup are kept, not the last 7 calendar days"
+new_stack
+for n in 20270101T023000Z 20270102T023000Z 20270102T140000Z; do fake_full "$n"; done
+tool prune
+assert_eq "20270101T023000Z 20270102T140000Z" "$(fulls | tr '\n' ' ' | sed 's/ $//')" "with two in a day, the day's newest counts"
+new_stack
+for n in 20261220T023000Z 20261225T023000Z 20270102T023000Z; do fake_full "$n"; done
+mkdir -p "$STACK/backups/full/20270103T023000Z" "$STACK/backups/full/.partial-20270104T023000Z" "$STACK/backups/full/notes"
+echo "keep me" > "$STACK/backups/full/README"
+BEACON_BACKUP_KEEP_DAILY=1 BEACON_BACKUP_KEEP_WEEKLY=0 BEACON_BACKUP_KEEP_MONTHLY=0 tool prune
+assert_eq "20270102T023000Z 20270103T023000Z" "$(fulls | tr '\n' ' ' | sed 's/ $//')" \
+  "keeping one, the newest good backup stays, though a newer folder without a checksum list exists"
+assert_ok "...which is left alone, not counted" test -d "$STACK/backups/full/20270103T023000Z"
+assert_ok "...as are folders and files that aren't backups" test -f "$STACK/backups/full/README"
+assert_ok "...and partial ones (a run removes those, holding the lock)" test -d "$STACK/backups/full/.partial-20270104T023000Z"
+assert_eq 1 "$(BEACON_BACKUP_KEEP_DAILY=0 tool prune; echo $?)" "keeping no daily backup is refused (the newest must stay)"
+assert_eq "20270102T023000Z 20270103T023000Z" "$(fulls | tr '\n' ' ' | sed 's/ $//')" "...removing nothing"
+assert_eq 1 "$(BEACON_BACKUP_TIME=25:00 tool prune; echo $?)" "a backup time that isn't one is refused"
+
+section "full backups: the schedule"
+# sched <function> [arguments]: one of the script's functions, with the script sourced.
+sched() {
+  (BEACON_BACKUP_DIR="$STACK/backups" BEACON_BACKUP_TIME=02:30 PATH="$PGFAKE:$FAKEBIN:$PATH"
+    . "$STACK/backup/beacon-backup" && set +e && "$@")
+}
+epoch_of() { sched name_epoch "$1"; }
+utc_of() { date -u -r "$1" +%Y%m%dT%H%M%SZ 2> /dev/null || date -u -d "@$1" +%Y%m%dT%H%M%SZ; }
+assert_eq 20270102T023000Z "$(utc_of "$(epoch_of 20270102T023000Z)")" "a backup's name gives its time"
+assert_eq 20240229T235959Z "$(utc_of "$(epoch_of 20240229T235959Z)")" "...leap days too"
+new_stack
+assert_ok "with no backup, one is due" sched backup_due "$(epoch_of 20270102T100000Z)"
+fake_full 20270102T023500Z
+assert_fails "after the day's backup, none is due" sched backup_due "$(epoch_of 20270102T100000Z)"
+assert_fails "...until the next day's time" sched backup_due "$(epoch_of 20270103T022959Z)"
+assert_ok "...when one is due again" sched backup_due "$(epoch_of 20270103T023000Z)"
+new_stack
+fake_full 20270102T010000Z
+assert_ok "a backup from before the day's time doesn't count for that day" sched backup_due "$(epoch_of 20270102T030000Z)"
+
+# ---------------------------------------------------------------- beaconctl and full backups
+
+section "beaconctl full-backup, and status"
+new_stack
+image 0.0.1-1111111 "$R1"
+ctl status
+assert_ok "status says there's no full backup yet" grep -q "WARNING: no full backup yet" "$OUT"
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy succeeds"; show_output; fi
+assert_ok "...and starts the backup service" test -e "$FAKE/backup-running"
+media_file 5b/item-1/full "photo one"
+if ctl full-backup; then pass; else fail "beaconctl full-backup succeeds"; show_output; fi
+b="$(newest_full)"
+assert_ok "...taking a full backup" test -n "$b"
+assert_ok "...whose name it shows" grep -qx "$b" "$OUT"
+assert_eq "data+$R1" "$(sed -n 's/^DB://p' "$STACK/backups/full/$b/database.pgdump")" "...of the running database"
+ctl status
+assert_ok "status shows it" grep -q "^Full       1 in backups/full, newest $b; last attempt .*: ok" "$OUT"
+assert_ok "...and that the backup service runs" grep -q "The backup service runs" "$OUT"
+assert_fails "...with no warning" grep -q "WARNING" "$OUT"
+rm -f "$FAKE/backup-running"
+ctl status
+assert_ok "status warns when the backup service isn't running" grep -q "WARNING: the backup service isn't running" "$OUT"
+touch "$FAKE/fail-up-backup"
+assert_eq 0 "$(rc deploy beacon-staging:0.0.1-1111111)" "a deploy still succeeds when the backup service won't start"
+assert_ok "...but says so" grep -q "the backup service didn't start" "$OUT"
+rm -f "$FAKE/fail-up-backup"
+assert_eq 0 "$(rc verify-backup "$b")" "beaconctl verify-backup checks a backup"
+assert_eq 64 "$(rc verify-backup nonsense)" "...refusing a name that isn't a backup's"
+touch "$FAKE/lock-busy-8"
+image 0.0.2-2222222 "$R2"
+assert_eq 75 "$(rc deploy beacon-staging:0.0.2-2222222)" "a deploy waits for a full backup that's running, then gives up (75)"
+assert_ok "...saying why" grep -q "backup lock" "$OUT"
+assert_eq "sha256:$R1" "$(running)" "...leaving the running version alone"
+rm -f "$FAKE/lock-busy-8"
+echo "2026-12-31T00:00:00Z A restore of backups/x.sql.gz started and hasn't finished." > "$STACK/RESTORING"
+assert_eq 3 "$(rc full-backup)" "full-backup refuses while a restore hasn't finished"
+rm -f "$STACK/RESTORING"
+
+section "beaconctl restore-backup: refusals change nothing"
+: > "$FAKE/steps"
+unchanged() {  # <what>
+  assert_eq "data+$R1" "$(db)" "$1: the database is untouched"
+  assert_eq "sha256:$R1" "$(running)" "...Beacon keeps running"
+  assert_ok "...never stopped" no_step "stop beacon"
+  assert_eq "" "$(dbs)" "...and no other database was made"
+  assert_ok "...nor anything staged in the media volume" test ! -e "$FAKE/media/objects.restoring"
+}
+assert_eq 64 "$(rc restore-backup)" "restore-backup without a backup's name refuses"
+assert_ok "...listing the backups there are" grep -q "^  $b\$" "$OUT"
+unchanged "without a name"
+assert_eq 64 "$(rc restore-backup ../etc --confirm ../etc)" "a name that isn't a backup's is refused"
+assert_eq 1 "$(rc restore-backup 20200101T000000Z --confirm 20200101T000000Z)" "a backup that isn't there is refused"
+assert_eq 1 "$(echo "$b-typo" | rc restore-backup "$b")" "a typed name that doesn't match is refused"
+assert_ok "...saying so" grep -q "that isn't the backup's name" "$OUT"
+assert_eq 1 "$(rc restore-backup "$b" < /dev/null)" "nothing typed is refused"
+assert_eq 1 "$(rc restore-backup "$b" --confirm 20200101T000000Z)" "a --confirm for another backup is refused"
+unchanged "after the refusals"
+cp -p "$STACK/backups/full/$b/database.pgdump" "$TMP/dump.saved"
+printf 'X' >> "$STACK/backups/full/$b/database.pgdump"
+assert_eq 1 "$(rc restore-backup "$b" --confirm "$b")" "a backup that fails its checks isn't restored"
+assert_ok "...saying so" grep -q "failed its checks" "$OUT"
+unchanged "a damaged backup"
+cp -p "$TMP/dump.saved" "$STACK/backups/full/$b/database.pgdump"
+
+section "beaconctl restore-backup: staging that fails changes nothing"
+touch "$FAKE/fail-pg_restore"
+assert_eq 1 "$(rc restore-backup "$b" --confirm "$b")" "a database that can't be restored"
+rm -f "$FAKE/fail-pg_restore"
+unchanged "a failed pg_restore"
+touch "$FAKE/restore-loses-rows"
+assert_eq 1 "$(rc restore-backup "$b" --confirm "$b")" "a restored database whose row counts differ from the backup's"
+assert_ok "...saying so" grep -q "row counts don't match" "$OUT"
+rm -f "$FAKE/restore-loses-rows"
+unchanged "row counts that differ"
+PATH="$TMP/small-disk:$PATH" ctl restore-backup "$b" --confirm "$b"
+assert_ok "too little room for the media" grep -q "media volume has .* MiB free" "$OUT"
+unchanged "too little room"
+
+section "beaconctl restore-backup: the restore"
+echo "data+$R1+later" > "$FAKE/db"
+media_file 0a/item-9/full "uploaded after the backup"
+rm -f "$FAKE/media/objects/5b/item-1/full"  # deleted since (the clean-up, say)
+: > "$FAKE/steps"
+if echo "$b" | ctl restore-backup "$b"; then pass; else fail "restore-backup with the typed name succeeds"; show_output; fi
+assert_eq "data+$R1" "$(db)" "the database is the backup's"
+assert_eq "photo one" "$(cat "$FAKE/media/objects/5b/item-1/full" 2> /dev/null)" "...and so is the media, files deleted since included"
+assert_fails "...without files uploaded since" test -e "$FAKE/media/objects/0a/item-9/full"
+assert_eq "sha256:$R1" "$(running)" "the version .env names runs again"
+stamp="$(ls -1 "$FAKE/dbs" | sed -n 's/^beacon_before_restore_//p')"
+assert_ok "the database from before is kept" test -n "$stamp"
+assert_eq "data+$R1+later" "$(cat "$FAKE/dbs/beacon_before_restore_$stamp" 2> /dev/null)" "...as it was"
+assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects.before-restore-$stamp/0a/item-9/full" 2> /dev/null)" "...and the media from before"
+assert_ok "in order: checked, restored into a new database, counted and staged while Beacon ran; then stopped, swapped, started, healthy" \
+  in_order "run restore verify" "run restore restore-prepare" "create beacon_restore" "pg_restore beacon_restore" \
+  "stop beacon" "run restore restore-switch" "rename beacon -> beacon_before_restore_$stamp" "rename beacon_restore -> beacon" \
+  "start beacon" "health"
+assert_ok "RESTORING is gone" test ! -e "$STACK/RESTORING"
+assert_ok "...and there's no NEEDS_ATTENTION" test ! -e "$STACK/NEEDS_ATTENTION"
+assert_ok "deploy.log records it" logged "restore-backup 0.0.1-1111111 -> $b: ok"
+assert_ok "the output says how to undo it" grep -q "undo-restore $stamp --yes" "$OUT"
+
+section "beaconctl undo-restore and discard-restore-leftovers"
+assert_eq 1 "$(rc undo-restore "$stamp")" "undo-restore without --yes refuses"
+assert_eq "data+$R1" "$(db)" "...changing nothing"
+assert_eq 64 "$(rc undo-restore 123 --yes)" "...and so does a stamp that isn't one"
+: > "$FAKE/steps"
+if ctl undo-restore "$stamp" --yes; then pass; else fail "undo-restore --yes succeeds"; show_output; fi
+assert_eq "data+$R1+later" "$(db)" "the database from before is back"
+assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects/0a/item-9/full" 2> /dev/null)" "...and the media"
+assert_eq "data+$R1" "$(cat "$FAKE/dbs/beacon_restored_$stamp" 2> /dev/null)" "the restored database is kept"
+assert_ok "...Beacon stopped and started around it" in_order "stop beacon" "run restore restore-unswitch" "start beacon" "health"
+assert_eq "sha256:$R1" "$(running)" "...and runs"
+if ctl discard-restore-leftovers; then pass; else fail "discard-restore-leftovers lists what restores kept"; show_output; fi
+assert_ok "...the database" grep -q "database beacon_restored_$stamp" "$OUT"
+assert_ok "...and the media" grep -q "media objects.restored-$stamp" "$OUT"
+assert_ok "...deleting nothing without --yes" test -f "$FAKE/dbs/beacon_restored_$stamp"
+echo "2026-12-31T00:00:00Z A restore of the full backup x started and hasn't finished." > "$STACK/RESTORING"
+assert_eq 3 "$(rc discard-restore-leftovers --yes)" "it refuses while a restore hasn't finished"
+assert_ok "...deleting nothing" test -f "$FAKE/dbs/beacon_restored_$stamp"
+rm -f "$STACK/RESTORING"
+if ctl discard-restore-leftovers --yes; then pass; else fail "discard-restore-leftovers --yes succeeds"; show_output; fi
+assert_eq "" "$(dbs)" "...removing the databases restores kept"
+assert_eq "objects" "$(ls -1 "$FAKE/media" | tr '\n' ' ' | sed 's/ $//')" "...and their media folders"
+
+section "beaconctl restore-backup: a switch that fails"
+echo "data+$R1+later" > "$FAKE/db"
+touch "$FAKE/fail-rename"
+assert_eq 1 "$(rc restore-backup "$b" --confirm "$b")" "swapping the databases fails: the restore fails"
+rm -f "$FAKE/fail-rename"
+assert_eq "data+$R1+later" "$(db)" "...the database is as it was"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon runs again on it"
+assert_ok "...RESTORING is gone" test ! -e "$STACK/RESTORING"
+assert_ok "...with no NEEDS_ATTENTION (nothing changed)" test ! -e "$STACK/NEEDS_ATTENTION"
+assert_eq "" "$(dbs)" "...and what was staged is removed"
+: > "$FAKE/steps"
+echo "$FAKE/media" > "$FAKE/readonly-before-restore-restore-switch"
+assert_eq 1 "$(rc restore-backup "$b" --confirm "$b")" "moving the media fails: the restore fails"
+chmod u+w "$FAKE/media"
+assert_eq "data+$R1+later" "$(db)" "...and the database swap is undone"
+assert_ok "...in that order" in_order "rename beacon -> beacon_before_restore_" "rename beacon_restore -> beacon" \
+  "rename beacon -> beacon_restore" "rename beacon_before_restore_"
+assert_eq "uploaded after the backup" "$(cat "$FAKE/media/objects/0a/item-9/full" 2> /dev/null)" "...the media is as it was"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon runs again"
+ctl discard-restore-leftovers --yes > /dev/null 2>&1
+echo "$FAKE/media" > "$FAKE/readonly-before-restore-restore-switch"
+touch "$FAKE/fail-second-rename"
+assert_eq 2 "$(rc restore-backup "$b" --confirm "$b")" "moving the media fails and so does undoing the swap: a person is needed (2)"
+chmod u+w "$FAKE/media"
+rm -f "$FAKE/fail-rename"
+assert_ok "...NEEDS_ATTENTION says to run the restore again" grep -q "beaconctl restore-backup $b" "$STACK/NEEDS_ATTENTION"
+assert_ok "...RESTORING stays" test -e "$STACK/RESTORING"
+assert_eq "" "$(running)" "...and Beacon stays stopped"
+assert_eq 3 "$(rc deploy beacon-staging:0.0.1-1111111)" "...so deploys wait"
+rm -f "$STACK/NEEDS_ATTENTION"
+sleep 1  # a new stamp: restores are named by the second
+if ctl restore-backup "$b" --confirm "$b"; then pass; else fail "running the restore again then finishes it"; show_output; fi
+assert_eq "data+$R1" "$(db)" "...with the backup's database"
+assert_eq "photo one" "$(cat "$FAKE/media/objects/5b/item-1/full" 2> /dev/null)" "...and media"
+assert_ok "...RESTORING is gone" test ! -e "$STACK/RESTORING"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon runs"
+ctl discard-restore-leftovers --yes > /dev/null 2>&1
+
+section "beaconctl restore-backup: restored, but not healthy"
+echo never-ready > "$FAKE/behaviour-$R1"
+assert_eq 2 "$(rc restore-backup "$b" --confirm "$b")" "a version that isn't healthy on the restored data needs a person (2)"
+assert_ok "...NEEDS_ATTENTION says how to go back" grep -q "beaconctl undo-restore [0-9]\{14\} --yes" "$STACK/NEEDS_ATTENTION"
+rm -f "$FAKE/behaviour-$R1"
+stamp="$(sed -n 's/.*undo-restore \([0-9]\{14\}\) --yes.*/\1/p' "$STACK/NEEDS_ATTENTION" | head -n 1)"
+if ctl undo-restore "$stamp" --yes; then pass; else fail "...and undo-restore goes back"; show_output; fi
+ctl resolve > /dev/null 2>&1
+ctl discard-restore-leftovers --yes > /dev/null 2>&1
+
+section "scripts/restore-nas.sh"
+# The "NAS" is this stack: the fake ssh runs the remote commands here.
+: > "$TMP/nas-key"
+printf '%s\n' NAS_HOST=127.0.0.1 NAS_USER=tester "NAS_KEY=$TMP/nas-key" "NAS_DOCKER=$FAKEBIN/docker" \
+  "NAS_STACK_DIR=$STACK" > "$TMP/nas-restore.env"
+restore_nas() {
+  PATH="$FAKEBIN:$PATH" BEACON_NAS_ENV="$TMP/nas-restore.env" HEALTH_TIMEOUT=0 \
+    "$ROOT/scripts/restore-nas.sh" "$@" > "$OUT" 2>&1
+}
+echo "data+$R1+later" > "$FAKE/db"
+: > "$FAKE/steps"
+assert_eq 64 "$(restore_nas < /dev/null; echo $?)" "without a backup's name it refuses"
+assert_ok "...saying there's no default" grep -q "There's no default" "$OUT"
+assert_eq 64 "$(restore_nas ../x < /dev/null; echo $?)" "a name that isn't a backup's is refused"
+assert_eq 0 "$(restore_nas --list < /dev/null; echo $?)" "--list lists the NAS's backups"
+assert_ok "...by name" grep -q "^  $b  taken" "$OUT"
+assert_eq 1 "$(restore_nas 20200101T000000Z < /dev/null; echo $?)" "a backup that isn't there is refused"
+assert_eq 1 "$(echo "nope" | restore_nas "$b"; echo $?)" "a typed name that doesn't match is refused"
+assert_eq 1 "$(restore_nas "$b" < /dev/null; echo $?)" "...as is nothing typed"
+assert_eq "data+$R1+later" "$(db)" "...changing nothing"
+assert_ok "...never stopping Beacon" no_step "stop beacon"
+if echo "$b" | restore_nas "$b"; then pass; else fail "with the typed name, it restores the backup on the NAS"; show_output; fi
+assert_eq "data+$R1" "$(db)" "...whose database is in use"
+assert_ok "...Beacon answering afterwards, as it checks from the Mac" grep -q "Restored $b, and Beacon answers" "$OUT"
+assert_ok "...after the restore's own steps" in_order "run restore restore-prepare" "stop beacon" "run restore restore-switch" "start beacon" "health" "health"
+ctl discard-restore-leftovers --yes > /dev/null 2>&1
 
 # ---------------------------------------------------------------- summary
 

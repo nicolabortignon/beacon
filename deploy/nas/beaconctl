@@ -11,6 +11,15 @@
 #   rollback                deploy the previous image again (the database stays as it is)
 #   backup                  dump the database into backups/
 #   restore <file> --yes    replace the database with a dump, then restart the running version
+#   full-backup             take a full backup (the database and the media) into backups/full now
+#   verify-backup <name>    check a full backup against its checksums
+#   restore-backup <name> [--confirm <name>]
+#                           replace the database and the media with a full backup (asks you to
+#                           type its name); the data from before is kept until you discard it
+#   undo-restore <stamp> --yes
+#                           put back the database and media from before that restore
+#   discard-restore-leftovers [--yes]
+#                           list (or, with --yes, delete) the data restores kept
 #   start                   start the version .env names again, after a failure left Beacon stopped
 #                           (PostgreSQL as it is, never recreated; refuses an empty database)
 #   setup-token             print the one-time token for the first-run /setup page
@@ -67,6 +76,13 @@
 #
 # Media: uploaded photos and files live in the volume beacon-staging_media, which the dumps don't
 # include. A restore leaves it as it is: media files never change, and they're named by their ID.
+#
+# Full backups: compose.yaml's backup service takes one every night (the database and the media,
+# consistent with each other) into backups/full/<UTC time>/, with backup/beacon-backup, which also
+# does the restores (in one-off containers of the backup and restore services). A backup run holds
+# backups/full/.lock; deploy, rollback and the restores hold it too, after the deploy lock, so a
+# backup never overlaps a migration. A deploy that finishes starts the backup service if it isn't
+# running. See docs/ops/nas.md (Backups) and docs/ops/restore-drill.md.
 set -euo pipefail
 umask 077
 
@@ -75,6 +91,7 @@ COMPOSE_FILE="$STACK_DIR/compose.yaml"
 ENV_FILE="$STACK_DIR/.env"
 LOCK_FILE="$STACK_DIR/deploy.lock"
 BACKUP_DIR="$STACK_DIR/backups"
+FULL_DIR="$BACKUP_DIR/full"  # full backups (backup/beacon-backup), and their lock and status
 LOG_DIR="$STACK_DIR/logs"
 DEPLOY_LOG="$STACK_DIR/deploy.log"
 ATTENTION_FILE="$STACK_DIR/NEEDS_ATTENTION"
@@ -219,6 +236,7 @@ ensure_dirs() {
   # Dumps hold the whole database. UGOS's shared-folder ACLs ignore umask, so new files and
   # folders come out world-readable unless they are chmod-ed explicitly.
   chmod 700 "$BACKUP_DIR" 2> /dev/null || true
+  ensure_full_dir
   # A dump that was interrupted leaves a .partial file. The callers hold the deploy lock, so
   # no dump is being written now.
   rm -f "$BACKUP_DIR"/*.sql.gz.partial 2> /dev/null || true
@@ -259,6 +277,34 @@ prune_logs() {
   local old
   { ls -1 "$LOG_DIR" 2> /dev/null | grep -- "^$1-[0-9]\{8\}T[0-9]\{6\}Z.*\.log\$" | sort -r | tail -n +21 || true; } |
     while read -r old; do rm -f "$LOG_DIR/$old" "$LOG_DIR/$old.rc"; done
+}
+
+ensure_full_dir() {
+  if [ ! -d "$FULL_DIR" ]; then
+    mkdir -p "$FULL_DIR"
+    fix_owner "$BACKUP_DIR" "$FULL_DIR"
+  fi
+  chmod 700 "$BACKUP_DIR" "$FULL_DIR" 2> /dev/null || true
+}
+
+# acquire_backup_lock: a full backup mustn't run while a deploy or a restore changes the database:
+# its dump holds a share lock on every table for as long as it runs, so a migration would wait
+# behind it (and a healthy release could look unhealthy and roll back). A backup run holds
+# backups/full/.lock, and so do deploy, rollback and the restores, always after the deploy lock.
+acquire_backup_lock() {
+  local file="$FULL_DIR/.lock"
+  if [ ! -e "$file" ]; then
+    : > "$file"
+    fix_owner "$file"
+  fi
+  exec 8< "$file"
+  if ! flock -n 8; then
+    log "A full backup is running; waiting up to ${LOCK_TIMEOUT}s for it to finish"
+    if ! flock -w "$LOCK_TIMEOUT" 8; then
+      err "Gave up waiting for the backup lock ($file)"
+      exit 75
+    fi
+  fi
 }
 
 acquire_lock() {
@@ -912,6 +958,7 @@ deploy_tag() {
   if already_running "$tag" "$revision"; then
     log "$image is already running and healthy: nothing to do"
     record "$kind" "$from_tag" "$tag" "ok (already running)"
+    ensure_backup_service
     return 0
   fi
 
@@ -959,6 +1006,7 @@ deploy_tag() {
     fi
     record "$kind" "$from_tag" "$tag" "ok"
     record_volume
+    ensure_backup_service
     prune_images || true
     log "== Deployed $image (commit $revision)"
     return 0
@@ -972,6 +1020,65 @@ deploy_tag() {
   return "$rc"
 }
 
+# ---------------------------------------------------------------- full backups
+
+# ensure_backup_service: the nightly backups run (compose.yaml's backup service). Called when a
+# deploy, start or restore finishes, so the first deploy with these stack files starts it and one
+# stopped by hand comes back; Compose leaves it alone when it already runs as configured. Only a
+# warning if it won't start: Beacon itself is fine.
+ensure_backup_service() {
+  local out
+  if out="$(compose up --detach --no-deps backup 2>&1)"; then return 0; fi
+  log "Warning: the backup service didn't start, so nightly backups don't run: $(printf '%s\n' "$out" | tail -n 1)"
+  log "  See beaconctl logs backup, then start it with: beaconctl compose up -d --no-deps backup"
+}
+
+# backup_tool <backup | restore> <command> [arguments]: backup/beacon-backup in a one-off container
+# of that service. Only `restore` can write the media volume; only `backup` can write backups/.
+backup_tool() {
+  local service="$1"
+  shift
+  compose --profile restore run --rm --no-deps -T "$service" "$@"
+}
+
+FULL_NAME_RE='^[0-9]{8}T[0-9]{6}Z$'
+
+# full_backups: the complete full backups (those with a checksum list), newest first.
+full_backups() {
+  local n
+  for n in $(ls -1 "$FULL_DIR" 2> /dev/null | grep -E "$FULL_NAME_RE" | sort -r); do
+    if [ -f "$FULL_DIR/$n/SHA256SUMS" ]; then echo "$n"; fi
+  done
+}
+
+list_full_backups() {
+  local list
+  list="$(full_backups)"
+  echo "Full backups in backups/full, newest first:"
+  if [ -z "$list" ]; then echo "  none yet"; else printf '%s\n' "$list" | sed 's/^/  /'; fi
+}
+
+# full_info <name> <key>: a value from the backup's info file.
+full_info() { if [ -f "$FULL_DIR/$1/info" ]; then sed -n "s/^$2=//p" "$FULL_DIR/$1/info" | head -n 1; fi; }
+
+show_backup_info() {
+  local bytes
+  bytes="$(full_info "$1" database_bytes)"
+  case "$bytes" in "" | *[!0-9]*) bytes=0 ;; esac
+  echo "Backup $1: taken $(full_info "$1" started_at), newest migration $(full_info "$1" migration), database $((bytes / 1048576)) MiB, $(full_info "$1" media_files) media files"
+}
+
+# name_age_hours <name>: how many hours ago a full backup was taken (its name is its UTC time).
+name_age_hours() {
+  local n="$1" y m d era yoe doy days
+  y=$((10#${n:0:4})) m=$((10#${n:4:2})) d=$((10#${n:6:2}))
+  [ "$m" -gt 2 ] || y=$((y - 1))
+  era=$((y / 400)) yoe=$((y - y / 400 * 400))
+  doy=$(((153 * ((m + 9) % 12) + 2) / 5 + d - 1))
+  days=$((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468))
+  echo $((($(date +%s) - days * 86400 - 10#${n:9:2} * 3600 - 10#${n:11:2} * 60) / 3600))
+}
+
 # ---------------------------------------------------------------- commands
 
 cmd_deploy() {
@@ -981,6 +1088,8 @@ cmd_deploy() {
   require_stack
   run_detached deploy "$1"
   acquire_lock
+  ensure_dirs
+  acquire_backup_lock
   refuse_if_attention
   deploy_tag "$tag" deploy
 }
@@ -990,6 +1099,8 @@ cmd_rollback() {
   require_stack
   run_detached rollback
   acquire_lock
+  ensure_dirs
+  acquire_backup_lock
   refuse_if_attention
   local prev
   prev="$(env_get BEACON_PREVIOUS_TAG)"
@@ -1041,6 +1152,7 @@ cmd_restore() {
   acquire_lock
   trap '' HUP INT TERM PIPE
   ensure_dirs
+  acquire_backup_lock
   # Into the database PostgreSQL has now: only a deploy switches it to another volume.
   start_postgres --no-recreate || die "PostgreSQL isn't running and healthy, so nothing was changed. See: beaconctl logs postgres"
   tag="$(env_get BEACON_IMAGE_TAG)"
@@ -1137,12 +1249,248 @@ cmd_start() {
   log "Starting $IMAGE_REPO:$tag"
   if start_tag "$tag"; then
     record start "$tag" "$tag" "ok"
+    ensure_backup_service
     log "$IMAGE_REPO:$tag is running"
     if [ -e "$ATTENTION_FILE" ]; then log "NEEDS_ATTENTION is still there: once everything works, clear it with beaconctl resolve"; fi
     return 0
   fi
   record start "$tag" "$tag" "failed (not healthy)"
   die "$IMAGE_REPO:$tag didn't become healthy. See: beaconctl logs beacon"
+}
+
+cmd_full_backup() {
+  [ $# -eq 0 ] || usage_error "full-backup takes no arguments"
+  require_stack
+  run_detached full-backup
+  acquire_lock
+  # The database is empty or incomplete then (see cmd_backup).
+  if [ -e "$RESTORING_FILE" ]; then
+    err "Not backing up: a restore didn't finish (RESTORING), so the database is empty or incomplete. It says:"
+    sed 's/^/  /' "$RESTORING_FILE" >&2
+    exit 3
+  fi
+  ensure_dirs
+  start_postgres --no-recreate || die "PostgreSQL isn't running and healthy, so no backup was taken. See: beaconctl logs postgres"
+  local started
+  started="$(date +%s)"
+  log "Taking a full backup (the database and the media) into backups/full"
+  # The backup takes backups/full/.lock itself, so it waits for a nightly one that's running.
+  backup_tool backup run || die "The full backup failed: see above (backups/full/status says why too)"
+  log "Full backup done in $(($(date +%s) - started))s"
+}
+
+cmd_verify_backup() {
+  [ $# -eq 1 ] || usage_error "verify-backup needs a backup's name, e.g. beaconctl verify-backup 20270102T023000Z"
+  [[ "$1" =~ $FULL_NAME_RE ]] || usage_error "'$1' isn't a full backup's name: they look like 20270102T023000Z"
+  require_stack
+  backup_tool backup verify "$1"
+}
+
+# restore-backup <name>: replace the database and the media with a full backup. Everything that can
+# fail is done while Beacon still runs: check the backup, restore its database into a new one
+# (beacon_restore) and compare every table's row count, copy its media into objects.restoring.
+# Only then is Beacon stopped, the databases swapped in one transaction and the media folders
+# renamed, and Beacon started again. The data from before is kept until discarded.
+cmd_restore_backup() {
+  local name="" confirm="" asked=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --confirm) [ $# -ge 2 ] || usage_error "--confirm needs the backup's name"; confirm="$2"; asked=1; shift ;;
+      --confirm=*) confirm="${1#--confirm=}"; asked=1 ;;
+      -*) usage_error "Unknown option $1" ;;
+      *) [ -z "$name" ] || usage_error "restore-backup takes one backup"; name="$1" ;;
+    esac
+    shift
+  done
+  if [ -z "$name" ]; then
+    list_full_backups >&2
+    usage_error "restore-backup needs the name of the full backup to restore, e.g. beaconctl restore-backup 20270102T023000Z"
+  fi
+  [[ "$name" =~ $FULL_NAME_RE ]] || usage_error "'$name' isn't a full backup's name: they look like 20270102T023000Z (see: ls backups/full)"
+  if [ ! -f "$FULL_DIR/$name/SHA256SUMS" ]; then
+    list_full_backups >&2
+    die "There's no complete full backup $name in backups/full. Nothing was changed."
+  fi
+  if [ "$asked" = 0 ]; then
+    show_backup_info "$name" >&2
+    echo "Restoring it replaces Beacon's database and media with the backup's: everything since then is put aside (kept until you discard it), and Beacon stops for a minute or so." >&2
+    printf 'To go on, type the backup'\''s name: ' >&2
+    IFS= read -r confirm || confirm=""
+  fi
+  [ "$confirm" = "$name" ] || die "Not restoring: that isn't the backup's name ($name). Nothing was changed."
+  require_stack
+  run_detached restore-backup "$name" --confirm "$name"
+  acquire_lock
+  ensure_dirs
+  acquire_backup_lock
+  trap '' HUP INT TERM PIPE
+  start_postgres --no-recreate || die "PostgreSQL isn't running and healthy, so nothing was changed. See: beaconctl logs postgres"
+  local tag stamp started rc=0
+  tag="$(env_get BEACON_IMAGE_TAG)"
+  stamp="$(date -u +%Y%m%d%H%M%S)"
+  started="$(date +%s)"
+  log "== Restoring full backup $name (running now: ${tag:+$IMAGE_REPO:}${tag:-nothing}); Beacon keeps running until it's staged"
+  if ! backup_tool restore verify "$name"; then
+    record restore-backup "$tag" "$name" "failed (it failed its checks; nothing changed)"
+    die "Backup $name failed its checks: nothing was changed, and Beacon keeps running"
+  fi
+  if ! backup_tool restore restore-prepare "$name"; then
+    backup_tool restore restore-abort > /dev/null 2>&1 ||
+      log "Warning: couldn't remove what was staged; beaconctl discard-restore-leftovers --yes does"
+    record restore-backup "$tag" "$name" "failed (staging it failed; nothing changed)"
+    die "Backup $name couldn't be staged (see above): nothing was changed, and Beacon keeps running"
+  fi
+  log "Staged in $(($(date +%s) - started))s"
+  if ! write_marker "$RESTORING_FILE" "A restore of the full backup $name started and hasn't finished; Beacon is stopped for it." \
+    "If beaconctl isn't running any more, it was interrupted. Run it again: beaconctl restore-backup $name" \
+    "(If it got that far, the data from before is kept as the database beacon_before_restore_$stamp and the media folder objects.before-restore-$stamp.)"; then
+    backup_tool restore restore-abort > /dev/null 2>&1 || true
+    die "Couldn't write $RESTORING_FILE (is the disk full?): nothing was changed, and Beacon keeps running"
+  fi
+  log "Stopping Beacon"
+  # Removed, not just stopped: with restart: always, a reboot mustn't start it halfway.
+  compose rm --stop --force beacon > /dev/null
+  log "Switching to the restored database and media"
+  backup_tool restore restore-switch "$stamp" || rc=$?
+  if [ "$rc" = 3 ]; then
+    # Nothing was switched: the old data is in use, as before.
+    rm -f "$RESTORING_FILE"
+    backup_tool restore restore-abort > /dev/null 2>&1 || true
+    record restore-backup "$tag" "$name" "failed (the switch failed; nothing changed)"
+    err "Switching to backup $name failed, and nothing was changed"
+    [ -n "$tag" ] || return 1
+    log "Starting $IMAGE_REPO:$tag again"
+    if start_tag "$tag"; then
+      err "Backup $name wasn't restored; $IMAGE_REPO:$tag runs again on the data as it was"
+      return 1
+    fi
+    needs_attention "Restoring backup $name failed before anything was switched, and $IMAGE_REPO:$tag didn't start again. The data is as it was." \
+      "See beaconctl logs beacon, then start it: beaconctl start" \
+      "Then: beaconctl resolve"
+    return 2
+  elif [ "$rc" != 0 ]; then
+    record restore-backup "$tag" "$name" "failed partway through the switch"
+    err "Switching to backup $name failed partway, so Beacon stays stopped"
+    needs_attention "Restoring backup $name failed partway through the switch (the log above says where), and Beacon is stopped. Nothing was deleted: the databases beacon, beacon_restore and beacon_before_restore_$stamp, and the media folders objects, objects.restoring and objects.before-restore-$stamp hold whatever got that far." \
+      "Fix the cause (see beaconctl logs postgres), then run the restore again: beaconctl restore-backup $name" \
+      "Then: beaconctl resolve"
+    return 2
+  fi
+  rm -f "$RESTORING_FILE" 2> /dev/null ||
+    err "The restore switched, but $RESTORING_FILE couldn't be removed (is the disk full?): remove it by hand once that's fixed"
+  log "Switched; the data from before is kept as the database beacon_before_restore_$stamp and the media folder objects.before-restore-$stamp"
+  if [ -z "$tag" ]; then
+    record restore-backup none "$name" "ok (no version to start)"
+    log "No version is deployed yet: run beaconctl deploy <image>"
+    return 0
+  fi
+  log "Starting $IMAGE_REPO:$tag"
+  if start_tag "$tag"; then
+    record restore-backup "$tag" "$name" "ok"
+    record_volume
+    ensure_backup_service
+    if [ -e "$ATTENTION_FILE" ]; then log "NEEDS_ATTENTION is still there: once everything works, clear it with beaconctl resolve"; fi
+    log "== Restored backup $name in $(($(date +%s) - started))s; $IMAGE_REPO:$tag is running"
+    log "Once you've checked it, free the space the data from before takes: beaconctl discard-restore-leftovers --yes"
+    log "To go back to the data from before instead: beaconctl undo-restore $stamp --yes"
+    return 0
+  fi
+  record restore-backup "$tag" "$name" "restored, but $tag is unhealthy"
+  err "$IMAGE_REPO:$tag isn't healthy with backup $name's data"
+  needs_attention "Restored backup $name, but $IMAGE_REPO:$tag isn't healthy with it (see beaconctl logs beacon). It's left running in case it recovers." \
+    "If the backup comes from a newer version than $tag (its newest migration is $(full_info "$name" migration)), deploy that version: beaconctl resolve, then beaconctl deploy beacon-staging:<its tag>." \
+    "Or go back to the data from before the restore: beaconctl undo-restore $stamp --yes" \
+    "Then: beaconctl resolve"
+  return 2
+}
+
+# undo-restore <stamp>: the reverse of a restore's switch, with the same checks.
+cmd_undo_restore() {
+  local stamp="" yes=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes) yes=1 ;;
+      -*) usage_error "Unknown option $1" ;;
+      *) [ -z "$stamp" ] || usage_error "undo-restore takes one stamp"; stamp="$1" ;;
+    esac
+    shift
+  done
+  [ -n "$stamp" ] || usage_error "undo-restore needs the restore's stamp, e.g. beaconctl undo-restore 20270102101500 (beaconctl discard-restore-leftovers lists what restores kept)"
+  [[ "$stamp" =~ ^[0-9]{14}$ ]] || usage_error "'$stamp' isn't a restore's stamp: 14 digits, as in beacon_before_restore_20270102101500"
+  [ "$yes" = 1 ] || die "This puts back the database and media from before restore $stamp (the restored ones are kept). Run it again with --yes to confirm."
+  require_stack
+  run_detached undo-restore "$stamp" --yes
+  acquire_lock
+  ensure_dirs
+  acquire_backup_lock
+  trap '' HUP INT TERM PIPE
+  start_postgres --no-recreate || die "PostgreSQL isn't running and healthy, so nothing was changed. See: beaconctl logs postgres"
+  local tag rc=0
+  tag="$(env_get BEACON_IMAGE_TAG)"
+  write_marker "$RESTORING_FILE" "Undoing restore $stamp started and hasn't finished; Beacon is stopped for it." \
+    "If beaconctl isn't running any more, it was interrupted. Run it again: beaconctl undo-restore $stamp --yes" ||
+    die "Couldn't write $RESTORING_FILE (is the disk full?): nothing was changed"
+  log "Stopping Beacon"
+  compose rm --stop --force beacon > /dev/null
+  log "Putting back the database and media from before restore $stamp"
+  backup_tool restore restore-unswitch "$stamp" || rc=$?
+  if [ "$rc" = 3 ]; then
+    rm -f "$RESTORING_FILE"
+    record undo-restore "$tag" "$stamp" "failed (nothing changed)"
+    err "Undoing restore $stamp failed, and nothing was changed"
+    if [ -n "$tag" ] && start_tag "$tag"; then return 1; fi
+    needs_attention "Undoing restore $stamp failed before anything was switched, and Beacon didn't start again. The data is as it was." \
+      "See beaconctl logs beacon, then start it: beaconctl start" \
+      "Then: beaconctl resolve"
+    return 2
+  elif [ "$rc" != 0 ]; then
+    record undo-restore "$tag" "$stamp" "failed partway"
+    needs_attention "Undoing restore $stamp failed partway (the log above says where), and Beacon is stopped. Nothing was deleted." \
+      "Fix the cause (see beaconctl logs postgres), then run it again: beaconctl undo-restore $stamp --yes" \
+      "Then: beaconctl resolve"
+    return 2
+  fi
+  rm -f "$RESTORING_FILE" 2> /dev/null || err "$RESTORING_FILE couldn't be removed: remove it by hand"
+  if [ -z "$tag" ]; then
+    record undo-restore none "$stamp" "ok (no version to start)"
+    return 0
+  fi
+  log "Starting $IMAGE_REPO:$tag"
+  if start_tag "$tag"; then
+    record undo-restore "$tag" "$stamp" "ok"
+    record_volume
+    ensure_backup_service
+    log "The data from before restore $stamp is back, and $IMAGE_REPO:$tag is running. The restored data is kept until: beaconctl discard-restore-leftovers --yes"
+    return 0
+  fi
+  record undo-restore "$tag" "$stamp" "undone, but $tag is unhealthy"
+  needs_attention "Undid restore $stamp, but $IMAGE_REPO:$tag isn't healthy (see beaconctl logs beacon)." \
+    "Once Beacon is healthy again: beaconctl resolve"
+  return 2
+}
+
+cmd_discard_restore_leftovers() {
+  local yes=0
+  case "${1:-}" in --yes) yes=1 ;; "") ;; *) usage_error "discard-restore-leftovers takes only --yes" ;; esac
+  require_stack
+  # What a restore that didn't finish kept may be the only copy of the data from before.
+  if [ -e "$RESTORING_FILE" ]; then
+    err "Not discarding anything: a restore didn't finish (RESTORING), and what it kept may be the only copy of the data from before. It says:"
+    sed 's/^/  /' "$RESTORING_FILE" >&2
+    exit 3
+  fi
+  if [ "$yes" = 0 ]; then
+    start_postgres --no-recreate || die "PostgreSQL isn't running and healthy. See: beaconctl logs postgres"
+    backup_tool restore discard-leftovers --list
+    log "To delete these: beaconctl discard-restore-leftovers --yes"
+    return 0
+  fi
+  acquire_lock
+  ensure_dirs
+  acquire_backup_lock
+  start_postgres --no-recreate || die "PostgreSQL isn't running and healthy. See: beaconctl logs postgres"
+  backup_tool restore discard-leftovers
+  record discard-restore-leftovers "$(env_get BEACON_IMAGE_TAG)" "$(env_get BEACON_IMAGE_TAG)" "ok"
 }
 
 # The token comes from the running server (beacon-server setup-token, since 0.0.2). Distroless
@@ -1200,12 +1548,39 @@ cmd_status() {
   count="$(ls -1 "$BACKUP_DIR" 2>/dev/null | grep -c '\.sql\.gz$' || true)"
   newest="$(ls -1 "$BACKUP_DIR" 2>/dev/null | grep '\.sql\.gz$' | sort -r | head -n 1 || true)"
   echo "Backups    ${count:-0} in backups/${newest:+, newest $newest}"
+  full_status
   last_main="$(cat "$STACK_DIR/updater/last-main" 2>/dev/null || true)"
   failed="$(cat "$STACK_DIR/updater/failed" 2>/dev/null || true)"
   echo "Updater    last main handled: ${last_main:-none}${failed:+; failed (not retried until main moves): $failed}"
   echo
   docker_ ps --all --filter "label=com.docker.compose.project=beacon-staging" \
     --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}' 2>/dev/null || echo "Docker isn't reachable with '${DOCKER:-docker}'"
+}
+
+# full_status: the full backups' lines in status.
+full_status() {
+  local list count newest result at age
+  list="$(full_backups)"
+  count="$(printf '%s' "$list" | grep -c . || true)"
+  newest="$(printf '%s\n' "$list" | head -n 1)"
+  result="" at=""
+  if [ -f "$FULL_DIR/status" ]; then
+    result="$(sed -n 's/^last_result=//p' "$FULL_DIR/status" | tail -n 1)"
+    at="$(sed -n 's/^last_attempt_at=//p' "$FULL_DIR/status" | tail -n 1)"
+  fi
+  echo "Full       ${count:-0} in backups/full${newest:+, newest $newest}${result:+; last attempt $at: $result}"
+  if [ -z "$newest" ]; then
+    echo "           WARNING: no full backup yet (the backup service takes one 10 minutes after it starts; beaconctl full-backup takes one now)"
+  else
+    age="$(name_age_hours "$newest")"
+    if [ "$age" -gt 36 ]; then echo "           WARNING: the newest full backup is $age hours old"; fi
+  fi
+  case "$result" in "" | ok) ;; *) echo "           WARNING: the last full backup failed (beaconctl logs backup)" ;; esac
+  if [ -n "$(compose ps --status running --quiet backup 2> /dev/null)" ]; then
+    echo "           The backup service runs (nightly at $(env_get BEACON_BACKUP_TIME | grep . || echo 02:30) UTC)"
+  else
+    echo "           WARNING: the backup service isn't running (start it: beaconctl compose up -d --no-deps backup)"
+  fi
 }
 
 # resolve: a person has dealt with what NEEDS_ATTENTION describes; let deploys run again.
@@ -1246,6 +1621,11 @@ main() {
     rollback) cmd_rollback "$@" ;;
     backup) cmd_backup "$@" ;;
     restore) cmd_restore "$@" ;;
+    full-backup) cmd_full_backup "$@" ;;
+    verify-backup) cmd_verify_backup "$@" ;;
+    restore-backup) cmd_restore_backup "$@" ;;
+    undo-restore) cmd_undo_restore "$@" ;;
+    discard-restore-leftovers) cmd_discard_restore_leftovers "$@" ;;
     start) cmd_start "$@" ;;
     setup-token) cmd_setup_token "$@" ;;
     status) cmd_status "$@" ;;

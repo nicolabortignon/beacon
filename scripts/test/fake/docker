@@ -45,11 +45,22 @@
 #   build-drains-memory the next build drops MemAvailable in $MEMINFO to this many kB
 #   build-waits         builds run until the builder is stopped
 #   calls               every invocation, one per line
+#   steps               what happened to Beacon, in order, for the restore tests: "stop beacon",
+#                       "start beacon", "run <service> <command>"; the fake PostgreSQL tools and
+#                       curl add theirs (see fake/pg/lib.sh)
+#   backup-running      the backup service runs
+#   media/              the media volume's content, for `compose run backup|restore`, which runs
+#                       the stack's backup/beacon-backup with the fake PostgreSQL tools (fake/pg/)
+#   fail-run-<service>-<command>
+#                       that one-off container fails before running anything
+#   readonly-before-<service>-<command>
+#                       holds a directory to make read-only just before that one-off container runs
 #
 # Compose runs as `docker compose [--project-directory D] [-f F] [--profile P] <command>`.
 # Anything it doesn't model exits 2 with a message, so tests notice unexpected calls.
 set -u
 F="${FAKE:?FAKE must point to the fake Docker state directory}"
+FAKEBIN="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$F/tags" "$F/ids" "$F/volumes"
 printf '%s\n' "$*" >> "$F/calls"
 
@@ -169,6 +180,7 @@ up_beacon() {
     exit 1
   fi
   echo "running $id" > "$F/beacon"
+  echo "start beacon" >> "$F/steps"
   rev="$(image_field "$id" 1)"
   db="$(cat "$F/db")"
   case "$db" in *"+$rev"*) ;; *) echo "$db+$rev" > "$F/db" ;; esac
@@ -200,6 +212,7 @@ compose_up() {
       ;;
     "") up_postgres "$recreate"; up_beacon ;;
     updater) fail_if up-updater; : > "$F/updater-running" ;;
+    backup) fail_if up-backup; : > "$F/backup-running" ;;
     *) unsupported "compose up $service" ;;
   esac
 }
@@ -228,6 +241,7 @@ compose_ps() {
       fi
       ;;
     updater) if [ -e "$F/updater-running" ]; then echo cid-updater; fi ;;
+    backup) if [ -e "$F/backup-running" ]; then echo cid-backup; fi ;;
     postgres)
       if [ -e "$F/postgres" ]; then
         echo cid-postgres
@@ -241,6 +255,7 @@ compose_ps() {
 
 compose_stop() {
   [ "${1:-}" = beacon ] || unsupported "compose stop $*"
+  echo "stop beacon" >> "$F/steps"
   if [ "$(beacon_state)" = running ]; then
     sed 's/^running /exited /' "$F/beacon" > "$F/beacon.tmp" && mv "$F/beacon.tmp" "$F/beacon"
   fi
@@ -286,6 +301,7 @@ compose_rm() {
     exit 1
   fi
   rm -f "$F/beacon"
+  echo "stop beacon" >> "$F/steps"
   # Removed, but reports an error anyway.
   fail_if rm
 }
@@ -439,6 +455,31 @@ compose_exec() {
   esac
 }
 
+# run [--rm] [--no-deps] [-T] <backup | restore> <command> [arguments]: a one-off container of
+# the backup or restore service runs the stack's backup/beacon-backup, here with the fake
+# PostgreSQL tools, backups/ in the project directory and the media volume in $FAKE/media.
+compose_run() {
+  local service=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --rm | --no-deps | -T) ;;
+      -*) unsupported "compose run $1" ;;
+      *) service="$1"; shift; break ;;
+    esac
+    shift
+  done
+  case "$service" in backup | restore) ;; *) unsupported "compose run $service" ;; esac
+  grep -qx "  $service:" "$FILE" || { echo "no such service: $service" >&2; exit 1; }
+  volume_external media && [ -e "$F/volumes/$(volume_name media)" ] ||
+    { echo "external volume \"$(volume_name media)\" not found" >&2; exit 1; }
+  fail_if "run-$service-${1:-}"
+  make_readonly "readonly-before-$service-${1:-}"
+  echo "run $service ${1:-}" >> "$F/steps"
+  mkdir -p "$F/media"
+  BEACON_BACKUP_DIR="$PROJECT/backups" BEACON_MEDIA_DIR="$F/media" PATH="$FAKEBIN/pg:$PATH" \
+    bash "$PROJECT/backup/beacon-backup" "$@"
+}
+
 compose() {
   PROJECT="" FILE="" PROJECT_NAME=""
   while [ $# -gt 0 ]; do
@@ -465,6 +506,7 @@ compose() {
     down) compose_down "$@" ;;
     logs) echo "beacon-1  | fake log line" ;;
     exec) compose_exec "$@" ;;
+    run) compose_run "$@" ;;
     *) unsupported "compose $command" ;;
   esac
 }

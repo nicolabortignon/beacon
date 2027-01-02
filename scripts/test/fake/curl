@@ -19,7 +19,7 @@ rev="$(awk '{ print $1 }' "$F/ids/$(printf '%s' "$id" | tr '/:' '%=')")"
 behaviour="$(cat "$F/behaviour-$rev" 2> /dev/null || echo ok)"
 [ "$behaviour" != down ] || exit 7
 case "$url" in
-  */api/health) body="{\"version\":\"0.0.0\",\"commit\":\"$rev\",\"startedAt\":\"2026-12-30T00:00:00Z\"}" ;;
+  */api/health) echo "health" >> "$F/steps"; body="{\"version\":\"0.0.0\",\"commit\":\"$rev\",\"startedAt\":\"2026-12-30T00:00:00Z\"}" ;;
   */api/ready) [ "$behaviour" = ok ] || exit 22; body='{"ready":true}' ;;
   *) exit 22 ;;
 esac
