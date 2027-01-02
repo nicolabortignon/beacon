@@ -338,6 +338,22 @@ describe('a failed send', () => {
     expect(sendFailure(forbidden, 'Hello')).toEqual({ rejected: null, alert: apiErrorMessage(forbidden) });
     expect(sendFailure({ kind: 'network' }, 'Hello')).toEqual({ rejected: null, alert: apiErrorMessage({ kind: 'network' }) });
   });
+
+  it('shows the server’s refusals about images in the text: on the body with the text, on the attachments as an alert', () => {
+    const body = '![The reception](attachment:0190a5d0-ac96-774b-bcce-b302099a8059)';
+    for (const message of [
+      'An image in the text isn’t attached to this post. Attach it, or take it out of the text.',
+      'Only images can go in the text. Files stay in the list below the post.',
+      'Each image can be in the text only once.',
+      'An image you removed is still in the text. Take it out of the text too.',
+    ]) {
+      expect(sendFailure(refused({ field: 'body', message }), body)).toEqual({ rejected: { body, message }, alert: null });
+    }
+    const removed = 'An image you removed is still in the text. Take it out of the text too.';
+    const onList = sendFailure(refused({ field: 'attachments', message: removed }), body);
+    expect(onList.rejected).toBeNull();
+    expect(onList.alert?.detail).toBe(removed);
+  });
 });
 
 describe('warning before a changed retry', () => {
