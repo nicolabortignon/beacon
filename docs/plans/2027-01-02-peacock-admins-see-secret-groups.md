@@ -10,7 +10,7 @@
 
 **Not in this feature:**
 - **Chats.** Private and group chats stay readable by their members only; no organisation role reads them (Arcturus). Group chats aren't groups.
-- **A compliance flow** (F66) and **auditing every read** (open question 5).
+- **A compliance flow** (F66). (Reading a *secret* group as an owner or admin **is** audited: the owner's answer to open question 5, "Reading a secret group is audited" below.)
 - **The home feed**, "your groups", unread counts and member counts: unchanged (rule 6).
 - **Dropping the contract fields that only hidden rows used** (`AdminGroup.isHidden` and friends, place `secret_group`): kept, never sent to owners and admins, removed after parts 3 and 4 (Follow-ups).
 
@@ -33,7 +33,7 @@
 - **A deliberate reduction of secret groups' privacy**, by the owner's decision of 2027-01-02. Recorded in the design doc's §6 by part 2 (see "Docs the server part changes").
 - **Existing members were promised "only members".** The web says "Only members can find the group, see who's in it and read its posts."; mobile and the composer's audience line say the same. They learn of the change from: the new words (part 1, before the rule changes, so no release overstates privacy); the changelog (in the app at `/changelog`), whose part 2 entry says it plainly; and, if the owner wants it, a one-time notice in each existing secret group (open question 6, default no).
 - **No release overstates privacy.** Words that promise members privacy change in part 1, **before** the rule (for the short gap they over-disclose, which harms nobody). Words that warn admins they'll lose sight of a group (the console's "you won't see its name or posts any more", leave dialogs) change in parts 3 and 4, **after** it (for the gap they over-warn).
-- **What stays private:** chats; deleted groups; secret groups from plain members. **What's recorded:** every join as an owner or admin (`group.joined_as_org_admin`), told to the group's members. Reading isn't audited (open question 5), but views count in "Seen by" (open question 4).
+- **What stays private:** chats; deleted groups; secret groups from plain members. **What's recorded:** every join as an owner or admin (`group.joined_as_org_admin`), told to the group's members; and every time an owner or admin opens a secret group they aren't in (`group.read_as_org_admin`, open question 5); their views also count in "Seen by" (open question 4). Closed groups' reads aren't audited.
 - **A mobile build that never updates** keeps the old words; nothing on the server can change them.
 
 ---
@@ -196,14 +196,26 @@ Nothing to add. The sample secret groups ("the leadership team", and from 300 pe
 > - Secret groups are no longer hidden from the organisation's owners and admins: they can find them, see who's in them and read their posts, comments and polls. They can't post, comment, react or vote without joining. Closed groups' posts are readable by them too. Chats stay private to the people in them.
 >
 > ### Added
-> - Owners and admins can join a secret group straight away. Joining is recorded in the audit log, and the group's members get a notification saying who joined.
+> - Owners and admins can join a secret group straight away. Joining is recorded in the audit log, and the group's members get a notification saying who joined. When an owner or admin opens a secret group they aren't in, that's recorded in the audit log too (at most once an hour for each group), and their views count in "Seen by" as anyone's do.
 
 **Parts 3 and 4:**
 > Peacock, part 3 of 4: reading groups as an owner or admin (web). A note on groups you're reading without being in them, and a confirmation before joining a secret group; Admin › Groups names every group. *(Part 4 of 4, mobile: "in the mobile app", without the console.)*
 
+### Reading a secret group is audited (the owner, 2027-01-02)
+
+The owner chose "Seen by and audit log": besides counting in "Seen by", an owner or admin opening a secret group they aren't in is recorded.
+- **Action** `group.read_as_org_admin`, details `{orgRole, privacy: "secret"}`, target the group; the actor is the reader. Labelled "Read a secret group as an organisation admin" (`lib/auditLog.ts`, web part 3; mobile has no audit log).
+- **When:** the reads that open the group or something in it, for an owner or admin who isn't a member of a **secret** group: `GET /groups/{id}` (the group page), `GET /groups/{id}/posts` (its feed) and `GET /posts/{id}` or a comment thread of a post in it (a direct link). Not search results, not notifications, not the console or the audit log itself, not closed groups.
+- **At most one entry per person and group an hour** (Aston's reading of "each time an admin opens"): refetches, pagination, live updates and focus refetches within the hour add nothing, so the log says who looked and when without flooding. The check and the insert are one statement (`insert … where not exists (… created_at > now() - interval '1 hour')`), so two tabs at once write one entry.
+- **Written outside the read's transaction** (a failed audit write mustn't fail the read, and the read stays read-only); logged as a warning if it fails. Joining afterwards is audited separately, as above.
+- **Tests:** `reading_a_secret_group_as_org_admin_is_audited_once_an_hour` (group page, feed and a post link each count; a second read in the hour writes nothing; after the hour (clock moved in SQL) a new one), `members_and_closed_groups_reads_are_not_audited`, `search_results_are_not_audited`, and the contract test for the new action in `@beacon/core` `AUDIT_ACTIONS`.
+
 ## Open questions
 
-**For the owner** (each with the plan's default):
+**For the owner: answered 2027-01-02** (questions 1, 4, 5, 6 and 7 asked; 2 and 3 kept at the defaults, which the owner saw):
+- **1 Closed groups too: yes.** **4 and 5: "Seen by and audit log"**: views count in "Seen by" *and* opening a secret group is audited (see "Reading a secret group is audited"), not the default. **6: no one-time notice** (the words and the changelog). **7: console actions without joining: yes.**
+
+The questions as asked, with the plan's defaults:
 1. **Closed groups too?** Owners and admins read closed groups' posts without joining. **Default yes**: otherwise secret groups would be more readable to them than closed ones.
 2. **Notifications for owners and admins outside a group:** as for anyone reading an open group they aren't in (mentions, and posts they choose to follow), or none at all? **Default as in open groups**: nothing reaches them unless a member mentions them or they follow a post; nothing floods in because they could read. "None at all" would also mean refusing Follow there.
 3. **Tell a closed group's members when an owner or admin joins?** **Default no**: anyone can see a closed group's members already, and Kochab decided these joins are quiet (they're audited).
