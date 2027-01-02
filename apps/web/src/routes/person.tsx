@@ -54,16 +54,14 @@ const mono = style({
 
 const bio = style({font: 'body', color: 'body', margin: 0, whiteSpace: 'pre-wrap', ...measure()});
 
-// Two across in the main column (608 to 640px), one on a phone.
+// Two or three across in the main column (608 to 800px), one on a phone.
 const details = style({...autoColumns(240), gap: 16});
 
 const subheading = style({font: 'title', color: 'heading', margin: 0});
 
-// One after another; from 1280px, where the reporting line is a column of its own, as many across
-// as fit: three at 1920px.
+// One after another, in the side column as after the details: it's one narrow column of panels.
 const peopleList = style({
-  ...autoColumns(280),
-  display: {default: 'flex', xl: 'grid'},
+  display: 'flex',
   flexDirection: 'column',
   listStyleType: 'none',
   margin: 0,
