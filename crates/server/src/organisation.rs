@@ -28,7 +28,7 @@ use crate::media::store::storage_key;
 use crate::media::{
     AttachmentKind, Media, MediaRow, media_columns, processing, serve, upload as uploads,
 };
-use crate::users::{self};
+use crate::users;
 use crate::{AppState, policy, validate};
 
 /// Where the logo is served: `{LOGO_PATH}/{id}/{size}`.
