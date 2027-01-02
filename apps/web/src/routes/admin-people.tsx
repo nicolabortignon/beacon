@@ -1,58 +1,48 @@
-import type {CreateInviteRequest, CreateInviteResponse, Invite, InviteRole} from '@beacon/core';
+import type {AdminPeopleFilters, AdminPerson, OrgRole, UserStatus} from '@beacon/core';
 import {
-  ActionButton,
-  AlertDialog,
+  Badge,
   Button,
   ButtonGroup,
   Cell,
   Column,
   Content,
-  DialogTrigger,
-  Form,
   Heading,
   IllustratedMessage,
   InlineAlert,
   LinkButton,
+  Link,
   Picker,
   PickerItem,
-  ProgressCircle,
   Row,
+  SearchField,
+  StatusLight,
+  Tab,
+  TabList,
+  TabPanel,
   TableBody,
   TableHeader,
   TableView,
-  Text,
-  TextField,
-  type TextFieldRef
+  Tabs
 } from '@react-spectrum/s2';
-import CopyIcon from '@react-spectrum/s2/icons/Copy';
-import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {queryOptions, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Outlet, useLocation} from '@tanstack/react-router';
-import {type FormEvent, useEffect, useRef, useState} from 'react';
-import {Link, type LinkRenderProps} from 'react-aria-components';
-import {focusFirstInvalid} from '../app/focusFirstInvalid';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {useInfiniteQuery} from '@tanstack/react-query';
+import {Outlet, useLocation, useNavigate, useSearch} from '@tanstack/react-router';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 import {PageHeading} from '../app/PageHeading';
-import {PageLayout, PageSection} from '../app/PageLayout';
-import {accountsApi} from '../lib/accounts';
+import {PageLayout} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
-import {formatDate, formatDateTime} from '../lib/format';
-import {problemOf} from '../lib/http';
-import {isAdminRole, setupStatusQuery, useCurrentUser} from '../lib/session';
-import {toast, tryAgain} from '../lib/toast';
-import {emailError} from '../lib/validation';
+import {formatRelativeTime, plural} from '../lib/format';
+import {personHref} from '../lib/links';
+import {adminPeopleQuery, personName, ROLE_LABELS, STATUS_LABELS} from '../lib/peopleAdmin';
+import {isAdminRole, useCurrentUser} from '../lib/session';
+import {useShowMore} from '../lib/useShowMore';
+import {announce} from '../ui/announce';
+import {InviteButton} from '../people-admin/InviteDialog';
+import {PersonActions} from '../people-admin/PersonActions';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
-export const invitesQuery = queryOptions({
-  queryKey: ['invites'],
-  queryFn: ({signal}) => accountsApi.invites(signal)
-});
-
-const ROLE_LABELS: Record<InviteRole, string> = {member: 'Member', admin: 'Admin'};
-
-// Metadata: Geist Mono at a fixed 12px.
-const mono = style({
-  ...metaFont()
-});
+/** Typing pauses this long before the list is searched. */
+export const PEOPLE_SEARCH_DELAY_MS = 300;
 
 /** The Admin pages: owners have them all; admins all but those for owners only. */
 const ADMIN_PAGES = [
@@ -62,10 +52,10 @@ const ADMIN_PAGES = [
   {href: '/admin/sample-data', label: 'Sample data', isOwnerOnly: true}
 ] as const;
 
-// Lined up with the page below it (see PageLayout).
-const adminNav = style({
-  display: 'flex',
-  gap: 24,
+// The tabs line up with the page below them (see PageLayout), and never widen the page: S2 folds
+// them into a picker when they don't fit.
+const adminTabs = style({width: 'full', minWidth: 0});
+const adminTabList = style({
   width: 'full',
   maxWidth: 960,
   boxSizing: 'border-box',
@@ -73,60 +63,25 @@ const adminNav = style({
   paddingTop: 16
 });
 
-// Like S2's tabs: quieter until hovered, and the current page bold and underlined.
-const adminNavLink = style<LinkRenderProps>({
-  ...focusRing(),
-  font: 'ui',
-  fontWeight: {default: 'medium', isCurrent: 'bold'},
-  color: {
-    default: 'neutral-subdued',
-    isHovered: 'neutral',
-    isCurrent: 'neutral',
-    forcedColors: 'LinkText'
-  },
-  textDecoration: 'none',
-  paddingY: 4,
-  borderStyle: 'solid',
-  borderTopWidth: 0,
-  borderStartWidth: 0,
-  borderEndWidth: 0,
-  borderBottomWidth: 2,
-  borderColor: {
-    default: 'transparent',
-    isCurrent: 'gray-800',
-    forcedColors: {default: 'transparent', isCurrent: 'LinkText'}
-  },
-  disableTapHighlight: true
-});
-
-/** The way between the Admin pages someone may use; the current one is marked for screen readers. */
-function AdminNav({isOwner}: {isOwner: boolean}) {
-  const pathname = useLocation({select: location => location.pathname});
-  return (
-    <nav aria-label="Admin" className={adminNav}>
-      {ADMIN_PAGES.filter(page => isOwner || !page.isOwnerOnly).map(({href, label}) => (
-        <Link
-          key={href}
-          href={href}
-          aria-current={pathname === href ? 'page' : undefined}
-          className={adminNavLink}>
-          {label}
-        </Link>
-      ))}
-    </nav>
-  );
-}
-
 /**
  * Admin is for owners and admins; anyone else is told so, rather than shown a broken page. Both
- * get the navigation between the Admin pages they may use.
+ * get S2 tabs between the Admin pages they may use; each tab opens its page's address, and the
+ * page is the tab panel.
  */
 export function AdminLayout() {
   const user = useCurrentUser();
+  const pathname = useLocation({select: location => location.pathname});
+  const navigate = useNavigate();
   if (!user) return null;
   if (!isAdminRole(user.orgRole)) {
     return (
-      <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
+      <div
+        className={style({
+          display: 'flex',
+          flexGrow: 1,
+          justifyContent: 'center',
+          padding: 32
+        })}>
         <title>Admin · Beacon</title>
         <IllustratedMessage>
           <PageHeading>You don’t have access to Admin</PageHeading>
@@ -143,272 +98,366 @@ export function AdminLayout() {
       </div>
     );
   }
+  const pages = ADMIN_PAGES.filter(page => user.orgRole === 'owner' || !page.isOwnerOnly);
+  const current = pages.find(page => pathname === page.href)?.href;
+  // A page someone can't use says so itself, without tabs pretending it's one of theirs.
+  if (!current) return <Outlet />;
   return (
-    <>
-      <AdminNav isOwner={user.orgRole === 'owner'} />
-      <Outlet />
-    </>
+    <Tabs
+      aria-label="Admin"
+      styles={adminTabs}
+      selectedKey={current}
+      // Arrow keys move between tabs; Enter or Space opens one, rather than every tab passed.
+      keyboardActivation="manual"
+      onSelectionChange={key => {
+        if (key !== current) void navigate({to: String(key)});
+      }}>
+      <div className={adminTabList}>
+        <TabList>
+          {pages.map(({href, label}) => (
+            <Tab key={href} id={href}>
+              {label}
+            </Tab>
+          ))}
+        </TabList>
+      </div>
+      <TabPanel id={current}>
+        <Outlet />
+      </TabPanel>
+    </Tabs>
   );
 }
 
-/** Inviting people by link, and the invites still waiting to be used. */
+// Metadata: Geist Mono at a fixed 12px. `color` comes after `font` wherever both are set, since
+// `font` sets a colour too.
+const mono = style({
+  ...metaFont(),
+  color: 'gray-700'
+});
+
+const quiet = style({font: 'body', color: 'gray-700'});
+
+// Email addresses break anywhere rather than being cut short: they have no spaces to wrap at.
+const email = style({overflowWrap: 'anywhere'});
+
+// The columns' least widths add up to the page's width at 1280px and over (960 less its padding),
+// so every column, actions included, shows without scrolling sideways there.
+
+// Filters sit side by side while they fit, then wrap.
+const filterBar = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'end',
+  gap: 16
+});
+
+// The table scrolls sideways inside its own region on narrow screens, never the page.
+const tableRegion = style({minWidth: 0, width: 'full'});
+
+/**
+ * Admin › People (Enif): everyone in the organisation, whatever their status, filtered by what
+ * the address says (see peopleFiltersFrom), with inviting and each person's actions.
+ */
 export function AdminPeoplePage() {
   const user = useCurrentUser();
-  const pendingHeading = useRef<HTMLHeadingElement>(null);
-  const orgName = useQuery(setupStatusQuery).data?.orgName ?? 'your organisation';
+  const filters = useSearch({from: '/shell/admin/people'});
+  const navigate = useNavigate({from: '/admin/people'});
+  const people = useInfiniteQuery(adminPeopleQuery(filters));
+  const items = people.data?.pages.flatMap(page => page.items) ?? [];
+  // Unknown until the first page arrives; until then nobody is taken for the only owner.
+  const activeOwners = people.data?.pages.at(-1)?.activeOwners;
+  const area = useRef<HTMLDivElement>(null);
+  const searchArea = useRef<HTMLElement>(null);
+  const {showMore, controls} = useShowMore(people, items, area);
+  const isFiltered = Object.values(filters).some(value => value !== undefined);
+
+  function filter(changes: Partial<AdminPeopleFilters>) {
+    void navigate({
+      search: current => ({...current, ...changes}),
+      replace: true
+    });
+  }
+  /** Clears every filter. The button goes with them, so focus moves to the search field. */
+  function clearFilters() {
+    void navigate({search: {}, replace: true});
+    searchArea.current?.querySelector<HTMLElement>('input')?.focus();
+  }
+  /** After a change, if the row that had focus went away, focus moves to the table. */
+  function keepFocus() {
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected) {
+      area.current?.querySelector<HTMLElement>('[role="grid"]')?.focus();
+    }
+  }
+
+  useAnnounceResults(filters, people.isSuccess ? items.length : undefined, people.hasNextPage);
+
+  if (!user) return null;
+  const isOnlyOwner = user.orgRole === 'owner' && activeOwners === 1;
   return (
     <PageLayout
-      title="Manage people"
-      description={
-        `Invite colleagues to ${orgName}. Beacon doesn’t send emails yet, so you share each ` +
-        'invite link yourself.'
-      }>
-      <PageSection heading="Invite someone">
-        <InviteForm canInviteAdmins={user?.orgRole === 'owner'} />
-      </PageSection>
-      <PageSection
-        heading="Pending invites"
-        description="Each link works once and expires after 7 days."
-        headingRef={pendingHeading}>
-        <PendingInvites
-          canRevokeAdminInvites={user?.orgRole === 'owner'}
-          onRevoked={() => pendingHeading.current?.focus()}
-        />
-      </PageSection>
+      title="People"
+      description="Everyone in your organisation: invite colleagues, change roles, and deactivate people who leave."
+      actions={<InviteButton canInviteAdmins={user.orgRole === 'owner'} />}>
+      {isOnlyOwner && (
+        <InlineAlert variant="informative">
+          <Heading>You’re the only owner</Heading>
+          <Content>
+            To hand on ownership or step down, first make someone else an owner: choose Change role
+            in their actions.
+          </Content>
+        </InlineAlert>
+      )}
+      <search ref={searchArea} aria-label="People" className={filterBar}>
+        <SearchFilter value={filters.q} onChange={q => filter({q})} />
+        <Picker
+          label="Status"
+          selectedKey={filters.status ?? 'any'}
+          onSelectionChange={key =>
+            filter({
+              status: key === 'any' || key === null ? undefined : (key as UserStatus)
+            })
+          }>
+          <PickerItem id="any">Any status</PickerItem>
+          <PickerItem id="active">Active</PickerItem>
+          <PickerItem id="invited">Invited</PickerItem>
+          <PickerItem id="deactivated">Deactivated</PickerItem>
+        </Picker>
+        <Picker
+          label="Role"
+          selectedKey={filters.role ?? 'any'}
+          onSelectionChange={key =>
+            filter({
+              role: key === 'any' || key === null ? undefined : (key as OrgRole)
+            })
+          }>
+          <PickerItem id="any">Any role</PickerItem>
+          <PickerItem id="owner">Owner</PickerItem>
+          <PickerItem id="admin">Admin</PickerItem>
+          <PickerItem id="member">Member</PickerItem>
+        </Picker>
+        {isFiltered && (
+          <Button variant="secondary" onPress={clearFilters}>
+            Clear filters
+          </Button>
+        )}
+      </search>
+      {people.isError && items.length === 0 ? (
+        <IllustratedMessage styles={style({marginY: 32})}>
+          <Heading>People couldn’t be loaded</Heading>
+          <Content>{errorMessage(people.error)}</Content>
+          <ButtonGroup>
+            <Button variant="secondary" onPress={() => void people.refetch()}>
+              Try again
+            </Button>
+          </ButtonGroup>
+        </IllustratedMessage>
+      ) : (
+        <div ref={area} className={tableRegion}>
+          {/* No `onLoadMore` and no height: the table grows, and "Show more" loads (useShowMore). */}
+          <TableView
+            aria-label="People"
+            overflowMode="wrap"
+            loadingState={people.isPending ? 'loading' : 'idle'}>
+            <TableHeader>
+              <Column isRowHeader minWidth={140}>
+                Name
+              </Column>
+              <Column minWidth={160}>Email</Column>
+              <Column minWidth={104}>Job title</Column>
+              <Column minWidth={116}>Department</Column>
+              <Column minWidth={76}>Role</Column>
+              <Column minWidth={100}>Status</Column>
+              <Column minWidth={104}>Last active</Column>
+              <Column width={84} align="end">
+                Actions
+              </Column>
+            </TableHeader>
+            <TableBody
+              items={items}
+              renderEmptyState={() =>
+                isFiltered ? (
+                  <IllustratedMessage>
+                    <Heading>No one matches these filters</Heading>
+                    <Content>Try other filters, or clear them to see everyone.</Content>
+                  </IllustratedMessage>
+                ) : (
+                  <IllustratedMessage>
+                    <Heading>No one here yet</Heading>
+                    <Content>People you invite appear here.</Content>
+                  </IllustratedMessage>
+                )
+              }>
+              {person => (
+                <Row id={person.id}>
+                  <Cell>
+                    <Name person={person} isYou={person.id === user.id} />
+                  </Cell>
+                  <Cell>
+                    <span className={email}>{person.email}</span>
+                  </Cell>
+                  <Cell>{person.jobTitle ?? ''}</Cell>
+                  <Cell>{person.department ?? ''}</Cell>
+                  <Cell>{ROLE_LABELS[person.orgRole]}</Cell>
+                  <Cell>
+                    <Status person={person} />
+                  </Cell>
+                  <Cell>
+                    <LastActive at={person.lastActiveAt} />
+                  </Cell>
+                  <Cell align="end">
+                    <PersonActions
+                      reader={user}
+                      person={person}
+                      // Rows come with a page, so the count is known by now.
+                      activeOwners={activeOwners ?? 0}
+                      onSettled={keepFocus}
+                    />
+                  </Cell>
+                </Row>
+              )}
+            </TableBody>
+          </TableView>
+        </div>
+      )}
+      {people.hasNextPage && (
+        <div ref={controls}>
+          {people.isFetchNextPageError ? (
+            <InlineAlert variant="negative">
+              <Heading>More people couldn’t be loaded</Heading>
+              <Content>
+                {errorMessage(people.error)}{' '}
+                <Button
+                  variant="secondary"
+                  isPending={people.isFetchingNextPage}
+                  onPress={showMore}>
+                  Try again
+                </Button>
+              </Content>
+            </InlineAlert>
+          ) : (
+            <Button variant="secondary" isPending={people.isFetchingNextPage} onPress={showMore}>
+              Show more people
+            </Button>
+          )}
+        </div>
+      )}
     </PageLayout>
   );
 }
 
-function InviteForm({canInviteAdmins}: {canInviteAdmins: boolean}) {
-  const queryClient = useQueryClient();
-  const [email, setEmail] = useState('');
-  const [role, setRole] = useState<InviteRole>('member');
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [failure, setFailure] = useState<{id: number; message: string} | null>(null);
-  const [created, setCreated] = useState<CreateInviteResponse | null>(null);
-
-  // Server errors on fields: focus the first one, so its message is read out.
-  const fields = useRef<HTMLDivElement>(null);
+/** The search, which waits for a pause in typing before it changes the address. */
+function SearchFilter({
+  value,
+  onChange
+}: {
+  value: string | undefined;
+  onChange: (q: string | undefined) => void;
+}) {
+  const [text, setText] = useState(value ?? '');
+  // Cleared from outside ("Clear filters"): the field empties too.
+  const [shown, setShown] = useState(value);
+  if (shown !== value) {
+    setShown(value);
+    if ((value ?? '') !== text.trim()) setText(value ?? '');
+  }
   useEffect(() => {
-    if (Object.keys(fieldErrors).length > 0) focusFirstInvalid(fields.current);
-  }, [fieldErrors]);
-
-  const create = useMutation({
-    mutationFn: (request: CreateInviteRequest) => accountsApi.createInvite(request),
-    onSuccess: response => {
-      setCreated(response);
-      setEmail('');
-      setRole('member');
-      void queryClient.invalidateQueries({queryKey: invitesQuery.queryKey});
-    },
-    onError: error => {
-      const problem = problemOf(error);
-      const errors =
-        problem?.code === 'email_taken'
-          ? {email: 'This person already has an account or a pending invite.'}
-          : problem?.code === 'validation_failed'
-            ? problem.fieldErrorsIn(canInviteAdmins ? ['email', 'orgRole'] : ['email'])
-            : {};
-      if (Object.keys(errors).length > 0) {
-        setFieldErrors(errors);
-      } else {
-        const message = errorMessage(error, {
-          forbidden:
-            'You don’t have permission to send this invite. Only owners can invite admins.'
-        });
-        setFailure(previous => ({id: (previous?.id ?? 0) + 1, message}));
-      }
-    }
-  });
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setFailure(null);
-    setCreated(null);
-    create.mutate({email: email.trim(), ...(canInviteAdmins ? {orgRole: role} : {})});
-  }
-
+    const next = text.trim() || undefined;
+    if (next === value) return;
+    const timer = setTimeout(() => onChange(next), PEOPLE_SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [text, value, onChange]);
   return (
-    <div
-      ref={fields}
-      className={style({display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 560})}>
-      {failure && (
-        <InlineAlert key={failure.id} variant="negative" autoFocus>
-          <Content>{failure.message}</Content>
-        </InlineAlert>
-      )}
-      <Form onSubmit={submit} validationErrors={fieldErrors}>
-        <TextField
-          label="Email address"
-          name="email"
-          type="email"
-          isRequired
-          value={email}
-          onChange={value => {
-            setEmail(value);
-            setFieldErrors({});
-          }}
-          validate={emailError}
-        />
-        {canInviteAdmins ? (
-          <Picker
-            label="Role"
-            name="orgRole"
-            description="Admins can invite people and manage the organisation."
-            selectedKey={role}
-            onSelectionChange={key => setRole(key === 'admin' ? 'admin' : 'member')}>
-            <PickerItem id="member">Member</PickerItem>
-            <PickerItem id="admin">Admin</PickerItem>
-          </Picker>
-        ) : (
-          <p className={style({font: 'body', color: 'body', margin: 0})}>
-            They’ll join as a member. Only owners can invite admins.
-          </p>
-        )}
-        <Button type="submit" variant="accent" isPending={create.isPending}>
-          Create invite link
-        </Button>
-      </Form>
-      {created && <CreatedInvite key={created.invite.id} {...created} />}
-    </div>
-  );
-}
-
-function CreatedInvite({invite, inviteUrl}: CreateInviteResponse) {
-  const field = useRef<TextFieldRef>(null);
-
-  async function copy() {
-    try {
-      // Missing outside secure contexts, such as a server reached over plain HTTP.
-      if (!navigator.clipboard) throw new Error('No clipboard access');
-      await navigator.clipboard.writeText(inviteUrl);
-      toast('positive', 'Invite link copied.');
-    } catch {
-      field.current?.select();
-      toast('neutral', 'The link is selected: press Ctrl+C, or ⌘C on a Mac, to copy it.');
-    }
-  }
-
-  return (
-    <div className={style({display: 'flex', flexDirection: 'column', gap: 16})}>
-      <InlineAlert variant="positive" autoFocus>
-        <Heading>Invite link ready</Heading>
-        <Content>
-          {`Send this link to ${invite.email} as ${ROLE_LABELS[invite.orgRole].toLowerCase()}. ` +
-            `It works once and expires on ${formatDateTime(invite.expiresAt)}.`}
-        </Content>
-      </InlineAlert>
-      <div className={style({display: 'flex', alignItems: 'end', gap: 8})}>
-        <TextField
-          ref={field}
-          label="Invite link"
-          value={inviteUrl}
-          isReadOnly
-          styles={style({flexGrow: 1})}
-        />
-        <Button variant="secondary" onPress={() => void copy()}>
-          <CopyIcon />
-          <Text>Copy link</Text>
-        </Button>
-      </div>
-    </div>
+    <SearchField
+      label="Search people"
+      description="Name, email, job title or department."
+      value={text}
+      maxLength={100}
+      onChange={setText}
+      onSubmit={next => onChange(next.trim() || undefined)}
+      styles={style({flexGrow: 1, minWidth: 0, maxWidth: 360})}
+    />
   );
 }
 
 /**
- * `onRevoked` runs once an invite is revoked, when its row (and focused button) goes away. Only
- * owners may revoke an admin's invite (the server refuses admins), so only they get its button.
+ * Says how many people the filters found, once they change and the first page arrives, so screen
+ * reader users know the table changed under them.
  */
-function PendingInvites({
-  canRevokeAdminInvites,
-  onRevoked
-}: {
-  canRevokeAdminInvites: boolean;
-  onRevoked: () => void;
-}) {
-  const invites = useQuery(invitesQuery);
-  if (invites.isPending) return <ProgressCircle isIndeterminate aria-label="Loading invites" />;
-  if (invites.isError) {
-    return (
-      <IllustratedMessage>
-        <Heading>Pending invites couldn’t be loaded</Heading>
-        <Content>{errorMessage(invites.error)}</Content>
-        <ButtonGroup>
-          <Button variant="secondary" onPress={() => void invites.refetch()}>
-            Try again
-          </Button>
-        </ButtonGroup>
-      </IllustratedMessage>
+function useAnnounceResults(
+  filters: AdminPeopleFilters,
+  count: number | undefined,
+  hasMore: boolean
+) {
+  const key = JSON.stringify(filters);
+  const announced = useRef<string | null>(null);
+  useEffect(() => {
+    if (count === undefined) return;
+    if (announced.current === null) {
+      // The page's first list is what it opened with: nothing changed under anyone.
+      announced.current = key;
+      return;
+    }
+    if (announced.current === key) return;
+    announced.current = key;
+    announce(
+      count === 0
+        ? 'No one matches these filters.'
+        : `${plural(count, 'person', 'people')}${hasMore ? ', and more to show' : ''}.`
     );
+  }, [key, count, hasMore]);
+}
+
+/** The row header: a link to the profile for people who have joined. */
+function Name({person, isYou}: {person: AdminPerson; isYou: boolean}): ReactNode {
+  const name = personName(person);
+  const label = isYou ? `${name} (you)` : name;
+  if (person.status === 'invited') {
+    // Until they have a name, they're known by their email address.
+    return person.displayName ? label : <span className={quiet}>{person.email}</span>;
   }
   return (
-    <TableView aria-label="Pending invites" styles={style({width: 'full', maxHeight: 480})}>
-      <TableHeader>
-        <Column isRowHeader>Email</Column>
-        <Column>Role</Column>
-        <Column>Invited by</Column>
-        <Column>Expires</Column>
-        <Column align="end">Actions</Column>
-      </TableHeader>
-      <TableBody
-        items={invites.data.items}
-        renderEmptyState={() => (
-          <IllustratedMessage>
-            <Heading>No pending invites</Heading>
-            <Content>Invites appear here until they’re accepted, revoked or expire.</Content>
-          </IllustratedMessage>
-        )}>
-        {invite => (
-          <Row id={invite.id}>
-            <Cell>{invite.email}</Cell>
-            <Cell>{ROLE_LABELS[invite.orgRole]}</Cell>
-            <Cell>{invite.invitedBy.displayName}</Cell>
-            <Cell>
-              <span className={mono}>{formatDate(invite.expiresAt)}</span>
-            </Cell>
-            <Cell>
-              {(invite.orgRole !== 'admin' || canRevokeAdminInvites) && (
-                <RevokeInvite invite={invite} onRevoked={onRevoked} />
-              )}
-            </Cell>
-          </Row>
-        )}
-      </TableBody>
-    </TableView>
+    <span
+      className={style({
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: 8
+      })}>
+      <Link href={personHref(person.id)} isQuiet>
+        {label}
+      </Link>
+      {person.isSample && (
+        <Badge variant="neutral" size="S">
+          Sample
+        </Badge>
+      )}
+    </span>
   );
 }
 
-function RevokeInvite({invite, onRevoked}: {invite: Invite; onRevoked: () => void}) {
-  const queryClient = useQueryClient();
-  const revoke = useMutation({
-    mutationFn: () => accountsApi.revokeInvite(invite.id),
-    onSuccess: () => {
-      onRevoked();
-      toast('positive', `Invite for ${invite.email} revoked.`);
-    },
-    onError: error =>
-      toast(
-        'negative',
-        `The invite wasn’t revoked. ${errorMessage(error)}`,
-        tryAgain(error, () => revoke.mutate())
-      ),
-    onSettled: () => queryClient.invalidateQueries({queryKey: invitesQuery.queryKey})
-  });
+/** The person's status, in words and colour; an invited person's link that stopped, as such. */
+function Status({person}: {person: AdminPerson}) {
+  switch (person.status) {
+    case 'active':
+      return <StatusLight variant="positive">{STATUS_LABELS.active}</StatusLight>;
+    case 'deactivated':
+      return <StatusLight variant="neutral">{STATUS_LABELS.deactivated}</StatusLight>;
+    case 'invited':
+      return person.invite && !person.invite.usable ? (
+        <StatusLight variant="notice">Link expired</StatusLight>
+      ) : (
+        <StatusLight variant="informative">{STATUS_LABELS.invited}</StatusLight>
+      );
+  }
+}
+
+/** When they last used Beacon, briefly ("5 minutes ago", "3 Jan 2027"). */
+function LastActive({at}: {at: string | null}) {
+  if (!at) return <span className={mono}>Not known</span>;
   return (
-    <DialogTrigger>
-      <ActionButton
-        isPending={revoke.isPending}
-        aria-label={`Revoke invite for ${invite.email}`}>
-        Revoke
-      </ActionButton>
-      <AlertDialog
-        title="Revoke this invite?"
-        variant="destructive"
-        primaryActionLabel="Revoke"
-        cancelLabel="Cancel"
-        onPrimaryAction={() => revoke.mutate()}>
-        {`The link for ${invite.email} will stop working. You can invite them again at any time.`}
-      </AlertDialog>
-    </DialogTrigger>
+    <time dateTime={at} className={mono}>
+      {formatRelativeTime(at)}
+    </time>
   );
 }

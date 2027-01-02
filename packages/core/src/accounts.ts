@@ -9,7 +9,11 @@
 export type ClientKind = 'web' | 'mobile';
 export type OrgRole = 'owner' | 'admin' | 'member';
 export type InviteRole = Exclude<OrgRole, 'owner'>;
-export type UserStatus = 'active' | 'deactivated';
+/**
+ * `invited`: asked to join, not joined yet. Invited people appear only in the admin console
+ * (Enif); everywhere else lists active people.
+ */
+export type UserStatus = 'active' | 'invited' | 'deactivated';
 
 export interface UserSummary {
   id: string;
@@ -134,6 +138,8 @@ export type PreferencesUpdate = Partial<Preferences>;
 export interface CreateInviteRequest {
   email: string;
   orgRole?: InviteRole;
+  /** The name to suggest when they accept, where they can change it. */
+  displayName?: string;
 }
 
 export interface CreateInviteResponse {
@@ -150,6 +156,60 @@ export interface InviteList {
 export interface InvitePreview {
   orgName: string;
   email: string;
+  /** The name given when they were invited, to suggest; `null` if none was. */
+  displayName: string | null;
+}
+
+/** An invited person's latest invite, in the admin console. */
+export interface PersonInvite {
+  id: string;
+  invitedBy: UserSummary;
+  createdAt: string;
+  expiresAt: string;
+  /**
+   * False once the link no longer works: expired, its sender was deactivated, or its sender no
+   * longer holds a role that may send it (an admin link from someone no longer an owner).
+   */
+  usable: boolean;
+}
+
+/** A person as the admin console lists them (`GET /admin/people`, Enif). */
+export interface AdminPerson {
+  id: string;
+  email: string;
+  /** `null` for an invited person whose name isn't known yet. */
+  displayName: string | null;
+  jobTitle: string | null;
+  department: string | null;
+  orgRole: OrgRole;
+  status: UserStatus;
+  /** When they joined, or for invited people, when they were first invited. */
+  createdAt: string;
+  deactivatedAt: string | null;
+  /** When they last used Beacon, from their signed-in devices; `null` if not known. */
+  lastActiveAt: string | null;
+  /** Made-up people from sample data: listed, never changed. */
+  isSample: boolean;
+  /** An invited person's latest invite; `null` for everyone else. */
+  invite: PersonInvite | null;
+}
+
+/** `GET /admin/people`: by name (people without a name yet by their email address). */
+export interface AdminPeoplePage extends Page<AdminPerson> {
+  /** Active owners (sample people never count). The organisation always keeps one. */
+  activeOwners: number;
+}
+
+/** `PUT /admin/people/{id}/role` */
+export interface ChangeOrgRoleRequest {
+  orgRole: OrgRole;
+}
+
+/** The admin console's filters for `GET /admin/people`. */
+export interface AdminPeopleFilters {
+  q?: string;
+  status?: UserStatus;
+  role?: OrgRole;
 }
 
 /** `POST /invites/{token}/accept` */
@@ -191,6 +251,8 @@ export type ApiErrorCode =
   | 'announcement_exists'
   | 'announcement_limit'
   | 'announcement_ended'
+  // Enif: the admin console for people
+  | 'last_owner'
   // Alpheratz: saved posts
   | 'saved_limit';
 
