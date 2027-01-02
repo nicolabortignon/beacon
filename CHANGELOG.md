@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.47] - 2027-01-02
+
 Owners and admins make a group required, for everyone or for the people they choose, and the people it's required for stay in it (Gacrux).
 
 ### Added
