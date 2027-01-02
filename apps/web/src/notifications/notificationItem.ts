@@ -14,9 +14,10 @@ const NOWHERE = '/notifications';
 
 /**
  * Where a notification leads: its post, or its comment in place on the post's page; or the group,
- * for a notification about the group itself ("Ana made you an admin of Design"); or nowhere, for a
- * moderation notification that has nothing the reader may open ("A moderator removed your post in
- * Design"). A kind this app doesn't know opens the post, or the group when it isn't about a post.
+ * for a notification about the group itself ("Ana made you an admin of Design", "Ana used their
+ * admin rights to join Board"); or nowhere, for a moderation notification that has nothing the
+ * reader may open ("A moderator removed your post in Design"). A kind this app doesn't know opens
+ * the post, or the group when it isn't about a post.
  */
 function hrefOf(notification: ListedNotification): NotificationItem['href'] {
   const destination = notificationDestination(notification);

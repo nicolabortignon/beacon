@@ -49,6 +49,29 @@ describe('notificationItem', () => {
     expect(item.excerpt).toBeUndefined();
   });
 
+  it('tells a secret group’s members an owner or admin joined it, and opens the group', () => {
+    const notification = notificationFixture(1, {
+      kind: 'org_admin_joined',
+      postId: null,
+      commentId: null,
+      excerpt: null
+    });
+    const item = notificationItem(notification);
+
+    expect(sentence('org_admin_joined')).toBe(
+      'Theo Mensah used their admin rights to join Design'
+    );
+    expect(item).toMatchObject({
+      actorName: 'Theo Mensah',
+      action: 'used their admin rights to join',
+      target: 'Design',
+      // The row's picture is who joined.
+      actorId: notification.actor?.id,
+      href: `/groups/${notification.group?.id}`
+    });
+    expect(item.excerpt).toBeUndefined();
+  });
+
   it('still says who and where for a kind added to the server since this was built', () => {
     expect(sentence('post_reaction' as NotificationKind)).toBe('Theo Mensah was active in Design');
   });
