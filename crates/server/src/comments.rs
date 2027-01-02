@@ -221,6 +221,38 @@ macro_rules! select_comments {
     };
 }
 
+/// A page of `$1`'s top-level comments, tombstones included, newest first: before comment `$2`
+/// (none: from the newest), `$3` of them. Public for the query plans test: it reads only the
+/// post's comments (`comments_listed_post_idx`), and each reply count only that comment's replies
+/// (`comments_parent_id_idx`).
+pub const LIST_SQL: &str = concat!(
+    select_comments!(),
+    "where c.post_id = $1 and c.parent_id is null and ",
+    sql_comment_listed!("c"),
+    " and c.id < coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
+     order by c.id desc limit $3"
+);
+
+/// How many top-level comments post `$1` lists, tombstones included. Public for the query plans
+/// test.
+pub const TOTAL_SQL: &str = concat!(
+    "select count(*) from comments c where c.post_id = $1 and c.parent_id is null and ",
+    sql_comment_listed!("c")
+);
+
+/// How many comments people can read on each of the posts `$1` (see [`counts`]). Public for the
+/// query plans test.
+pub const COUNTS_SQL: &str = concat!(
+    "select t.post_id, \
+            (count(*) filter (where t.deleted_at is null) + sum(r.replies))::int8 \
+     from comments t \
+     cross join lateral (select count(*) as replies from comments r \
+                         where r.parent_id = t.id and r.deleted_at is null) r \
+     where t.post_id = any($1) and t.parent_id is null and ",
+    sql_comment_listed!("t"),
+    " group by t.post_id"
+);
+
 /// The comments in `rows`, all on `post`, as `viewer` sees them, with their reactions (loaded
 /// in one query). A tombstone shows nothing of itself but its author and time, and allows
 /// nothing; a reply in a tombstone's thread can't be replied to.
@@ -306,19 +338,7 @@ pub(crate) async fn counts<'e>(
     if posts.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows: Vec<(Uuid, i64)> = sqlx::query_as(concat!(
-        "select t.post_id, \
-                (count(*) filter (where t.deleted_at is null) + sum(r.replies))::int8 \
-         from comments t \
-         cross join lateral (select count(*) as replies from comments r \
-                             where r.parent_id = t.id and r.deleted_at is null) r \
-         where t.post_id = any($1) and t.parent_id is null and ",
-        sql_comment_listed!("t"),
-        " group by t.post_id"
-    ))
-    .bind(posts)
-    .fetch_all(db)
-    .await?;
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(COUNTS_SQL).bind(posts).fetch_all(db).await?;
     Ok(rows.into_iter().collect())
 }
 
@@ -487,25 +507,16 @@ pub(crate) async fn list(
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     let before = CommentCursor::decode(query.before.as_deref())
         .map_err(|_| ApiError::invalid("before", "This cursor isn't valid for this list."))?;
-    let rows: Vec<CommentRow> = sqlx::query_as(concat!(
-        select_comments!(),
-        "where c.post_id = $1 and c.parent_id is null and ",
-        sql_comment_listed!("c"),
-        " and c.id < coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
-         order by c.id desc limit $3"
-    ))
-    .bind(post.id)
-    .bind(before.map(|cursor| cursor.comment))
-    .bind(limit + 1)
-    .fetch_all(&auth.db)
-    .await?;
-    let total: i64 = sqlx::query_scalar(concat!(
-        "select count(*) from comments c where c.post_id = $1 and c.parent_id is null and ",
-        sql_comment_listed!("c")
-    ))
-    .bind(post.id)
-    .fetch_one(&auth.db)
-    .await?;
+    let rows: Vec<CommentRow> = sqlx::query_as(LIST_SQL)
+        .bind(post.id)
+        .bind(before.map(|cursor| cursor.comment))
+        .bind(limit + 1)
+        .fetch_all(&auth.db)
+        .await?;
+    let total: i64 = sqlx::query_scalar(TOTAL_SQL)
+        .bind(post.id)
+        .fetch_one(&auth.db)
+        .await?;
     let (mut rows, older_cursor) = page::split(rows, limit, |oldest: &CommentRow| CommentCursor {
         comment: oldest.id,
     });
