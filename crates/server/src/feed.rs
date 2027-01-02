@@ -15,7 +15,7 @@ use crate::content;
 use crate::groups;
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::page::{self, Cursor};
-use crate::policy::{self, sql_can_read_posts};
+use crate::policy::{self, sql_can_read_posts, sql_group_live};
 use crate::posts::{self, Post, PostRow, select_posts};
 
 /// Feed query parameters.
@@ -97,8 +97,9 @@ pub(crate) async fn home(
             .await?;
     let rows = sqlx::query_as::<_, PostRow>(concat!(
         select_posts!(),
-        "where vm.user_id is not null and p.deleted_at is null \
-           and p.id < coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
+        "where vm.user_id is not null and p.deleted_at is null and ",
+        sql_group_live!(),
+        " and p.id < coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
          order by p.id desc limit $3"
     ))
     .bind(auth.user.id)

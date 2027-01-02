@@ -287,6 +287,17 @@ describe('notificationRow', () => {
     expect(notificationRoute({ ...notification(1, { commentId: 'c-7' }), kind: 'unknown' })).toEqual({ pathname: '/posts/[id]', params: { id: 'p-1' } });
   });
 
+  it('says who made the reader a group’s admin, and opens the group', () => {
+    const appointed = notification(1, { kind: 'group_admin_appointed', postId: null, excerpt: null });
+    expect(notificationRow(appointed, now)).toMatchObject({
+      actorName: 'Ana Silva',
+      action: 'made you an admin of',
+      target: 'Marketing',
+      excerpt: null,
+      accessibilityHint: 'Opens the group',
+    });
+  });
+
   it('leaves the time out when the server sent none it can read', () => {
     expect(notificationRow(notification(1, { createdAt: 'soon' }), now).time).toBe('');
   });
@@ -300,6 +311,13 @@ describe('notificationRow', () => {
 describe('notificationRoute', () => {
   it('opens the post', () => {
     expect(notificationRoute(notification(1))).toEqual({ pathname: '/posts/[id]', params: { id: 'p-1' } });
+  });
+
+  it('opens the group for a notification about the group itself', () => {
+    expect(notificationRoute(notification(1, { kind: 'group_admin_appointed', postId: null }))).toEqual({
+      pathname: '/groups/[id]',
+      params: { id: 'g-1' },
+    });
   });
 
   it('opens a comment in place on the post, or a reply in its thread', () => {

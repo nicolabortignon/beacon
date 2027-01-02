@@ -20,6 +20,7 @@ export const memberAdded: AuditEntry = {
   targetType: 'group',
   targetId: DESIGN_GROUP_ID,
   targetLabel: 'Design Guild',
+  targetDeleted: false,
   ip: '203.0.113.10',
   details: {userId: member.id, role: 'member'}
 };
@@ -33,6 +34,7 @@ export const postRemoved: AuditEntry = {
   targetType: 'post',
   targetId: REMOVED_POST_ID,
   targetLabel: null,
+  targetDeleted: false,
   ip: '203.0.113.11',
   details: {groupId: DESIGN_GROUP_ID, authorId: member.id}
 };
@@ -46,6 +48,7 @@ export const postPinned: AuditEntry = {
   targetType: 'post',
   targetId: PINNED_POST_ID,
   targetLabel: null,
+  targetDeleted: false,
   ip: null,
   details: {groupId: DESIGN_GROUP_ID}
 };
@@ -59,6 +62,7 @@ export const inviteCreated: AuditEntry = {
   targetType: 'invite',
   targetId: entryId(900),
   targetLabel: 'sam@northwind.example',
+  targetDeleted: false,
   ip: '203.0.113.10',
   details: {email: 'sam@northwind.example', orgRole: 'member'}
 };
@@ -72,6 +76,7 @@ export const systemEntry: AuditEntry = {
   targetType: 'group',
   targetId: entryId(901),
   targetLabel: 'Everyone',
+  targetDeleted: false,
   ip: null,
   details: {name: 'Everyone', isCompany: true, migration: '0004_groups_posts'}
 };
@@ -85,6 +90,7 @@ export const secretGroupUpdated: AuditEntry = {
   targetType: 'group',
   targetId: entryId(902),
   targetLabel: null,
+  targetDeleted: false,
   ip: '203.0.113.10',
   details: {fields: ['description']}
 };
@@ -98,6 +104,7 @@ export const announcementPublished: AuditEntry = {
   targetType: 'announcement',
   targetId: entryId(903),
   targetLabel: 'Office move',
+  targetDeleted: false,
   ip: '203.0.113.10',
   details: {postId: PINNED_POST_ID, requiresAcknowledgement: true}
 };
@@ -124,6 +131,7 @@ export function profileUpdates(count: number, first = 100): AuditEntry[] {
       targetType: 'user',
       targetId: member.id,
       targetLabel: `Update ${n}`,
+      targetDeleted: false,
       ip: '203.0.113.12',
       details: {fields: ['jobTitle']}
     } satisfies AuditEntry;

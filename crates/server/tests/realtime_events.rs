@@ -7,8 +7,9 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use axum::http::StatusCode;
+use beacon_server::jobs;
 use beacon_server::realtime::Limits;
-use common::engagement::{comment_uri, counts};
+use common::engagement::{comment_uri, counts, from_now};
 use common::groups::{Person, answer, group_uri, id_of, post_uri};
 use common::realtime::{Read, TestServer, app_with, test_limits};
 use serde_json::{Value, json};
@@ -715,6 +716,132 @@ async fn replay_decides_visibility_again(db: PgPool) {
         visible["id"]
     );
     socket.expect("ready").await;
+}
+
+/// Deletes `group` from the console as `by`, or restores it.
+async fn delete_or_restore(
+    app: &common::accounts::TestApp,
+    by: &Person,
+    group: &Value,
+    delete: bool,
+) {
+    let uri = format!(
+        "/api/v1/admin/groups/{}/{}",
+        id_of(group),
+        if delete { "delete" } else { "restore" }
+    );
+    let call = if delete {
+        by.post(&uri).json(json!({"confirmName": group["name"]}))
+    } else {
+        by.post(&uri)
+    };
+    ok(app, call, StatusCode::OK).await;
+}
+
+#[sqlx::test]
+async fn members_hear_a_group_deleted_and_restored(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
+    let otto = app.person("Otto", "member").await;
+    let group = app.group(&ada, "Design", "secret").await;
+    app.make_member(&group, &bo, "moderator").await;
+    app.make_member(&group, &owner, "member").await;
+    let open = app.group(&owner, "Open", "open").await;
+    let server = TestServer::start(&app).await;
+    let mut adas = server.ready(&ada).await;
+    let mut bos = server.ready(&bo).await;
+    let mut ottos = server.ready(&otto).await;
+
+    delete_or_restore(&app, &owner, &group, true).await;
+    for socket in [&mut adas, &mut bos] {
+        assert_eq!(
+            socket.event("membership.changed").await,
+            json!({"groupId": group["id"], "role": null})
+        );
+    }
+    delete_or_restore(&app, &owner, &group, false).await;
+    assert_eq!(
+        adas.event("membership.changed").await,
+        json!({"groupId": group["id"], "role": "admin"})
+    );
+    assert_eq!(
+        bos.event("membership.changed").await,
+        json!({"groupId": group["id"], "role": "moderator"})
+    );
+    // Someone outside it hears of none of it.
+    let marker = marker(&app, &owner, &open).await;
+    assert_eq!(ottos.event("post.created").await["postId"], marker["id"]);
+}
+
+#[sqlx::test]
+async fn a_deleted_groups_events_reach_nobody(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Design", "open").await;
+    let open = app.group(&owner, "Open", "open").await;
+    let server = TestServer::start(&app).await;
+    let mut socket = server.connect(&ada).await;
+    let cursor = socket.expect("ready").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    socket.close().await;
+
+    // Written while the group was there, replayed once it's deleted: decided again, so dropped.
+    app.write(&ada, &group, "Missed before it was deleted")
+        .await;
+    delete_or_restore(&app, &owner, &group, true).await;
+    let visible = app.write(&owner, &open, "Missed in the open").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut socket = server.connect_after(&ada, Some(&cursor)).await;
+
+    assert_eq!(
+        socket.expect("membership.changed").await["data"],
+        json!({"groupId": group["id"], "role": null})
+    );
+    assert_eq!(
+        socket.expect("post.created").await["data"]["postId"],
+        visible["id"]
+    );
+    socket.expect("ready").await;
+}
+
+#[sqlx::test]
+async fn a_poll_closing_in_a_deleted_group_is_heard_by_nobody(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Design", "open").await;
+    let open = app.group(&owner, "Open", "open").await;
+    let poll = app
+        .write_poll(
+            &ada,
+            &group,
+            "Lunch?",
+            json!({"options": ["Pizza", "Salad"], "closesAt": from_now(time::Duration::hours(1))}),
+        )
+        .await;
+    delete_or_restore(&app, &owner, &group, true).await;
+    let server = TestServer::start(&app).await;
+    let mut adas = server.ready(&ada).await;
+
+    // The one thing that still happens in a deleted group: a poll closing by itself.
+    sqlx::query("update polls set closes_at = now() - interval '1 minute' where post_id = $1")
+        .bind(id_of(&poll))
+        .execute(&app.db)
+        .await
+        .unwrap();
+    sqlx::query("update jobs set run_at = now() where kind = 'poll.notify_closed'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert!(jobs::run_next_job(&app.state, &app.db).await.unwrap());
+    let marker = marker(&app, &owner, &open).await;
+
+    assert_eq!(adas.event("post.created").await["postId"], marker["id"]);
 }
 
 #[sqlx::test]

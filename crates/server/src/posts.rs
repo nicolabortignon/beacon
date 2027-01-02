@@ -166,6 +166,7 @@ pub(crate) struct PostRow {
     group_posting: GroupPosting,
     group_is_company: bool,
     group_archived: bool,
+    group_deleted: bool,
     viewer_role: Option<String>,
     /// The canonical URL the post's preview is for, if it has one.
     link_preview_url: Option<String>,
@@ -184,7 +185,8 @@ macro_rules! select_posts {
                 a.department as author_department, g.id as group_id, g.name as group_name, \
                 g.privacy as group_privacy, g.posting as group_posting, \
                 g.is_company as group_is_company, g.archived_at is not null as group_archived, \
-                vm.role as viewer_role, p.link_preview_url, p.link_preview_off \
+                g.deleted_at is not null as group_deleted, vm.role as viewer_role, \
+                p.link_preview_url, p.link_preview_off \
          from posts p join groups g on g.id = p.group_id join users a on a.id = p.author_id \
          left join group_members vm on vm.group_id = g.id and vm.user_id = $1 "
     };
@@ -198,6 +200,7 @@ impl PostRow {
             posting: self.group_posting,
             is_company: self.group_is_company,
             archived: self.group_archived,
+            deleted: self.group_deleted,
         }
     }
 
