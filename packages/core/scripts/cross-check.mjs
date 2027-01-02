@@ -6,19 +6,25 @@
 // and the same line whenever both flag. Posts that both find too deep are counted apart: markdown-it
 // hides part of them, so it can't see every line, and both refuse them anyway. The other fields
 // are compared too, for posts neither flags nor finds too deep, and their differences are listed;
-// contracts/beacon-markdown/README.md explains the known ones. Links are compared exactly, and the
-// first link (the one a post's preview shows) is counted for every post the server accepts.
+// contracts/beacon-markdown/README.md explains the known ones. Links and image blocks are compared
+// exactly, and the first link (the one a post's preview shows) is counted for every post the
+// server accepts. The check fails on an ambiguous indent that Rust alone flags, a different line,
+// or image blocks that place different attachments, which the server checks; a different alt text
+// alone is listed.
 //
 // Run it from the repository root after `source scripts/dev/env.sh`:
 //
-//   node packages/core/scripts/cross-check.mjs [--posts 500000] [--seed 20270101] [--examples 5] [--out file.json] [--no-build]
+//   node packages/core/scripts/cross-check.mjs [--posts 500000] [--seed 20270101] [--examples 5] [--out file.json] [--no-build] [--only "image blocks"]
 //
-// Posts come from six generators, a sixth each: random tokens, structured blocks (quotes, lists,
+// Posts come from seven generators, a seventh each (or only the one `--only` names): random tokens, structured blocks (quotes, lists,
 // fences, headings, breaks, definitions, tabs, CRLF and CR), mutated fixtures, sections of the
 // repository's Markdown files and of the Markdown files in node_modules (some of them wrapped in
 // quotes or list items), chat-like messages (links, capitalised and internationalised hosts,
-// right-to-left text, mentions, hashtags, formatting), and duplicate link definitions in quotes
-// and lists. The same seed gives the same posts.
+// right-to-left text, mentions, hashtags, formatting), duplicate link definitions in quotes
+// and lists, and image blocks (attachment images beside whitespace, empty links and mentions,
+// images, formatting and breaks, links that span lines, in quotes, lists and headings; no tildes
+// or bare URLs touching brackets, known differences that can move image blocks too). The same
+// seed gives the same posts.
 
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -42,7 +48,7 @@ registerHooks({
 });
 const { extractBeaconMarkdown } = await import('../src/markdown/index.ts');
 
-const options = { posts: 500_000, seed: 20270101, examples: 5, out: null, build: true };
+const options = { posts: 500_000, seed: 20270101, examples: 5, out: null, build: true, only: null };
 for (let index = 2; index < process.argv.length; index++) {
   const argument = process.argv[index];
   if (argument === '--posts') options.posts = Number(process.argv[++index]);
@@ -50,6 +56,7 @@ for (let index = 2; index < process.argv.length; index++) {
   else if (argument === '--examples') options.examples = Number(process.argv[++index]);
   else if (argument === '--out') options.out = process.argv[++index];
   else if (argument === '--no-build') options.build = false;
+  else if (argument === '--only') options.only = process.argv[++index];
   else {
     console.error(`unknown argument ${argument}`);
     process.exit(2);
@@ -312,6 +319,49 @@ function duplicateDefinitions() {
   return chance(0.5) ? `${post}\n\n[a][r]` : `[a][r] ${pick(WORDS)}\n\n${post}`;
 }
 
+// --- Image blocks ----------------------------------------------------------------------------
+
+const ATTACHMENTS = ['01940000-0000-7000-8000-00000000000a', '01940000-0000-7000-8000-00000000000B'];
+const ALTS = ['', '', ' ', 'a', 'The office', '#tag', '@', 'x@', '*em*', '`c`', 'a\nb', '\\*', '&#32;', '&nbsp;', MENTION, '[x](https://x.test/)', '![i](/i)'];
+const SCHEMES = ['attachment:', 'attachment:', 'attachment:', 'ATTACHMENT:', 'attachment: ', 'user:'];
+
+function attachmentImage() {
+  const id = pick(ATTACHMENTS);
+  if (chance(0.05)) return `![${pick(ALTS)}][r]`;
+  return `![${pick(ALTS)}](${pick(SCHEMES)}${chance(0.05) ? id.slice(1) : id}${chance(0.1) ? ' "title"' : ''})`;
+}
+
+// What can share a line with an attachment image: whitespace, text, links, mentions and images
+// that show nothing or only whitespace, formatting, code, and the halves of a link or emphasis
+// that spans lines. Tildes and a bare URL followed by brackets are left out: the engines pair them
+// differently (see Known differences in the README), which can move an image block.
+const IMAGE_NEIGHBOURS = [
+  '', ' ', ' ', '  ', '\t', '&#32;', '&nbsp;', '&#x2003;', 'text', '#tag', '@', MENTION, `[](user:${UUID})`, `[ ](user:${UUID})`,
+  `[\n](user:${UUID})`, '[](/rel)', '[ ](/rel)', '[&#32;](/rel)', '[](javascript:x)', '[x](/rel)', '[](https://x.test/)', '[ ](https://x.test/)',
+  `[](attachment:${ATTACHMENTS[0]})`, '![](/rel)', '![ ](/rel)', '![b](/rel)', '![](https://x.test/i.png)', '<https://x.test/>', '<x:y>',
+  'https://x.test/ ', '`c`', '` `', '*', '**', '_', '\\', '[', ']', '](/rel)', '](https://x.test/)', `](user:${UUID})`, '*x*',
+  '** **', '!', '<b>', '&amp;', '\u200b', '\u00a0',
+];
+const IMAGE_BREAKS = ['\n', '\n', '\n', '\\\n', '  \n', ' \\\n', '\n\n', '\r\n', '\n> ', '\n   '];
+const IMAGE_PREFIXES = ['', '', '', '', '> ', '>> ', '- ', '1. ', '# ', '## ', '  ', '    ', '- > '];
+
+function imageLine() {
+  let line = '';
+  for (let piece = 0, count = 1 + below(4); piece < count; piece++) line += chance(0.45) ? attachmentImage() : pick(IMAGE_NEIGHBOURS);
+  return line;
+}
+
+function imageBlocks() {
+  let post = pick(IMAGE_PREFIXES);
+  for (let line = 0, count = 1 + below(6); line < count; line++) {
+    if (line > 0) post += pick(IMAGE_BREAKS) + (chance(0.2) ? pick(IMAGE_PREFIXES) : '');
+    post += imageLine();
+  }
+  if (chance(0.1)) post = `${pick(['*', '**', '[', '_'])}${post}${pick(['*', '**', '](/rel)', '](https://x.test/)', `](user:${UUID})`, '_'])}`;
+  if (chance(0.15)) post += `\n\n[r]: ${pick(SCHEMES)}${pick(ATTACHMENTS)}`;
+  return post;
+}
+
 // --- Comparison ------------------------------------------------------------------------------
 
 const GENERATORS = [
@@ -321,7 +371,12 @@ const GENERATORS = [
   ['Markdown sections', markdownSection],
   ['chat-like messages', chatMessage],
   ['duplicate definitions', duplicateDefinitions],
-];
+  ['image blocks', imageBlocks],
+].filter(([name]) => options.only === null || name === options.only);
+if (GENERATORS.length === 0) {
+  console.error(`no generator named ${options.only}`);
+  process.exit(2);
+}
 
 const collapse = (text) => text.split(/\s+/u).filter(Boolean).join(' ');
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -330,8 +385,8 @@ const totals = { posts: 0, flaggedByBoth: 0, flaggedByRust: 0, flaggedByTypeScri
 const perGenerator = Object.fromEntries(
   GENERATORS.map(([name]) => [name, { posts: 0, flagged: 0, rustOnly: 0, typeScriptOnly: 0, differentLine: 0, bothTooDeep: 0, accepted: 0, withLinks: 0, firstLink: 0 }]),
 );
-const others = { compared: 0, tooDeep: 0, mentions: 0, hashtags: 0, links: 0, plainText: 0 };
-const examples = { rustOnly: [], typeScriptOnly: [], differentLine: [], bothTooDeep: [], tooDeep: [], firstLink: [], mentions: [], hashtags: [], links: [], plainText: [] };
+const others = { compared: 0, tooDeep: 0, mentions: 0, hashtags: 0, links: 0, plainText: 0, images: 0, imageAlts: 0, withImages: 0 };
+const examples = { rustOnly: [], typeScriptOnly: [], differentLine: [], bothTooDeep: [], tooDeep: [], firstLink: [], mentions: [], hashtags: [], links: [], plainText: [], images: [], imageAlts: [] };
 const mismatches = [];
 const keep = (list, item) => {
   if (list.length < options.examples) list.push(item);
@@ -397,16 +452,23 @@ for (let done = 0; done < options.posts; done += BATCH) {
       keep(examples.tooDeep, { post, typeScript: ts.tooDeep, rust: rs.tooDeep });
     }
     if (ts.tooDeep || rs.tooDeep) return;
+    if (ts.images.length > 0 || rs.images.length > 0) others.withImages++;
     for (const [field, a, b] of [
       ['mentions', ts.mentions, rs.mentions],
       ['hashtags', ts.hashtags, rs.hashtags],
       ['links', ts.links, rs.links],
       ['plainText', collapse(ts.plainText), collapse(rs.plainText)],
+      ['images', ts.images.map((image) => image.attachmentId), rs.images.map((image) => image.attachmentId)],
     ]) {
       if (!same(a, b)) {
         others[field]++;
         keep(examples[field], { post, typeScript: a, rust: b });
       }
+    }
+    const alts = (images) => images.map(({ attachmentId, alt }) => [attachmentId, alt]);
+    if (same(ts.images.map((image) => image.attachmentId), rs.images.map((image) => image.attachmentId)) && !same(alts(ts.images), alts(rs.images))) {
+      others.imageAlts++;
+      keep(examples.imageAlts, { post, typeScript: alts(ts.images), rust: alts(rs.images) });
     }
   });
 }
@@ -433,6 +495,7 @@ for (const [name, stats] of Object.entries(perGenerator)) {
 }
 console.log(`\nOther fields, for the ${others.compared} posts neither flags (the README lists known differences)`);
 console.log(`  tooDeep differs: ${others.tooDeep}; for posts neither finds too deep: mentions ${others.mentions}, hashtags ${others.hashtags}, links ${others.links}, plain text ${others.plainText}`);
+console.log(`  image blocks (target 0): ${others.images} place different attachments, of ${others.withImages} posts where either finds one; ${others.imageAlts} more differ only in an alt text`);
 for (const [category, list] of Object.entries(examples)) {
   if (list.length === 0) continue;
   console.log(`\nExamples: ${category}`);
@@ -442,4 +505,4 @@ if (options.out !== null) {
   writeFileSync(options.out, `${JSON.stringify(mismatches, null, 2)}\n`);
   console.log(`\n${mismatches.length} ambiguous-indent mismatches written to ${options.out}`);
 }
-process.exitCode = totals.rustOnly === 0 && totals.differentLine === 0 ? 0 : 1;
+process.exitCode = totals.rustOnly === 0 && totals.differentLine === 0 && others.images === 0 ? 0 : 1;

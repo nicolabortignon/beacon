@@ -300,6 +300,31 @@ describe('useDraftAttachments', () => {
     expect(setUp().current().limit).toBe(10);
   });
 
+  it('says which files it took, up to the limit, so the text can place the images', () => {
+    const {items, current} = setUp();
+    const photos = Array.from({length: 8}, (_, index) =>
+      localFile(`photo-${index}.jpg`, 'image/jpeg')
+    );
+    act(() => void current().add(photos));
+    let taken: ReturnType<ReturnType<typeof useDraftAttachments>['add']> = [];
+
+    act(() => {
+      taken = current().add([
+        localFile('office.png', 'image/png'),
+        localFile('agenda.pdf', 'application/pdf'),
+        localFile('left-out.jpg', 'image/jpeg')
+      ]);
+      // Between renders, the list as it is now.
+      expect(current().latest().map(item => item.name)).toContain('agenda.pdf');
+    });
+
+    expect(taken.map(({name, kind}) => ({name, kind}))).toEqual([
+      {name: 'office.png', kind: 'image'},
+      {name: 'agenda.pdf', kind: 'file'}
+    ]);
+    expect(items().slice(8).map(item => item.key)).toEqual(taken.map(item => item.key));
+  });
+
   it('keeps a description for images only, on one line, and sends it trimmed', async () => {
     const {xhr, items, settle, current} = setUp();
     const photo = localFile('beach.jpg', 'image/jpeg');
@@ -328,6 +353,25 @@ describe('useDraftAttachments', () => {
     expect(items()[0]).toMatchObject({kind: 'file', previewUrl: null});
     expect(objectUrls.revoked).toContain(preview);
     expect(current().inputs()).toEqual([{id: fileFixture(1).id}]);
+  });
+
+  it('gives each item a key that no other page makes, as another tab or a reload would', async () => {
+    // Image nodes carry the key in Lexical's clipboard, so an image copied in one composer and
+    // pasted into another must find none of that one's attachments. A fresh copy of the module is
+    // a page of its own.
+    vi.resetModules();
+    const other = await import('./useDraftAttachments');
+    const {items, current} = setUp([imageFixture(1)]);
+    const theirs = renderHook(() =>
+      other.useDraftAttachments({initial: [imageFixture(1)], announce: vi.fn()})
+    );
+
+    act(() => void current().add([localFile('beach.jpg', 'image/jpeg')]));
+    act(() => void theirs.result.current.add([localFile('beach.jpg', 'image/jpeg')]));
+
+    const mine = items().map(item => item.key);
+    const keys = new Set([...mine, ...theirs.result.current.items.map(item => item.key)]);
+    expect(keys.size).toBe(4);
   });
 
   it('starts from a post’s attachments when editing, and tells when they change', async () => {
@@ -374,6 +418,32 @@ describe('useDraftAttachments', () => {
 
     expect(xhr.latest().aborted).toBe(true);
     expect(objectUrls.revoked).toContain(preview);
+  });
+
+  it('leaves its finished uploads when it goes, unless told to delete them', async () => {
+    const {xhr, api, hook, settle, current} = setUp();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    act(() => current().add([photo]));
+    xhr.latest().respond(201, uploadOf(photo, 1));
+    await settle();
+
+    hook.unmount();
+    await settle();
+    expect(api.calls(DELETE)).toEqual([]);
+
+    const draft = renderHook(() => useDraftAttachments({announce: vi.fn(), discardsWhenGone: true}));
+    const notes = localFile('notes.pdf', 'application/pdf');
+    const film = localFile('film.mov', 'video/quicktime');
+    act(() => draft.result.current.add([notes, film]));
+    xhr.requests.at(-2)!.respond(201, uploadOf(notes, 2));
+    await settle();
+
+    draft.unmount();
+    await settle();
+
+    // The finished one is deleted; the one on its way is stopped.
+    expect(api.calls(DELETE).map(call => call.params.id)).toEqual([uploadOf(notes, 2).id]);
+    expect(xhr.latest().aborted).toBe(true);
   });
 
   it('starts afresh after posting, leaving the uploads to the post', async () => {

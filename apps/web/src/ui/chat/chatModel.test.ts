@@ -12,7 +12,6 @@ import {
   isTombstone,
   keepPlaceScrollTop,
   lastOwnMessageId,
-  messageLabel,
   messagesChange,
   openingScrollTop,
   pastedFiles,
@@ -276,31 +275,6 @@ describe('receipts', () => {
   });
 });
 
-describe('messageLabel', () => {
-  it('says who wrote it, when, and what it says', () => {
-    expect(messageLabel(ada(at(8, 14, 5), {text: 'Lunch?'}))).toBe('Ada Lovelace, 14:05: Lunch?');
-  });
-
-  it('says "You" for the reader’s own, and "Not sent" when it failed', () => {
-    expect(messageLabel(mine(at(8, 14, 5), {text: 'Yes', status: 'seen'}))).toBe(
-      'You, 14:05: Yes'
-    );
-    expect(messageLabel(mine(at(8, 14, 5), {text: 'Yes', status: 'failed'}))).toBe(
-      'You, 14:05: Yes, Not sent'
-    );
-  });
-
-  it('says what its attachments come to, after its text or instead of it', () => {
-    expect(messageLabel(ada(at(8, 14, 5), {text: '', attachmentSummary: '2 photos'}))).toBe(
-      'Ada Lovelace, 14:05: 2 photos'
-    );
-    const captioned = ada(at(8, 14, 5), {text: 'Sounds good', attachmentSummary: 'File'});
-    expect(messageLabel(captioned)).toBe('Ada Lovelace, 14:05: Sounds good. File');
-    const failed = mine(at(8, 14, 5), {text: '', attachmentSummary: 'File', status: 'failed'});
-    expect(messageLabel(failed)).toBe('You, 14:05: File, Not sent');
-  });
-});
-
 describe('tombstones', () => {
   const removed = {deletedAt: at(8, 15, 0), removedByModerator: true, text: ''};
   const deleted = {deletedAt: at(8, 15, 0), removedByModerator: false, text: ''};
@@ -320,15 +294,6 @@ describe('tombstones', () => {
     expect(tombstoneText({})).toBeNull();
     expect(tombstoneText({deletedAt: null, removedByModerator: false})).toBeNull();
     expect(isTombstone(ada(at(8, 9, 0)))).toBe(false);
-  });
-
-  it('read as who wrote it, when, and what the tombstone says', () => {
-    expect(messageLabel(ada(at(8, 14, 5), removed))).toBe(
-      'Ada Lovelace, 14:05: Removed by a moderator'
-    );
-    expect(messageLabel(mine(at(8, 14, 5), {...deleted, status: 'sent'}))).toBe(
-      'You, 14:05: You deleted this message'
-    );
   });
 
   it('keep their place in their group', () => {
@@ -662,21 +627,6 @@ describe('quotes', () => {
       'Replying to Ben Carter: Message deleted'
     );
     expect(quoteLabel({state: 'unavailable'})).toBe('Replying to an earlier message');
-  });
-
-  it('go into a message’s label after "edited"', () => {
-    const reply = ada(at(8, 14, 5), {
-      text: 'Sounds good',
-      editedAt: at(8, 14, 7),
-      quote: {state: 'visible', targetId: 'm0', authorName: 'Ben Carter', text: 'See you at 3'}
-    });
-
-    expect(messageLabel(reply)).toBe(
-      'Ada Lovelace, 14:05, edited, replying to Ben Carter, “See you at 3”: Sounds good'
-    );
-    expect(messageLabel({...reply, quote: {state: 'unavailable'}})).toBe(
-      'Ada Lovelace, 14:05, edited, replying to an earlier message: Sounds good'
-    );
   });
 });
 

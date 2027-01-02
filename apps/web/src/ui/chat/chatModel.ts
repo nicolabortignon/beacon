@@ -28,7 +28,7 @@ export interface ChatMessage {
   text: string;
   /**
    * What its images and files come to in words, `@beacon/core`'s `attachmentSummary` ("Photo",
-   * "2 files", "3 attachments"): said after its text, or instead of it. Left out when it has
+   * "2 files", "3 attachments"): announced after its text, or instead of it. Left out when it has
    * none. The thread shows them through `renderAttachments`.
    */
   attachmentSummary?: string;
@@ -310,10 +310,12 @@ export interface ChatReceipt {
   canRetry: boolean;
 }
 
-const RECEIPT_LABELS: Record<Exclude<ChatMessageStatus, 'failed'>, string> = {
-  sending: 'Sending…',
-  sent: 'Sent',
-  seen: 'Seen'
+// One object per receipt, so a message drawn again with the same receipt is seen to be unchanged.
+const RECEIPTS: Readonly<Record<ChatMessageStatus, ChatReceipt>> = {
+  sending: {label: 'Sending…', canRetry: false},
+  sent: {label: 'Sent', canRetry: false},
+  seen: {label: 'Seen', canRetry: false},
+  failed: {label: 'Not sent', canRetry: true}
 };
 
 /** The id of the reader's newest message in the thread, which carries the receipt. */
@@ -328,19 +330,15 @@ export function lastOwnMessageId(messages: readonly ChatMessage[]): string | nul
  */
 export function receiptFor(message: ChatMessage, lastOwnId: string | null): ChatReceipt | null {
   if (!message.isOwn || !message.status || isTombstone(message)) return null;
-  if (message.status === 'failed') return {label: 'Not sent', canRetry: true};
-  if (message.id !== lastOwnId) return null;
-  return {label: RECEIPT_LABELS[message.status], canRetry: false};
-}
-
-/** Whether the reader's own `message` failed to send. */
-export function hasFailed(message: ChatMessage): boolean {
-  return message.isOwn && message.status === 'failed';
+  if (message.status !== 'failed' && message.id !== lastOwnId) return null;
+  return RECEIPTS[message.status];
 }
 
 /**
- * What a message says, for screen readers: its text, then what its attachments come to ("Sounds
- * good. 2 photos"), or those alone ("Photo"), as the native thread says it.
+ * What a message says, for announcing it: its text, then what its attachments come to ("Sounds
+ * good. 2 photos"), or those alone ("Photo"), as the native thread says it. (The web thread's
+ * messages read from what they show: "Ada Lovelace, 14:05:", then the images by their
+ * descriptions and the files by name.)
  */
 export function spokenContent(message: Pick<ChatMessage, 'text' | 'attachmentSummary'>): string {
   const summary = message.attachmentSummary?.trim() ?? '';
@@ -348,34 +346,6 @@ export function spokenContent(message: Pick<ChatMessage, 'text' | 'attachmentSum
   if (summary === '') return message.text;
   if (text.trim() === '') return summary;
   return /[.!?…]$/u.test(text) ? `${text} ${summary}` : `${text}. ${summary}`;
-}
-
-/**
- * What's said of a message before its text: "Ada Lovelace, 14:05", then ", edited" and what it
- * replies to (", replying to Ben Carter, “See you at 3”") when it does. A tombstone says neither.
- */
-export function messagePreamble(message: ChatMessage): string {
-  const who = message.isOwn ? 'You' : message.authorName;
-  let preamble = `${who}, ${formatMessageTime(message.sentAt)}`;
-  if (isTombstone(message)) return preamble;
-  if (message.editedAt) preamble += ', edited';
-  const {quote} = message;
-  if (quote?.state === 'unavailable') preamble += ', replying to an earlier message';
-  else if (quote) preamble += `, replying to ${quote.authorName ?? ''}, “${quoteContent(quote)}”`;
-  return preamble;
-}
-
-/**
- * What a screen reader says for a message: "Ada Lovelace, 14:05: Lunch?", or for the reader's
- * own "You, 14:05: Yes", with ", Not sent" when it failed. Its attachments come after its text:
- * "Ada Lovelace, 14:05: Sounds good. 2 photos"; an edit and a quote before it (see
- * `messagePreamble`). A deleted one says what its tombstone does: "Ada Lovelace, 14:05: Removed by
- * a moderator".
- */
-export function messageLabel(message: ChatMessage): string {
-  const text = tombstoneText(message) ?? spokenContent(message);
-  const label = `${messagePreamble(message)}: ${text}`;
-  return hasFailed(message) ? `${label}, Not sent` : label;
 }
 
 /** How the thread's messages changed between two renders. */

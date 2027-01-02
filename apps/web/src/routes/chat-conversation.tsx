@@ -22,13 +22,14 @@ import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {ConversationHeader} from '../chat/ConversationHeader';
-import {outboxQuery, retryMessage, sendMessage} from '../chat/outbox';
+import {discardMessage, outboxQuery, retryMessage, sendMessage} from '../chat/outbox';
 import {threadContent} from '../chat/threadMessages';
 import {useMarkRead} from '../chat/useMarkRead';
 import {useMessageAttachments} from '../chat/useMessageAttachments';
 import {useThreadActions} from '../chat/useThreadActions';
 import {AttachButton} from '../composer/attachments/AttachButton';
 import {AttachmentTray} from '../composer/attachments/AttachmentTray';
+import {LeaveGuard} from '../composer/attachments/LeaveGuard';
 import {dropTarget} from '../composer/attachments/useFileDrop';
 import {
   CHAT_REFRESH_MS,
@@ -42,7 +43,8 @@ import {useCurrentUser} from '../lib/session';
 import {useLivePollInterval} from '../live';
 import {BeaconMarkdown} from '../posts/BeaconMarkdown';
 import {PostMedia} from '../posts/media/PostMedia';
-import {CHAT_MEDIA_WIDTH, ChatComposer, ChatThread} from '../ui/chat';
+import {announce} from '../ui/announce';
+import {CHAT_MEDIA_WIDTH, ChatComposer, type ChatMessage, ChatThread} from '../ui/chat';
 
 const centred = style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32});
 
@@ -175,6 +177,31 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
   const media = useMessageAttachments({isDisabled: !canSend});
   const field = useRef<HTMLTextAreaElement>(null);
   const backToField = useCallback(() => field.current?.focus(), []);
+  const discard = useCallback(
+    (messageId: string) => {
+      if (discardMessage(queryClient, id, messageId)) announce('Message discarded.');
+    },
+    [queryClient, id]
+  );
+  // The thread's callbacks change only with its messages, so what changes beside it (a file
+  // uploading, a character typed) doesn't draw every message again.
+  const retry = useCallback(
+    (messageId: string) => void retryMessage(queryClient, id, messageId),
+    [queryClient, id]
+  );
+  const {fetchNextPage} = messages;
+  const loadOlder = useCallback(() => void fetchNextPage(), [fetchNextPage]);
+  const {blocks, attachments: messageMedia} = content;
+  const renderBody = useCallback(
+    (message: ChatMessage) => <BeaconMarkdown blocks={blocks.get(message.id) ?? []} />,
+    [blocks]
+  );
+  const renderAttachments = useCallback(
+    (message: ChatMessage) => (
+      <PostMedia attachments={messageMedia.get(message.id) ?? []} imageSize={MESSAGE_IMAGE_SIZE} />
+    ),
+    [messageMedia]
+  );
   useMarkRead(id, {
     newest: newest && {id: newest.id, isOwn: newest.author.id === reader.id},
     lastReadMessageId: conversation.lastReadMessageId
@@ -213,18 +240,12 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
               messages={content.messages}
               aria-label={`Messages in ${title}`}
               lastReadMessageId={lastReadAtOpen}
-              onLoadOlder={messages.hasNextPage ? () => void messages.fetchNextPage() : undefined}
+              onLoadOlder={messages.hasNextPage ? loadOlder : undefined}
               isLoadingOlder={messages.isFetchingNextPage}
-              onRetry={messageId => void retryMessage(queryClient, id, messageId)}
-              renderBody={message => (
-                <BeaconMarkdown blocks={content.blocks.get(message.id) ?? []} />
-              )}
-              renderAttachments={message => (
-                <PostMedia
-                  attachments={content.attachments.get(message.id) ?? []}
-                  imageSize={MESSAGE_IMAGE_SIZE}
-                />
-              )}
+              onRetry={retry}
+              onDiscard={discard}
+              renderBody={renderBody}
+              renderAttachments={renderAttachments}
               {...actions.thread}
             />
           ) : messages.isError ? (
@@ -273,6 +294,15 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
         />
       </div>
       {actions.dialogs}
+      {/* Files attached and not sent: another page, another conversation or signing out asks
+          first, and going deletes them. Staying keeps everything. */}
+      <LeaveGuard
+        what="message"
+        when={media.attachments.items.length > 0}
+        asksOn="path"
+        hasFailed={false}
+        onLeave={media.attachments.abandon}
+      />
     </div>
   );
 }

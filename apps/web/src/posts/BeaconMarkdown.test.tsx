@@ -8,6 +8,7 @@ import {BeaconMarkdown} from './BeaconMarkdown';
 // runs the renderer over every case of the shared fixtures.
 
 const text = (value: string): Inline => ({type: 'text', text: value});
+const PHOTO = '01940000-0000-7000-8000-00000000000a';
 const paragraph = (...children: Inline[]): Block => ({type: 'paragraph', children});
 
 // The atomic class the style macro gives `display: flex` (leaving out its per-style marker class).
@@ -185,5 +186,44 @@ describe('BeaconMarkdown', () => {
 
     expect(container.querySelector('img')).toBeNull();
     expect(container.textContent).toBe('<img src=x onerror=alert(1)>');
+  });
+
+  it('draws image blocks with the image renderer, wherever they are', () => {
+    const image = (alt: string): Block => ({type: 'image', attachmentId: PHOTO, alt});
+    const {container} = render(
+      <BeaconMarkdown
+        blocks={[
+          paragraph(text('Before')),
+          image('The office'),
+          {type: 'quote', children: [image('Quoted')]},
+          paragraph(text('After'))
+        ]}
+        renderImage={(block, key) => (
+          <figure key={key} data-attachment={block.attachmentId}>
+            {block.alt}
+          </figure>
+        )}
+      />
+    );
+
+    const figures = [...container.querySelectorAll('figure')];
+    expect(figures.map(figure => figure.textContent)).toEqual(['The office', 'Quoted']);
+    expect(figures.every(figure => figure.dataset.attachment === PHOTO)).toBe(true);
+    expect(container.querySelector('blockquote figure')).not.toBeNull();
+  });
+
+  it('shows an image block as its alt text where there is no image to show', () => {
+    const container = renderBlocks(
+      paragraph(text('Before')),
+      {type: 'image', attachmentId: PHOTO, alt: 'The new office'},
+      {type: 'image', attachmentId: PHOTO, alt: ''}
+    );
+
+    expect([...container.querySelectorAll('p')].map(p => p.textContent)).toEqual([
+      'Before',
+      'The new office'
+    ]);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('p:last-child')?.getAttribute('dir')).toBe('auto');
   });
 });

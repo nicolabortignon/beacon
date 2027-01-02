@@ -12,7 +12,23 @@ Send photos and files in chat on the web (Bellatrix, part 2 of 9).
 ### Added
 - Attach up to 10 photos and files to a chat message on the web, with Attach or by dropping or pasting them into the message box, each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
 - Chat messages show their images in a grid that opens the image viewer, and their files as rows to download, above the message's text.
-- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" in the thread's labels and announcements, and "Attachment" or "3 attachments" in the conversation list.
+- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" when the thread announces it, and "Attachment" or "3 attachments" in the conversation list.
+
+## [0.0.62] - 2027-01-02
+
+Images can go anywhere in a post: on the web, writers put them between paragraphs, where the text talks about them, and everyone sees them there, on the web and in the app (Mirfak).
+
+### Added
+- Put images in a post's text on the web: "Insert image" in the composer's toolbar, or pasting or dropping an image into the text, uploads it as before and puts it on a line of its own where the cursor is. Each image in the text has "Add alt text" ("Describe the image for people who can't see it", up to 300 characters) and Remove; Delete or Backspace removes it too. Images you don't put in the text, and files, stay below the post as before.
+- Readers see those images where the writer put them, at their large size, on the web and in the app. Tapping or clicking one opens the image viewer, which goes through the post's images in the order they appear: those in the text, then those below it. Screen readers read each by its description, or as "Image" when it has none.
+- Search finds posts by what their images' descriptions say, whether the image is in the text or below it.
+- A report shows an image from the reported post's text as a placeholder with its description ("Image: …"); reports never show the image itself.
+- The API: a post's body places one of the post's own image attachments with a line of its own, `![alt text](attachment:<id>)` (an image block in Beacon Markdown). `@beacon/core` reads it as an `image` block, lists them in `images`, and writes one with `serializeImage`.
+
+### Changed
+- The server refuses (`validation_failed`) a post whose text places anything but its own images, a file, or the same image twice, or describes one in more than 300 characters or with line breaks or invisible formatting; and an edit that removes an attachment its text still shows. Comments and chat messages can't place images.
+- Older versions of the mobile app show images placed in a post's text below it, with the rest, and their description as a line of text where the image is, until they're updated.
+- Names, titles and image descriptions count the Arabic letter mark (U+061C) as invisible formatting, as they do the left-to-right and right-to-left marks.
 
 ## [0.0.61] - 2027-01-02
 

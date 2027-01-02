@@ -13,8 +13,10 @@ import {metaFont} from '../meta' with {type: 'macro'};
 import {
   Fragment,
   type KeyboardEvent,
+  memo,
   type ReactNode,
   type UIEvent,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -66,6 +68,11 @@ export interface ChatThreadProps {
   typingNames?: readonly string[];
   /** "Try again" on a message that wasn't sent. */
   onRetry?: (messageId: string) => void;
+  /**
+   * "Discard" on a message that wasn't sent, to take it out for good (one the server refused
+   * would be refused again). Focus goes to the thread, as the message goes.
+   */
+  onDiscard?: (messageId: string) => void;
   /** Called near the top, for older messages. Leave it out when there are none. */
   onLoadOlder?: () => void;
   /** Older messages are on their way: progress shows at the top. */
@@ -360,13 +367,14 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   virtualised in a box of fixed height, with no bubbles, no grouping by author and day, and no
  *   "stay at the latest message" scrolling; the playbook counts chat bubbles among the patterns
  *   S2 doesn't have (§5.1).
- * - Composes: S2 `Button` ("New messages"), `ActionButton` ("Try again"), `ProgressCircle` and
- *   `Text`; React Aria `Heading` (day separators and the unread line, so screen readers can jump
- *   to them) and `VisuallyHidden`; Beacon's `PersonAvatar` (photo or initials); an ordered list per
- *   day; a message's images and files from `renderAttachments` (posts' image grid, viewer and
- *   file rows, in Atria), up to 320px wide in the bubble, above its text; Bellatrix's parts
- *   (MessageParts.tsx): the reply quote, the reaction chips (S2 `ToggleButtonGroup`) and the
- *   actions menu (S2 `ActionMenu`); S2 `AlertDialog` in a `DialogContainer` for "Delete message?".
+ * - Composes: S2 `Button` ("New messages"), `ActionButton`s ("Try again", "Discard"),
+ *   `ProgressCircle` and `Text`; React Aria `Heading` (day separators and the unread line, so
+ *   screen readers can jump to them) and `VisuallyHidden`; Beacon's `PersonAvatar` (photo or
+ *   initials); an ordered list per day; a message's images and files from `renderAttachments`
+ *   (posts' image grid, viewer and file rows, in Atria), up to 320px wide in the bubble, above its
+ *   text; Bellatrix's parts (MessageParts.tsx): the reply quote, the reaction chips (S2
+ *   `ToggleButtonGroup`) and the actions menu (S2 `ActionMenu`); S2 `AlertDialog` in a
+ *   `DialogContainer` for "Delete message?".
  * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
  *   `lg` radius, a `ButtonBorder` outline in forced colours; a deleted message's bubble a dashed
  *   1px `gray-400` outline with no fill; names in `ui` bold; times, day separators, receipts, the
@@ -377,12 +385,13 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  *   quote, its text and its reaction chips); a deleted one keeps its place, group and time and
  *   reads "Ada Lovelace, 14:05: Removed by a moderator" (or "This message was deleted", "You
  *   deleted this message", when its author deleted it), with no receipt, quote, chips or actions;
- *   others' new messages are announced through the shared announcer, once; "New messages" takes
- *   focus back to the region. Each message's actions button is in the tab order (shown while the
- *   pointer is on the message or focus is in it, and always on touch screens), and Shift+F10 or
- *   the context menu key opens it from anywhere in the message. A quote goes to the message it
- *   quotes (loading older ones through `onFindMessage`), which takes focus; confirming a deletion
- *   moves focus to the next message. Not yet the plan's one-tab-stop grid (React Aria `GridList`).
+ *   others' new messages are announced through the shared announcer, once; "New messages" and
+ *   "Discard" take focus back to the region. Each message's actions button is in the tab order
+ *   (shown while the pointer is on the message or focus is in it, and always on touch screens),
+ *   and Shift+F10 or the context menu key opens it from anywhere in the message. A quote goes to
+ *   the message it quotes (loading older ones through `onFindMessage`), which takes focus;
+ *   confirming a deletion moves focus to the next message. Not yet the plan's one-tab-stop grid
+ *   (React Aria `GridList`).
  * - Exit: an S2 chat or message-list component.
  */
 
@@ -403,6 +412,7 @@ export function ChatThread({
   'aria-label': label,
   typingNames = [],
   onRetry,
+  onDiscard,
   onLoadOlder,
   isLoadingOlder = false,
   renderBody,
@@ -462,14 +472,50 @@ export function ChatThread({
     return true;
   }
 
-  function openQuote(messageId: string) {
-    if (goTo(messageId) || !onFindMessage) return;
+  // The messages' buttons and menus call the handlers given last, through functions that stay the
+  // same: each message is drawn again only when it changes, not whenever the page around the
+  // thread does (as a file uploads), even if that passes new handlers each time.
+  const latest = useRef({
+    onRetry,
+    onDiscard,
+    onReply,
+    onReact,
+    onEdit,
+    onCopyText,
+    onShowReactions,
+    onReport,
+    onFindMessage
+  });
+  useLayoutEffect(() => {
+    latest.current = {
+      onRetry,
+      onDiscard,
+      onReply,
+      onReact,
+      onEdit,
+      onCopyText,
+      onShowReactions,
+      onReport,
+      onFindMessage
+    };
+  });
+  const retry = useCallback((messageId: string) => latest.current.onRetry?.(messageId), []);
+  const discard = useCallback((messageId: string) => {
+    latest.current.onDiscard?.(messageId);
+    // The message and its button go: focus stays in the thread, where the reader was.
+    scroller.current?.focus({preventScroll: true});
+  }, []);
+
+  const openQuote = useCallback((messageId: string) => {
+    const find = latest.current.onFindMessage;
+    if (goTo(messageId) || !find) return;
     pendingJump.current = messageId;
-    void onFindMessage(messageId).then(found => {
+    void find(messageId).then(found => {
       if (pendingJump.current !== messageId) return;
       if (!found || goTo(messageId)) pendingJump.current = null;
     });
-  }
+    // goTo reads only the thread's own id, which stays the same.
+  }, []);
 
   function confirmDelete(messageId: string) {
     const at = messages.findIndex(message => message.id === messageId);
@@ -483,15 +529,31 @@ export function ChatThread({
     }, 0);
   }
 
-  const handlers: MessageMenuHandlers = {
+  // Which items a menu offers follows which handlers there are; the handlers themselves can change
+  // every render without drawing the messages again.
+  const [hasReply, hasReact, hasEdit, hasDelete, hasCopy, hasReactions, hasReport] = [
     onReply,
     onReact,
     onEdit,
-    onAskDelete: onDelete && setDeleting,
+    onDelete,
     onCopyText,
     onShowReactions,
     onReport
-  };
+  ].map(Boolean);
+  const handlers = useMemo<MessageMenuHandlers>(
+    () => ({
+      onReply: hasReply ? messageId => latest.current.onReply?.(messageId) : undefined,
+      onReact: hasReact ? (messageId, type) => latest.current.onReact?.(messageId, type) : undefined,
+      onEdit: hasEdit ? messageId => latest.current.onEdit?.(messageId) : undefined,
+      onAskDelete: hasDelete ? setDeleting : undefined,
+      onCopyText: hasCopy ? text => latest.current.onCopyText?.(text) : undefined,
+      onShowReactions: hasReactions
+        ? messageId => latest.current.onShowReactions?.(messageId)
+        : undefined,
+      onReport: hasReport ? messageId => latest.current.onReport?.(messageId) : undefined
+    }),
+    [hasReply, hasReact, hasEdit, hasDelete, hasCopy, hasReactions, hasReport]
+  );
 
   function requestOlder(metrics: ScrollMetrics) {
     if (!shouldLoadOlder(metrics)) {
@@ -613,7 +675,8 @@ export function ChatThread({
                           isGroupStart={index === 0}
                           isFirstInDay={groupIndex === 0 && index === 0}
                           receipt={receiptFor(message, lastOwnId)}
-                          onRetry={onRetry}
+                          onRetry={onRetry && retry}
+                          onDiscard={onDiscard && discard}
                           renderBody={renderBody}
                           renderAttachments={renderAttachments}
                           actions={
@@ -665,6 +728,7 @@ interface MessageItemProps {
   isFirstInDay: boolean;
   receipt: ChatReceipt | null;
   onRetry?: (messageId: string) => void;
+  onDiscard?: (messageId: string) => void;
   renderBody?: (message: ChatMessage) => ReactNode;
   renderAttachments?: (message: ChatMessage) => ReactNode;
   /** What the reader may do with it; null for a deleted message or without `actionsFor`. */
@@ -677,15 +741,17 @@ interface MessageItemProps {
  * One message, as a list item that reads "Ada Lovelace, 14:05: Lunch?" (or "You, …", with
  * ", Not sent" when it failed). The visible group header repeats that, so it's hidden from
  * screen readers. Its images and files come first in the bubble, then its text, if it has any. A
- * deleted message shows what its tombstone says in place of both.
+ * deleted message shows what its tombstone says in place of both. Drawn again only when its props
+ * change.
  */
-function MessageItem({
+const MessageItem = memo(function MessageItem({
   elementId,
   message,
   isGroupStart,
   isFirstInDay,
   receipt,
   onRetry,
+  onDiscard,
   renderBody,
   renderAttachments,
   actions,
@@ -798,6 +864,14 @@ function MessageItem({
           <Text>Try again</Text>
         </ActionButton>
       )}
+      {receipt.canRetry && onDiscard && (
+        <ActionButton
+          isQuiet
+          aria-describedby={bubbleId}
+          onPress={() => onDiscard(message.id)}>
+          <Text>Discard</Text>
+        </ActionButton>
+      )}
     </div>
   );
 
@@ -826,4 +900,23 @@ function MessageItem({
       {receiptRow}
     </li>
   );
+}, sameItem);
+
+/**
+ * Whether a message's props are the same as last time: all by identity but its actions, which
+ * `actionsFor` builds afresh each render and which are the same when they allow the same things.
+ */
+function sameItem(before: MessageItemProps, after: MessageItemProps): boolean {
+  const keys = Object.keys(after) as (keyof MessageItemProps)[];
+  if (keys.length !== Object.keys(before).length) return false;
+  return keys.every(key =>
+    key === 'actions' ? sameActions(before.actions, after.actions) : before[key] === after[key]
+  );
+}
+
+function sameActions(a: ChatMessageActions | null, b: ChatMessageActions | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(b) as (keyof ChatMessageActions)[];
+  return keys.length === Object.keys(a).length && keys.every(key => a[key] === b[key]);
 }
