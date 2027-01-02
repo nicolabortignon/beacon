@@ -588,12 +588,18 @@ slot_before() {
   echo "$slot"
 }
 
-# backup_due <now>: no good backup since the latest scheduled time.
+# backup_due <now>: no good backup between the latest scheduled time and <now>. One dated after
+# <now> doesn't count: the clock was wrong when it was taken, or is now, and waiting until it's
+# due would mean no backups for as long as the clock was out.
 backup_due() {
-  local newest
-  newest="$(newest_good)"
-  [ -n "$newest" ] || return 0
-  [ "$(name_epoch "$newest")" -lt "$(slot_before "$1")" ]
+  local name e
+  for name in $(good_backups); do
+    e="$(name_epoch "$name")"
+    [ "$e" -le "$1" ] || continue
+    [ "$e" -lt "$(slot_before "$1")" ]
+    return
+  done
+  return 0
 }
 
 CHILD=""

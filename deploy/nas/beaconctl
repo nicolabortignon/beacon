@@ -1087,15 +1087,16 @@ show_backup_info() {
   echo "Backup $1: taken $(full_info "$1" started_at), newest migration $(full_info "$1" migration), database $((bytes / 1048576)) MiB, $(full_info "$1" media_files) media files"
 }
 
-# name_age_hours <name>: how many hours ago a full backup was taken (its name is its UTC time).
-name_age_hours() {
+# name_age_seconds <name>: how long ago a full backup was taken (its name is its UTC time,
+# YYYYMMDDTHHMMSSZ); negative if it's dated in the future.
+name_age_seconds() {
   local n="$1" y m d era yoe doy days
   y=$((10#${n:0:4})) m=$((10#${n:4:2})) d=$((10#${n:6:2}))
   [ "$m" -gt 2 ] || y=$((y - 1))
   era=$((y / 400)) yoe=$((y - y / 400 * 400))
   doy=$(((153 * ((m + 9) % 12) + 2) / 5 + d - 1))
   days=$((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468))
-  echo $((($(date +%s) - days * 86400 - 10#${n:9:2} * 3600 - 10#${n:11:2} * 60) / 3600))
+  echo $(($(date +%s) - days * 86400 - 10#${n:9:2} * 3600 - 10#${n:11:2} * 60 - 10#${n:13:2}))
 }
 
 # ---------------------------------------------------------------- commands
@@ -1636,8 +1637,20 @@ full_status() {
   if [ -z "$newest" ]; then
     echo "           WARNING: no full backup yet (the backup service takes one 10 minutes after it starts; beaconctl full-backup takes one now)"
   else
-    age="$(name_age_hours "$newest")"
-    if [ "$age" -gt 36 ]; then echo "           WARNING: the newest full backup is $age hours old"; fi
+    age="$(name_age_seconds "$newest")"
+    if [ "$age" -lt 0 ]; then
+      echo "           WARNING: the newest full backup, $newest, is dated in the future: check the NAS clock (backups still run nightly)"
+    elif [ $((age / 3600)) -gt 36 ]; then
+      echo "           WARNING: the newest full backup is $((age / 3600)) hours old"
+    fi
+  fi
+  if [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+    age="$(name_age_seconds "${at//[-:]/}")"
+    if [ "$age" -lt 0 ]; then
+      echo "           WARNING: the last full backup attempt, $at, is dated in the future: check the NAS clock"
+    elif [ $((age / 3600)) -gt 36 ]; then
+      echo "           WARNING: no full backup has been tried for $((age / 3600)) hours (is the backup service stuck? beaconctl logs backup)"
+    fi
   fi
   case "$result" in "" | ok) ;; *) echo "           WARNING: the last full backup failed (beaconctl logs backup)" ;; esac
   if [ -n "$(compose ps --status running --quiet backup 2> /dev/null)" ]; then

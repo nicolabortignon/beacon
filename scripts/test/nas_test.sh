@@ -1457,6 +1457,11 @@ assert_ok "...when one is due again" sched backup_due "$(epoch_of 20270103T02300
 new_stack
 fake_full 20270102T010000Z
 assert_ok "a backup from before the day's time doesn't count for that day" sched backup_due "$(epoch_of 20270102T030000Z)"
+new_stack
+fake_full 20280101T023500Z
+assert_ok "a backup dated after now doesn't count (a clock that was, or is, wrong): one is due" sched backup_due "$(epoch_of 20270102T100000Z)"
+fake_full 20270102T023500Z
+assert_fails "...while one from today, next to it, still does" sched backup_due "$(epoch_of 20270102T100000Z)"
 
 # ---------------------------------------------------------------- beaconctl and full backups
 
@@ -1477,6 +1482,20 @@ ctl status
 assert_ok "status shows it" grep -q "^Full       1 in backups/full, newest $b; last attempt .*: ok" "$OUT"
 assert_ok "...and that the backup service runs" grep -q "The backup service runs" "$OUT"
 assert_fails "...with no warning" grep -q "WARNING" "$OUT"
+fake_full 20990101T023000Z
+ctl status
+assert_ok "status warns when the newest full backup is dated in the future" grep -q "WARNING: the newest full backup, 20990101T023000Z, is dated in the future: check the NAS clock" "$OUT"
+rm -rf "$STACK/backups/full/20990101T023000Z"
+cp -p "$STACK/backups/full/status" "$TMP/status.saved"
+echo "last_attempt_at=2020-01-01T02:30:00Z" >> "$STACK/backups/full/status"
+ctl status
+assert_ok "status warns when no backup has been tried for more than 36 hours" grep -q "WARNING: no full backup has been tried for [0-9]* hours" "$OUT"
+echo "last_attempt_at=2099-01-01T02:30:00Z" >> "$STACK/backups/full/status"
+ctl status
+assert_ok "...and when the last attempt is dated in the future" grep -q "WARNING: the last full backup attempt, 2099-01-01T02:30:00Z, is dated in the future: check the NAS clock" "$OUT"
+cp -p "$TMP/status.saved" "$STACK/backups/full/status"
+ctl status
+assert_fails "...and not otherwise" grep -q "WARNING" "$OUT"
 rm -f "$FAKE/backup-running"
 ctl status
 assert_ok "status warns when the backup service isn't running" grep -q "WARNING: the backup service isn't running" "$OUT"

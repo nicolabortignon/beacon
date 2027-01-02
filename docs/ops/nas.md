@@ -117,7 +117,7 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -p "${NAS_PORT:-2
 
 | Command | What it does |
 |---|---|
-| `beaconctl status` | Running version, commit, readiness, last deploy, backups (and a warning when the newest full backup is over 36 hours old, the last one failed, or the backup service isn't running), updater state, containers |
+| `beaconctl status` | Running version, commit, readiness, last deploy, backups (and a warning when the newest full backup is over 36 hours old, no backup has been tried for 36 hours, the last one failed, the backup service isn't running, or a backup is dated in the future), updater state, containers |
 | `beaconctl logs [service] [-f]` | Recent logs of `beacon`, `postgres`, `backup` or `updater` (default: all, last 200 lines) |
 | `beaconctl rollback` | Deploy the previous version again, with the same checks. The database stays as it is (see below). |
 | `beaconctl start` | Start the version `.env` names again, after a failure left Beacon stopped. PostgreSQL is started as it is, never recreated: starting Beacon through Compose without `--no-deps` brings PostgreSQL up too, and Compose 2.32 and later recreate it on the volume `compose.yaml` names, maybe an empty one. Refuses while `RESTORING` exists or when the database is empty. |
@@ -209,7 +209,7 @@ A backup is written as `backups/full/.partial-<name>/` and renamed only once it'
 
 **Free space.** `backups/` shares `/volume1` with PostgreSQL and the NAS's other apps, so before it writes anything a run works out what it needs: the media it would copy (what's hard-linked takes no room; the first run copies all of it), the dump (twice the last one, or the database's size on disk before the first), and 1 GiB to spare. With less free, it doesn't start, and says how much it needs.
 
-**Is it working?** `beaconctl status` shows the full backups (`Full …`): how many, the newest, and how the last attempt went, with a warning when the newest is more than 36 hours old, the last attempt failed, or the backup service isn't running. `backups/full/status` has the same (`last_success`, `last_success_at`, `last_attempt_at`, `last_result`), and `beaconctl logs backup` each run's steps.
+**Is it working?** `beaconctl status` shows the full backups (`Full …`): how many, the newest, and how the last attempt went, with a warning when the newest is more than 36 hours old, no backup has been tried for 36 hours, the last attempt failed, or the backup service isn't running. A backup dated in the future (the NAS clock was wrong, or is) gets a warning too; it doesn't count when the service decides whether a backup is due, so the nightly runs carry on. `backups/full/status` has the same (`last_success`, `last_success_at`, `last_attempt_at`, `last_result`), and `beaconctl logs backup` each run's steps.
 
 ### Copies off the NAS
 
