@@ -72,15 +72,21 @@ export interface Comment {
   body: string;
   createdAt: string;
   editedAt: string | null;
-  /** Visible replies; 0 for replies. */
+  /** Replies listed under it, tombstones included; 0 for replies. */
   replyCount: number;
   reactions: ReactionSummary;
   viewer: CommentViewer;
+  /**
+   * A moderator removed it (Eltanin): a tombstone in its place, "Removed by a moderator", with its
+   * author and time, `body` `''`, `editedAt` null, no reactions and every `viewer` flag false. Its
+   * replies stay under it; its thread takes no new ones.
+   */
+  removedByModerator: boolean;
 }
 
 /**
  * `GET /posts/{id}/comments?before=&limit=`: top-level comments, newest page first and oldest
- * first within a page. `olderCursor` loads the page before; `total` counts visible top-level comments.
+ * first within a page. `olderCursor` loads the page before; `total` counts the top-level comments listed, tombstones included.
  */
 export interface CommentsPage {
   items: Comment[];

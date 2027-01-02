@@ -23,6 +23,7 @@ type Expect<T extends true> = T;
 export type NotificationsMatchTheContract = [
   Expect<Same<Notifications.NotificationKind, Schemas['NotificationKind']>>,
   Expect<Same<Notifications.Notification, Schemas['Notification']>>,
+  Expect<Same<Notifications.NotificationModeration, Schemas['NotificationModeration']>>,
   Expect<Same<Notifications.NotificationsPage, Schemas['NotificationsPage']>>,
   Expect<Same<Accounts.Page<Notifications.Notification>, Schemas['NotificationsPage']>>,
   Expect<Same<Notifications.UnreadCounts, Schemas['UnreadCounts']>>,

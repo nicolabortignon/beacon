@@ -4,6 +4,9 @@ import {
   NOTIFICATION_ACTIONS,
   NOTIFICATION_FALLBACK_ACTION,
   NOTIFICATION_KINDS,
+  MODERATION_NOTIFICATION_KINDS,
+  NOTIFICATION_FALLBACK_SENTENCE,
+  isModerationNotification,
   isNotificationKind,
   notificationDestination,
   notificationSummary,
@@ -21,15 +24,32 @@ const notification = (overrides: Partial<Notification> = {}): Notification => ({
   commentId: null,
   commentParentId: null,
   excerpt: 'Launch on Friday?',
+  moderation: null,
   createdAt: '2027-01-01T09:00:00Z',
   readAt: null,
   ...overrides,
 });
 
+/** A moderation notification (Eltanin): nobody named, no link unless a dismissed report's. */
+const outcome = (overrides: Partial<Notification> = {}): Notification =>
+  notification({
+    kind: 'report_resolved',
+    actor: null,
+    postId: null,
+    excerpt: null,
+    moderation: { contentKind: 'post', outcome: 'dismissed' },
+    ...overrides,
+  });
+
 /** The sentence a row shows, its parts joined as the list blocks join them. */
 function sentence(kind: NotificationKind): string {
-  const { actorName, action, target } = notificationSummary(notification({ kind }));
-  return `${actorName} ${action} ${target}`;
+  return said(notification({ kind }));
+}
+
+/** A notification's sentence, its non-empty parts joined with spaces, as both apps' rows do. */
+function said(notification: Notification | ListedNotification): string {
+  const { actorName, action, target } = notificationSummary(notification);
+  return [actorName, action, target].filter((part) => part !== '').join(' ');
 }
 
 describe('notifications', () => {
@@ -44,6 +64,8 @@ describe('notifications', () => {
       followed_post_comment: true,
       group_admin_appointed: true,
       required_group_added: true,
+      report_resolved: true,
+      content_removed: true,
     };
     expect([...NOTIFICATION_KINDS].sort()).toEqual(
       (Object.keys(everyKind) as NotificationKind[]).sort(),
@@ -155,5 +177,114 @@ describe('notificationDestination', () => {
         notification({ kind: 'comment_reply', commentId: 'c-9', commentParentId: 'c-7' }),
       ),
     ).toEqual({ kind: 'post', postId: 'p-1', commentId: 'c-7', replyId: 'c-9' });
+  });
+});
+
+describe('moderation notifications (Eltanin)', () => {
+  it('are the two kinds that name nobody', () => {
+    expect([...MODERATION_NOTIFICATION_KINDS].sort()).toEqual(['content_removed', 'report_resolved']);
+    expect(isModerationNotification({ kind: 'report_resolved' })).toBe(true);
+    expect(isModerationNotification({ kind: 'content_removed' })).toBe(true);
+    expect(isModerationNotification({ kind: 'post_mention' })).toBe(false);
+    expect(isModerationNotification({ kind: 'unknown' })).toBe(false);
+  });
+
+  it('tell a reporter what came of their report, never who decided', () => {
+    const removed = (contentKind: 'post' | 'comment' | 'message') =>
+      said(outcome({ moderation: { contentKind, outcome: 'removed' } }));
+    expect(removed('post')).toBe('Your report was reviewed: the post was removed');
+    expect(removed('comment')).toBe('Your report was reviewed: the comment was removed');
+    expect(removed('message')).toBe('Your report was reviewed: the message was removed');
+    for (const contentKind of ['post', 'comment', 'message'] as const) {
+      expect(said(outcome({ moderation: { contentKind, outcome: 'dismissed' } }))).toBe(
+        'Your report was reviewed: no action was needed',
+      );
+    }
+  });
+
+  it('tell an author where a moderator removed their post, comment or message', () => {
+    const removed = (contentKind: 'post' | 'comment' | 'message', group: Notification['group']) =>
+      said(
+        outcome({ kind: 'content_removed', group, moderation: { contentKind, outcome: 'removed' } }),
+      );
+    const engines = { id: 'g-1', name: 'Engines', privacy: 'secret' as const };
+    expect(removed('post', engines)).toBe('A moderator removed your post in Engines');
+    expect(removed('comment', engines)).toBe('A moderator removed your comment in Engines');
+    // A group they can't see now (left, deleted) isn't named.
+    expect(removed('post', null)).toBe('A moderator removed your post in a group');
+    expect(removed('message', null)).toBe('A moderator removed your message in a chat');
+  });
+
+  it('give the row no person, and the group in bold when there is one', () => {
+    expect(
+      notificationSummary(
+        outcome({ kind: 'content_removed', moderation: { contentKind: 'post', outcome: 'removed' } }),
+      ),
+    ).toEqual({ actorName: '', action: 'A moderator removed your post in', target: 'Marketing' });
+    expect(notificationSummary(outcome())).toEqual({
+      actorName: '',
+      action: 'Your report was reviewed: no action was needed',
+      target: '',
+    });
+  });
+
+  it('open a dismissed report the reporter can still read, and otherwise nothing', () => {
+    expect(notificationDestination(outcome({ postId: 'p-1' }))).toEqual({
+      kind: 'post',
+      postId: 'p-1',
+      commentId: null,
+      replyId: null,
+    });
+    expect(
+      notificationDestination(
+        outcome({
+          postId: 'p-1',
+          commentId: 'c-9',
+          commentParentId: 'c-7',
+          moderation: { contentKind: 'comment', outcome: 'dismissed' },
+        }),
+      ),
+    ).toEqual({ kind: 'post', postId: 'p-1', commentId: 'c-7', replyId: 'c-9' });
+    // Removed, lost access, a chat message, or the author's: nothing to open, even with a group.
+    expect(notificationDestination(outcome())).toEqual({ kind: 'none' });
+    expect(
+      notificationDestination(
+        outcome({ kind: 'content_removed', moderation: { contentKind: 'post', outcome: 'removed' } }),
+      ),
+    ).toEqual({ kind: 'none' });
+  });
+
+  it('fall back to general words without their details', () => {
+    expect(said(outcome({ moderation: null }))).toBe(NOTIFICATION_ACTIONS.report_resolved);
+    expect(said(outcome({ kind: 'content_removed', moderation: null }))).toBe(
+      NOTIFICATION_ACTIONS.content_removed,
+    );
+  });
+});
+
+describe('a kind the app doesn’t know, from a newer server, without a person', () => {
+  const unknown = (overrides: Partial<ListedNotification> = {}): ListedNotification => ({
+    ...notification(),
+    kind: 'unknown',
+    rawKind: 'post_reaction',
+    actor: null,
+    ...overrides,
+  });
+
+  it('says there is something new, and where when it can', () => {
+    expect(said(unknown())).toBe(`${NOTIFICATION_FALLBACK_SENTENCE} in Marketing`);
+    expect(said(unknown({ group: null }))).toBe(NOTIFICATION_FALLBACK_SENTENCE);
+    expect(NOTIFICATION_FALLBACK_SENTENCE).toBe('You have a new notification');
+  });
+
+  it('opens its post, its group, or nothing', () => {
+    expect(notificationDestination(unknown()).kind).toBe('post');
+    expect(notificationDestination(unknown({ postId: null }))).toEqual({
+      kind: 'group',
+      groupId: 'g-1',
+    });
+    expect(notificationDestination(unknown({ postId: null, group: null }))).toEqual({
+      kind: 'none',
+    });
   });
 });
