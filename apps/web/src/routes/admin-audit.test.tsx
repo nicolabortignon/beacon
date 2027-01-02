@@ -121,6 +121,30 @@ describe('admin: audit log', () => {
     expect(within(grid).getByText('Announcement: Office move')).toBeDefined();
   });
 
+  it('names a deleted group without linking to its page, which is gone', async () => {
+    const deleted: AuditEntry = {
+      ...memberAdded,
+      id: '0190a5d2-0000-7000-c000-000000000900',
+      action: 'group.deleted',
+      targetDeleted: true,
+      details: {name: 'Design Guild'}
+    };
+    const hiddenDeleted: AuditEntry = {
+      ...deleted,
+      id: '0190a5d2-0000-7000-c000-000000000901',
+      targetLabel: null,
+      details: {}
+    };
+    renderAudit('/admin/audit', {[AUDIT]: () => page([deleted, hiddenDeleted])});
+    const grid = await auditTable();
+
+    const row = await rowOf(grid, deleted);
+    expect(within(row).getByRole('rowheader').textContent).toBe('Deleted a group');
+    expect(within(row).getByText('Design Guild (deleted group)')).toBeDefined();
+    expect(within(row).queryByRole('link', {name: /Design Guild/})).toBeNull();
+    expect(within(await rowOf(grid, hiddenDeleted)).getByText('A deleted group')).toBeDefined();
+  });
+
   it('opens an entry, with its details as text', async () => {
     const withMarkup: AuditEntry = {
       ...memberAdded,

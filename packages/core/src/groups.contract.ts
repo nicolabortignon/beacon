@@ -64,6 +64,7 @@ export type GroupsAdminMatchesTheContract = [
   Expect<Same<Groups.AdminGroupsPage, Schemas['AdminGroupsPage']>>,
   Expect<Same<Groups.AppointGroupAdminRequest, Schemas['AppointGroupAdminRequest']>>,
   Expect<Same<Groups.ChangeGroupPrivacyRequest, Schemas['ChangeGroupPrivacyRequest']>>,
+  Expect<Same<Groups.DeleteGroupRequest, Schemas['DeleteGroupRequest']>>,
 ];
 
 /**
