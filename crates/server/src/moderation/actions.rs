@@ -30,6 +30,7 @@ use crate::chat;
 use crate::comments;
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::notifications;
+use crate::policy::sql_comment_listed;
 use crate::posts;
 use crate::users::User;
 
@@ -174,12 +175,14 @@ async fn lock_item(conn: &mut PgConnection, row: &CaseRow) -> Result<Item, ApiEr
                 .bind(row.content_id)
                 .execute(&mut *conn)
                 .await?;
-            let hidden: Option<bool> = sqlx::query_scalar(
-                "select c.deleted_at is not null or pc.deleted_at is not null \
-                        or p.deleted_at is not null \
+            // A reply under a tombstone is as live as any.
+            let hidden: Option<bool> = sqlx::query_scalar(concat!(
+                "select c.deleted_at is not null or not ",
+                sql_comment_listed!("pc"),
+                " or p.deleted_at is not null \
                  from comments c left join comments pc on pc.id = c.parent_id \
-                 join posts p on p.id = c.post_id where c.id = $1",
-            )
+                 join posts p on p.id = c.post_id where c.id = $1"
+            ))
             .bind(row.content_id)
             .fetch_optional(&mut *conn)
             .await?;

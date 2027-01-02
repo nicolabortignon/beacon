@@ -684,3 +684,314 @@ async fn each_person_told_hears_notification_created_and_nobody_else(db: PgPool)
     owners.assert_quiet(QUIET).await;
     bens.assert_quiet(QUIET).await;
 }
+
+// Comment tombstones.
+
+/// A post in an open group with a comment by Ben that has two replies (by Dee, a member, and the
+/// owner) and a fine comment after it; Ana reports Ben's comment and Cy, the group's admin,
+/// removes it.
+struct Thread {
+    engines: Value,
+    post: Value,
+    rude: Value,
+    dees: Value,
+    owners: Value,
+    fine: Value,
+}
+
+async fn removed_thread(app: &TestApp, owner: &Person, people: [&Person; 4]) -> Thread {
+    let [ana, ben, cy, dee] = people;
+    let engines = app.group(cy, "Engines", "open").await;
+    for person in [ben, dee, owner] {
+        app.make_member(&engines, person, "member").await;
+    }
+    let post = app.write(cy, &engines, "A post").await;
+    let rude = app.comment(ben, &post, "A rude comment").await;
+    let dees = app
+        .reply(dee, &post, &rude, "Dee disagrees about quokkas")
+        .await;
+    let owners = app.reply(owner, &post, &rude, "So does the owner").await;
+    let fine = app.comment(dee, &post, "A fine comment").await;
+    reported(app, report_comment(ana, &rude)).await;
+    remove(app, cy, &rude).await;
+    Thread {
+        engines,
+        post,
+        rude,
+        dees,
+        owners,
+        fine,
+    }
+}
+
+fn nobody_may() -> Value {
+    json!({"canEdit": false, "canDelete": false, "canReply": false, "canReact": false})
+}
+
+async fn replies_to(app: &TestApp, viewer: &Person, comment: &Value) -> Vec<Value> {
+    app.read(viewer, &comment_uri(comment, "/replies")).await["items"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_removed_comment_stays_in_its_thread_as_a_tombstone_with_its_replies(db: PgPool) {
+    let (app, owner) = org(db).await;
+    let ana = app.person("Ana", "member").await;
+    let ben = app.person("Ben", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let dee = app.person("Dee", "member").await;
+    let t = removed_thread(&app, &owner, [&ana, &ben, &cy, &dee]).await;
+
+    let page = app.read(&dee, &post_uri(&t.post, "/comments")).await;
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{page}");
+    assert_eq!(
+        items[0],
+        json!({
+            "id": t.rude["id"],
+            "postId": t.post["id"],
+            "parentId": null,
+            "author": t.rude["author"],
+            "body": "",
+            "createdAt": t.rude["createdAt"],
+            "editedAt": null,
+            "replyCount": 2,
+            "reactions": common::engagement::no_reactions(),
+            "viewer": nobody_may(),
+            "removedByModerator": true,
+        })
+    );
+    assert_eq!(items[1]["id"], t.fine["id"]);
+    assert_eq!(items[1]["removedByModerator"], false);
+    assert_eq!(page["total"], 2, "the tombstone has its place in the list");
+
+    // Its replies stay, as they were, but the thread takes no new ones.
+    let replies = replies_to(&app, &dee, &t.rude).await;
+    assert_eq!(
+        common::groups::ids(&json!(replies)),
+        [
+            t.dees["id"].as_str().unwrap(),
+            t.owners["id"].as_str().unwrap()
+        ]
+    );
+    assert_eq!(replies[0]["body"], "Dee disagrees about quokkas");
+    assert_eq!(replies[0]["removedByModerator"], false);
+    assert_eq!(
+        replies[0]["viewer"],
+        json!({"canEdit": true, "canDelete": true, "canReply": false, "canReact": true})
+    );
+    for parent in [&t.rude, &t.dees] {
+        let (status, body) = code(
+            app.send(
+                dee.post(&post_uri(&t.post, "/comments"))
+                    .json(json!({"body": "Me too", "parentId": parent["id"]})),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    // The post counts the comments people can read: the fine one and the two replies.
+    assert_eq!(
+        app.read(&ana, &post_uri(&t.post, "")).await["commentCount"],
+        3
+    );
+    assert_eq!(t.engines["name"], "Engines");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn replies_under_a_tombstone_stay_live(db: PgPool) {
+    let (app, owner) = org(db).await;
+    let ana = app.person("Ana", "member").await;
+    let ben = app.person("Ben", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let dee = app.person("Dee", "member").await;
+    let t = removed_thread(&app, &owner, [&ana, &ben, &cy, &dee]).await;
+
+    // Reacted to, edited, reported and found, as before.
+    let (status, body) = answer(
+        app.send(dee.put(
+            &comment_uri(&t.owners, "/reaction"),
+            json!({"type": "like"}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = answer(
+        app.send(dee.patch(
+            &comment_uri(&t.dees, ""),
+            json!({"body": "Dee still disagrees about quokkas"}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    reported(&app, report_comment(&ana, &t.owners)).await;
+    let case = case_about(&app, &t.owners).await;
+    let admin = app.person("Ada", "admin").await;
+    let opened = app.read(&admin, &format!("{CASES}/{case}")).await;
+    assert_eq!(opened["live"]["state"], "visible", "{opened}");
+    assert_eq!(opened["live"]["commentParentId"], t.rude["id"]);
+    let found = app
+        .read(&ana, "/api/v1/search?type=comments&q=quokkas")
+        .await;
+    assert_eq!(found["items"][0]["comment"]["id"], t.dees["id"], "{found}");
+
+    // Ben heard of the replies to his comment; those notifications still show.
+    let bens: Vec<String> = notifications_of(&app, &ben)
+        .await
+        .iter()
+        .filter(|n| n["kind"] == "comment_reply")
+        .map(|n| n["commentId"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(bens.len(), 2, "{bens:?}");
+
+    // Deleted by its author: it goes, and the thread counts one fewer.
+    let (status, _) = code(app.send(dee.delete(&comment_uri(&t.dees, ""))).await).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(replies_to(&app, &ana, &t.rude).await.len(), 1);
+    let page = app.read(&ana, &post_uri(&t.post, "/comments")).await;
+    assert_eq!(page["items"][0]["replyCount"], 1);
+    assert_eq!(
+        app.read(&ana, &post_uri(&t.post, "")).await["commentCount"],
+        2
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_removed_reply_is_a_tombstone_in_its_thread(db: PgPool) {
+    let (app, owner) = org(db).await;
+    let ana = app.person("Ana", "member").await;
+    let ben = app.person("Ben", "member").await;
+    let company = app.company_group(&owner).await;
+    let post = app.write(&owner, &company, "A post").await;
+    let top = app.comment(&owner, &post, "A comment").await;
+    let rude = app.reply(&ben, &post, &top, "A rude reply").await;
+    let after = app.reply(&owner, &post, &top, "A kind reply").await;
+    reported(&app, report_comment(&ana, &rude)).await;
+
+    remove(&app, &owner, &rude).await;
+
+    let replies = replies_to(&app, &ana, &top).await;
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0]["id"], rude["id"]);
+    assert_eq!(replies[0]["body"], "");
+    assert_eq!(replies[0]["author"], rude["author"]);
+    assert_eq!(replies[0]["removedByModerator"], true);
+    assert_eq!(replies[0]["viewer"], nobody_may());
+    assert_eq!(replies[1]["id"], after["id"]);
+    let page = app.read(&ana, &post_uri(&post, "/comments")).await;
+    assert_eq!(page["items"][0]["replyCount"], 2, "what the thread shows");
+    assert_eq!(
+        app.read(&ana, &post_uri(&post, "")).await["commentCount"],
+        2,
+        "the comment and the kind reply"
+    );
+    // A tombstone takes no reactions, and isn't found.
+    let (status, _) = code(
+        app.send(ana.put(&comment_uri(&rude, "/reaction"), json!({"type": "like"})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let found = app.read(&ana, "/api/v1/search?type=comments&q=rude").await;
+    assert_eq!(found["items"], json!([]), "{found}");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_comment_its_author_deleted_still_goes_with_its_replies(db: PgPool) {
+    let (app, owner) = org(db).await;
+    let ben = app.person("Ben", "member").await;
+    let company = app.company_group(&owner).await;
+    let post = app.write(&owner, &company, "A post").await;
+    let top = app.comment(&ben, &post, "Ben's comment").await;
+    app.reply(&owner, &post, &top, "A reply").await;
+    let kept = app.comment(&owner, &post, "Another comment").await;
+
+    let (status, _) = code(app.send(ben.delete(&comment_uri(&top, ""))).await).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let page = app.read(&owner, &post_uri(&post, "/comments")).await;
+    assert_eq!(
+        common::groups::ids(&page["items"]),
+        [kept["id"].as_str().unwrap()]
+    );
+    assert_eq!(page["total"], 1);
+    let (status, _) = code(app.send(owner.get(&comment_uri(&top, "/replies"))).await).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.read(&owner, &post_uri(&post, "")).await["commentCount"],
+        1
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn comment_deleted_says_whether_a_moderator_removed_it(db: PgPool) {
+    use common::realtime::{TestServer, app_with, test_limits};
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let ana = app.person("Ana", "member").await;
+    let ben = app.person("Ben", "member").await;
+    let company = app.company_group(&owner).await;
+    let post = app.write(&owner, &company, "A post").await;
+    let rude = app.comment(&ben, &post, "A rude comment").await;
+    let reply = app.reply(&owner, &post, &rude, "A reply").await;
+    let own = app.comment(&ben, &post, "Ben deletes this").await;
+    reported(&app, report_comment(&ana, &rude)).await;
+    let server = TestServer::start(&app).await;
+    let mut owners = server.ready(&owner).await;
+    let mut later = server.connect(&owner).await;
+    let cursor = later.expect("ready").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    later.close().await;
+
+    let admin = app.person("Ada", "admin").await;
+    remove(&app, &admin, &rude).await;
+    let removal = json!({
+        "commentId": rude["id"],
+        "postId": post["id"],
+        "groupId": company["id"],
+        "commentCount": 2,
+        "removedByModerator": true,
+    });
+    assert_eq!(owners.event("comment.deleted").await, removal);
+    // A reply under the tombstone is still live: its reactions are heard.
+    let (status, _) = code(
+        app.send(ben.put(&comment_uri(&reply, "/reaction"), json!({"type": "like"})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        owners.event("reactions.changed").await["commentId"],
+        reply["id"]
+    );
+    let (status, _) = code(app.send(ben.delete(&comment_uri(&own, ""))).await).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let deletion = json!({
+        "commentId": own["id"],
+        "postId": post["id"],
+        "groupId": company["id"],
+        "commentCount": 1,
+        "removedByModerator": false,
+    });
+    assert_eq!(owners.event("comment.deleted").await, deletion);
+
+    // Replayed, the same, with the post's count as it is by then.
+    server.caught_up().await;
+    let mut replayed = server.connect_after(&owner, Some(&cursor)).await;
+    let mut now = removal;
+    now["commentCount"] = json!(1);
+    assert_eq!(replayed.event("comment.deleted").await, now);
+}
