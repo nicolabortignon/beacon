@@ -16,6 +16,11 @@ export interface StatusLightProps {
    * words (iOS has no live regions; announce important changes with AccessibilityInfo there).
    */
   isLive?: boolean;
+  /**
+   * Whether the words follow the person's text size, as they do by default. Off only in a bar of a
+   * fixed height whose other text doesn't either, such as a screen's header (Betelgeuse's "Active now").
+   */
+  allowFontScaling?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -24,7 +29,7 @@ export interface StatusLightProps {
  * such as whether an announcement is live or has ended. Screen readers hear only the words; the
  * dot is decorative.
  */
-export function StatusLight({ children, variant = 'neutral', size = 'M', isLive = false, style }: StatusLightProps) {
+export function StatusLight({ children, variant = 'neutral', size = 'M', isLive = false, allowFontScaling = true, style }: StatusLightProps) {
   const theme = useTheme();
   const colors = statusLightColors(theme.colors, variant);
   const textVariant = size === 'L' || size === 'XL' ? 'uiLg' : 'ui';
@@ -42,7 +47,7 @@ export function StatusLight({ children, variant = 'neutral', size = 'M', isLive 
         accessibilityElementsHidden
         style={{ width: dot.size, height: dot.size, marginTop: dot.marginTop, borderRadius: dot.size / 2, backgroundColor: colors.light }}
       />
-      <Text variant={textVariant} style={{ flexShrink: 1, color: colors.label }}>
+      <Text variant={textVariant} allowFontScaling={allowFontScaling} style={{ flexShrink: 1, color: colors.label }}>
         {children}
       </Text>
     </View>

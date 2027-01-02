@@ -61,6 +61,8 @@ import {
 import { conversationsStore } from '@/lib/chat/conversations';
 import { conversationAvatar, conversationMenuItems, emptyThreadText, type ConversationMenuItem } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
+import { useActivePeople, usePresenceWatch } from '@/lib/chat/useChatPresence';
+import { useTypingNames, useTypingSignals, useTypists } from '@/lib/chat/useChatTyping';
 import { useConversation } from '@/lib/chat/useConversation';
 import { announce, focusForScreenReader, showFailure } from '@/lib/feedback';
 import { showsImages, useChatImageMemory } from '@/lib/media/chatImageMemory';
@@ -97,6 +99,12 @@ function alertFailure(action: MessageAction, error: ApiError) {
  * one-to-one, and "People", "Add people" (for its admins) and "Leave conversation…" in a group.
  * Someone added with only new messages is told so above the oldest message (or in the empty state).
  *
+ * Typing and presence (Betelgeuse): the composer tells the others while the reader writes (and that
+ * they stopped, when the field is emptied, the message sent, the screen left or the app put in the
+ * background), and "Ada Lovelace is typing…" shows under the last message while others do, its
+ * place kept so the messages don't move. A one-to-one's header says "Active now" while the other
+ * person is active in Beacon.
+ *
  * Message actions (Bellatrix): a long press on a message, or its accessibility actions, offers Reply,
  * React, Edit, Delete, Copy text and Report, as the message allows. Reply puts the composer in reply
  * mode; React opens posts' reaction picker, and reaction chips toggle the reader's reaction (a long
@@ -129,6 +137,17 @@ export default function ConversationScreen() {
   });
   const { conversation, removed, messageById } = thread;
   const title = conversation === null ? 'Chat' : conversationTitle(conversation);
+
+  // Typing (Betelgeuse): where the reader may send and there's a message already (the server shows
+  // nobody typing in an empty conversation, which would tell the other person it was opened).
+  const typingEnabled = conversation !== null && !removed && conversation.viewer.canSend && thread.messages.length > 0;
+  const { onTyping, onTypingStop } = useTypingSignals(id, typingEnabled);
+  const typists = useTypists(id);
+  const typingNames = useTypingNames(api, conversation, thread.messages, typists);
+  // Presence: a one-to-one's other person, in the header.
+  const otherPerson = conversation?.kind === 'direct' ? conversation.members[0]?.user.id : undefined;
+  usePresenceWatch(`conversation:${id}`, useMemo(() => (otherPerson === undefined ? [] : [otherPerson]), [otherPerson]));
+  const otherActive = useActivePeople().has(otherPerson ?? '') && !removed;
 
   // Replying to a message or editing one: the composer's mode, ended when its message goes. A reply
   // whose message was deleted says so (in a toast, which screen readers hear); what was written stays.
@@ -422,7 +441,7 @@ export default function ConversationScreen() {
   const options = useMemo(
     () => ({
       title,
-      headerTitle: avatar !== null ? () => <ConversationTitle title={title} avatar={avatar} /> : undefined,
+      headerTitle: avatar !== null ? () => <ConversationTitle title={title} avatar={avatar} isActive={otherActive} /> : undefined,
       headerRight: hasMenu
         ? () => (
             <ActionButton label="More actions" accessibilityHint="Opens a list of actions" onPress={openMenu}>
@@ -431,7 +450,7 @@ export default function ConversationScreen() {
           )
         : undefined,
     }),
-    [title, avatar, hasMenu, openMenu, colors.neutralContent],
+    [title, avatar, otherActive, hasMenu, openMenu, colors.neutralContent],
   );
   const header = <Stack.Screen options={options} />;
 
@@ -500,6 +519,8 @@ export default function ConversationScreen() {
         <ChatThread
           messages={thread.messages}
           now={now}
+          typingNames={removed ? undefined : typingNames}
+          reservesTypingLine={typingEnabled}
           onRetry={onRetry}
           onLoadOlder={thread.olderError === null ? thread.loadOlder : undefined}
           hasOlder={thread.hasOlder}
@@ -535,6 +556,8 @@ export default function ConversationScreen() {
         <ChatComposer
           accessibilityLabel={`Message ${title}`}
           onSend={send}
+          onTyping={onTyping}
+          onTypingStop={onTypingStop}
           maxLength={CHAT_LIMITS.messageMaxLength}
           isDisabled={!canCompose}
           disabledReason={disabledReason}
