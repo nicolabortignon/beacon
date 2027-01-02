@@ -12,6 +12,12 @@ export interface PickerItem<K extends string> {
   id: K;
   /** The option's name, in sentence case, e.g. "Engineering" or "All departments". */
   label: string;
+  /**
+   * What the field shows once this option is chosen, when the list's label is too long for it: "All"
+   * for "All departments" (a Beacon addition; S2's field repeats the item). The field's accessible
+   * name uses it too, after the picker's label: "Department, All".
+   */
+  shortLabel?: string;
   /** A line under the label in the list, in Geist Mono, e.g. "12 people". The field shows only the label. */
   description?: string;
   /** An icon before the label, in the list and in the field once chosen (S2's `Icon` slot). */
@@ -39,10 +45,13 @@ export interface PickerValue {
   readonly isPlaceholder: boolean;
 }
 
-/** What the field shows: the chosen item's label, or the placeholder ("Select…" unless given). */
+/** What the field shows: the chosen item's short label or label, or the placeholder ("Select…" unless given). */
 export function pickerValue<K extends string>(items: readonly PickerItem<K>[], selectedKey: K | null | undefined, placeholder?: string): PickerValue {
   const selected = pickerSelectedItem(items, selectedKey);
-  if (selected !== null) return { text: selected.label, isPlaceholder: false };
+  if (selected !== null) {
+    const short = selected.shortLabel?.trim() ?? '';
+    return { text: short !== '' ? short : selected.label, isPlaceholder: false };
+  }
   const text = placeholder !== undefined && placeholder.trim() !== '' ? placeholder : PICKER_PLACEHOLDER;
   return { text, isPlaceholder: true };
 }

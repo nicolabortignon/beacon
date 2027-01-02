@@ -16,8 +16,8 @@ export const WIDE_FRAME = '(min-width: 64rem)';
 /**
  * Where a page gets a side column beside its main one: S2's `xl` breakpoint, 1280px (Hadar,
  * docs/plans/2027-01-02-hadar-full-width.md). Below it, beside the 240px navigation, a side column
- * would squeeze a feed under its 560px floor; from it, a 640px reading column and a side column of
- * at least 320px fit.
+ * would squeeze a main column under its 560px floor; from it, a main column of 608px or more fits
+ * beside a side column of at least 320px.
  *
  * What switches here must agree (`frame.test.ts` checks the macro's `xl` against this query):
  * - `PageColumns` in `PageLayout.tsx`: its style-macro conditions, written `xl`, and this query for

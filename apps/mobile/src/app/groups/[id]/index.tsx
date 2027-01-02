@@ -18,6 +18,7 @@ import { usePostViewability } from '@/lib/engagement/useViewReporting';
 import { appEvents } from '@/lib/events';
 import type { FeedRow } from '@/lib/feed';
 import {
+  LOCKED_POSTS_TITLE,
   groupMenuActions,
   joinFailureTitle,
   leaveGroupMessage,
@@ -110,7 +111,7 @@ export default function GroupScreen() {
   const group = state.status === 'loaded' ? state.group : null;
 
   // Joined, approved, removed or given another role (here or elsewhere): the posts load again, once,
-  // so "Only members can read these posts" goes after an approval and post actions stay current.
+  // so "You need to be a member to read these posts" goes after an approval and post actions stay current.
   // When the feed itself found out (a check answered forbidden), it has already started again.
   const lastAccess = useRef<string | null>(null);
   const reloadPosts = useRef<() => void>(() => undefined);
@@ -571,7 +572,7 @@ export default function GroupScreen() {
       renderError: (error) =>
         isProblem(error, 'forbidden') ? (
           <View style={{ minHeight: 240 }}>
-            <EmptyState icon="lock" title="Only members can read these posts" description={lockedPostsMessage(group)} />
+            <EmptyState icon="lock" title={LOCKED_POSTS_TITLE} description={lockedPostsMessage(group)} />
           </View>
         ) : null,
     });

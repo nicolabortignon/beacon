@@ -13,6 +13,42 @@ Chat on the server can show who is typing and who is active right now (Betelgeus
 - Typing and presence over the realtime stream (not yet in the apps): the apps can say when someone is typing in a conversation, seen only by its other members, and watch whether colleagues are active in Beacon right now. Neither is ever stored, and Beacon keeps no "last seen".
 - The API: the realtime stream takes four client messages, `typing.start`, `typing.stop`, `presence.set` and `presence.watch` (up to 50 people), and sends `typing.started`, `typing.stopped`, `presence` and `presence.changed`, which are never stored or replayed and don't move the cursor. Client messages may be up to 4 KiB (was 1 KiB), 60 a minute in bursts of 20; a socket sending more than 120 in a minute is closed with `1008`. `@beacon/realtime` gains `send`, `setPresence` and `watchPresence`, and `@beacon/core`'s `CHAT_LIMITS` the typing and presence timings.
 
+## [0.0.76] - 2027-01-02
+
+Groups say who can see them: secret and closed groups' descriptions now include the organisation's owners and admins (Peacock, part 1 of 4).
+
+### Changed
+- Group privacy descriptions say that your organisation's owners and admins, as well as a group's members, can read a closed group's posts, and find a secret group, see who's in it and read its posts. They show when creating a group, changing its privacy, on its About tab and in the composer's "who can see this post" line, on the web and in the mobile app. Where a group's posts are refused, the heading now says "You need to be a member to see posts in Board" (mobile: "…to read these posts", and "…to read this post" on a single post) instead of "Only members can…". Owners and admins start seeing these groups in a later release; until then nothing else changes.
+
+## [0.0.75] - 2027-01-02
+
+Filter the People directory by department and by location, on the web and in the mobile app (Canopus, part 2).
+
+### Added
+- Filter the People directory by department and by location, alone or together and with a search, on the web and in the mobile app. Each filter lists its choices with how many people have each, narrowed by the other filter, so no choice leads to an empty list. The filters in use show beside the search and clear in one go, and on the web they stay in the address, so a filtered list can be shared.
+- A profile's department and location open the directory filtered by them.
+- Choosing a department keeps the departments on offer while its locations load, and the other way round; in the mobile app, a filter says "Loading choices…" meanwhile. If the choices can't be loaded, both filters still work, offering everyone and the value in use, beside Try again. On the web, a search that finds nobody within the filters says so ("No one in Engines matches “zzz”"), and a filter typed into the address is spelt as its picker spells it.
+
+## [0.0.74] - 2027-01-02
+
+On the web, feeds show posts in one wide column again, without the side column beside them (Hadar).
+
+### Changed
+- Home, saved posts and hashtags show posts in one centred column up to 800px wide, with nothing beside them: announcements waiting for you stay pinned at the top of Home, and your groups and chats are in the Groups and Chat tabs. What's new uses the same column.
+- Lines of text can be a little longer, up to about 80 characters.
+- A group's posts, a post, a profile and a moderation case keep their side column from 1280px, narrower (a quarter of the page, at least 320px) and with its panels one above the other, never side by side. The posts or details beside it are up to 800px wide, like the feeds, and line up with the page's header.
+
+## [0.0.73] - 2027-01-02
+
+Removing sample data right after adding it no longer sometimes takes minutes, editing or pinning a post answers with faces that match its counts, and the pages of invite and reset links keep their address out of `Referer`.
+
+### Fixed
+- Removing sample data straight after adding it no longer sometimes takes minutes: adding brings the database's statistics up to date for what it added (under half a second at 3,000 people), and removing no longer depends on them.
+- The post that editing, pinning or unpinning answers with has its reaction and "Seen by" counts and faces read at one moment too, as everywhere else since 0.0.69.
+
+### Security
+- The pages of invite and password reset links send `Referrer-Policy: no-referrer`, so the requests they make (scripts, fonts, API calls) no longer carry the link, token and all, in `Referer`, where a reverse proxy's access log would record it. Every other page keeps `strict-origin-when-cross-origin`.
+
 ## [0.0.72] - 2027-01-02
 
 Add people to a group chat in the mobile app, and choose whether they can read its history (Bellatrix, part 9 of 9).

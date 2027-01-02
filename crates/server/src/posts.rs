@@ -22,6 +22,7 @@ use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content::{self, Extracted, PlacedImage};
+use crate::db;
 use crate::engagement::{self, Poll, PollInput, PostReactionSummary, PostTarget};
 use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiJson, Problem};
@@ -1358,16 +1359,12 @@ pub(crate) async fn update(
         };
         realtime::emit(&mut tx, [(Scope::Group(current.group_id), updated)]).await?;
     }
-    let row = load(&mut *tx, current.id, auth.user.id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let post = into_post(&mut tx, &state, row, &auth.user).await?;
     tx.commit().await?;
     state.realtime().wake();
     if fetching {
         state.jobs().wake();
     }
-    Ok(Json(post))
+    Ok(Json(written(&state, &auth, current.id).await?))
 }
 
 /// What a stored body contains, for an edit that keeps it. Parsing is CPU work, so it's done on
@@ -1630,13 +1627,29 @@ async fn set_pinned(
         let updated = Change::PostUpdated { post_id: post.id };
         realtime::emit(&mut tx, [(Scope::Group(post.group_id), updated)]).await?;
     }
-    let row = load(&mut *tx, post.id, auth.user.id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let post = into_post(&mut tx, state, row, &auth.user).await?;
     tx.commit().await?;
     state.realtime().wake();
-    Ok(Json(post))
+    Ok(Json(written(state, &auth, post.id).await?))
+}
+
+/// The post `id` as `auth`'s person sees it, for the answer to a write of theirs that has just
+/// committed: read after the commit, in one snapshot ([`db::READ_SNAPSHOT`]), so its counts and
+/// faces agree, as everywhere else a post is read. Read inside the write's own transaction, which
+/// is read committed, each statement would see whatever had committed by then, and a reaction
+/// landing between the counts and the faces would show in the faces only.
+///
+/// The cost: the write has committed (and gone out live) before this read, so if the read fails,
+/// or the post is deleted or the writer loses access in between, the answer is an error for a
+/// write that happened. Retrying is harmless: pinning is idempotent, and an edit with the same
+/// body changes nothing (though it counts against the edit limit again).
+async fn written(state: &AppState, auth: &AuthSession, id: Uuid) -> Result<Post, ApiError> {
+    let mut snapshot = auth.db.begin_with(db::READ_SNAPSHOT).await?;
+    let row = load(&mut *snapshot, id, auth.user.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let post = into_post(&mut snapshot, state, row, &auth.user).await?;
+    snapshot.commit().await?;
+    Ok(post)
 }
 
 #[cfg(test)]

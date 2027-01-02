@@ -2,9 +2,10 @@
 
 import type { User } from '@beacon/core';
 import { Badge, ListGroup, Text, useTheme } from '@beacon/ui-native';
+import { useRouter } from 'expo-router';
 import { Linking, Pressable, View } from 'react-native';
 import { PersonAvatar } from '@/components/PersonAvatar';
-import { jobLine, profileFacts, roleLabel, type ProfileFact } from '@/lib/profile';
+import { factDirectoryLink, jobLine, profileFacts, roleLabel, type ProfileFact } from '@/lib/profile';
 
 type HeaderUser = Pick<User, 'id' | 'displayName' | 'jobTitle' | 'department' | 'orgRole' | 'status' | 'photo'>;
 
@@ -38,26 +39,33 @@ export function ProfileHeader({ user }: { user: HeaderUser }) {
 }
 
 export interface ProfileFactsProps {
-  user: Pick<User, 'email' | 'pronouns' | 'location' | 'timeZone' | 'bio' | 'displayName'>;
+  user: Pick<User, 'email' | 'pronouns' | 'department' | 'location' | 'timeZone' | 'bio' | 'displayName'>;
   /** Lets the email open the mail app; off on the person's own profile. */
   linkEmail?: boolean;
+  /** Lists the department, and lets it and the location open the directory filtered by them (Canopus). */
+  linkDirectory?: boolean;
 }
 
 /** Contact details and facts, then the bio. */
-export function ProfileFacts({ user, linkEmail = false }: ProfileFactsProps) {
+export function ProfileFacts({ user, linkEmail = false, linkDirectory = false }: ProfileFactsProps) {
   const { spacing } = useTheme();
-  const facts = profileFacts(user, Date.now());
+  const router = useRouter();
+  const facts = profileFacts(user, Date.now(), { withDepartment: linkDirectory });
   const bio = user.bio?.trim() ?? '';
+  const link = (fact: ProfileFact): { onPress: () => void; hint: string } | undefined => {
+    if (fact.key === 'email') {
+      return linkEmail
+        ? { onPress: () => Linking.openURL(`mailto:${fact.value}`).catch(() => undefined), hint: `Writes an email to ${user.displayName}` }
+        : undefined;
+    }
+    const directory = linkDirectory ? factDirectoryLink(fact) : null;
+    return directory !== null ? { onPress: () => router.push(directory.href), hint: directory.hint } : undefined;
+  };
   return (
     <View style={{ gap: spacing[500] }}>
       <ListGroup title="Contact and details">
         {facts.map((fact) => (
-          <FactRow
-            key={fact.key}
-            fact={fact}
-            onPress={linkEmail && fact.key === 'email' ? () => Linking.openURL(`mailto:${fact.value}`).catch(() => undefined) : undefined}
-            hint={`Writes an email to ${user.displayName}`}
-          />
+          <FactRow key={fact.key} fact={fact} link={link(fact)} />
         ))}
       </ListGroup>
       {bio !== '' ? (
@@ -72,8 +80,8 @@ export function ProfileFacts({ user, linkEmail = false }: ProfileFactsProps) {
   );
 }
 
-/** A label in Geist Mono above its value; one element for screen readers. */
-function FactRow({ fact, onPress, hint }: { fact: ProfileFact; onPress?: () => void; hint: string }) {
+/** A label in Geist Mono above its value; one element for screen readers, a link when it leads somewhere. */
+function FactRow({ fact, link }: { fact: ProfileFact; link?: { onPress: () => void; hint: string } }) {
   const theme = useTheme();
   const { spacing, colors } = theme;
   const style = { gap: spacing[50], minHeight: theme.minTouchTarget, justifyContent: 'center' as const, paddingVertical: spacing[200], paddingHorizontal: spacing[300] };
@@ -84,7 +92,7 @@ function FactRow({ fact, onPress, hint }: { fact: ProfileFact; onPress?: () => v
     </>
   );
   const label = `${fact.label}: ${fact.value}`;
-  if (onPress === undefined) {
+  if (link === undefined) {
     return (
       <View accessible accessibilityLabel={label} style={style}>
         {content}
@@ -95,8 +103,8 @@ function FactRow({ fact, onPress, hint }: { fact: ProfileFact; onPress?: () => v
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={label}
-      accessibilityHint={hint}
-      onPress={onPress}
+      accessibilityHint={link.hint}
+      onPress={link.onPress}
       style={({ pressed }) => [style, { backgroundColor: pressed ? colors.gray[200] : 'transparent' }]}
     >
       {content}

@@ -110,8 +110,8 @@ async fn other_server_errors_are_logged_once_as_warnings() {
     assert_eq!(logs.count(Level::WARN), 1);
 }
 
-/// The content security policies, which differ between the web app and the API, and the
-/// newer headers are in `security_headers.rs`.
+/// The content security policies, which differ between the web app and the API, the newer
+/// headers, and invite and reset pages' `no-referrer` are in `security_headers.rs`.
 const SECURITY_HEADERS: [(&str, &str); 3] = [
     ("x-content-type-options", "nosniff"),
     ("referrer-policy", "strict-origin-when-cross-origin"),

@@ -376,11 +376,9 @@ describe('home feed', () => {
   });
 });
 
-describe('home feed, beside it', () => {
-  const SIDE = 'Announcements, groups and chats';
-
+describe('home feed, on its own', () => {
   /** The reader's groups, an announcement they've acknowledged and a conversation. */
-  const sideRoutes: MockRoutes = {
+  const routes: MockRoutes = {
     'GET /api/v1/feed': () => feedPage(postsFixture(2, 2)),
     'GET /api/v1/groups': () =>
       json({items: [groupSummaryOf(everyone), groupSummaryOf(design)], nextCursor: null}),
@@ -389,59 +387,26 @@ describe('home feed, beside it', () => {
     'GET /api/v1/conversations': () => json(conversationsPageFixture([directFixture()]))
   };
 
-  /** Whether `first` comes before `second` in the document, as reading and focus order go. */
-  const comesBefore = (first: Node, second: Node) =>
-    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+  it.each([1024, 1280, 1920])(
+    'keeps the page to one reading column at %ipx, with nothing beside the feed',
+    async width => {
+      setScreenWidth(width);
+      const {api} = renderHome(routes);
 
-  it('shows announcements, the reader’s groups and chats after the feed from 1280px', async () => {
-    setScreenWidth(1280);
-    renderHome(sideRoutes);
-
-    const feed = await homeFeed();
-    const side = await screen.findByRole('region', {name: SIDE});
-    expect(document.querySelector('[data-page-width]')?.getAttribute('data-page-width')).toBe(
-      'columns'
-    );
-    expect(comesBefore(feed, side)).toBe(true);
-    expect(await within(side).findByRole('row', {name: /^Announcement number 1 /})).toBeDefined();
-    expect(await within(side).findByRole('row', {name: /^Design /})).toBeDefined();
-    expect(await within(side).findByRole('row', {name: /^Theo Mensah, /})).toBeDefined();
-    expect(
-      within(side)
-        .getAllByRole('heading', {level: 2})
-        .map(heading => heading.textContent)
-    ).toEqual(['Announcements', 'Your groups', 'Chats']);
-    // One h1, the page's, and the composer still above the feed.
-    expect(screen.getAllByRole('heading', {level: 1}).map(heading => heading.textContent)).toEqual(
-      ['Home']
-    );
-  });
-
-  it('leaves the side column out below 1280px, asking for none of it', async () => {
-    const {api} = renderHome(sideRoutes);
-
-    await homeFeed();
-    await waitFor(() => expect(api.calls('GET /api/v1/groups')).toHaveLength(1));
-    expect(document.querySelector('[data-page-width]')?.getAttribute('data-page-width')).toBe(
-      'columns'
-    );
-    expect(screen.queryByRole('region', {name: SIDE})).toBeNull();
-    expect(api.calls('GET /api/v1/announcements')).toHaveLength(0);
-    expect(api.calls('GET /api/v1/conversations')).toHaveLength(0);
-  });
-
-  it('takes Control+End from the feed into the side column', async () => {
-    setScreenWidth(1280);
-    const {user} = renderHome(sideRoutes);
-    const [first] = within(await homeFeed()).getAllByRole('article');
-    const side = await screen.findByRole('region', {name: SIDE});
-    await within(side).findByRole('row', {name: /^Announcement number 1 /});
-
-    act(() => first!.focus());
-    await user.keyboard('{Control>}{End}{/Control}');
-
-    expect(side.contains(document.activeElement)).toBe(true);
-  });
+      const feed = await homeFeed();
+      await waitFor(() => expect(api.calls('GET /api/v1/groups')).toHaveLength(1));
+      const page = document.querySelector<HTMLElement>('[data-page-width]')!;
+      expect(page.dataset.pageWidth).toBe('reading');
+      // The heading and the feed share the one column.
+      const heading = screen.getByRole('heading', {level: 1, name: 'Home'});
+      const column = [...page.children].find(child => child.contains(heading));
+      expect(column?.contains(feed)).toBe(true);
+      // No side column, and none of the requests it made.
+      expect(screen.queryByRole('region', {name: 'Announcements, groups and chats'})).toBeNull();
+      expect(api.calls('GET /api/v1/announcements')).toHaveLength(0);
+      expect(api.calls('GET /api/v1/conversations')).toHaveLength(0);
+    }
+  );
 });
 
 describe('home feed, live', () => {

@@ -157,7 +157,7 @@ export default function PersonScreen() {
           Show in org chart
         </Button>
       ) : null}
-      <ProfileFacts user={shown} linkEmail={!isMe} />
+      <ProfileFacts user={shown} linkEmail={!isMe} linkDirectory />
       {managers.length > 0 ? (
         <View style={{ gap: spacing[200] }}>
           <ListGroup title="Reports to">

@@ -42,7 +42,7 @@ function renderReport(announcement: Announcement, routes: MockRoutes = {}) {
 
 const heading = () => screen.findByRole('heading', {level: 1, name: 'Announcement number 1'});
 
-// The class the style macro gives the readable measure (`measure()` in ui/layout.ts, 66ch),
+// The class the style macro gives the readable measure (`measure()` in ui/layout.ts, 72ch),
 // leaving out its per-style marker class.
 const MEASURE = style({...measure()})
   .split(/\s+/)

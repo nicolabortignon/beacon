@@ -372,7 +372,7 @@ describe('search page layout', () => {
     gridTemplateColumns: {xl: ['minmax(0, 1fr)', 'minmax(0, 1fr)']}
   });
   const ACROSS = style({gridColumnStart: 1, gridColumnEnd: -1});
-  const MEASURE = style({maxWidth: '[66ch]'});
+  const MEASURE = style({maxWidth: '[72ch]'});
 
   /** Whether `element` has every class `styles` sets, leaving out each call's own marker. */
   function hasStyle(element: Element | null | undefined, styles: string): boolean {
