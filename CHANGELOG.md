@@ -22,6 +22,8 @@ Fixes from a visual check of the web app at every screen width, in light and dar
 - On the Security page, the button for signing out of the device you're using says "Sign out of this device", so it can't be mistaken for signing out a device you don't recognise.
 - The sample data page counts chats and chat messages, says chats are included, and says what removing sample data does to them.
 - Why you can't write in a chat uses curly apostrophes, like the rest of Beacon.
+- The preview text in announcement banners is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line. A heading at the top of the post that repeats the announcement's title no longer shows again right under it.
+
 
 ## [0.0.31] - 2027-01-01
 
