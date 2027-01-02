@@ -7,6 +7,7 @@ These rules sit on top of Spectrum 2's layout guidance and components: read `doc
 1. **Pages grow with their content, and the window scrolls.**
    - Never size a page to the viewport (`100vh`/`100dvh`, `height: 'screen'`) or scroll a list inside the page.
    - Paginate with a "Show more" button (`lib/useShowMore.ts`). A fixed-height Groups page once let its list spill over the footer.
+   - **The one exception: a chat conversation** (`/chat/$id`, Atria). Its route sets `staticData: {fillsWindow: true}`, and the app frame then sizes its grid to the window (`100dvh`, the page's row `minmax(0, 1fr)`), so the thread scrolls inside the page and the composer stays at its foot. Nothing else uses it.
 2. **The version footer comes after the content** on every page.
 3. **The header:**
    - the brand and menu at the start;

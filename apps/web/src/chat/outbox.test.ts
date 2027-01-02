@@ -1,0 +1,254 @@
+import {IDEMPOTENCY_KEY_HEADER} from '@beacon/core';
+import type {QueryClient} from '@tanstack/react-query';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {
+  chatKeys,
+  type ConversationsData,
+  listedConversations,
+  type MessagesData,
+  messagesInOrder
+} from '../lib/chat';
+import {notificationKeys} from '../lib/notifications';
+import {createQueryClient} from '../lib/queryClient';
+import {toast} from '../lib/toast';
+import {
+  conversationId,
+  conversationsPageFixture,
+  directFixture,
+  groupChatFixture,
+  messageFixture,
+  messageId,
+  messagesPageFixture,
+  owner
+} from '../test/chatFixtures';
+import {summaryOf} from '../test/fixtures';
+import {json, mockApi, type MockRequest, problem} from '../test/mockApi';
+import {addMessage} from './chatCache';
+import {type OutboxEntry, retryMessage, sendMessage} from './outbox';
+
+vi.mock('../lib/toast', () => ({toast: vi.fn(), closeAllToasts: vi.fn()}));
+
+const SEND = 'POST /api/v1/conversations/:id/messages';
+const id = conversationId(1);
+
+/** The server's answer to a send: message `n` from the reader, with the body sent. */
+function sent(n: number) {
+  return ({body}: MockRequest) =>
+    json(
+      messageFixture(n, {author: summaryOf(owner), body: (body as {body: string}).body}),
+      {status: 201}
+    );
+}
+
+let queryClient: QueryClient;
+
+beforeEach(() => {
+  vi.mocked(toast).mockClear();
+  queryClient = createQueryClient({maxRetries: 0});
+  queryClient.setQueryData<MessagesData>(chatKeys.messages(id), {
+    pages: [messagesPageFixture([messageFixture(1)])],
+    pageParams: [null]
+  });
+  queryClient.setQueryData<ConversationsData>(chatKeys.list(), {
+    pages: [conversationsPageFixture([groupChatFixture(), directFixture()])],
+    pageParams: [null]
+  });
+});
+
+const outbox = () => queryClient.getQueryData<OutboxEntry[]>(chatKeys.outbox(id)) ?? [];
+const messageIds = () =>
+  messagesInOrder(queryClient.getQueryData<MessagesData>(chatKeys.messages(id))).map(m => m.id);
+const listed = () =>
+  listedConversations(queryClient.getQueryData<ConversationsData>(chatKeys.list()));
+
+/** Resolves when `release` is called: an answer still on its way. */
+function held() {
+  let release: () => void = () => {};
+  const until = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  return {until, release};
+}
+
+describe('sendMessage', () => {
+  it('shows the message at once, then puts the server’s in its place', async () => {
+    const answer = held();
+    const api = mockApi({
+      routes: {
+        [SEND]: async request => {
+          await answer.until;
+          return sent(2)(request);
+        }
+      }
+    });
+
+    const sending = sendMessage(queryClient, id, 'Lunch?');
+    expect(outbox()).toEqual([
+      expect.objectContaining({
+        body: 'Lunch?',
+        status: 'sending',
+        id: expect.stringMatching(/^outbox:/)
+      })
+    ]);
+    expect(messageIds()).toEqual([messageId(1)]);
+
+    answer.release();
+    await sending;
+
+    expect(outbox()).toEqual([]);
+    expect(messageIds()).toEqual([messageId(1), messageId(2)]);
+    const [request] = api.calls(SEND);
+    expect(request?.body).toEqual({body: 'Lunch?'});
+    expect(request?.headers.get(IDEMPOTENCY_KEY_HEADER)).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it('sends a conversation’s messages one after another, in the order written', async () => {
+    const first = held();
+    const bodies: string[] = [];
+    let n = 1;
+    mockApi({
+      routes: {
+        [SEND]: async request => {
+          bodies.push((request.body as {body: string}).body);
+          if (bodies.length === 1) await first.until;
+          return sent(++n)(request);
+        }
+      }
+    });
+
+    const one = sendMessage(queryClient, id, 'One');
+    const two = sendMessage(queryClient, id, 'Two');
+    await vi.waitFor(() => expect(bodies).toEqual(['One']));
+    first.release();
+    await Promise.all([one, two]);
+
+    expect(bodies).toEqual(['One', 'Two']);
+    expect(messageIds()).toEqual([messageId(1), messageId(2), messageId(3)]);
+  });
+
+  it('doesn’t add a message an event has added already', async () => {
+    mockApi({
+      routes: {
+        [SEND]: request => {
+          addMessage(queryClient, messageFixture(2, {author: summaryOf(owner)}));
+          return sent(2)(request);
+        }
+      }
+    });
+
+    await sendMessage(queryClient, id, 'Hello');
+
+    expect(messageIds()).toEqual([messageId(1), messageId(2)]);
+  });
+
+  it('makes it the conversation’s last message, first in the list, with nothing unread', async () => {
+    const counts = vi.spyOn(queryClient, 'invalidateQueries');
+    mockApi({routes: {[SEND]: sent(2)}});
+
+    await sendMessage(queryClient, id, 'Hello **there**');
+
+    const [first] = listed();
+    expect(first).toMatchObject({
+      id,
+      unreadCount: 0,
+      lastReadMessageId: messageId(2),
+      lastActivityAt: messageFixture(2).createdAt,
+      lastMessage: {id: messageId(2), excerpt: 'Hello there'}
+    });
+    // It was read already: the badge can't have changed.
+    expect(counts).not.toHaveBeenCalledWith({queryKey: notificationKeys.unreadCounts()});
+  });
+
+  it('has the badge checked when the conversation had unread messages', async () => {
+    queryClient.setQueryData<ConversationsData>(chatKeys.list(), {
+      pages: [conversationsPageFixture([directFixture(1, {unreadCount: 2})])],
+      pageParams: [null]
+    });
+    const counts = vi.spyOn(queryClient, 'invalidateQueries');
+    mockApi({routes: {[SEND]: sent(2)}});
+
+    await sendMessage(queryClient, id, 'Sorry, only just seen this');
+
+    expect(counts).toHaveBeenCalledWith({queryKey: notificationKeys.unreadCounts()});
+  });
+
+  it('keeps a message that wasn’t sent, and says why', async () => {
+    mockApi({
+      routes: {[SEND]: () => problem(429, 'rate_limited', {}, {'Retry-After': '30'})}
+    });
+
+    await sendMessage(queryClient, id, 'Spam');
+
+    expect(outbox()).toEqual([expect.objectContaining({body: 'Spam', status: 'failed'})]);
+    expect(messageIds()).toEqual([messageId(1)]);
+    expect(toast).toHaveBeenCalledWith(
+      'negative',
+      'Your message wasn’t sent. You’re sending messages quickly. Try again in 30 seconds.'
+    );
+  });
+
+  it('explains other refusals', async () => {
+    const api = mockApi({routes: {[SEND]: () => problem(403, 'forbidden')}});
+    await sendMessage(queryClient, id, 'Hello?');
+    api.on(SEND, () => problem(404, 'not_found'));
+    await sendMessage(queryClient, id, 'Anyone?');
+    api.on(SEND, () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await sendMessage(queryClient, id, 'Hello?');
+
+    expect(vi.mocked(toast).mock.calls).toEqual([
+      ['negative', 'Your message wasn’t sent. You can’t send messages in this conversation.'],
+      ['negative', 'Your message wasn’t sent. This conversation isn’t available any more.'],
+      [
+        'negative',
+        'Your message wasn’t sent. Beacon couldn’t be reached. Check your connection and try again.'
+      ]
+    ]);
+  });
+});
+
+describe('retryMessage', () => {
+  it('sends it again with the same key', async () => {
+    const api = mockApi({routes: {[SEND]: () => problem(503, 'busy')}});
+    await sendMessage(queryClient, id, 'Again');
+    const [failed] = outbox();
+    api.on(SEND, sent(2));
+
+    const retrying = retryMessage(queryClient, id, failed?.id ?? '');
+    expect(outbox()).toEqual([expect.objectContaining({status: 'sending'})]);
+    await retrying;
+
+    const [first, second] = api.calls(SEND);
+    expect(second?.headers.get(IDEMPOTENCY_KEY_HEADER)).toBe(
+      first?.headers.get(IDEMPOTENCY_KEY_HEADER)
+    );
+    expect(outbox()).toEqual([]);
+    expect(messageIds()).toEqual([messageId(1), messageId(2)]);
+  });
+
+  it('takes a new key, once, if the server says the key went with another message', async () => {
+    const api = mockApi();
+    api.on(SEND, request =>
+      api.calls(SEND).length === 1
+        ? problem(422, 'validation_failed', {
+            errors: [{field: IDEMPOTENCY_KEY_HEADER, message: 'Used for another message.'}]
+          })
+        : sent(2)(request)
+    );
+
+    await sendMessage(queryClient, id, 'Hi');
+
+    const [first, second] = api.calls(SEND);
+    expect(second?.headers.get(IDEMPOTENCY_KEY_HEADER)).not.toBe(
+      first?.headers.get(IDEMPOTENCY_KEY_HEADER)
+    );
+    expect(messageIds()).toEqual([messageId(1), messageId(2)]);
+  });
+
+  it('does nothing for a message that isn’t failed', async () => {
+    const api = mockApi({routes: {[SEND]: sent(2)}});
+    await retryMessage(queryClient, id, 'outbox:unknown');
+    expect(api.calls(SEND)).toEqual([]);
+  });
+});
