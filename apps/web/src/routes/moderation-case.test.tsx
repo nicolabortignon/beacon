@@ -253,7 +253,7 @@ describe('moderation case', () => {
 
   it('dismisses after asking, with a note, then shows the decision in place of the buttons', async () => {
     const {user, api} = renderCase(moderationCase(1));
-    await user.click(await screen.findByRole('button', {name: 'Dismiss'}));
+    await user.click(await screen.findByRole('button', {name: 'Dismiss…'}));
 
     const dialog = await screen.findByRole('alertdialog', {name: 'Dismiss this report?'});
     expect(dialog.textContent).toContain(
@@ -275,7 +275,7 @@ describe('moderation case', () => {
     expect(within(decision).getByRole('link', {name: owner.displayName})).toBeDefined();
     expect(decision.textContent).toContain('Not spam: a launch note.');
     expect(await screen.findByText('Report dismissed')).toBeDefined();
-    expect(within(main()).queryByRole('button', {name: 'Dismiss'})).toBeNull();
+    expect(within(main()).queryByRole('button', {name: 'Dismiss…'})).toBeNull();
     expect(within(main()).queryByRole('button', {name: 'Remove…'})).toBeNull();
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('heading', {name: 'Decision'}))
@@ -333,7 +333,7 @@ describe('moderation case', () => {
         return problem(409, 'case_resolved');
       }
     });
-    await user.click(await screen.findByRole('button', {name: 'Dismiss'}));
+    await user.click(await screen.findByRole('button', {name: 'Dismiss…'}));
     const dialog = await screen.findByRole('alertdialog', {name: 'Dismiss this report?'});
     await user.click(within(dialog).getByRole('button', {name: 'Dismiss'}));
 
@@ -341,7 +341,7 @@ describe('moderation case', () => {
     const decision = await screen.findByRole('region', {name: 'Decision'});
     expect(decision.textContent).toContain('Removed');
     expect(decision.textContent).toContain('Handled');
-    expect(within(main()).queryByRole('button', {name: 'Dismiss'})).toBeNull();
+    expect(within(main()).queryByRole('button', {name: 'Dismiss…'})).toBeNull();
   });
 
   it('shows a resolved case with its decision and no actions', async () => {

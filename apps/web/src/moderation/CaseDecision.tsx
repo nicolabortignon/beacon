@@ -14,7 +14,7 @@ const paragraph = style({margin: 0});
 export const NOTE_DESCRIPTION = 'Moderators and admins can read this note, in the audit log too.';
 
 /**
- * An open case's decisions: "Dismiss" and "Remove…", each asking first in an S2 `AlertDialog`
+ * An open case's decisions: "Dismiss…" and "Remove…", each asking first in an S2 `AlertDialog`
  * (removing is destructive) with an optional note. What happens next (the decided case, a toast,
  * a decision someone else made first) is `useResolveCase`'s.
  */
@@ -29,7 +29,7 @@ export function CaseDecision({moderationCase}: {moderationCase: ModerationCase})
         isPending={dismiss.isPending}
         isDisabled={remove.isPending}
         onPress={() => setAsking('dismiss')}>
-        Dismiss
+        Dismiss…
       </Button>
       <Button
         variant="secondary"
