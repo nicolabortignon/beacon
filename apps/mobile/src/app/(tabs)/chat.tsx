@@ -1,7 +1,7 @@
 import { ActionButton, Button, ConversationListItem, ProgressCircle, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
-import { useCallback, useMemo, type ReactElement } from 'react';
-import { FlatList, View } from 'react-native';
+import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
+import { FlatList, View, type ListViewToken } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Icon } from '@/components/Icon';
@@ -9,6 +9,7 @@ import { usePhotoSource } from '@/components/PersonAvatar';
 import { Screen } from '@/components/Screen';
 import { isListLoaded } from '@/lib/chat/conversations';
 import { conversationRow, type ConversationRow } from '@/lib/chat/model';
+import { useActivePeople, usePresenceWatch } from '@/lib/chat/useChatPresence';
 import { useConversations } from '@/lib/chat/useConversations';
 import { useApi, useSession } from '@/lib/session';
 import { useNow } from '@/lib/useNow';
@@ -17,8 +18,17 @@ import { useNow } from '@/lib/useNow';
  * The reader's conversations, latest activity first, a page at a time: pull to refresh, more at the
  * end of the list. Each row shows who it's with, the last message, when, and how many are unread;
  * the realtime stream moves rows to the top as messages arrive. "New chat" starts a one-to-one or a
- * group.
+ * group. A one-to-one whose other person is active in Beacon shows a dot on their avatar, and says
+ * "active now" to screen readers (Betelgeuse): the people in the rows on screen are watched.
  */
+/** A row counts as on screen once a little of it shows, so its dot is ready as it scrolls in. */
+const VIEWABILITY = { itemVisiblePercentThreshold: 10 };
+
+/** A one-to-one row's other person, whose presence its avatar shows; none for a group. */
+function directPerson(row: ConversationRow): string[] {
+  return row.memberCount === undefined && row.avatarId !== undefined ? [row.avatarId] : [];
+}
+
 export default function ChatScreen() {
   const api = useApi();
   const { user } = useSession();
@@ -29,6 +39,14 @@ export default function ChatScreen() {
   const myId = user?.id ?? null;
   const photoSource = usePhotoSource();
   const rows = useMemo(() => state.items.map((conversation) => conversationRow(conversation, myId, photoSource)), [state.items, myId, photoSource]);
+
+  // Presence (Betelgeuse): the other people of the one-to-ones on screen, top first.
+  const [visible, setVisible] = useState<readonly string[]>([]);
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
+    setVisible(viewableItems.flatMap(({ item }) => directPerson(item as ConversationRow)));
+  }).current;
+  usePresenceWatch('chat-list', visible);
+  const active = useActivePeople();
 
   const open = useCallback((id: string) => router.push({ pathname: '/chat/[id]', params: { id } }), [router]);
   const startNew = useCallback(() => router.push('/chat/new'), [router]);
@@ -75,9 +93,11 @@ export default function ChatScreen() {
     >
       <FlatList<ConversationRow>
         data={rows}
-        extraData={now}
+        extraData={[now, active]}
         keyExtractor={(row) => row.id}
-        renderItem={({ item }) => <ConversationListItem {...item} now={now} onPress={open} />}
+        renderItem={({ item }) => <ConversationListItem {...item} isActive={directPerson(item).some((userId) => active.has(userId))} now={now} onPress={open} />}
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={VIEWABILITY}
         ListEmptyComponent={empty}
         ListFooterComponent={footer}
         onEndReached={loadMore}

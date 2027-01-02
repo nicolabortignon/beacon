@@ -49,11 +49,13 @@ export interface PersonAvatarProps {
   person: AvatarPerson;
   /** Diameter in points: the kit's sizes (44 in list rows, 88 on a profile). */
   size?: number;
+  /** They're active in Beacon now (Betelgeuse): the kit's dot. Say it in words beside it too. */
+  isActive?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
 /** A person's photo over their initials, hidden from screen readers: their name is always beside it. */
-export function PersonAvatar({ person, size = 40, style }: PersonAvatarProps) {
+export function PersonAvatar({ person, size = 40, isActive, style }: PersonAvatarProps) {
   const photoSource = usePhotoSource();
-  return <Avatar name={person.displayName} id={person.id} photo={photoSource(person.photo, size)} size={size} style={style} />;
+  return <Avatar name={person.displayName} id={person.id} photo={photoSource(person.photo, size)} size={size} isActive={isActive} style={style} />;
 }

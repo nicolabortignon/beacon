@@ -4,12 +4,13 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvide
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, type ReactElement, type ReactNode } from 'react';
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheetHost } from '@/components/ActionSheetHost';
 import { ReportSheetHost } from '@/components/moderation/ReportSheet';
 import { usePushedScreenOptions } from '@/components/navigation';
 import { LiveUpdates } from '@/lib/live/LiveUpdates';
+import { userActivity } from '@/lib/live/presenceActivity';
 import { SessionProvider, useSession } from '@/lib/session';
 import { statusBarStyleFor } from '@/lib/themePreference';
 import { ThemePreferenceProvider, useThemePreference } from '@/lib/useThemePreference';
@@ -21,20 +22,26 @@ SplashScreen.preventAutoHideAsync().catch(() => {
 
 const SYSTEM_FONTS: FontFamilies = {};
 
+/** Any touch, anywhere, is input: presence (Betelgeuse) stays "in use" until 5 minutes without one. */
+const noteInput = () => userActivity.note();
+
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(fontSources);
   // If a font file fails to load, carry on with system fonts rather than blocking the app.
   const fonts = fontError === null ? bundledFamilies : SYSTEM_FONTS;
   return (
     <SafeAreaProvider>
-      <SessionProvider>
-        {/* The realtime stream, while signed in: screens below take others' changes as they happen. */}
-        <LiveUpdates>
-          <ThemePreferenceProvider>
-            <ThemedRoot fonts={fonts} fontsSettled={fontsLoaded || fontError !== null} />
-          </ThemePreferenceProvider>
-        </LiveUpdates>
-      </SessionProvider>
+      {/* Notes touches on their way down, whatever takes them; it draws nothing and takes none. */}
+      <View style={{ flex: 1 }} onTouchStartCapture={noteInput}>
+        <SessionProvider>
+          {/* The realtime stream, while signed in: screens below take others' changes as they happen. */}
+          <LiveUpdates>
+            <ThemePreferenceProvider>
+              <ThemedRoot fonts={fonts} fontsSettled={fontsLoaded || fontError !== null} />
+            </ThemePreferenceProvider>
+          </LiveUpdates>
+        </SessionProvider>
+      </View>
     </SafeAreaProvider>
   );
 }
