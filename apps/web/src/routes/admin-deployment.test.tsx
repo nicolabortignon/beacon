@@ -6,6 +6,7 @@ import {deploymentStats, unreadableStats} from '../test/deploymentFixtures';
 import {admin, member, owner} from '../test/fixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const STATS = 'GET /api/v1/admin/deployment';
 
@@ -118,6 +119,20 @@ describe('admin: current deployment', () => {
 
     await user.click(screen.getByRole('radio', {name: '24 hours'}));
     await waitFor(() => expect(router.state.location.search).toEqual({}));
+  });
+
+  it('offers the ranges in a picker where they don’t fit side by side', async () => {
+    setScreenWidth(390);
+    const {user, api} = renderPage();
+    await page();
+
+    expect(screen.queryByRole('radio', {name: '7 days'})).toBeNull();
+    await user.click(screen.getByRole('button', {name: /Range/}));
+    await user.click(await screen.findByRole('option', {name: '90 days'}));
+
+    await waitFor(() =>
+      expect(api.calls(STATS).at(-1)?.url.searchParams.get('range')).toBe('90d')
+    );
   });
 
   it('opens at the range its address names', async () => {

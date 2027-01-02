@@ -15,6 +15,8 @@ import {
   InlineAlert,
   LabeledValue,
   Meter,
+  Picker,
+  PickerItem,
   ProgressCircle,
   Row,
   SegmentedControl,
@@ -46,6 +48,10 @@ import {
 import {errorMessage} from '../lib/errors';
 import {formatDateTime} from '../lib/format';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
+import {useMediaQuery} from '../ui/useMediaQuery';
+
+/** Where the five ranges fit side by side; narrower screens choose from a picker. */
+const RANGES_FIT = '(min-width: 640px)';
 
 // Values: Geist Mono at a fixed 12px, Beacon's type for values.
 const value = style({...metaFont(), color: 'body'});
@@ -349,6 +355,7 @@ function OverTime({
   onRangeChange: (key: unknown) => void;
 }) {
   const [view, setView] = useState<View>('charts');
+  const rangesFit = useMediaQuery(RANGES_FIT, true);
   const {series} = stats;
   return (
     <PageSection
@@ -359,13 +366,26 @@ function OverTime({
           : 'Measured every minute and kept as hourly averages; these end at the last full hour.'
       }>
       <div className={controls}>
-        <SegmentedControl aria-label="Range" selectedKey={range} onSelectionChange={onRangeChange}>
-          {DEPLOYMENT_RANGES.map(option => (
-            <SegmentedControlItem key={option} id={option}>
-              {RANGE_LABELS[option]}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
+        {rangesFit ? (
+          <SegmentedControl
+            aria-label="Range"
+            selectedKey={range}
+            onSelectionChange={onRangeChange}>
+            {DEPLOYMENT_RANGES.map(option => (
+              <SegmentedControlItem key={option} id={option}>
+                {RANGE_LABELS[option]}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        ) : (
+          <Picker label="Range" selectedKey={range} onSelectionChange={onRangeChange}>
+            {DEPLOYMENT_RANGES.map(option => (
+              <PickerItem key={option} id={option}>
+                {RANGE_LABELS[option]}
+              </PickerItem>
+            ))}
+          </Picker>
+        )}
         <SegmentedControl
           aria-label="Show as"
           selectedKey={view}
