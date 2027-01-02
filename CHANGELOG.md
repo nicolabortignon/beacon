@@ -14,6 +14,13 @@ Filter the People directory by department and by location, on the web and in the
 - A profile's department and location open the directory filtered by them.
 - Choosing a department keeps the departments on offer while its locations load, and the other way round; in the mobile app, a filter says "Loading choices…" meanwhile. If the choices can't be loaded, both filters still work, offering everyone and the value in use, beside Try again. On the web, a search that finds nobody within the filters says so ("No one in Engines matches “zzz”"), and a filter typed into the address is spelt as its picker spells it.
 
+### Fixed
+- In a window 320px wide, a long organisation name beside its logo no longer makes the web app scroll sideways or cuts off the tab bar's Me. The name is cut short, and its full text stays in a tooltip and for screen readers.
+- The People list on narrower screens shows each person's photo, or their initials, as the cards do.
+- The People directory loads 24 people at a time, so its card grid no longer leaves a lone card on the last row.
+- The People cards no longer leave a blank space under them that shrinks as you scroll, moving "Show more people" and the footer. Tab now moves from card to card.
+- On Groups, the descriptions in a row of cards line up, whether or not a card shows your role.
+
 ## [0.0.68] - 2027-01-02
 
 People can change their password, owners and admins can give someone who forgot theirs a link to set a new one, and a session no longer lasts forever (Hadar, passwords).
