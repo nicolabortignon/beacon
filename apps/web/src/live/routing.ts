@@ -7,7 +7,8 @@ import {
   type Poll,
   type Post,
   REACTION_TYPES,
-  type ReactionSummary
+  type ReactionSummary,
+  type UserSummary
 } from '@beacon/core';
 import type {PollChangedData, RealtimeClient, ReactionCounts} from '@beacon/realtime';
 import type {Query, QueryClient, QueryFilters, QueryKey} from '@tanstack/react-query';
@@ -335,15 +336,20 @@ export function routeLiveEvents(
       );
     }),
 
-    client.on('reactions.changed', ({postId, commentId, counts, total}) => {
+    client.on('reactions.changed', ({postId, commentId, counts, total, recent}) => {
       const target: ReactionTarget =
         commentId === null ? {kind: 'post', id: postId} : {kind: 'comment', id: commentId};
-      // The reader's own change is on its way: its answer brings the counts. Once it has, they're
-      // checked against these, and brought up to date if they differ.
+      // The reader's own change is on its way: its answer brings the counts, and a post's faces.
+      // Once it has, they're checked against these, and brought up to date if they differ.
       const isChangingHere = checkAfterLocalChange(localChangeKeys.reaction(target), () => {
         if (commentId === null) {
           const post = findCachedPost(postId);
-          if (post && !hasCounts(post.reactions, counts, total)) refreshPost(postId);
+          if (
+            post &&
+            !(hasCounts(post.reactions, counts, total) && hasFaces(post.reactions, recent))
+          ) {
+            refreshPost(postId);
+          }
           return;
         }
         const comment = findCachedComment(queryClient, postId, commentId);
@@ -355,7 +361,7 @@ export function routeLiveEvents(
       if (commentId === null) {
         void patchPost(postId, post => ({
           ...post,
-          reactions: withCounts(post.reactions, counts, total)
+          reactions: withCounts(post.reactions, counts, total, recent)
         }));
         return;
       }
@@ -376,7 +382,17 @@ export function routeLiveEvents(
     }),
 
     client.on('seen.changed', ({postId, seenCount}) => {
-      void patchPost(postId, post => (post.seenCount === seenCount ? post : {...post, seenCount}));
+      const shown = findCachedPost(postId);
+      // The event carries the count alone: it reaches everyone who can read the post, most of
+      // whom may not see who. Readers who may (the author, the group's admins and moderators)
+      // show the last people to see it, so for them the post is fetched again once the count is
+      // in, spread as for an edit, once for a burst of views.
+      const refreshFaces = shown?.viewer.canSeeSeenBy === true && shown.seenCount !== seenCount;
+      void patchPost(postId, post =>
+        post.seenCount === seenCount ? post : {...post, seenCount}
+      ).then(() => {
+        if (refreshFaces && !isStopped) refreshPost(postId);
+      });
     }),
 
     client.on('membership.changed', ({groupId, role}) => {
@@ -448,15 +464,21 @@ export function routeLiveEvents(
   };
 }
 
-/** `summary` with these counts; anything else it holds (a post's faces) stays. */
+/**
+ * `summary` with these counts and, given a post's last reactors (`reactions.changed`'s `recent`),
+ * those faces; anything else it holds stays, a post's faces too when the event has none (a
+ * comment's, or an older server's).
+ */
 const withCounts = <S extends ReactionSummary>(
   summary: S,
   counts: ReactionCounts,
-  total: number
+  total: number,
+  recent?: UserSummary[] | null
 ): S => ({
   ...summary,
   counts: {...counts},
-  total
+  total,
+  ...(recent ? {recent: [...recent]} : {})
 });
 
 /** Whether `summary` has these counts. */
@@ -464,6 +486,19 @@ function hasCounts(summary: ReactionSummary, counts: ReactionCounts, total: numb
   return (
     summary.total === total && REACTION_TYPES.every(type => summary.counts[type] === counts[type])
   );
+}
+
+/**
+ * Whether a post's `summary` shows these last reactors, the same people in the same order; true
+ * when there are none to compare (an event from an older server).
+ */
+function hasFaces(
+  summary: ReactionSummary & {recent?: UserSummary[]},
+  recent: UserSummary[] | null | undefined
+): boolean {
+  if (!recent) return true;
+  const shown = summary.recent ?? [];
+  return shown.length === recent.length && shown.every((person, i) => person.id === recent[i]?.id);
 }
 
 /** A poll with the votes `poll.changed` says it has now, and the reader's own choices. */
