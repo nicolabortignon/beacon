@@ -39,8 +39,16 @@ export interface ConversationMessage {
   id: string;
   conversationId: string;
   author: UserSummary;
+  /** Beacon Markdown; `''` once the message is deleted. */
   body: string;
   createdAt: string;
+  /**
+   * When it was deleted, or `null`. A deleted message stays in its place as a tombstone, with its
+   * author and time: show that it was removed, never an empty bubble.
+   */
+  deletedAt: string | null;
+  /** A moderator removed it after someone reported it: "Removed by a moderator". */
+  removedByModerator: boolean;
 }
 
 /** A conversation's newest message, for the list. */

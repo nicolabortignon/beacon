@@ -50,6 +50,8 @@ export function messageFixture(
     author: summaryOf(member),
     body: `Message number ${n}`,
     createdAt: messageTime(n),
+    deletedAt: null,
+    removedByModerator: false,
     ...fields
   };
 }

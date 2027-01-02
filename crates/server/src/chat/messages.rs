@@ -101,6 +101,8 @@ struct MessageRow {
     author_display_name: String,
     author_job_title: Option<String>,
     author_department: Option<String>,
+    deleted_at: Option<OffsetDateTime>,
+    removed_by_moderator: bool,
 }
 
 impl MessageRow {
@@ -116,17 +118,21 @@ impl MessageRow {
             },
             body: self.body,
             created_at: self.created_at,
+            deleted_at: self.deleted_at,
+            removed_by_moderator: self.removed_by_moderator,
         }
     }
 }
 
 /// Selects [`MessageRow`]s, followed by a `where` clause, as a literal for `concat!`. `msg` is
-/// the message and `a` its author.
+/// the message and `a` its author. A deleted message's body is never read out: it's a tombstone.
 macro_rules! select_messages {
     () => {
-        "select msg.id, msg.conversation_id, msg.seq, msg.body, msg.created_at, msg.author_id, \
+        "select msg.id, msg.conversation_id, msg.seq, \
+                case when msg.deleted_at is null then msg.body else '' end as body, \
+                msg.created_at, msg.author_id, \
                 a.display_name as author_display_name, a.job_title as author_job_title, \
-                a.department as author_department \
+                a.department as author_department, msg.deleted_at, msg.removed_by_moderator \
          from chat_messages msg join users a on a.id = msg.author_id "
     };
 }
@@ -209,6 +215,9 @@ async fn sent_with<'e>(
     .await?;
     Ok(match earlier {
         None => Earlier::Nothing,
+        // Deleted since: its body can't be compared, and sending again would bring back what a
+        // moderator removed, so the retry gets the tombstone.
+        Some(row) if row.deleted_at.is_some() => Earlier::Same(Box::new(row.into_message())),
         Some(row) if row.body == posts::normalise_body(body) => {
             Earlier::Same(Box::new(row.into_message()))
         }
@@ -414,6 +423,34 @@ pub(crate) async fn send(
     tx.commit().await?;
     state.realtime().wake();
     Ok((StatusCode::CREATED, Json(message)).into_response())
+}
+
+/// Removes message `id` of `conversation` for everyone, as the moderator `by` (Eltanin): it stays
+/// in its place as a tombstone (its body kept but never served), and the members whose history
+/// includes it hear `message.updated` with the tombstone. Call it holding the message's row.
+pub(crate) async fn remove_by_moderator(
+    conn: &mut PgConnection,
+    id: Uuid,
+    conversation: Uuid,
+    by: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update chat_messages \
+         set deleted_at = now(), deleted_by = $2, removed_by_moderator = true \
+         where id = $1 and deleted_at is null",
+    )
+    .bind(id)
+    .bind(by)
+    .execute(&mut *conn)
+    .await?;
+    realtime::emit(
+        conn,
+        [(
+            Scope::Conversation(conversation),
+            Change::MessageUpdated { message_id: id },
+        )],
+    )
+    .await
 }
 
 /// Message `id`, as it is now.

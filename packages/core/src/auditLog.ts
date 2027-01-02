@@ -36,7 +36,10 @@ export type AuditAction =
   | 'sample_data.removed'
   | 'announcement.published'
   | 'announcement.ended'
-  | 'announcement.unpublished';
+  | 'announcement.unpublished'
+  | 'moderation.removed'
+  | 'moderation.dismissed'
+  | 'moderation.message_viewed';
 
 /** Every action, in the server's order (auditLog.contract.ts checks none is missing). */
 export const AUDIT_ACTIONS = [
@@ -65,7 +68,10 @@ export const AUDIT_ACTIONS = [
   'sample_data.removed',
   'announcement.published',
   'announcement.ended',
-  'announcement.unpublished'
+  'announcement.unpublished',
+  'moderation.removed',
+  'moderation.dismissed',
+  'moderation.message_viewed'
 ] as const satisfies readonly AuditAction[];
 
 /** The kind of thing an entry is about. `instance` is the organisation itself. */
@@ -77,7 +83,8 @@ export type AuditTargetType =
   | 'group'
   | 'post'
   | 'comment'
-  | 'announcement';
+  | 'announcement'
+  | 'moderation_case';
 
 /** Facts about a change, as recorded, which differ by action. Shown as text, never as HTML. */
 export interface AuditDetails {

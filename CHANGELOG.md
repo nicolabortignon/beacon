@@ -9,9 +9,16 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 Chat in the mobile app: your conversations in the Chat tab, live, with unread counts.
 
+Reporting and moderation arrive on the server (Eltanin, part 1 of 2): people can report posts, comments and chat messages, and moderators can review and act on the reports, ready for the web and mobile apps.
+
 ### Added
 - Chat in the mobile app: the Chat tab lists your one-to-one and group conversations, latest first, with how many messages are unread in each ("99+" from 100) and a badge on the tab counting the conversations with unread messages. A conversation opens at its first unread message, under an "Unread messages" line; new messages arrive as they're sent (and screen readers hear them), older ones load as you scroll up, and messages render Beacon Markdown, links, mentions and hashtags included. Reading a conversation marks it read, at most once a second. Messages you send show at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" with "Try again", and is never sent twice, even if the first try did arrive. Start a one-to-one with "Message" on a colleague's profile, or a one-to-one or group (with a name, if you like) from "New chat"; see a group's people and leave it. A one-to-one with someone whose account is deactivated says why you can't write to it.
 - The mobile app's building blocks for this: list rows you can select, with a checkbox (Spectrum 2's list view with multiple selection), and removable tags.
+- Reporting on the server (not yet in the apps): anyone can report a post, a comment or a chat message they can see and didn't write, choosing a reason (spam; harassment or bullying; hate; violence or threats; misinformation; something else) and adding a note of up to 500 characters if they like. What they reported is kept as it was at that moment, whatever its author does next, and a report made after an edit keeps the new version too. Reporting the same thing again while your report is open gives you back the report you made. Each person can make 20 new reports an hour.
+- The moderation queue on the server: reports about the same thing gather in one case. Organisation owners and admins see every case, and a group's admins and moderators see the cases about posts and comments in their group; nobody sees a case about something they wrote, and the person who wrote it never learns who reported it. Cases about chat messages go to owners and admins only, who see that one message, with its author and the kind of conversation, and nothing else of the conversation; every time one is opened, it's recorded in the audit log. In a secret group they aren't in, owners and admins see that it's a secret group but not which. Open cases come oldest first, with how many reports each has and for which reasons, and each case says what became of the content since (edited, deleted, removed).
+- Moderators can dismiss a case (no action) or remove the content for everyone, with an optional note, at most 60 decisions a minute. Removing works like deleting: a post or comment disappears from every feed, list and search, a removed post's address says "A moderator removed this post", and a removed chat message stays in its place as a tombstone. Each decision is recorded in the audit log under "Moderation", and a case can't be decided twice.
+- A new realtime event, `message.updated`, sends a chat message to the people in its conversation when it changes: for now, when a moderator removes it. Removed posts and comments send `post.deleted` and `comment.deleted`, as deletions do.
+- `@beacon/core` has the reporting and moderation types, the reasons in words (with a line under each, ready for a radio group), where to send a report, whether to offer reporting, and the note rules.
 
 ## [0.0.32] - 2027-01-02
 
@@ -35,7 +42,6 @@ Fixes from a visual check of the web app at every screen width, in light and dar
 - Why you can't write in a chat uses curly apostrophes, like the rest of Beacon.
 - The preview text in announcement banners is easier to read. Headings, paragraphs, list items and separate lines no longer run together: a dot ("·") now sits between them, unless punctuation such as a full stop or a colon already ends the line. A heading at the top of the post that repeats the announcement's title no longer shows again right under it.
 - The navigation on your settings pages now lines up with the page below it on phones and tablets, where it used to sit further out than the page's own edge.
-
 
 ## [0.0.31] - 2027-01-01
 

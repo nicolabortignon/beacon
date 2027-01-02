@@ -413,6 +413,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/comments/{id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a comment
+         * @description Reports a comment or reply to its moderators, as posts are reported: for anyone who can read
+         *     it but didn't write it, while it and its thread show.
+         */
+        post: operations["reportComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/conversations": {
         parameters: {
             query?: never;
@@ -582,6 +603,28 @@ export interface paths {
          *     person.
          */
         post: operations["sendMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}/messages/{messageId}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a chat message
+         * @description Reports one message to the organisation's owners and admins, who then see that message (its
+         *     author, the conversation's kind and when it was sent) and nothing else of the conversation.
+         *     For members whose history includes it, but not its author.
+         */
+        post: operations["reportMessage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1332,6 +1375,121 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/moderation/cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Moderation cases
+         * @description The cases the caller moderates: reports gathered by the post, comment or chat message they're
+         *     about. Open cases come oldest first, so nothing waits forever; resolved ones most recently
+         *     decided first. Owners and admins see every case, a group's admins and moderators its posts'
+         *     and comments'; nobody sees a case about what they wrote. A chat message's case lists no
+         *     author or excerpt: open it to see the message (which is audited).
+         */
+        get: operations["listModerationCases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/moderation/cases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A moderation case
+         * @description A case in full: what was reported, as it was (a snapshot each time it was reported after an
+         *     edit), the reports and who made them, and what became of the item. For those who moderate
+         *     it; `not_found` for everyone else. Opening a chat message's case is audited every time.
+         */
+        get: operations["getModerationCase"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/moderation/cases/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss a case
+         * @description Decides that a case's reports need no action: the content stays, and the case is resolved
+         *     with who decided, when and the note. For the case's moderators; audited. A case decided
+         *     already is `case_resolved`. Deciding shares one limit: 60 decisions a minute per moderator.
+         */
+        post: operations["dismissModerationCase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/moderation/cases/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove reported content
+         * @description Removes a case's post, comment or chat message for everyone and resolves the case. It's a
+         *     soft delete marked as a moderator's: posts and comments leave every feed, list, count and
+         *     search (the post's address answers `410 content_removed`), a live announcement of the post
+         *     ends, and a chat message stays in its place as a tombstone ("Removed by a moderator").
+         *     Realtime: `post.deleted`, `comment.deleted` or `message.updated`. Content already deleted or
+         *     gone is left as it is, and the case still resolves as removed. For the case's moderators;
+         *     audited. A case decided already is `case_resolved`.
+         */
+        post: operations["removeModerationCaseContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/moderation/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Moderation overview
+         * @description Which cases the caller moderates (`organisation`, `groups` or `none`) and how many are open,
+         *     up to 100 ("99+"): for a badge, and for deciding whether to offer the queue at all.
+         */
+        get: operations["getModerationOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org-chart": {
         parameters: {
             query?: never;
@@ -1429,7 +1587,8 @@ export interface paths {
         /**
          * A post
          * @description A post the caller may read: any in open groups, and in closed and secret groups they're a
-         *     member of.
+         *     member of. One a moderator removed answers `410 content_removed` to those who could read it,
+         *     so they can show that it was removed; to everyone else it's `not_found`, as a deleted post is.
          */
         get: operations["getPost"];
         put?: never;
@@ -1680,6 +1839,29 @@ export interface paths {
         get: operations["listPostReactions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a post
+         * @description Reports a post to its moderators: the organisation's owners and admins, and the group's admins
+         *     and moderators. For anyone who can read it but didn't write it. What it says now is kept
+         *     with the report, whatever happens to it next. Reporting it again while the report is open
+         *     answers `200` with that report, unchanged. At most 20 new reports an hour per person.
+         */
+        post: operations["reportPost"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2120,7 +2302,7 @@ export interface components {
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "saved_limit";
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended" | "saved_limit" | "content_removed" | "case_resolved";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */
@@ -2192,7 +2374,7 @@ export interface components {
          * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
          * @enum {string}
          */
-        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished";
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished" | "moderation.removed" | "moderation.dismissed" | "moderation.message_viewed";
         /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
         AuditDetails: {
             [key: string]: unknown;
@@ -2233,10 +2415,10 @@ export interface components {
             nextCursor: string | null;
         };
         /**
-         * @description The kind of thing an entry is about. `instance` is the organisation itself (setup and sample data).
+         * @description The kind of thing an entry is about. `instance` is the organisation itself (setup and sample data); `moderation_case` is the reports about one post, comment or chat message.
          * @enum {string}
          */
-        AuditTargetType: "instance" | "invite" | "session" | "user" | "group" | "post" | "comment" | "announcement";
+        AuditTargetType: "instance" | "invite" | "session" | "user" | "group" | "post" | "comment" | "announcement" | "moderation_case";
         /**
          * @description Signed in: the account and, for mobile clients, the session token. Web clients get an
          *     HttpOnly `beacon_session` cookie instead.
@@ -2246,6 +2428,40 @@ export interface components {
             token?: string;
             user: components["schemas"]["User"];
         };
+        /**
+         * @description What a moderator decided.
+         * @enum {string}
+         */
+        CaseOutcome: "removed" | "dismissed";
+        /** @description One report in a case. */
+        CaseReport: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            note: string | null;
+            reason: components["schemas"]["ReportReason"];
+            reporter: components["schemas"]["UserSummary"];
+            /**
+             * Format: uuid
+             * @description The snapshot of what they reported.
+             */
+            snapshotId: string;
+        };
+        /** @description A moderator's decision. */
+        CaseResolution: {
+            /** @description The moderator's note, or `null`. */
+            note: string | null;
+            outcome: components["schemas"]["CaseOutcome"];
+            /** Format: date-time */
+            resolvedAt: string;
+            resolvedBy: components["schemas"]["UserSummary"];
+        };
+        /**
+         * @description Whether a case waits for a decision.
+         * @enum {string}
+         */
+        CaseStatus: "open" | "resolved";
         /** @description Change someone's role in a group conversation. */
         ChangeConversationRoleRequest: {
             role: components["schemas"]["ChatRole"];
@@ -2369,6 +2585,32 @@ export interface components {
              */
             total: number;
         };
+        /** @description What was reported, as it was when it was reported. */
+        ContentSnapshot: {
+            /** @description Its attachments then, in display order: what they were, never the files. */
+            attachments: components["schemas"]["ReportedAttachment"][];
+            /**
+             * @description Beacon Markdown source, as it was. Parse it with `parseBeaconMarkdown`; never render it
+             *     as HTML.
+             */
+            body: string;
+            /**
+             * Format: date-time
+             * @description When the content was written.
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When the content had last been edited, or `null`.
+             */
+            editedAt: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description A poll's options, in order; `null` when it had no poll. */
+            pollOptions: string[] | null;
+            /** Format: date-time */
+            takenAt: string;
+        };
         /** @description A conversation the caller is in. */
         Conversation: {
             /** Format: date-time */
@@ -2444,6 +2686,7 @@ export interface components {
             author: components["schemas"]["UserSummary"];
             /**
              * @description Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.
+             *     Empty once the message is deleted.
              * @example Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?
              */
             body: string;
@@ -2451,8 +2694,16 @@ export interface components {
             conversationId: string;
             /** Format: date-time */
             createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it was deleted, or `null`. A deleted message stays in its place as a tombstone: its
+             *     author and time, with `body` empty.
+             */
+            deletedAt: string | null;
             /** Format: uuid */
             id: string;
+            /** @description A moderator removed it (after someone reported it): show "Removed by a moderator". */
+            removedByModerator: boolean;
         };
         /** @description The last message of a conversation, for the list. */
         ConversationMessagePreview: {
@@ -2579,6 +2830,16 @@ export interface components {
              */
             linkPreview?: boolean;
             poll?: components["schemas"]["PollInput"] | null;
+        };
+        /** @description Report something to its moderators. */
+        CreateReportRequest: {
+            /**
+             * @description What moderators should know: at most 500 characters after trimming, plain text (line
+             *     breaks allowed). Left out, `null` or blank: no note.
+             * @example It links to a site asking for passwords.
+             */
+            note?: string | null;
+            reason: components["schemas"]["ReportReason"];
         };
         /** @description `resync` and `heartbeat` carry no data. */
         EmptyData: Record<string, never>;
@@ -2904,6 +3165,35 @@ export interface components {
         LinkPreviewResponse: {
             preview: components["schemas"]["LinkPreview"] | null;
         };
+        /** @description A case's item as it is now. */
+        LiveContent: {
+            /**
+             * Format: uuid
+             * @description The comment, only when the caller could open it anyway.
+             */
+            commentId: string | null;
+            /**
+             * Format: uuid
+             * @description For a reply the caller could open, its thread's top-level comment.
+             */
+            commentParentId: string | null;
+            /**
+             * Format: date-time
+             * @description When it was last edited, while it shows; otherwise `null`.
+             */
+            editedAt: string | null;
+            /**
+             * Format: uuid
+             * @description The post (or the comment's post), only when the caller could open it anyway.
+             */
+            postId: string | null;
+            state: components["schemas"]["LiveState"];
+        };
+        /**
+         * @description What became of a case's item.
+         * @enum {string}
+         */
+        LiveState: "visible" | "edited" | "deleted" | "removed" | "gone";
         /** @description Sign in with an email address and password. */
         LoginRequest: {
             client: components["schemas"]["ClientKind"];
@@ -2952,6 +3242,99 @@ export interface components {
             conversationId: string;
             message: components["schemas"]["ConversationMessage"];
         };
+        /** @description `message.updated`: the message as it is now, read when it's delivered. */
+        MessageUpdatedData: {
+            /** Format: uuid */
+            conversationId: string;
+            message: components["schemas"]["ConversationMessage"];
+        };
+        /** @description A case in full. */
+        ModerationCase: {
+            /** @description Who wrote the item. */
+            author: components["schemas"]["UserSummary"];
+            contentKind: components["schemas"]["ReportedContentKind"];
+            /**
+             * @description Plain text from the latest snapshot, at most 140 characters; `null` for chat messages
+             *     (see `snapshots`), and when there's no text.
+             */
+            excerpt: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            lastReportedAt: string;
+            live: components["schemas"]["LiveContent"];
+            /** Format: date-time */
+            openedAt: string;
+            place: components["schemas"]["ModerationPlace"];
+            /** @description The reasons given, the most given first. */
+            reasons: components["schemas"]["ReasonCount"][];
+            /** Format: int64 */
+            reportCount: number;
+            /** @description The reports, newest first, at most 200. */
+            reports: components["schemas"]["CaseReport"][];
+            resolution: components["schemas"]["CaseResolution"] | null;
+            /**
+             * @description What was reported, as it was, oldest first: a new one each time it was reported after
+             *     an edit.
+             */
+            snapshots: components["schemas"]["ContentSnapshot"][];
+            status: components["schemas"]["CaseStatus"];
+        };
+        /** @description A case as the queue lists it. */
+        ModerationCaseSummary: {
+            author: components["schemas"]["UserSummary"] | null;
+            contentKind: components["schemas"]["ReportedContentKind"];
+            /**
+             * @description Plain text from the latest snapshot, at most 140 characters, never Markdown or HTML;
+             *     `null` for chat messages, and when there's no text.
+             */
+            excerpt: string | null;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When the latest report came.
+             */
+            lastReportedAt: string;
+            /**
+             * Format: date-time
+             * @description When the first report came.
+             */
+            openedAt: string;
+            place: components["schemas"]["ModerationPlace"];
+            /** @description The reasons given, the most given first. */
+            reasons: components["schemas"]["ReasonCount"][];
+            /** Format: int64 */
+            reportCount: number;
+            resolution: components["schemas"]["CaseResolution"] | null;
+            status: components["schemas"]["CaseStatus"];
+        };
+        /** @description A page of cases. */
+        ModerationCasesPage: {
+            items: components["schemas"]["ModerationCaseSummary"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description How much waits for the caller, for a badge and for deciding whether to offer the queue. */
+        ModerationOverview: {
+            /**
+             * Format: int64
+             * @description Open cases the caller moderates, up to 100: 100 stands for "99+".
+             */
+            openCases: number;
+            scope: components["schemas"]["ModerationScope"];
+        };
+        /** @description Where a case's item is. */
+        ModerationPlace: {
+            conversationKind: components["schemas"]["ConversationKind"] | null;
+            group: components["schemas"]["GroupRef"] | null;
+            kind: components["schemas"]["PlaceKind"];
+        };
+        /**
+         * @description Which cases someone moderates.
+         * @enum {string}
+         */
+        ModerationScope: "organisation" | "groups" | "none";
         /** @description The server is running but can't serve requests yet. */
         NotReady: {
             /**
@@ -3079,6 +3462,11 @@ export interface components {
             /** @enum {string} */
             type: "person";
         };
+        /**
+         * @description What kind of place a case's item is in.
+         * @enum {string}
+         */
+        PlaceKind: "group" | "secret_group" | "conversation";
         /**
          * @description A post's poll; the post's body is the question. Results and voters are visible to everyone
          *     who can read the post.
@@ -3382,9 +3770,9 @@ export interface components {
         };
         /**
          * @description What a message says, by `type`, with its `data`. Events about a group's content reach
-         *     whoever can read that group's posts when the event is delivered; `message.created` and
-         *     `conversation.updated` reach whoever is in the conversation then (a message only those who
-         *     were there when it was sent); `membership.changed`, `announcement.acknowledged`,
+         *     whoever can read that group's posts when the event is delivered; `message.created`,
+         *     `message.updated` and `conversation.updated` reach whoever is in the conversation then (a
+         *     message only those who were there when it was sent); `membership.changed`, `announcement.acknowledged`,
          *     `notification.created` and `conversation.membership.changed` reach only the person they're
          *     about; `resync`, `ready` and `heartbeat` belong to the socket.
          */
@@ -3470,6 +3858,14 @@ export interface components {
             /** @enum {string} */
             type: "message.created";
         } | {
+            /**
+             * @description A chat message changed: here it is as it is now. So far, a moderator removed it, so it's
+             *     a tombstone (`removedByModerator`, `body` empty) to show in its place.
+             */
+            data: components["schemas"]["MessageUpdatedData"];
+            /** @enum {string} */
+            type: "message.updated";
+        } | {
             /** @description A group conversation was renamed, or its people or their roles changed: refetch it. */
             data: components["schemas"]["ConversationUpdatedData"];
             /** @enum {string} */
@@ -3512,12 +3908,69 @@ export interface components {
              */
             id: string;
         };
+        /** @description How many of a case's reports give a reason. */
+        ReasonCount: {
+            /** Format: int64 */
+            count: number;
+            reason: components["schemas"]["ReportReason"];
+        };
         /** @description A page of a comment's replies. */
         RepliesPage: {
             /** @description Oldest first. */
             items: components["schemas"]["Comment"][];
             /** @description Pass as `cursor` for the next page; `null` on the last page. */
             nextCursor: string | null;
+        };
+        /** @description One person's report, as they see it: nothing about the case or anyone else's reports. */
+        Report: {
+            contentKind: components["schemas"]["ReportedContentKind"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            note: string | null;
+            reason: components["schemas"]["ReportReason"];
+            /** @description `open` until a moderator decides. */
+            status: components["schemas"]["CaseStatus"];
+        };
+        /**
+         * @description Why someone reported something.
+         * @enum {string}
+         */
+        ReportReason: "spam" | "harassment" | "hate" | "violence" | "misinformation" | "other";
+        /** @description An attachment as it was reported: what it was, never the file. */
+        ReportedAttachment: {
+            /** @description The image's description; empty when there is none. */
+            altText: string;
+            /** @description The type the server sniffed. */
+            contentType: string;
+            /** Format: int32 */
+            height: number | null;
+            kind: components["schemas"]["AttachmentKind"];
+            /** @description The cleaned file name. */
+            name: string;
+            /**
+             * Format: int64
+             * @description Bytes.
+             */
+            size: number;
+            /** Format: int32 */
+            width: number | null;
+        };
+        /**
+         * @description What kind of thing was reported.
+         * @enum {string}
+         */
+        ReportedContentKind: "post" | "comment" | "message";
+        /** @description A moderator's decision. */
+        ResolveCaseRequest: {
+            /**
+             * @description Why, for the record: at most 500 characters after trimming, plain text (line breaks
+             *     allowed). Left out, `null` or blank: no note. Moderators and the audit log see it; the
+             *     reporters and the author don't.
+             * @example Advertising, not a post for the group.
+             */
+            note?: string | null;
         };
         /** @description How many sessions were signed out. */
         RevokeOthersResponse: {
@@ -5194,6 +5647,87 @@ export interface operations {
             };
         };
     };
+    reportComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The comment's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Already reported by the caller, and still open: that report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            /** @description Reported. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller wrote it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such comment the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `reason` or `note`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     listConversations: {
         parameters: {
             query?: {
@@ -5836,6 +6370,89 @@ export interface operations {
                 };
             };
             /** @description `validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    reportMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+                /** @description The message's ID. */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Already reported by the caller, and still open: that report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            /** @description Reported. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller wrote it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in, or no such message in their history. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `reason` or `note`. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7872,6 +8489,277 @@ export interface operations {
             };
         };
     };
+    listModerationCases: {
+        parameters: {
+            query?: {
+                /**
+                 * @description `open` (the default): waiting for a decision, oldest first; or `resolved`, most recently
+                 *     decided first.
+                 */
+                status?: components["schemas"]["CaseStatus"];
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of cases. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationCasesPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller moderates nothing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `status`, `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getModerationCase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The case. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationCase"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such case the caller moderates. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    dismissModerationCase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveCaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Dismissed: the case as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationCase"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such case the caller moderates. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `case_resolved`: already decided. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `note`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    removeModerationCaseContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveCaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Removed: the case as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationCase"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such case the caller moderates. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `case_resolved`: already decided. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `note`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getModerationOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's moderation overview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationOverview"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     getOrgChartTop: {
         parameters: {
             query?: {
@@ -8101,6 +8989,15 @@ export interface operations {
             };
             /** @description `not_found`: no such post, deleted, or in a secret group the caller isn't in. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `content_removed`: a moderator removed it. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9158,6 +10055,87 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad `type`, `limit` or `cursor`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    reportPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Already reported by the caller, and still open: that report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            /** @description Reported. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller wrote it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `reason` or `note`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
