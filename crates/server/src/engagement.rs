@@ -59,7 +59,7 @@ pub struct ReactionSummary {
 
 /// The most people a post's faces list, in `reactions.recent` and `recentlySeenBy`. The contract
 /// states it as their `maxItems` (a literal there, checked against this by the openapi_drift
-/// test), and clients read it from there (core's `RECENT_PEOPLE`, checked against the contract).
+/// test), and core's `RECENT_PEOPLE`, which clients cut to, is checked against the contract.
 pub const RECENT_PEOPLE: i64 = 3;
 
 /// A post's reactions: the counts, and the last people to react.
