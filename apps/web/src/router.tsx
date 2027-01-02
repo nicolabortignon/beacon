@@ -63,6 +63,10 @@ const pages = {
   ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  adminPeopleImport: lazyRouteComponent(
+    () => import('./routes/admin-people-import'),
+    'AdminPeopleImportPage'
+  ),
   adminSampleData: lazyRouteComponent(
     () => import('./routes/admin-sample-data'),
     'AdminSampleDataPage'
@@ -361,6 +365,13 @@ const adminPeopleRoute = createRoute({
   component: pages.adminPeople
 });
 
+/** Importing people from a CSV file: choose, preview, import, download the links. */
+const adminPeopleImportRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'people/import',
+  component: pages.adminPeopleImport
+});
+
 /** Company announcements, live and ended, each linking to its report. */
 const adminAnnouncementsRoute = createRoute({
   getParentRoute: () => adminRoute,
@@ -461,6 +472,7 @@ const routeTree = rootRoute.addChildren([
     adminRoute.addChildren([
       adminIndexRoute,
       adminPeopleRoute,
+      adminPeopleImportRoute,
       adminAnnouncementsRoute,
       adminAuditRoute,
       adminSampleDataRoute
