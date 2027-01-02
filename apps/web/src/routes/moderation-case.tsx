@@ -151,7 +151,7 @@ const LIVE_STATE_VARIANTS = {
  * is not found.
  */
 export function ModerationCasePage() {
-  const {caseId} = useParams({from: '/shell/moderation/$caseId'});
+  const {caseId} = useParams({from: '/shell/reports/moderation/$caseId'});
   const query = useModerationCase(caseId);
 
   // A case once loaded stays on screen even when fetching it again fails (after someone else

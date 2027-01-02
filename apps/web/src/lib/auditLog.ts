@@ -17,6 +17,7 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'user.role_changed': 'Changed someone’s role',
   'user.deactivated': 'Deactivated someone',
   'user.reactivated': 'Reactivated someone',
+  'user.photo_removed': 'Removed someone’s photo',
   'group.created': 'Created a group',
   'group.updated': 'Changed a group’s settings',
   'group.archived': 'Archived a group',

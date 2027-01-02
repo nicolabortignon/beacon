@@ -531,6 +531,8 @@ fn volatile(table: &str) -> &'static [&'static str] {
     match table {
         "sessions" => &["last_seen_at", "expires_at"],
         "groups" => &["last_post_at"],
+        // Running totals of every media row (Nunki): sample photos come and go with the rest.
+        "media_totals" => &["files", "bytes"],
         _ => &[],
     }
 }
@@ -2041,6 +2043,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "post_attachments (media_id) -> media, on delete no action",
         "deleted with their posts",
+    ),
+    (
+        "users (photo_media_id) -> media, on delete set null",
+        "sample people never have photos (they can't sign in), and media rows stay",
     ),
 ];
 

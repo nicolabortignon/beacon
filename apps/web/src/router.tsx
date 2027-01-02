@@ -87,6 +87,7 @@ const pages = {
     () => import('./routes/admin-deployment'),
     'AdminDeploymentPage'
   ),
+  reports: lazyRouteComponent(() => import('./routes/admin-people'), 'ReportsLayout'),
   moderation: lazyRouteComponent(() => import('./routes/moderation'), 'ModerationPage'),
   moderationCase: lazyRouteComponent(
     () => import('./routes/moderation-case'),
@@ -448,9 +449,19 @@ const adminReportsRoute = createRoute({
   }
 });
 
+/**
+ * The Reports pages (Eltanin), at their own addresses: inside Admin's tabs for owners and admins,
+ * on their own for group admins and moderators.
+ */
+const reportsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  id: 'reports',
+  component: pages.reports
+});
+
 /** The moderation queue (Eltanin): open or resolved cases, by what its address says. */
 const moderationRoute = createRoute({
-  getParentRoute: () => shellRoute,
+  getParentRoute: () => reportsRoute,
   path: 'moderation',
   validateSearch: moderationSearchFrom,
   component: pages.moderation
@@ -458,7 +469,7 @@ const moderationRoute = createRoute({
 
 /** One case. Loaded before the page shows, so its heading is there on arrival. */
 const moderationCaseRoute = createRoute({
-  getParentRoute: () => shellRoute,
+  getParentRoute: () => reportsRoute,
   path: 'moderation/$caseId',
   loader: ({context: {queryClient}, params: {caseId}}) =>
     queryClient.prefetchQuery(moderationCaseQuery(caseId)),
@@ -553,8 +564,7 @@ const routeTree = rootRoute.addChildren([
       adminReportsRoute,
       adminSampleDataRoute
     ]),
-    moderationRoute,
-    moderationCaseRoute,
+    reportsRoute.addChildren([moderationRoute, moderationCaseRoute]),
     changelogRoute,
     unknownPageRoute
   ]),

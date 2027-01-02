@@ -6,7 +6,7 @@ import { noReactionsFixture, postPlaceholders, postViewer } from '../test/fixtur
 const post = (groupId: string): Post => ({
   id: 'p-1',
   group: { id: groupId, name: 'Design', privacy: 'open' },
-  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null, photo: null },
   body: 'Hello',
   createdAt: '2026-12-31T09:00:00Z',
   editedAt: null,

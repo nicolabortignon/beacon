@@ -53,7 +53,7 @@ impl From<RequestRow> for JoinRequest {
 macro_rules! select_pending {
     () => {
         "select r.id as request_id, r.created_at, u.id, u.display_name, u.job_title, \
-                u.department \
+                u.department, u.photo_media_id \
          from group_join_requests r join users u on u.id = r.user_id \
          where r.status = 'pending' "
     };
@@ -131,6 +131,7 @@ pub(super) async fn lock_pending(
         (status = 204, description = "Cancelled."),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such group, or no pending request.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn cancel(
@@ -153,6 +154,8 @@ pub(crate) async fn cancel(
     if cancelled.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
+    // Only a request that was pending counts; refused, the cancellation rolls back.
+    super::limit_membership(&state, &auth)?;
     super::membership_changed(&mut tx, group.id, auth.user.id, None).await?;
     tx.commit().await?;
     state.realtime().wake();
@@ -222,6 +225,7 @@ pub(crate) async fn list(
         (status = 403, description = "`forbidden`: not a group admin or moderator.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such group or pending request.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: the person who asked is no longer active.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn approve(
@@ -250,6 +254,7 @@ pub(crate) async fn approve(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not a group admin or moderator.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such group or pending request.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn decline(
@@ -289,6 +294,7 @@ async fn decide(
             "The person who asked is no longer active.",
         ));
     }
+    super::limit_membership(state, &auth)?;
     if approve {
         // Adding them closes the request as approved.
         super::add_member(&mut tx, group.id, user, GroupRole::Member, auth.user.id).await?;

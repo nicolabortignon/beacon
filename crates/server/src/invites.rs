@@ -25,6 +25,7 @@ use crate::auth::session::{self, AuthResponse, AuthSession, ClientKind};
 use crate::auth::token::{self, Token, TokenHash};
 use crate::auth::{Secret, password};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
+use crate::photos::PersonPhoto;
 use crate::users::{self, CreateUserError, NewLocalUser, OrgRole, User, UserSummary, user_columns};
 use crate::{AppState, groups, people_admin, policy, required_groups, validate};
 
@@ -105,6 +106,7 @@ struct InviteRow {
     inviter_display_name: String,
     inviter_job_title: Option<String>,
     inviter_department: Option<String>,
+    inviter_photo: Option<PersonPhoto>,
 }
 
 impl From<InviteRow> for Invite {
@@ -118,6 +120,7 @@ impl From<InviteRow> for Invite {
                 display_name: row.inviter_display_name,
                 job_title: row.inviter_job_title,
                 department: row.inviter_department,
+                photo: row.inviter_photo,
             },
             created_at: row.created_at,
             expires_at: row.expires_at,
@@ -131,7 +134,7 @@ macro_rules! select_invites {
     () => {
         "select i.id, i.email::text as email, i.org_role, i.created_at, i.expires_at, \
                 b.id as inviter_id, b.display_name as inviter_display_name, \
-                b.job_title as inviter_job_title, b.department as inviter_department \
+                b.job_title as inviter_job_title, b.department as inviter_department, b.photo_media_id as inviter_photo \
          from invites i join users b on b.id = i.invited_by "
     };
 }
@@ -700,12 +703,20 @@ async fn usable_invite(db: &PgPool, hash: Option<TokenHash>) -> Result<OpenInvit
         (status = 200, description = "The invite can be accepted.", body = InvitePreview),
         (status = 404, description = "`invite_invalid`: unknown, used or revoked.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`invite_expired`.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn preview(
+    State(state): State<AppState>,
     Db(db): Db,
+    meta: RequestMeta,
     Path(token): Path<String>,
 ) -> Result<Json<InvitePreview>, ApiError> {
+    if let Some(ip) = meta.ip {
+        state
+            .rate_limiter()
+            .check(&[(Limit::InvitePreview, rate_limit::ip_key(ip))])?;
+    }
     let invite = usable_invite(&db, token::hash_token(&token)).await?;
     let org_name: Option<String> = sqlx::query_scalar("select name from instance")
         .fetch_one(&db)
@@ -759,9 +770,19 @@ pub(crate) async fn accept(
 
     let invite = usable_invite(&db, hash).await?;
     let display_name = validate::required_line(&request.display_name, validate::MAX_LINE);
-    let weak = password::check_rules(request.password.expose(), &invite.email)
-        .err()
-        .map(|message| FieldError::new("password", message));
+    let org_name: Option<String> = sqlx::query_scalar("select name from instance")
+        .fetch_one(&db)
+        .await?;
+    let weak = password::check_rules(
+        request.password.expose(),
+        &invite.email,
+        &[
+            &request.display_name,
+            org_name.as_deref().unwrap_or_default(),
+        ],
+    )
+    .err()
+    .map(|message| FieldError::new("password", message));
     let name_error = display_name
         .as_ref()
         .err()
