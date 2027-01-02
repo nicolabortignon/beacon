@@ -591,6 +591,56 @@ async fn group_admins_and_moderators_see_their_groups_post_and_comment_cases(db:
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn group_moderators_lose_its_cases_as_soon_as_they_lose_the_role(db: PgPool) {
+    let (app, _owner) = org(db).await;
+    let ana = app.person("Ana", "member").await;
+    let ben = app.person("Ben", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let dee = app.person("Dee", "member").await;
+    let design = app.group(&ben, "Design", "open").await;
+    app.make_member(&design, &cy, "moderator").await;
+    app.make_member(&design, &dee, "admin").await;
+    let eve = app.person("Eve", "member").await;
+    app.make_member(&design, &eve, "member").await;
+    let post = app.write(&eve, &design, "Reported").await;
+    reported(&app, report_post(&ana, &post, spam())).await;
+    let case = case_about(&app, &post).await;
+    for moderator in [&cy, &dee] {
+        assert_eq!(case_ids(&queue(&app, moderator, "").await), [case]);
+    }
+    let member_uri =
+        |who: &Person| common::groups::group_uri(&design, &format!("/members/{}", who.id));
+
+    let (status, body) = answer(
+        app.send(ben.patch(&member_uri(&cy), json!({"role": "member"})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = answer(app.send(ben.delete(&member_uri(&dee))).await).await;
+    assert!(status.is_success(), "{status}: {body}");
+
+    for former in [&cy, &dee] {
+        let (status, _) = code(app.send(former.get(CASES)).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "they moderate nothing now");
+        assert_eq!(
+            overview(&app, former).await,
+            json!({"scope": "none", "openCases": 0})
+        );
+        let (status, _) = code(app.send(former.get(&case_uri(case, ""))).await).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = code(app.send(dismiss(former, case, json!({}))).await).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "nor decide it");
+    }
+    assert_eq!(
+        case_ids(&queue(&app, &ben, "").await),
+        [case],
+        "still open for Ben"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn nobody_sees_cases_about_what_they_wrote(db: PgPool) {
     let (app, owner) = org(db).await;
     let admin = app.person("Ada", "admin").await;
@@ -913,6 +963,43 @@ async fn a_report_after_an_edit_keeps_a_new_snapshot_and_the_old_one_stays(db: P
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_case_keeps_at_most_20_snapshots_then_reports_share_the_latest(db: PgPool) {
+    let (app, _owner) = org(db).await;
+    let admin = app.person("Ada", "admin").await;
+    let ben = app.person("Ben", "member").await;
+    let group = app.group(&ben, "Design", "open").await;
+    let post = app.write(&ben, &group, "Version 0").await;
+    let edit = |body: String| ben.patch(&post_uri(&post, ""), json!({"body": body}));
+    for n in 0..21 {
+        if n > 0 {
+            let (status, edited) = answer(app.send(edit(format!("Version {n}"))).await).await;
+            assert_eq!(status, StatusCode::OK, "{edited}");
+        }
+        let reporter = app.person(&format!("Reporter {n}"), "member").await;
+        reported(&app, report_post(&reporter, &post, spam())).await;
+    }
+    let case = case_about(&app, &post).await;
+
+    let opened = app.read(&admin, &case_uri(case, "")).await;
+    let snapshots = opened["snapshots"].as_array().unwrap();
+    assert_eq!(snapshots.len(), 20);
+    assert_eq!(snapshots[0]["body"], "Version 0", "the first stays");
+    assert_eq!(snapshots[19]["body"], "Version 19");
+    let newest = &opened["reports"][0];
+    assert_eq!(newest["reporter"]["displayName"], "Reporter 20");
+    assert_eq!(
+        newest["snapshotId"], snapshots[19]["id"],
+        "the 21st version shares the latest snapshot"
+    );
+    assert_eq!(opened["reportCount"], 21);
+    assert_eq!(
+        opened["live"]["state"], "edited",
+        "moderators still see it changed since"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_case_says_when_its_item_was_deleted(db: PgPool) {
     let (app, owner) = org(db).await;
     let admin = app.person("Ada", "admin").await;
@@ -1183,6 +1270,66 @@ async fn removing_a_post_removes_it_for_everyone(db: PgPool) {
         StatusCode::NOT_FOUND,
         "removed content can't be reported"
     );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn removing_a_post_takes_it_out_of_search_and_ends_its_announcement(db: PgPool) {
+    let (app, owner) = org(db).await;
+    let admin = app.person("Ada", "admin").await;
+    let ana = app.person("Ana", "member").await;
+    let company = app.company_group(&owner).await;
+    let post = app
+        .write(&owner, &company, "Quarterly zanzibar results #zanzibar")
+        .await;
+    let (status, announcement) = answer(
+        app.send(
+            owner
+                .post("/api/v1/announcements")
+                .json(json!({"postId": post["id"], "title": "Results"})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{announcement}");
+    let found = |query: &'static str| {
+        let app = &app;
+        let ana = &ana;
+        async move {
+            let page = app
+                .read(ana, &format!("/api/v1/search?q={query}&type=posts"))
+                .await;
+            let items = page["items"].as_array().expect("items").clone();
+            items
+                .iter()
+                .map(|item| item["post"]["id"].clone())
+                .collect::<Vec<_>>()
+        }
+    };
+    let pending = || async {
+        let page = app.read(&ana, "/api/v1/announcements/pending").await;
+        common::groups::ids(&page["items"])
+    };
+    assert_eq!(found("zanzibar").await, [post["id"].clone()]);
+    assert_eq!(found("%23zanzibar").await, [post["id"].clone()]);
+    assert_eq!(pending().await.len(), 1);
+    reported(&app, report_post(&ana, &post, spam())).await;
+    let case = case_about(&app, &post).await;
+
+    decided(&app, remove(&admin, case, json!({}))).await;
+
+    assert!(found("zanzibar").await.is_empty(), "not found by its words");
+    assert!(found("%23zanzibar").await.is_empty(), "nor its hashtag");
+    assert!(pending().await.is_empty(), "its announcement ended");
+    let ended = app.audit("announcement.ended").await;
+    assert_eq!(ended.len(), 1);
+    assert_eq!(
+        ended[0].actor_user_id,
+        Some(admin.id),
+        "ended by the removal"
+    );
+    assert_eq!(ended[0].target_id, Some(id_of(&announcement)));
+    assert_eq!(ended[0].details["reason"], "post_deleted");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
