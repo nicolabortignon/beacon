@@ -11572,7 +11572,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed` on `uploadId`: not one of the caller's uploads that no post has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process.",
+            "description": "`validation_failed` on `uploadId`: not one of the caller's uploads that no post or chat message has, not an image (an SVG, say), smaller than 128 px on a side, so long and thin that its `large` variant (at most 1,600 px long, which the photo is made from) is under 128 px on its short side (a long side more than 12.5 times the short one), or an image the worker refused or couldn't process.",
             "content": {
               "application/problem+json": {
                 "schema": {

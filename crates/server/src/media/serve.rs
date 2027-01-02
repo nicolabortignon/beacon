@@ -213,8 +213,13 @@ pub(crate) async fn get(
 /// Everything else is `not_found`, even a post in a closed group the caller can see, and a photo
 /// once it's replaced or removed.
 async fn readable(auth: &AuthSession, row: &ServedRow) -> Result<(), ApiError> {
-    // A photo is never on a post, but if one were, the post would decide.
-    if row.is_photo && row.post_id.is_none() && row.media.detached_at.is_none() {
+    // A photo is never on a post or a chat message, but if one were, the post or the message
+    // would decide: an attachment is only ever served by its own rules.
+    if row.is_photo
+        && row.post_id.is_none()
+        && row.message_id.is_none()
+        && row.media.detached_at.is_none()
+    {
         return Ok(());
     }
     if row.message_id.is_some() {
