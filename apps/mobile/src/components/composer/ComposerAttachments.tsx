@@ -1,20 +1,22 @@
 // The composer's attachments: a row of tiles, one per photo or file, each with its progress, a
 // button to cancel or remove it, Retry when an upload failed and could work another time, and
 // "Add description" for images. What happens is read out: each failure as it happens, and when
-// everything has uploaded. A chat message's photos are kept in memory only, never in expo-image's
-// disk cache.
+// everything has uploaded. Removing one moves screen-reader focus to the next (or back to the
+// composer when none is left). A chat message's photos are kept in memory only, never in
+// expo-image's disk cache.
 
 import { MEDIA_LIMITS, type Attachment } from '@beacon/core';
 import { ActionButton, Button, MAX_CONTENT_WIDTH, ProgressCircle, Text, TextField, useTheme } from '@beacon/ui-native';
 import { Image } from 'expo-image';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MediaIcon } from '@/components/media/MediaIcon';
 import { useMediaSource } from '@/components/media/hooks';
 import { fileTypeFor, formatFileSize } from '@/lib/attachments/files';
-import { attachmentsStatus, cleanAltText, type AttachmentTarget, type DraftAttachment } from '@/lib/attachments/state';
+import { attachmentsStatus, cleanAltText, focusAfterRemoval, type AttachmentTarget, type DraftAttachment } from '@/lib/attachments/state';
 import type { ComposerAttachments as Attachments } from '@/lib/attachments/useComposerAttachments';
+import { focusForScreenReader } from '@/lib/feedback';
 import { composerTileCachePolicy, type ImageCachePolicy } from '@/lib/media/imageCache';
 import { imagePathFor } from '@/lib/media/urls';
 
@@ -60,13 +62,30 @@ export interface ComposerAttachmentsProps {
    * where the tiles' pictures are kept (a chat message's in memory only).
    */
   target?: AttachmentTarget;
+  /**
+   * The last one was removed: move screen-reader focus back to the composer (its text field). Keep
+   * this rendered while it's empty (it draws nothing), so it can tell.
+   */
+  onEmptied?: () => void;
 }
 
-export function ComposerAttachments({ attachments, disabled = false, target = 'post' }: ComposerAttachmentsProps) {
+export function ComposerAttachments({ attachments, disabled = false, target = 'post', onEmptied }: ComposerAttachmentsProps) {
   const theme = useTheme();
   const { spacing } = theme;
   const { items, summary, remove, retry, setAltText } = attachments;
   const [describing, setDescribing] = useState<string | null>(null);
+
+  // After one goes, screen-reader focus moves to the one in its place (or the one before), or back
+  // to the composer when none is left, rather than being lost with the tile.
+  const tiles = useRef(new Map<string, ComponentRef<typeof View>>());
+  const [refocusAt, setRefocusAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (refocusAt === null) return;
+    setRefocusAt(null);
+    const next = focusAfterRemoval(items, refocusAt);
+    if (next === null) onEmptied?.();
+    else focusForScreenReader(tiles.current.get(next));
+  }, [refocusAt, items, onEmptied]);
 
   // Read out each failure as it happens, and when the last upload has finished.
   const previous = useRef(new Map<string, DraftAttachment['status']>());
@@ -88,16 +107,21 @@ export function ComposerAttachments({ attachments, disabled = false, target = 'p
   return (
     <View style={{ gap: spacing[100] }}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: spacing[300], paddingTop: spacing[100] }}>
-        {items.map((item) => (
+        {items.map((item, index) => (
           <Tile
             key={item.key}
             item={item}
             name={itemName(items, item)}
             disabled={disabled}
             cachePolicy={cachePolicy}
+            tileRef={(node) => {
+              if (node === null) tiles.current.delete(item.key);
+              else tiles.current.set(item.key, node);
+            }}
             onRemove={() => {
               remove(item.key);
               announce(`${capitalise(itemName(items, item))} removed.`);
+              setRefocusAt(index);
             }}
             onRetry={() => retry(item.key)}
             onDescribe={() => setDescribing(item.key)}
@@ -138,12 +162,14 @@ interface TileProps {
   name: string;
   disabled: boolean;
   cachePolicy: ImageCachePolicy;
+  /** The tile's element for screen readers, to move focus to. */
+  tileRef: (node: ComponentRef<typeof View> | null) => void;
   onRemove: () => void;
   onRetry: () => void;
   onDescribe: () => void;
 }
 
-function Tile({ item, name, disabled, cachePolicy, onRemove, onRetry, onDescribe }: TileProps) {
+function Tile({ item, name, disabled, cachePolicy, tileRef, onRemove, onRetry, onDescribe }: TileProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const source = useTileSource(item);
@@ -157,6 +183,7 @@ function Tile({ item, name, disabled, cachePolicy, onRemove, onRetry, onDescribe
   return (
     <View style={{ width: TILE, gap: spacing[75] }}>
       <View
+        ref={tileRef}
         accessible
         accessibilityLabel={`${capitalise(name)}, ${nameOf(item)}, ${statusText(item)}${described ? `, described as ${item.altText.trim()}` : ''}`}
         style={{

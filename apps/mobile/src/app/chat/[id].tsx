@@ -13,8 +13,8 @@ import {
 } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, type ComponentRef, type ReactNode } from 'react';
+import { Alert, KeyboardAvoidingView, Platform, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { ChatAttachments } from '@/components/chat/ChatAttachments';
@@ -35,7 +35,7 @@ import { conversationsStore } from '@/lib/chat/conversations';
 import { conversationAvatar } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
 import { useConversation } from '@/lib/chat/useConversation';
-import { announce, showFailure } from '@/lib/feedback';
+import { announce, focusForScreenReader, showFailure } from '@/lib/feedback';
 import { showsImages, useChatImageMemory } from '@/lib/media/chatImageMemory';
 import { apiErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
@@ -93,6 +93,9 @@ export default function ConversationScreen() {
 
   // Photos and files for the next message, uploaded as they're picked, as the post composer does.
   const composerAttachments = useComposerAttachments(api, nativeAttachmentDeps);
+  // The last one removed: screen-reader focus goes back to the message field.
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const focusField = useCallback(() => focusForScreenReader(field.current), []);
   const { items: attachmentItems, summary: uploads, clearSent } = composerAttachments;
   const { send: sendMessage } = thread;
   const send = useCallback(
@@ -295,9 +298,11 @@ export default function ConversationScreen() {
           isDisabled={!canCompose}
           disabledReason={disabledReason}
           leadingAction={canCompose ? <AttachButton attachments={composerAttachments} target="message" /> : undefined}
-          attachments={canCompose && attachmentItems.length > 0 ? <ComposerAttachments attachments={composerAttachments} target="message" /> : undefined}
+          // Kept while empty (it draws nothing then), so removing the last one can send focus back to the field.
+          attachments={canCompose ? <ComposerAttachments attachments={composerAttachments} target="message" onEmptied={focusField} /> : undefined}
           hasAttachments={uploads.done > 0}
           sendBlockedReason={sendBlockedReason(uploads)}
+          ref={field}
           // Clear of the home indicator while the keyboard is down; above the keyboard it needn't be.
           style={{ paddingBottom: (keyboardVisible ? 0 : insets.bottom) + spacing[100] }}
         />

@@ -8,6 +8,7 @@ import {
   attachmentsReducer,
   attachmentsStatus,
   cleanAltText,
+  focusAfterRemoval,
   limitNotice,
   slotsFor,
   summarise,
@@ -179,6 +180,21 @@ describe('the limit', () => {
       items: Array.from({ length: 12 }, (_, index) => ({ key: `k${index}`, file: file(`${index}.jpg`), preparing: false })),
     });
     expect(state.items).toHaveLength(MEDIA_LIMITS.maxAttachments);
+  });
+});
+
+describe('focus after removing one', () => {
+  const queued = (key: string) => ({ key, altText: '', status: 'queued' as const, file: file(`${key}.jpg`) });
+
+  it('goes to the one now in its place, or the one before when it was the last', () => {
+    // [a, b, c] with b removed (index 1), then with c removed (index 2).
+    expect(focusAfterRemoval([queued('a'), queued('c')], 1)).toBe('c');
+    expect(focusAfterRemoval([queued('a'), queued('b')], 2)).toBe('b');
+    expect(focusAfterRemoval([queued('b'), queued('c')], 0)).toBe('b');
+  });
+
+  it('has nowhere in the tray to go once it’s empty', () => {
+    expect(focusAfterRemoval([], 0)).toBeNull();
   });
 });
 
