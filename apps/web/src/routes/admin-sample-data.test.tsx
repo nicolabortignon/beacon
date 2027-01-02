@@ -213,7 +213,9 @@ describe('admin: sample data', () => {
       'Comments',
       'Reactions',
       'Votes',
-      'Views'
+      'Views',
+      'Chats',
+      'Chat messages'
     ]);
     expect(screen.getAllByRole('definition').map(count => count.textContent)).toEqual([
       '3,000',
@@ -223,7 +225,9 @@ describe('admin: sample data', () => {
       '9,874',
       '23,456',
       '4,321',
-      '123,456'
+      '123,456',
+      '2,345',
+      '17,890'
     ]);
     expect(screen.getByRole('button', {name: 'Remove sample data'})).toBeDefined();
     expect(screen.queryByRole('button', {name: 'Add sample data'})).toBeNull();
