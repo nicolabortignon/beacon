@@ -222,8 +222,9 @@ macro_rules! select_comments {
 }
 
 /// A page of `$1`'s top-level comments, tombstones included, newest first: before comment `$2`
-/// (none: from the newest), `$3` of them. Public for the query plans test: it and its reply
-/// counts read only the post's comments (`comments_listed_post_idx`, `comments_listed_parent_idx`).
+/// (none: from the newest), `$3` of them. Public for the query plans test: it reads only the
+/// post's comments (`comments_listed_post_idx`), and each reply count only that comment's replies
+/// (`comments_parent_id_idx`).
 pub const LIST_SQL: &str = concat!(
     select_comments!(),
     "where c.post_id = $1 and c.parent_id is null and ",

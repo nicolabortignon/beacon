@@ -791,9 +791,10 @@ async fn plan(app: &TestApp, sql: &str, binds: &[Value]) -> String {
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn listing_and_counting_comments_reads_only_the_posts_own(db: PgPool) {
     // Lists and counts include tombstones (`sql_comment_listed!`), which 0005's partial indexes
-    // don't cover. Without 0037's, a page of comments walked the whole table for each comment's
-    // reply count: the load test measured 18 ms for a page of 21 over 11,000 comments, growing
-    // with every comment anyone writes (docs/ops/load-test.md).
+    // don't cover. Without indexes that do (0037's for lists and counts, 0034's on `parent_id`
+    // for reply counts), a page of comments walked the whole table for its rows and for each
+    // comment's reply count: the load test measured 18 ms for a page of 21 over 11,000
+    // comments, growing with every comment anyone writes (docs/ops/load-test.md).
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
@@ -815,7 +816,12 @@ async fn listing_and_counting_comments_reads_only_the_posts_own(db: PgPool) {
     )
     .await;
     assert!(list.contains("comments_listed_post_idx"), "{list}");
-    assert!(list.contains("comments_listed_parent_idx"), "{list}");
+    // Each reply count reads only its comment's replies, through whichever index on `parent_id`.
+    assert!(
+        list.lines()
+            .any(|line| line.contains("Index Cond") && line.contains("parent_id = c.id")),
+        "{list}"
+    );
     let total = plan(&app, comments::TOTAL_SQL, std::slice::from_ref(&post)).await;
     assert!(total.contains("comments_listed_post_idx"), "{total}");
     let counts = plan(&app, comments::COUNTS_SQL, &[json!([post])]).await;
