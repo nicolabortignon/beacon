@@ -40,7 +40,10 @@ const split = style({
   minHeight: 0
 });
 
+// Positioned, as the thread's scroller, so anything absolutely positioned inside (visually hidden
+// words, marks) scrolls within the pane rather than lengthening the page below the frame.
 const listPane = style({
+  position: 'relative',
   display: 'flex',
   flexDirection: 'column',
   gap: 16,

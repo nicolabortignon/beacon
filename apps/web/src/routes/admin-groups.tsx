@@ -40,6 +40,7 @@ import {groupHref} from '../lib/links';
 import {useCurrentUser} from '../lib/session';
 import {useAnnounceResults} from '../lib/useAnnounceResults';
 import {useShowMore} from '../lib/useShowMore';
+import {besideFields, filterBar} from '../ui/filterBar';
 import {measure} from '../ui/layout' with {type: 'macro'};
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {SearchFilter} from './admin-people';
@@ -59,17 +60,10 @@ const nameCell = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center',
 const stateCell = style({display: 'flex', flexDirection: 'column', alignItems: 'start', gap: 2});
 const privacyCell = style({display: 'inline-flex', alignItems: 'center', gap: 4});
 
-// Filters sit side by side while they fit, then wrap.
-const filterBar = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'end',
-  gap: 16
-});
-
 // The table scrolls sideways inside its own region on narrow screens, never the page. Its columns'
-// least widths fit their longest values ("Archived", "23 Nov 2026") on one line, and add up to
-// 896px: every column shows from 1280px (960px of page); at 1024px (704px) the table scrolls.
+// least widths fit their longest values ("Archived", "12 minutes ago", "23 Nov 2026") on one line,
+// and add up to 940px: every column shows from 1280px (960px of page, 945 beside a classic
+// scrollbar); at 1024px (704px) the table scrolls.
 // Inline-size containment keeps the region's width from depending on the table's, whatever sizes
 // the boxes around it.
 const tableRegion = style({minWidth: 0, width: 'full', contain: 'inline-size'});
@@ -181,21 +175,23 @@ export function AdminGroupsPage() {
           <PickerItem id="archived">{STATE_LABELS.archived}</PickerItem>
           <PickerItem id="deleted">{STATE_LABELS.deleted}</PickerItem>
         </Picker>
-        <Checkbox
-          isSelected={filters.needsAdmin === true}
-          onChange={selected => filter({needsAdmin: selected ? true : undefined})}>
-          Without an admin
-        </Checkbox>
-        <Checkbox
-          isSelected={filters.required === true}
-          onChange={selected => filter({required: selected ? true : undefined})}>
-          Required
-        </Checkbox>
-        {isFiltered && (
-          <Button variant="secondary" onPress={clearFilters}>
-            Clear filters
-          </Button>
-        )}
+        <div className={besideFields}>
+          <Checkbox
+            isSelected={filters.needsAdmin === true}
+            onChange={selected => filter({needsAdmin: selected ? true : undefined})}>
+            Without an admin
+          </Checkbox>
+          <Checkbox
+            isSelected={filters.required === true}
+            onChange={selected => filter({required: selected ? true : undefined})}>
+            Required
+          </Checkbox>
+          {isFiltered && (
+            <Button variant="secondary" onPress={clearFilters}>
+              Clear filters
+            </Button>
+          )}
+        </div>
       </search>
       {groups.isError && items.length === 0 ? (
         <IllustratedMessage styles={style({marginY: 32})}>
@@ -214,29 +210,30 @@ export function AdminGroupsPage() {
             aria-label="Groups"
             overflowMode="wrap"
             loadingState={groups.isPending ? 'loading' : 'idle'}>
-            {/* Weighted, so the page's extra width goes to the names (twice the share of the
-                admins); privacy, state, counts and dates stop at a width that holds their
-                values. */}
+            {/* Weighted, so the page's extra width goes to the names, with their badges: three
+                shares to each short column's one. Privacy, counts and dates stop at a width that
+                holds their values ("Closed", "No admin", "12 minutes ago", "23 Nov 2026"), and
+                State at one that holds a deleted group's time and who deleted it. */}
             <TableHeader>
-              <Column isRowHeader minWidth={160} defaultWidth="2fr">
+              <Column isRowHeader minWidth={180} defaultWidth="3fr">
                 Name
               </Column>
-              <Column minWidth={108} maxWidth={140}>
+              <Column minWidth={108} maxWidth={128}>
                 Privacy
               </Column>
               <Column minWidth={112} maxWidth={200}>
                 State
               </Column>
-              <Column minWidth={96} maxWidth={120}>
+              <Column minWidth={96} maxWidth={112}>
                 Members
               </Column>
-              <Column minWidth={108} defaultWidth="1fr" maxWidth={320}>
+              <Column minWidth={108} maxWidth={128}>
                 Admins
               </Column>
-              <Column minWidth={112} maxWidth={160}>
+              <Column minWidth={136} maxWidth={144}>
                 Last post
               </Column>
-              <Column minWidth={116} maxWidth={160}>
+              <Column minWidth={116} maxWidth={132}>
                 Created
               </Column>
               <Column width={84} align="end">

@@ -345,13 +345,14 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 **Tabs** (`Tabs.tsx`; `TabList`, `Tab`, `TabPanel`) *[site]*
 - For: sections of equal importance within one view. Not for: content of different importance, step-by-step flows, or nested levels (use side navigation). Don't truncate tab labels; don't mix icon and text-only tabs.
 - Props: `density` `'compact' | 'regular'`, `labelBehavior` `'show' | 'hide'`, RAC `selectedKey`, `onSelectionChange`, `orientation`, `keyboardActivation`; `Tab` takes `id` and RAC `href` (tabs that are links, for routed tabs). Horizontal tabs that don't fit collapse into a picker.
+- Don't put `Tabs` inside another `Tabs`' panel: S2 1.9.0's don't nest. The inner `Tabs` builds its collection under the outer's collapse context, so its hidden copy of the tab list (in a `<template>`) becomes the one the outer measures, and the outer never folds (Admin's on Reports, 2027-01-02). Inside Admin's tabs, switch views with `SegmentedControl`.
 - A11y: ARIA tabs, arrow keys move, panels labelled by their tab; put `aria-label` on `Tabs`.
 - Beacon: group (Posts, About, Members), groups (Mine, Discover), search result types, people (Directory, Org chart), announcement report (Acknowledged, Not yet), reaction list. Admin subpages can be routed tabs (§6, A8).
 
 **SegmentedControl** (`SegmentedControl.tsx`; `SegmentedControlItem`)
 - For: switching the view of the same content (chart/list, day/week). Not for: navigation or filtering data sets (`Tabs`, `Picker`).
 - Props: `selectedKey`, `defaultSelectedKey`, `onSelectionChange`, `isJustified`, `isDisabled`; items need `id`. A11y: built on React Aria's `ToggleButtonGroup`; needs `aria-label`.
-- Beacon: org chart Chart/List (`OrgChart.tsx`, used); a future feed density or chat list filter.
+- Beacon: org chart Chart/List (`OrgChart.tsx`, used); Reports' Open/Resolved (`moderation.tsx`, used: the page is an Admin tab panel, where `Tabs` can't nest); a future feed density or chat list filter.
 
 **TabsPicker** (`TabsPicker.tsx`): internal; the picker `Tabs` collapses into.
 

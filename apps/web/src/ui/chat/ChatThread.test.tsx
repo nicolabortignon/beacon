@@ -95,6 +95,20 @@ describe('ChatThread', () => {
     expect(thread().closest('[aria-live]')).toBeNull();
   });
 
+  it('keeps its messages’ hidden words inside it, so a long thread doesn’t lengthen the page', () => {
+    renderThread();
+    // Each message's spoken words are a VisuallyHidden span, absolutely positioned at its place in
+    // the thread. Their containing block is the nearest positioned ancestor: without one here, it
+    // was the frame outside the scroller, and a 34-message thread's spans stretched the window's
+    // scroll 2,000px past the app frame into empty grey. Positioned, the scroller holds them.
+    const classesOf = (styles: string) =>
+      styles.split(' ').filter(name => name !== '' && !name.startsWith('-macro-static-'));
+    const positioned = classesOf(style({position: 'relative'}));
+
+    expect(positioned.length).toBeGreaterThan(0);
+    expect(thread().className.split(' ')).toEqual(expect.arrayContaining(positioned));
+  });
+
   it('marks each local day with a heading, so screen reader users can jump between days', () => {
     renderThread();
 

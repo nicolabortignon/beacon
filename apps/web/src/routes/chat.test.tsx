@@ -1,4 +1,6 @@
 import type {Conversation} from '@beacon/core';
+// The style macro, called as a plain function, names the classes a macro call would make.
+import {style} from '@react-spectrum/s2/style';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {conversationsQuery} from '../lib/chat';
@@ -144,6 +146,20 @@ describe('the chat split view, from 1280px', () => {
     expect(screen.getAllByRole('button', {name: 'New chat'})).toHaveLength(1);
     expect(container.querySelector('[data-fills-window]')).not.toBeNull();
     await waitFor(() => expect(document.title).toBe('Chat · Northwind'));
+  });
+
+  it('keeps what’s inside the list pane within it as it scrolls by itself', async () => {
+    setScreenWidth(1280);
+    renderChat([directFixture()]);
+    const nav = await screen.findByRole('navigation', {name: 'Conversations'});
+    // A scrolling pane is its absolutely positioned descendants' containing block (visually hidden
+    // words, marks), or they escape it and lengthen the page below the frame (the thread's bug).
+    const positioned = style({position: 'relative'})
+      .split(' ')
+      .filter(name => name !== '' && !name.startsWith('-macro-static-'));
+
+    expect(positioned.length).toBeGreaterThan(0);
+    expect(nav.className.split(' ')).toEqual(expect.arrayContaining(positioned));
   });
 
   it('keeps asking to choose after a background refresh fails, as the list keeps its rows', async () => {

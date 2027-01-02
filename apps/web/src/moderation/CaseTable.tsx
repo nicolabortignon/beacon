@@ -32,8 +32,8 @@ const decided = style({display: 'flex', flexDirection: 'column', gap: 2});
 // Its columns' least widths (716px before) once outgrew the 704px inside the page's padding at
 // 1024px, and the table pushed into that padding rather than scrolling. Inline-size containment
 // keeps the region's width from depending on the table's, whatever sizes the boxes around it; and
-// the columns' least widths now add up to 664px, which fits at 1024px even beside a classic
-// scrollbar (688px).
+// the columns' least widths now add up to 686px, which fits at 1024px even beside a classic
+// scrollbar and inside the table's border (704 less 16 and 2).
 const tableRegion = style({minWidth: 0, width: 'full', contain: 'inline-size'});
 
 const TABLE_LABELS: Readonly<Record<CaseStatus, string>> = {
@@ -83,21 +83,24 @@ export function CaseTable({
           overflowMode="wrap"
           loadingState={cases.isPending ? 'loading' : 'idle'}>
           {/* Weighted, so the page's extra width goes to what was reported; the short columns
-              stop at a width that holds their values. */}
+              stop at a width that holds their values. Reasons keeps 208px, which holds the
+              longest, "Harassment or bullying", on one line: an S2 badge's label broke in two at
+              160px. What, Where and the date gave way for it at 1024px; the last two wrap (a
+              date as "12 minutes" over "ago"). */}
           <TableHeader>
-            <Column isRowHeader defaultWidth="3fr" minWidth={184}>
+            <Column isRowHeader defaultWidth="3fr" minWidth={174}>
               What
             </Column>
-            <Column defaultWidth="1fr" minWidth={112} maxWidth={240}>
+            <Column defaultWidth="1fr" minWidth={104} maxWidth={240}>
               Where
             </Column>
-            <Column defaultWidth="1fr" minWidth={160} maxWidth={320}>
+            <Column defaultWidth="1fr" minWidth={208} maxWidth={320}>
               Reasons
             </Column>
             <Column width={96} align="end">
               Reports
             </Column>
-            <Column defaultWidth="1fr" minWidth={112} maxWidth={200}>
+            <Column defaultWidth="1fr" minWidth={104} maxWidth={200}>
               {status === 'open' ? 'Opened' : 'Resolved'}
             </Column>
           </TableHeader>
