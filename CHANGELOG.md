@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.79] - 2027-01-02
+
 Fixes from a hands-on check of the web app: empty admin tables show their message, profiles no longer scroll sideways, and focus goes where it should after a mistake (Hadar).
 
 ### Fixed
