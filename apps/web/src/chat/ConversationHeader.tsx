@@ -26,6 +26,7 @@ import {ConversationAvatar} from '../ui/chat';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useNavigate} from '@tanstack/react-router';
 import {useState} from 'react';
+import {SIDE_COLUMN} from '../app/frame';
 import {PageHeading} from '../app/PageHeading';
 import {chatApi, conversationMembersQuery} from '../lib/chat';
 import {errorMessage} from '../lib/errors';
@@ -34,7 +35,8 @@ import {notificationKeys} from '../lib/notifications';
 import {roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
 import {toast, tryAgain} from '../lib/toast';
-import {AddPeopleDialog} from './AddPeopleDialog';
+import {useMediaQuery} from '../ui/useMediaQuery';
+import {AddPeopleDialog, CHAT_FULL_HELP, isChatFull} from './AddPeopleDialog';
 import {forgetConversation} from './chatCache';
 import {conversationAvatar, conversationSubtitle, otherPerson} from './conversationItem';
 
@@ -42,7 +44,8 @@ import {conversationAvatar, conversationSubtitle, otherPerson} from './conversat
  * The top of a conversation's page.
  * - S2 gap (S2 1.9.0): no page header pattern to take whole; composed of S2 parts instead.
  * - Composes: S2 `Breadcrumbs` (Chat › the conversation, the way back up, as the playbook's §4.5
- *   has for pages below a section root), Beacon's `PageHeading` (S2 `Heading`), the list's
+ *   has for pages below a section root; below 1280px only, since from there the conversations sit
+ *   beside it, under their own "Chat" heading, see ChatLayout), Beacon's `PageHeading` (S2 `Heading`), the list's
  *   `ConversationAvatar` (the other person's photo or initials; a group's first three members
  *   overlapping, with "+N" under them), S2 `ActionMenu`, `Dialog`, `AlertDialog` and `ListView`.
  * - Tokens: `title-lg` for the title, Geist Mono 12/16 in `gray-700` for the line under it, gaps
@@ -78,16 +81,22 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
   const other = otherPerson(conversation);
   const line = conversationSubtitle(conversation);
   const [dialog, setDialog] = useState<OpenDialog>(null);
+  // A full group chat has no room: Add people stays in the menu, disabled, saying why.
+  const isFull = isChatFull(conversation);
+  // From 1280px the conversations are beside this one (ChatLayout): they're the way back up.
+  const isBesideList = useMediaQuery(SIDE_COLUMN, false);
   return (
     <div className={header}>
-      <nav aria-label="Breadcrumbs">
-        <Breadcrumbs size="M">
-          <Breadcrumb id="chat" href="/chat">
-            Chat
-          </Breadcrumb>
-          <Breadcrumb id="conversation">{title}</Breadcrumb>
-        </Breadcrumbs>
-      </nav>
+      {!isBesideList && (
+        <nav aria-label="Breadcrumbs">
+          <Breadcrumbs size="M">
+            <Breadcrumb id="chat" href="/chat">
+              Chat
+            </Breadcrumb>
+            <Breadcrumb id="conversation">{title}</Breadcrumb>
+          </Breadcrumbs>
+        </nav>
+      )}
       <div className={row}>
         <ConversationAvatar name={title} {...conversationAvatar(conversation)} />
         <div className={titles}>
@@ -97,6 +106,7 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
         <ActionMenu
           aria-label="More actions"
           align="end"
+          disabledKeys={isFull ? ['add-people'] : undefined}
           onAction={key => {
             if (key === 'people' || key === 'add-people' || key === 'leave') setDialog(key);
           }}>
@@ -116,6 +126,7 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
             <MenuItem id="add-people" textValue="Add people">
               <UserAddIcon />
               <Text slot="label">Add people…</Text>
+              {isFull && <Text slot="description">{CHAT_FULL_HELP}</Text>}
             </MenuItem>
           ) : null}
           {conversation.viewer.canLeave ? (

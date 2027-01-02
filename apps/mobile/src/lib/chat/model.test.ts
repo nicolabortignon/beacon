@@ -1,6 +1,6 @@
 import type { UserSummary } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
-import { ada, bo, cy, directConversation, groupConversation, me, member, message, messageId, withLastMessage } from '../../test/chatFixtures';
+import { ada, bo, cy, directConversation, file, groupConversation, me, member, message, messageId, photo, withLastMessage } from '../../test/chatFixtures';
 import { createApiClient } from '../api';
 import { createPhotoSource } from '../media/urls';
 import {
@@ -119,6 +119,16 @@ describe('conversationRow', () => {
     expect(conversationRow(withLastMessage(groupConversation(), message(1, me, { body: 'Yes' })), me.id).excerpt).toBe('You: Yes');
   });
 
+  it('says what a last message of attachments only is, as the list knows only how many', () => {
+    const only = (author = me, attachments = [photo('m-1')]) => message(1, author, { body: '', attachments });
+    expect(conversationRow(withLastMessage(directConversation(), only()), me.id).excerpt).toBe('You: Attachment');
+    expect(conversationRow(withLastMessage(directConversation(), only(ada)), me.id).excerpt).toBe('Attachment');
+    expect(conversationRow(withLastMessage(groupConversation(), only(bo, [photo('m-1'), photo('m-2'), file('m-3')])), me.id).excerpt).toBe('Bo Diddley: 3 attachments');
+    // Its text comes first when it has some.
+    const captioned = withLastMessage(groupConversation(), message(1, bo, { body: 'The plan', attachments: [file('m-1')] }));
+    expect(conversationRow(captioned, me.id).excerpt).toBe('Bo Diddley: The plan');
+  });
+
   it('has no excerpt without a last message or its text', () => {
     expect(conversationRow(groupConversation(), me.id).excerpt).toBeNull();
     const blank = withLastMessage(groupConversation(), message(1));
@@ -158,6 +168,20 @@ describe('messages for the thread', () => {
       isOwn: false,
     });
     expect(toChatMessage(message(2, me), me.id)).toMatchObject({ isOwn: true, status: 'sent' });
+  });
+
+  it('says what a message’s attachments are', () => {
+    expect(toChatMessage(message(1, ada, { body: '', attachments: [photo('m-1')] }), me.id)).toMatchObject({ text: '', attachmentSummary: 'Photo' });
+    expect(toChatMessage(message(2, ada, { body: 'Both', attachments: [photo('m-1'), file('m-2')] }), me.id)).toMatchObject({
+      text: 'Both',
+      attachmentSummary: '2 attachments',
+    });
+    expect(toChatMessage(message(3), me.id)).not.toHaveProperty('attachmentSummary');
+  });
+
+  it('shows the outbox’s attachments with its message while it goes', () => {
+    const [pending] = threadMessages([], [{ localId: 'local-1', body: '', attachments: [file('m-1'), file('m-2')], createdAt: '2027-01-01T11:00:00Z', status: 'sending' }], me);
+    expect(pending).toMatchObject({ id: 'local-1', text: '', attachmentSummary: '2 files', status: 'sending' });
   });
 
   it('gives someone else’s message their photo, for the avatar beside it; the reader’s own have none', () => {
@@ -276,6 +300,15 @@ describe('removed messages', () => {
     expect(removed[1]).toEqual({ ...message(2), body: '', ...removal });
     expect(removed[0]).toBe(messages[0]);
     expect(removed[2]).toBe(messages[2]);
+  });
+
+  it('take their attachments with them', () => {
+    const withPhoto = message(2, ada, { body: 'Look', attachments: [photo('m-1')] });
+    const [removed] = messagesWithRemoval([withPhoto], withPhoto.id, removal);
+    expect(removed).toEqual({ ...withPhoto, body: '', attachments: [], ...removal });
+    expect(toChatMessage(removed!, me.id)).not.toHaveProperty('attachmentSummary');
+    // Even if a tombstone somehow still listed them.
+    expect(toChatMessage({ ...withPhoto, ...removal }, me.id)).not.toHaveProperty('attachmentSummary');
   });
 
   it('leave the list as it is when the message isn’t there, or was deleted already', () => {

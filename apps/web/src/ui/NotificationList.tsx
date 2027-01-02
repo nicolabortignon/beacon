@@ -11,6 +11,7 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
 import {formatRelativeTime} from '../lib/format';
+import {measure} from './layout' with {type: 'macro'};
 import {metaFont} from './meta' with {type: 'macro'};
 import {PersonAvatar} from './PersonAvatar';
 import {useNow} from './useNow';
@@ -67,11 +68,14 @@ const sentence = style({
 
 const strong = style({fontWeight: 'bold'});
 
+// The excerpt keeps to the readable measure: on a full-width page two lines would otherwise run
+// to about 140 characters each.
 const excerptText = style({
   font: 'body-sm',
   color: {default: 'neutral-subdued', forcedColors: 'ButtonText'},
   lineClamp: 2,
-  overflowWrap: 'anywhere'
+  overflowWrap: 'anywhere',
+  ...measure()
 });
 
 // Metadata: Geist Mono at a fixed 12px.

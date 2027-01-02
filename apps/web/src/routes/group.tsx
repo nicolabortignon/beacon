@@ -15,8 +15,11 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useParams, useSearch} from '@tanstack/react-router';
+import {useEffect, useRef} from 'react';
 import {DocumentTitle} from '../app/DocumentTitle';
 import {PageHeading} from '../app/PageHeading';
+import {PageColumns, PageLayout} from '../app/PageLayout';
+import {GroupAside} from '../groups/GroupAside';
 import {GroupHeader} from '../groups/GroupHeader';
 import {MembersPanel} from '../groups/MembersPanel';
 import {POSTING_LABELS, PRIVACY_DESCRIPTIONS, PRIVACY_LABELS} from '../groups/privacy';
@@ -27,23 +30,12 @@ import {groupQuery, groupRefOf} from '../lib/groups';
 import {problemOf} from '../lib/http';
 import {Feed} from '../posts/Feed';
 import {metadata} from '../posts/RelativeTime';
+import {autoColumns, measure} from '../ui/layout' with {type: 'macro'};
 import {GroupPageSkeleton} from '../ui/PageSkeletons';
 
 export type GroupTab = 'posts' | 'about' | 'members';
 
-const page = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 24,
-  width: 'full',
-  maxWidth: 960,
-  padding: {default: 16, md: 32},
-  boxSizing: 'border-box'
-});
-
 const panel = style({display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 24});
-
-const feedColumn = style({display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 720});
 
 /** A group: its posts, what it's about and who's in it. */
 export function GroupPage() {
@@ -84,47 +76,76 @@ export function GroupPage() {
   return <GroupView group={group.data} />;
 }
 
+/**
+ * The group's header across the page, then its tabs. The Posts tab holds the feed in a reading
+ * column, with what the group is about and who's in it beside it from 1280px (`GroupAside`, a
+ * second place for the About and Members tabs, so not rendered below that). About and Members
+ * take the page's whole width.
+ */
 function GroupView({group}: {group: Group}) {
   const {tab = 'posts'} = useSearch({from: '/shell/groups/$id'});
   const navigate = useNavigate({from: '/groups/$id'});
+  const tabs = useRef<HTMLDivElement>(null);
+  const shownTab = useRef(tab);
+  useEffect(() => {
+    if (shownTab.current === tab) return;
+    shownTab.current = tab;
+    // A link in the Posts tab's side column goes with it (the panel leaves once its exit has
+    // played): focus goes to the tab now showing, rather than back to the start of the page.
+    const active = document.activeElement;
+    const isLeaving =
+      !active ||
+      active === document.body ||
+      !active.isConnected ||
+      (tabs.current?.contains(active) && active.closest('[data-exiting]'));
+    if (!isLeaving) return;
+    tabs.current
+      ?.querySelector<HTMLElement>('[role="tablist"] [role="tab"][aria-selected="true"]')
+      ?.focus();
+  }, [tab]);
   return (
-    <div className={page}>
-      <DocumentTitle page={group.name} />
-      <GroupHeader group={group} />
-      <Tabs
-        aria-label={`${group.name} sections`}
-        selectedKey={tab}
-        onSelectionChange={key =>
-          void navigate({
-            search: previous => ({
-              ...previous,
-              tab: key === 'about' || key === 'members' ? key : undefined
-            }),
-            replace: true
-          })
-        }>
-        <TabList>
-          <Tab id="posts">Posts</Tab>
-          <Tab id="about">About</Tab>
-          <Tab id="members">Members</Tab>
-        </TabList>
-        <TabPanel id="posts">
-          <div className={`${panel} ${feedColumn}`}>
-            <GroupPosts group={group} />
-          </div>
-        </TabPanel>
-        <TabPanel id="about">
-          <div className={panel}>
-            <About group={group} />
-          </div>
-        </TabPanel>
-        <TabPanel id="members">
-          <div className={panel}>
-            <MembersPanel group={group} />
-          </div>
-        </TabPanel>
-      </Tabs>
-    </div>
+    <PageLayout title={group.name} header={<GroupHeader group={group} />}>
+      <div ref={tabs} className={style({display: 'contents'})}>
+        <Tabs
+          aria-label={`${group.name} sections`}
+          selectedKey={tab}
+          onSelectionChange={key =>
+            void navigate({
+              search: previous => ({
+                ...previous,
+                tab: key === 'about' || key === 'members' ? key : undefined
+              }),
+              replace: true
+            })
+          }>
+          <TabList>
+            <Tab id="posts">Posts</Tab>
+            <Tab id="about">About</Tab>
+            <Tab id="members">Members</Tab>
+          </TabList>
+          <TabPanel id="posts">
+            <div className={panel}>
+              <PageColumns
+                aside={<GroupAside group={group} />}
+                asideLabel={`About ${group.name}`}
+                narrowAside="hide">
+                <GroupPosts group={group} />
+              </PageColumns>
+            </div>
+          </TabPanel>
+          <TabPanel id="about">
+            <div className={panel}>
+              <About group={group} />
+            </div>
+          </TabPanel>
+          <TabPanel id="members">
+            <div className={panel}>
+              <MembersPanel group={group} />
+            </div>
+          </TabPanel>
+        </Tabs>
+      </div>
+    </PageLayout>
   );
 }
 
@@ -187,16 +208,18 @@ function About({group}: {group: Group}) {
         <h2 className={style({font: 'title-lg', color: 'heading', margin: 0})}>About</h2>
         <p
           dir="auto"
-          className={style({font: 'body', color: 'body', margin: 0, whiteSpace: 'pre-wrap'})}>
+          className={style({
+            font: 'body',
+            color: 'body',
+            margin: 0,
+            whiteSpace: 'pre-wrap',
+            ...measure()
+          })}>
           {group.description || 'No description yet.'}
         </p>
       </section>
-      <div
-        className={style({
-          display: 'grid',
-          gridTemplateColumns: {default: ['1fr'], sm: ['1fr', '1fr']},
-          gap: 16
-        })}>
+      {/* As many columns of facts as fit: two at 1024px, six at 1920px. */}
+      <div className={style({...autoColumns(240), gap: 16})}>
         <LabeledValue
           label="Privacy"
           value={`${PRIVACY_LABELS[group.privacy]}. ${PRIVACY_DESCRIPTIONS[group.privacy]}`}

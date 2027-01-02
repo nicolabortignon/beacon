@@ -21,6 +21,11 @@ export interface PostMediaProps {
    * `viewer`. Without it, every image is in the grid, with a viewer of its own.
    */
   images?: PostImages;
+  /**
+   * The widest its images show and the tallest one shows on its own, in pixels (ImageGrid's
+   * `maxWidth` and `maxHeight`): a post's unless it sits somewhere smaller, such as a chat message.
+   */
+  imageSize?: {maxWidth: number; maxHeight: number};
 }
 
 /**
@@ -30,7 +35,8 @@ export interface PostMediaProps {
 export const PostMedia = memo(function PostMedia({
   attachments,
   linkPreview = null,
-  images: shared
+  images: shared,
+  imageSize
 }: PostMediaProps) {
   const own = usePostImages(NO_BLOCKS, attachments);
   const images = shared ?? own;
@@ -47,6 +53,8 @@ export const PostMedia = memo(function PostMedia({
           images={grid}
           onOpen={index => images.open(placedCount + index)}
           onReach={images.preload}
+          maxWidth={imageSize?.maxWidth}
+          maxHeight={imageSize?.maxHeight}
         />
       )}
       {!shared && own.viewer}

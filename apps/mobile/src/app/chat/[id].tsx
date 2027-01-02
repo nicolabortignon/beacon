@@ -1,24 +1,43 @@
 import { CHAT_LIMITS, cannotSendReason, conversationTitle, threadStartNote, type Conversation } from '@beacon/core';
-import { ActionButton, Button, ChatComposer, ChatThread, InlineAlert, ProgressCircle, Text, useTheme, type ActionSheetAction, type ChatMessage } from '@beacon/ui-native';
+import {
+  ActionButton,
+  Button,
+  ChatComposer,
+  ChatThread,
+  InlineAlert,
+  ProgressCircle,
+  Text,
+  useTheme,
+  type ActionSheetAction,
+  type ChatAttachmentsContext,
+  type ChatMessage,
+} from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, type ComponentRef, type ReactNode } from 'react';
+import { Alert, KeyboardAvoidingView, Platform, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
+import { ChatAttachments } from '@/components/chat/ChatAttachments';
 import { ChatBody } from '@/components/chat/ChatBody';
 import { ConversationTitle } from '@/components/chat/ConversationTitle';
+import { AttachButton } from '@/components/composer/AttachButton';
+import { ComposerAttachments } from '@/components/composer/ComposerAttachments';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Icon } from '@/components/Icon';
 import { usePhotoSource } from '@/components/PersonAvatar';
 import { endsSession, isProblem } from '@/lib/api';
+import { nativeAttachmentDeps } from '@/lib/attachments/native';
+import { useComposerAttachments } from '@/lib/attachments/useComposerAttachments';
+import { outgoingAttachments, sendBlockedReason } from '@/lib/chat/attachments';
 import { leaveConversation } from '@/lib/chat/chatApi';
 import { conversationsStore } from '@/lib/chat/conversations';
 import { conversationAvatar, conversationMenuItems, emptyThreadText, type ConversationMenuItem } from '@/lib/chat/model';
 import { SEND_FAILED_TITLE, chatOutbox, sendFailedAnnouncement } from '@/lib/chat/outbox';
 import { useConversation } from '@/lib/chat/useConversation';
-import { announce, showFailure } from '@/lib/feedback';
+import { announce, focusForScreenReader, showFailure } from '@/lib/feedback';
+import { showsImages, useChatImageMemory } from '@/lib/media/chatImageMemory';
 import { apiErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
 import { useDockedToastInset } from '@/lib/useDockedToastInset';
@@ -31,11 +50,14 @@ const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
 /**
  * A conversation: its messages, oldest at the top and the latest by the composer, opening at the
  * first unread one; new ones arrive live and older ones load as the reader scrolls up. Messages show
- * at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" and "Try again". The
- * header shows who it's with (the other person's avatar, or a group's first three members') and its
- * name; its menu has "View profile" in a one-to-one, and "People", "Add people" (for its admins) and
- * "Leave conversation…" in a group. Someone added with only new messages is told so above the
- * oldest message (or in the empty state).
+ * at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" and "Try again". Their
+ * images and files show under them (images kept in memory only, emptied when the screen closes; once
+ * the reader is removed, they stop showing and each bubble says what it had). The composer attaches
+ * up to 10 photos and files, as the post composer does: they upload as they're picked, Send waits
+ * for them, and a message may be only attachments. The header shows who it's with (the other
+ * person's avatar, or a group's first three members') and its name; its menu has "View profile" in a
+ * one-to-one, and "People", "Add people" (for its admins) and "Leave conversation…" in a group.
+ * Someone added with only new messages is told so above the oldest message (or in the empty state).
  */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -61,6 +83,32 @@ export default function ConversationScreen() {
   const bodies = useRef(thread.bodies);
   bodies.current = thread.bodies;
   const renderBody = useCallback((message: ChatMessage) => <ChatBody body={bodies.current.get(message.id) ?? message.text} />, []);
+  // Nor do attachments: a message's are the same until it's deleted, and then it isn't asked.
+  const attachmentsById = useRef(thread.attachments);
+  attachmentsById.current = thread.attachments;
+  const renderAttachments = useCallback((message: ChatMessage, context: ChatAttachmentsContext) => {
+    const attachments = attachmentsById.current.get(message.id);
+    return attachments === undefined ? null : <ChatAttachments attachments={attachments} label={context.label} isOwn={message.isOwn} />;
+  }, []);
+  // Chat images are in memory only: emptied when the screen closes, or once the reader is removed.
+  useChatImageMemory(showsImages(thread.attachments), removed);
+
+  // Photos and files for the next message, uploaded as they're picked, as the post composer does.
+  const composerAttachments = useComposerAttachments(api, nativeAttachmentDeps);
+  // The last one removed: screen-reader focus goes back to the message field.
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const focusField = useCallback(() => focusForScreenReader(field.current), []);
+  const { items: attachmentItems, summary: uploads, clearSent } = composerAttachments;
+  const { send: sendMessage } = thread;
+  const send = useCallback(
+    (text: string) => {
+      // Send waits until every upload has finished, so all of them go; the outbox has them now.
+      const outgoing = outgoingAttachments(attachmentItems);
+      sendMessage(text, outgoing);
+      if (attachmentItems.length > 0) clearSent();
+    },
+    [attachmentItems, clearSent, sendMessage],
+  );
 
   // A message that wasn't sent is read out, with why; one the server turned down is explained too.
   useEffect(
@@ -212,6 +260,7 @@ export default function ConversationScreen() {
   }
 
   const disabledReason = removed ? NO_LONGER_IN_IT : (cannotSendReason(conversation) ?? undefined);
+  const canCompose = !removed && conversation.viewer.canSend;
   const olderFailure = thread.olderError === null ? null : apiErrorMessage(thread.olderError);
 
   return (
@@ -248,6 +297,8 @@ export default function ConversationScreen() {
           hasOlder={thread.hasOlder}
           isLoadingOlder={thread.isLoadingOlder}
           renderBody={renderBody}
+          // No longer in it: no images or files, and each message's bubble says what it had ("Photo").
+          renderAttachments={removed ? undefined : renderAttachments}
           lastReadMessageId={thread.lastReadMessageId}
           startNote={threadStartNote(conversation) ?? undefined}
         />
@@ -255,10 +306,16 @@ export default function ConversationScreen() {
       <ToastsAbove>
         <ChatComposer
           accessibilityLabel={`Message ${title}`}
-          onSend={thread.send}
+          onSend={send}
           maxLength={CHAT_LIMITS.messageMaxLength}
-          isDisabled={removed || !conversation.viewer.canSend}
+          isDisabled={!canCompose}
           disabledReason={disabledReason}
+          leadingAction={canCompose ? <AttachButton attachments={composerAttachments} target="message" /> : undefined}
+          // Kept while empty (it draws nothing then), so removing the last one can send focus back to the field.
+          attachments={canCompose ? <ComposerAttachments attachments={composerAttachments} target="message" onEmptied={focusField} /> : undefined}
+          hasAttachments={uploads.done > 0}
+          sendBlockedReason={sendBlockedReason(uploads)}
+          ref={field}
           // Clear of the home indicator while the keyboard is down; above the keyboard it needn't be.
           style={{ paddingBottom: (keyboardVisible ? 0 : insets.bottom) + spacing[100] }}
         />

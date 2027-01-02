@@ -12,7 +12,7 @@ import { isProblem, type ApiClient } from '../api';
 import { LIVE_REFETCH_SPREAD_MS } from '../live/routing';
 import { notificationsStore, type NotificationsStore } from '../notifications';
 import { getUnreadCounts } from '../notificationsApi';
-import { getConversation } from './chatApi';
+import { getConversation, parseConversationMessage } from './chatApi';
 import { conversationsStore, isListLoaded, type ConversationsStore } from './conversations';
 import { isNewerId, type MessageRemoval } from './model';
 import { chatSignals, openConversations, type ChatSignals, type OpenConversations } from './signals';
@@ -140,7 +140,11 @@ export function routeChatEvents(client: RealtimeClient, options: ChatRoutingOpti
   }
 
   const stops = [
-    client.on('message.created', ({ conversationId, message }) => {
+    client.on('message.created', ({ conversationId, message: data }) => {
+      // The stream checks only the envelope: the message is read as a page's are, so a malformed
+      // attachment is dropped (the message kept) and a message that can't be read is ignored.
+      const message = parseConversationMessage(data);
+      if (message === undefined) return;
       signals.emit({ type: 'message', message });
       const own = message.author.id === readerId;
       // Replayed after it was deleted, it comes as its tombstone: nothing to read, and the server

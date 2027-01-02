@@ -17,7 +17,8 @@ export function AdminOrganisationPage() {
   return (
     <PageLayout
       title="Organisation"
-      description="How your organisation appears in Beacon: its name and logo, in the header and on the sign-in screen.">
+      description="How your organisation appears in Beacon: its name and logo, in the header and on the sign-in screen."
+      width="form">
       {status && (
         <>
           <section className={section} aria-labelledby="organisation-name">

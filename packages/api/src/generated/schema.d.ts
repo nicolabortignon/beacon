@@ -1024,8 +1024,8 @@ export interface paths {
         /**
          * A conversation's messages
          * @description The messages of one of the caller's conversations that they can see (those sent since they
-         *     joined): the newest page first, oldest first within each page. `olderCursor` loads the page
-         *     before.
+         *     joined, or since where the history shared with them starts): the newest page first, oldest
+         *     first within each page. `olderCursor` loads the page before.
          */
         get: operations["listConversationMessages"];
         put?: never;
@@ -2560,10 +2560,37 @@ export interface paths {
         };
         /**
          * People directory
-         * @description Active people, by name, or the best matches first when searching with `q`. Paginated with
-         *     `cursor` and `limit`.
+         * @description Active people, by name, or the best matches first when searching with `q`; only those in one
+         *     `department` and one `location` when asked (each matched whatever its case, together and with
+         *     `q`). Paginated with `cursor` and `limit`: a cursor works only with the search and filters it
+         *     came from.
          */
         get: operations["listUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Directory filter choices
+         * @description The departments and the locations of active people, each with how many people have it, for
+         *     the directory's filters. Each list is narrowed only by the other's filter, so choosing a
+         *     department offers just the locations of people in it, and the other way round: never a
+         *     choice that lists nobody. Spellings that differ only in case are one value, shown as most of
+         *     the people counted spell it; people without a value aren't counted. Each list holds its 500
+         *     largest values, in name order.
+         */
+        get: operations["getDirectoryFacets"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3681,7 +3708,9 @@ export interface components {
             databaseBytes: number | null;
             /**
              * Format: int64
-             * @description The photos and files stored, each at its stored size (without an image's smaller copies).
+             * @description The photos and files stored: the sum of their stored sizes (without an image's smaller
+             *     copies). Not the disk space they take: a file stored once for several media rows (sample
+             *     people's photos) counts once for each.
              */
             mediaBytes: number | null;
             /**
@@ -3862,6 +3891,34 @@ export interface components {
             release: components["schemas"]["DeploymentRelease"];
             series: components["schemas"]["DeploymentSeries"];
             server: components["schemas"]["DeploymentServer"];
+        };
+        /** @description A value of a directory filter, and how many active people have it. */
+        DirectoryFacet: {
+            /**
+             * Format: int64
+             * @description How many active people have it, in any case.
+             * @example 42
+             */
+            count: number;
+            /**
+             * @description The value, as most of the people counted spell it (spellings that differ only in case
+             *     are one value; a tie goes to the first in code-point order, so capitals first).
+             * @example Engines
+             */
+            value: string;
+        };
+        /** @description The choices for the directory's filters. */
+        DirectoryFacets: {
+            /**
+             * @description The departments of active people in the location chosen (everyone's without one): the
+             *     500 with the most people, in name order.
+             */
+            departments: components["schemas"]["DirectoryFacet"][];
+            /**
+             * @description The locations of active people in the department chosen (everyone's without one): the
+             *     500 with the most people, in name order.
+             */
+            locations: components["schemas"]["DirectoryFacet"][];
         };
         /** @description `resync` and `heartbeat` carry no data. */
         EmptyData: Record<string, never>;
@@ -13739,7 +13796,19 @@ export interface operations {
                  * @example ada
                  */
                 q?: string;
-                /** @description The `nextCursor` of the previous page. */
+                /**
+                 * @description Only people in this department: one value, trimmed, whatever its case. Empty means
+                 *     everyone.
+                 * @example Engines
+                 */
+                department?: string;
+                /**
+                 * @description Only people in this location: one value, trimmed, whatever its case. Empty means
+                 *     everyone.
+                 * @example London
+                 */
+                location?: string;
+                /** @description The `nextCursor` of the previous page, with the same `q`, `department` and `location`. */
                 cursor?: string;
                 /** @description Page size, 1 to 100 (default 25). */
                 limit?: number;
@@ -13768,7 +13837,85 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: a bad `limit`, `cursor` or `q`. */
+            /** @description `forbidden`: the caller may not see the people directory (no role is refused today). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit`, `cursor`, `q`, `department` or `location`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getDirectoryFacets: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The department chosen: narrows `locations` to where people in it are. One value, trimmed,
+                 *     whatever its case; empty means none.
+                 * @example Engines
+                 */
+                department?: string;
+                /**
+                 * @description The location chosen: narrows `departments` to those of people in it. One value, trimmed,
+                 *     whatever its case; empty means none.
+                 * @example London
+                 */
+                location?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The departments and locations to choose from. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryFacets"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller may not see the people directory (no role is refused today). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `department` or `location`. */
             422: {
                 headers: {
                     [name: string]: unknown;

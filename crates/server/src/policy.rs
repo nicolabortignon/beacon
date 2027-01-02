@@ -42,6 +42,15 @@ pub fn can_read_audit_log(actor: OrgRole) -> bool {
     matches!(actor, OrgRole::Owner | OrgRole::Admin)
 }
 
+/// Whether `actor` may list the people directory, filter it by department and location, and see
+/// which departments and locations it holds: everyone signed in. (Guests, when they arrive, may
+/// be narrowed here.)
+pub fn can_see_directory(actor: OrgRole) -> bool {
+    match actor {
+        OrgRole::Owner | OrgRole::Admin | OrgRole::Member => true,
+    }
+}
+
 /// Whether `actor` may see the org chart: everyone signed in, like the directory and the
 /// profiles it's built from. (Guests, when they arrive, may be narrowed here.)
 pub fn can_see_org_chart(actor: OrgRole) -> bool {
@@ -1533,6 +1542,16 @@ mod tests {
         assert_eq!(allowed(OrgRole::Owner), pairs);
         assert_eq!(allowed(OrgRole::Admin), [(Member, Member)]);
         assert_eq!(allowed(OrgRole::Member), []);
+    }
+
+    #[test]
+    fn everyone_sees_the_directory() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_see_directory(*role))
+            .collect();
+
+        assert_eq!(allowed, ROLES);
     }
 
     #[test]

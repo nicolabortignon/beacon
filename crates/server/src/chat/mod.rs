@@ -4,8 +4,9 @@
 //!
 //! - **Members only.** Every endpoint answers `not_found` to anyone who isn't a member, whatever
 //!   their organisation role, so nobody learns that a conversation exists
-//!   ([`crate::policy::read_conversation`]). Members see the messages sent since they joined
-//!   (`history_from`).
+//!   ([`crate::policy::read_conversation`]). Members see the messages numbered above their
+//!   `history_from`: those sent since they joined, or further back when whoever added them shared
+//!   the chat's history (as far back as that person could read).
 //! - **Order.** Every write locks its conversation's row first ([`lock`]), so messages are
 //!   numbered in commit order with no gaps, and membership changes queue with sends.
 //! - **Events.** Writes add their realtime events in their own transactions: `message.created`

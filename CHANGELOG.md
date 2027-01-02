@@ -7,11 +7,72 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Add people to a group chat on the web, and choose whether they can read its history (Bellatrix, part 8 of 9).
+
+### Added
+- Group chat admins can add people on the web, with "Add people…" in the conversation's More actions: find them in the directory (people already in the chat aren't offered), then, once the chat has messages, choose "Only new messages", the default, or "Share the chat's history", which lets them read earlier messages too, as far back as you can. A toast says how many people were added, and how many of those chosen were already in it. A group chat can have up to 250 people: once it's full, Add people stays in the menu, turned off, saying so.
+- People shows who added each person and what they chose, such as "Added by Ada Lovelace · Chat history shared" or "Added by you · New messages only".
+- Someone added with only new messages sees "You can read messages sent since you joined" above the chat's oldest message.
+
 People added to a group chat can be given its history, on the server (Bellatrix, part 7 of 9: sharing a group chat's history (server)); nothing shows until the apps are updated.
 
 ### Added
 - Sharing a group chat's history on the server (not yet in the apps): an admin adding people to a group chat can share the chat's history with them, as far back as the admin can read, or give them only new messages, as before and still the default. Shared messages arrive already read, deleted and removed ones stay deleted, their images and files open as for everyone else, and nothing from before is sent to the newcomers live or notified: they scroll back to it. Someone added back after leaving gets the same choice. Everyone in the chat can see who added each person and which was chosen, and it can't be changed afterwards.
 - The API: `shareHistory` on adding people to a conversation (left out, only new messages); `history` (`from_start`, `shared` or `since_joining`) and `addedBy` on each person in a conversation; `viewer.history` for the caller's own. A conversation shared with someone comes to the top of their list when they're added: `lastActivityAt` is the later of the last message they can see and when they joined.
+
+## [0.0.67] - 2027-01-02
+
+On the web, pages use the whole width beside the navigation, with side columns, card grids and full-width tables, while text keeps a comfortable line length (Hadar).
+
+### Changed
+- On screens 1024px and wider, pages use the space beside the navigation instead of stopping at a fixed width.
+- Home, saved posts and hashtags show announcements, your groups and your latest chats beside the feed from 1280px.
+- Groups and people show as card grids from 1024px.
+- Group pages, posts, profiles and moderation cases get a second column from 1280px: a group's About and members, a post's group, a person's reporting line, a case's decision and reports.
+- Chat shows your conversations beside the open one from 1280px.
+- Admin and moderation tables use the full width, with more room for names, emails and what happened, and scroll within themselves when the window is narrow.
+- Settings and admin forms keep a form's width, and text keeps a comfortable line length everywhere, notification excerpts included.
+
+### Fixed
+- Admin › People no longer leaves a large empty space under the last row, and emails no longer break mid-word.
+- Admin and moderation tables no longer run into the page's edge at 1024px.
+- The audit log's filters line up.
+
+## [0.0.66] - 2027-01-02
+
+Send photos and files in chat on the web (Bellatrix, part 2 of 9).
+
+### Added
+- Attach up to 10 photos and files to a chat message on the web, with Attach or by dropping or pasting them into the message box, each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
+- Chat messages show their images in a grid that opens the image viewer, and their files as rows to download, above the message's text.
+- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" when the thread announces it, and "Attachment" or "3 attachments" in the conversation list.
+
+## [0.0.65] - 2027-01-02
+
+Send photos and files in chat in the mobile app (Bellatrix, part 3 of 9).
+
+### Added
+- Attach up to 10 photos and files to a chat message in the app, with "Add photos or files" (the photo library, the camera or a document), each uploading as you add it; Send waits for them, and a message can be only attachments. Images can have a description, as in posts.
+- Chat messages show their images in a grid that opens the image viewer, and their files as rows that download and open the share sheet. Chat images are kept in memory only, never saved on the device.
+- A message with no text reads as what it carries: "Photo", "2 files" or "3 attachments" in the thread, and "Attachment" or "3 attachments" in the conversation list.
+
+## [0.0.64] - 2027-01-02
+
+Sample data's made-up people have faces now: two thirds of them get a placeholder profile photo, so the directory, posts and chats look like a real organisation's (Canopus).
+
+### Added
+- Sample data gives two thirds of its sample people a profile photo, one of 40 placeholder photos that come with Beacon: people, animals, plants, food and places. They're from Lorem Picsum, which serves photos from Unsplash under the Unsplash Licence; each photographer is credited in Beacon's source code. A photo of a woman or of a man only goes to someone whose first name fits. They're real profile photos, shown and served like anyone's, and removing sample data removes them too, files and all. Nothing is fetched from the internet while Beacon runs: the photos are part of it. Adding 3,000 sample people takes a few seconds longer.
+
+### Changed
+- Current deployment says what "Media stored" is: the photos' and files' sizes added up, which isn't the disk they take, since a file stored once for several people (as sample people's photos are) counts for each.
+
+## [0.0.63] - 2027-01-02
+
+Directory filters on the server: the People directory can be filtered by department and by location, and the server lists the departments and locations to choose from. Nothing shows them yet (Canopus, slice 2: directory filters (server)).
+
+### Added
+- The People directory filters by one department and one location, alone or together and with a search, matching whatever their case; deactivated people are never listed. The API: `GET /api/v1/users?department=&location=` (with `q`, `cursor` and `limit` as before; a cursor works only with the filters it came from).
+- The choices for those filters: the departments of people in the location chosen and the locations of people in the department chosen, each with how many people it has, spellings that differ only in case counted as one, in name order (at most 500 each). The API: `GET /api/v1/users/facets?department=&location=`. Filtered lists and the choices count against the same limit as directory searches (300 a minute). Nothing in the web or mobile app uses them yet.
 
 ## [0.0.62] - 2027-01-02
 

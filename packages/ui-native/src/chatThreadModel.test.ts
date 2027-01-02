@@ -33,6 +33,9 @@ import {
   type ChatMessageRow,
   type ChatThreadRow,
   messageAvatar,
+  BUBBLE_MAX_WIDTH_RATIO,
+  messageParts,
+  spokenContent,
 } from './chatThreadModel';
 
 const schemes = ['light', 'dark'] as const;
@@ -241,6 +244,74 @@ describe('messageLabel', () => {
     expect(messageLabel(mine)).toBe('You, 14:05: Yes');
     expect(messageLabel({ ...mine, status: 'sending' })).toBe('You, 14:05: Yes');
     expect(messageLabel({ ...mine, status: 'failed' })).toBe('You, 14:05: Yes, Not sent');
+  });
+
+  it('says what the attachments are, after the text or in its place', () => {
+    const sent = at(2027, 1, 5, 14, 5);
+    expect(messageLabel(msg('1', sent, { text: 'Sounds good', attachmentSummary: '2 photos' }))).toBe('Ada Lovelace, 14:05: Sounds good. 2 photos');
+    expect(messageLabel(msg('1', sent, { ...own, text: '', attachmentSummary: 'File', status: 'failed' }))).toBe('You, 14:05: File, Not sent');
+    // A deleted message has none.
+    expect(messageLabel(msg('1', sent, { text: '', attachmentSummary: 'Photo', deletedAt: '2027-01-05T15:00:00Z' }))).toBe(
+      'Ada Lovelace, 14:05: This message was deleted',
+    );
+  });
+});
+
+describe('spokenContent', () => {
+  it('reads the text, then what the attachments are', () => {
+    expect(spokenContent({ text: 'Sounds good', attachmentSummary: '2 photos' })).toBe('Sounds good. 2 photos');
+    // No second full stop after the text's own.
+    expect(spokenContent({ text: 'Here you go!', attachmentSummary: 'File' })).toBe('Here you go! File');
+    expect(spokenContent({ text: 'Which one?', attachmentSummary: '2 photos' })).toBe('Which one? 2 photos');
+  });
+
+  it('reads the attachments alone for a message without text, and the text alone without attachments', () => {
+    expect(spokenContent({ text: '', attachmentSummary: 'Photo' })).toBe('Photo');
+    expect(spokenContent({ text: 'Lunch?' })).toBe('Lunch?');
+    expect(spokenContent({ text: 'Lunch?', attachmentSummary: ' ' })).toBe('Lunch?');
+  });
+});
+
+describe('messageParts', () => {
+  const photo = msg('1', at(2027, 1, 5, 14, 5), { text: '', attachmentSummary: 'Photo' });
+
+  it('draws the bubble alone for a message without attachments', () => {
+    expect(messageParts(msg('1', at(2027, 1, 5, 14, 5)), { groupStart: true, canDrawAttachments: true })).toEqual({
+      bubble: true,
+      attachments: false,
+      labelOnAttachments: false,
+    });
+  });
+
+  it('draws the attachments under the bubble of a message with text', () => {
+    expect(messageParts({ ...photo, text: 'Look' }, { groupStart: false, canDrawAttachments: true })).toEqual({
+      bubble: true,
+      attachments: true,
+      labelOnAttachments: false,
+    });
+  });
+
+  it('draws no empty bubble for a message with only attachments', () => {
+    // Its header carries its label.
+    expect(messageParts(photo, { groupStart: true, canDrawAttachments: true })).toEqual({ bubble: false, attachments: true, labelOnAttachments: false });
+    // Nothing else of it shows, so its first attachment says whose it is and when.
+    expect(messageParts(photo, { groupStart: false, canDrawAttachments: true })).toEqual({ bubble: false, attachments: true, labelOnAttachments: true });
+  });
+
+  it('puts what the attachments are in the bubble when the thread can’t draw them', () => {
+    expect(messageParts(photo, { groupStart: false, canDrawAttachments: false })).toEqual({ bubble: true, attachments: false, labelOnAttachments: false });
+  });
+
+  it('shows a deleted message’s tombstone in the bubble’s place, with no attachments', () => {
+    expect(messageParts({ ...photo, deletedAt: '2027-01-05T15:00:00Z' }, { groupStart: false, canDrawAttachments: true })).toEqual({
+      bubble: true,
+      attachments: false,
+      labelOnAttachments: false,
+    });
+  });
+
+  it('keeps bubbles to 80% of the thread', () => {
+    expect(BUBBLE_MAX_WIDTH_RATIO).toBe(0.8);
   });
 });
 
@@ -603,6 +674,12 @@ describe('newMessageAnnouncement', () => {
     const exact = 'a'.repeat(ANNOUNCEMENT_MAX_LENGTH);
     expect(announce(`${exact}\n`)).toBe(`Ada Lovelace: ${exact}`);
     expect(announce('Line one\n\nLine two')).toBe('Ada Lovelace: Line one Line two');
+  });
+
+  it('says what a new message’s attachments are', () => {
+    const arrive = (overrides: Partial<ChatMessage>) => newMessageAnnouncement(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { ...ben, ...overrides })]);
+    expect(arrive({ text: '', attachmentSummary: 'Photo' })).toBe('Ben Carter: Photo');
+    expect(arrive({ text: 'The plan', attachmentSummary: '2 files' })).toBe('Ben Carter: The plan. 2 files');
   });
 
   it('never cuts through an emoji', () => {

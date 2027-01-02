@@ -134,6 +134,40 @@ describe('PeoplePicker', () => {
     expect((field() as HTMLInputElement).disabled).toBe(true);
   });
 
+  it('lets nothing be typed, chosen or removed while disabled', async () => {
+    const onSelectedChange = vi.fn();
+    /** The picker, disabled once "Send" is pressed, as a dialog does while it sends. */
+    function Sending() {
+      const [isSending, setSending] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setSending(true)}>
+            Send
+          </button>
+          <Picker
+            selected={[summaryOf(admin)]}
+            onSelectedChange={onSelectedChange}
+            isDisabled={isSending}
+          />
+        </>
+      );
+    }
+    const {user} = renderComponent(<Sending />, {routes: directory});
+    await user.type(field(), 'theo');
+    await within(matches()).findByRole('row', {name: /Theo Mensah/});
+
+    await user.click(screen.getByRole('button', {name: 'Send'}));
+
+    expect((field() as HTMLInputElement).disabled).toBe(true);
+    const match = within(matches()).getByRole('row', {name: /Theo Mensah/});
+    expect(match.getAttribute('aria-disabled')).toBe('true');
+    await user.click(within(match).getByText('Theo Mensah'));
+    const tag = within(chosen(1)).getByRole('row', {name: 'Priya Raman'});
+    expect(tag.getAttribute('aria-disabled')).toBe('true');
+    await user.click(within(tag).getByRole('button'));
+    expect(onSelectedChange).not.toHaveBeenCalled();
+  });
+
   it('shows S2’s spinner while it searches', async () => {
     let answer: ((response: Response) => void) | undefined;
     const {user} = renderPicker({}, {
